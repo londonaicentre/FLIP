@@ -96,7 +96,7 @@ def test_discovers_code_kits() -> None:
     _assert(len(kits) == 2, "discovers both CODE kits", f"got {len(kits)}")
     by_code = {k.code: k for k in kits}
     _assert("KCH" in by_code and "GSTT" in by_code, "keyed by CODE", f"got {sorted(by_code)}")
-    kch = by_code.get("KCH", TrustKit("", "", None, None, None, None, None, None))
+    kch = by_code.get("KCH", TrustKit("", "", None, None, None, None, None, None, None, None))
     _assert(kch.slot_number == 1, "reads FL_KIT_SLOT_NUMBER", f"got {kch.slot_number!r}")
     _assert(kch.xnat_web_port == "8106" and kch.pacs_ui_port == "8044", "reads XNAT/PACS ports")
     _assert(kch.trust_api_port == "8020", "reads TRUST_API_PORT", f"got {kch.trust_api_port!r}")
@@ -116,6 +116,32 @@ def test_web_port_falls_back_to_xnat_port() -> None:
     _write_kit(trust, "GSTT", "development", TRUST_NAME="GSTT", XNAT_PORT=8104)
     kits = discover_trust_kits(trust, "development")
     _assert(kits[0].xnat_web_port == "8104", "falls back to XNAT_PORT", f"got {kits[0].xnat_web_port!r}")
+
+
+def test_loopback_port_is_the_web_port_plus_10000_unless_set() -> None:
+    """xnat-web's loopback port, as trust/xnat/Makefile derives it (FLIP#2524)."""
+    trust = _trust_dir()
+    _write_kit(trust, "GSTT", "development", TRUST_NAME="GSTT", XNAT_WEB_PORT=8105)
+    _write_kit(trust, "KCH", "development", TRUST_NAME="KCH", XNAT_WEB_PORT=8107, XNAT_LOOPBACK_PORT=28107)
+    by_code = {k.code: k for k in discover_trust_kits(trust, "development")}
+    _assert(by_code["GSTT"].xnat_loopback_port == "18105", "derived", f"got {by_code['GSTT'].xnat_loopback_port!r}")
+    _assert(by_code["KCH"].xnat_loopback_port == "28107", "the kit's own", f"got {by_code['KCH'].xnat_loopback_port!r}")
+
+
+def test_finds_the_self_signed_ca_where_the_makefile_puts_the_tree() -> None:
+    """The HTTPS check verifies with the trust's CA when xnat-nginx made the certificate (FLIP#2524)."""
+    trust = _trust_dir()
+    _write_kit(trust, "GSTT", "development", TRUST_NAME="GSTT", FL_KIT_SLOT_NUMBER=1, XNAT_WEB_PORT=8105)
+    _write_kit(trust, "KCH", "development", TRUST_NAME="KCH", XNAT_WEB_PORT=8107, XNAT_DATA_DIR="./kch-xnat")
+    _assert(all(k.xnat_ca_file is None for k in discover_trust_kits(trust, "development")), "no CA, none given")
+    for tree in ("xnat-data-trust1", "kch-xnat"):
+        tls = trust / "xnat" / tree / "xnat-data" / "tls"
+        tls.mkdir(parents=True)
+        (tls / "ca.crt").write_text("-----BEGIN CERTIFICATE-----\n")
+    by_code = {k.code: k for k in discover_trust_kits(trust, "development")}
+    gstt, kch = by_code["GSTT"].xnat_ca_file, by_code["KCH"].xnat_ca_file
+    _assert(gstt is not None and gstt.parts[-4] == "xnat-data-trust1", "the slot's default tree", str(gstt))
+    _assert(kch is not None and kch.parts[-4] == "kch-xnat", "the kit's XNAT_DATA_DIR", str(kch))
 
 
 def test_ignores_examples_and_other_envs() -> None:

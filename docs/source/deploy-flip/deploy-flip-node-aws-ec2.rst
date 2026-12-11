@@ -85,9 +85,11 @@ The root has two network modes:
      - A standalone or test install in an empty account
      - A NAT gateway created with the stack; its Elastic IP is destroyed with it.
 
-The hub never checks a trust's IP address: it admits a trust by its API key and the
-credentials in its FL kit. So the node needs no fixed address, and no hub change is needed to add or remove it. The
-exception is the hub's own account (below), where the estate's firewall allows the node by address.
+The hub identifies a trust by its API key and the credentials in its FL kit, not by its address. Its FL edge
+does, however, admit only declared trust addresses: give the FLIP team the address the node's traffic leaves
+from before going live, and again whenever it changes (:ref:`deploy-trust-node-network`). In own-VPC mode that is
+the NAT gateway's Elastic IP, which a rebuild of the stack replaces. In the hub's own account (below), the estate's
+firewall also allows the node by address.
 
 **Does the node expose an IP address?** No. The instance has no public IP and its security group no
 inbound rule; even Session Manager is a connection the node's own agent opens. The one public address in

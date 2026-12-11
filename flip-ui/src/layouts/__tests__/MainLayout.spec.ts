@@ -231,8 +231,8 @@ describe("MainLayout", () => {
             mountMainLayout();
 
             expect(swrvKeys.some(key => typeof key === "string" && key.startsWith("/users/me"))).toBe(true);
-            // The header used to resolve the caller by putting their email in the path. That
-            // route is now admin-only, and addresses do not belong in URLs anyway (FLIP#907).
+            // Never the caller's email in the path: that route is admin-only, and addresses do not
+            // belong in URLs anyway (FLIP#907).
             expect(swrvKeys.some(key => typeof key === "string" && /^\/users\/.+@/.test(key))).toBe(false);
         });
 

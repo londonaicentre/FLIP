@@ -44,13 +44,17 @@ SIM_CASE = re.compile(r"^\s*([a-z0-9_|]+)\)\n(.*?);;", re.M | re.S)
 MIN_FREE_GB = 60
 TUTORIAL_GATES = {"tutorials-nvflare", "tutorials-flower"}
 DOCKER_GATES = {"unit", "integration", "instance"}
+# Where flip.add_mask writes a local run's masks: absent until the first run, so not an input.
+OUTPUT_KEYS = {"DEV_MASKS_DIR"}
 
 
 def tutorial_inputs(repo: Path = REPO) -> dict[str, set[Path]]:
     """Each tutorial's input files, by tutorial: from the FLARE ``.env.app`` files and Flower's data mapping."""
     inputs: dict[str, set[Path]] = {}
     for env_app in sorted((repo / "fl-tutorials" / "nvflare").glob("*/*/.env.app")):
-        for rel in re.findall(r"^[A-Z0-9_]+=(\S*/data/\S+)", env_app.read_text(), re.M):
+        for key, rel in re.findall(r"^([A-Z0-9_]+)=(\S*/data/\S+)", env_app.read_text(), re.M):
+            if key in OUTPUT_KEYS:
+                continue
             # normpath, not resolve: fl-tutorials/data is often a link to a bigger disk.
             inputs.setdefault(env_app.parent.name, set()).add(Path(os.path.normpath(env_app.parent / rel)))
     for case, body in SIM_CASE.findall((repo / SIM_SCRIPT.relative_to(REPO)).read_text()):

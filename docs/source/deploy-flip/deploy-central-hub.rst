@@ -446,18 +446,29 @@ Flower hub ``fl-serverapp-net-1``) and publishes the UI. Every deploy pins an im
       make -C deploy/aws deploy-centralhub HUB=<hub>
 
    This deploys the build of the tip of ``origin/main`` (``HUB=prod``) or ``origin/develop`` (``HUB=stag``), tagged
-   ``sha-<short7>``. It checks that every service has an image at that tag **before** changing anything, so a
-   missing image deploys nothing (the check is skipped when the registry is the account's ECR pull-through cache).
+   ``sha-<short7>``. On a hub that pulls straight from GHCR, it first checks that every service has an image at that
+   tag with an ARM64 build (the hub's services run on ARM64), so a missing image deploys nothing. **On an LZA
+   estate**, which pulls through the account's ECR cache, nothing is checked first: a missing or x86-only image shows
+   up as ``Services did not stabilise``. Roll back (below), publish the image and deploy again.
    With ``HUB=prod`` it asks you to confirm first. It finishes by building the UI from your working tree and
    publishing it.
 
 3. **Resume.** Disable Deployment Mode.
 
-To deploy a specific build, pass ``TAG=sha-<short7>`` or a release tag, ``TAG=v<X.Y.Z>``. To deploy a feature
+**Merging also deploys.** CI applies Terraform on every push to ``develop`` (staging) and ``main`` (production). An
+apply that changes a service's task definition puts that service on the commit's own image. When the plan would
+disrupt FL, the run waits for approval on the ``fl-quiesce-stag`` or ``fl-quiesce-prod`` GitHub environment, and
+approving it says FL is quiet: turn on Deployment Mode and wait for ``GET /fl/quiesce`` as in step 1 before you
+approve, and turn it off once the apply is done. Where the repository variable ``FL_QUIESCE_AUTO_STAG`` or
+``FL_QUIESCE_AUTO_PROD`` is ``true``, the apply does that itself: staging then asks no one, and production's
+approval is consent only. See :gh:`deploy/aws/README.md <deploy/aws/README.md#terraform-ci-plan-on-pr-apply-on-merge>`.
+
+To deploy a specific build, pass ``TAG=sha-<short7>`` or a release tag, ``TAG=v<X.Y.Z>``. A tag built before the
+hub moved to ARM64 has no ARM64 image and will not start. To deploy a feature
 branch, first build its images with ``gh workflow run <workflow>.yml --ref <branch>``, wait for the run to pass,
 then deploy its ``sha-`` tag.
 
-**If the deploy stops on a missing image**, the build for that commit has not been published. The image builds only
+**If the deploy stops on a missing image** (a GHCR registry only), the build for that commit has not been published. The image builds only
 run for the services a merge touched, and the ``flip-api`` build waits for its tests, so right after a merge an image
 may be missing or still building. The message names the workflow: run it with ``gh workflow run`` as above, then
 deploy again. If the message reports a registry error rather than a missing image (an outage, or an authentication

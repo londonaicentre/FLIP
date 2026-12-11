@@ -21,8 +21,8 @@ agent in the Trust's own namespace notices that the hub has moved to a new relea
 release for the operator, when it is safe to.
 
 Automatic upgrades are for **Kubernetes Trusts** (Helm, including AKS and EKS). A Trust on Docker Compose keeps the
-manual upgrade, ``make upgrade-onprem-trust``: the switch on My Trust does nothing for it, and its card shows when it
-is behind the hub.
+manual upgrade, ``make upgrade-onprem-trust``: My Trust does not offer it the switch, and its card shows when it is
+behind the hub.
 
 The switch lives on the **My Trust** page and belongs to the Trust. A Trust Admin controls it for their own Trust; a
 FLIP admin can change it for support, from the same page (the **Trust** picker), and the card then tells the Trust's
@@ -71,6 +71,16 @@ Three rules hold in both states:
   (a ``sha-`` build deployed by hand) is never moved: its age cannot be compared, so an operator puts it on a release
   once, by hand.
 
+.. warning::
+
+   **The agent moves only the Helm release.** The kit file (its ``DOCKER_TAG``) and the operator's checkout stay on
+   the old release, so a later ``deploy-trust-k8s`` (or ``make deploy`` on EKS or AKS) would put the Trust back on
+   it, possibly across an XNAT migration that cannot be undone. After an automatic upgrade, before any other deploy,
+   check out the new release's tag and run
+   ``make -C trust/deploy/helm upgrade-trust-k8s KIT=<CODE> HUB=<env> TAG=<the release the Trust runs>`` once: it
+   pins the kit to that release, and re-applies it. Without ``TAG`` the target is the hub's release, which differs
+   from the Trust's when the hub sets ``AUTO_UPGRADE_TARGET_RELEASE``.
+
 Choosing the target
 ===================
 
@@ -113,29 +123,14 @@ release like any other.
 How the three parts fit
 ***********************
 
-.. mermaid::
-   :caption: Who decides what. The hub owns the setting and the target; the Trust's cluster owns the execution.
+.. figure:: ../assets/auto-upgrade/who-decides.svg
+   :align: center
+   :alt: A sequence diagram. The Trust Admin switches automatic upgrades on in My Trust. The upgrade agent in the
+         Trust's namespace wakes every hour and asks the hub for its policy: on, target v1.3.0, the window and whether a
+         job is running. It claims the upgrade, and the hub sends this Trust no new jobs; the agent runs helm upgrade to
+         the v1.3.0 chart, sees the release healthy, reports success, and My Trust shows v1.3.0.
 
-   sequenceDiagram
-       autonumber
-       actor TA as Trust Admin
-       box rgb(248, 234, 242) Central Hub
-           participant Hub as Hub API and UI
-       end
-       box rgb(234, 237, 242) The Trust's namespace
-           participant Agent as Upgrade agent (CronJob)
-           participant Stack as Trust release
-       end
-       TA->>Hub: Switch automatic upgrades on (My Trust)
-       Note over Agent: Wakes up every hour
-       Agent->>Hub: What is my policy?
-       Hub-->>Agent: On, target v1.3.0, window, is a job running?
-       Agent->>Hub: Claim the upgrade
-       Hub-->>Agent: Granted, no new jobs are sent to this Trust
-       Agent->>Stack: helm upgrade to the v1.3.0 chart
-       Stack-->>Agent: Healthy, on v1.3.0
-       Agent->>Hub: Succeeded
-       Hub-->>TA: My Trust shows v1.3.0
+   Who decides what. The hub owns the setting and the target; the Trust's cluster owns the execution.
 
 **1.** The Trust Admin switches the setting on. It is stored on the hub, next to the Trust.
 
@@ -176,33 +171,14 @@ The Trust upgrades at the first hourly check at which it is idle.
 
    Switch on. The hub is on v1.3.0, the Trust still on v1.2.0, and a training job is running: the upgrade waits for it.
 
-.. mermaid::
-   :caption: What the agent decides at each hourly check (switch on).
+.. figure:: ../assets/auto-upgrade/hourly-check.svg
+   :align: center
+   :alt: A flowchart of the hourly check. If the switch is off, or the Trust is already on the hub's release, the agent
+         does nothing. If the Trust is not healthy it reports that and waits. Outside the maintenance window, or while a
+         training job uses the Trust, it waits for the next check. Otherwise it claims the upgrade and runs helm
+         upgrade, then reports success if the Trust is healthy on the new release, or stops and reports failure.
 
-   flowchart TD
-       A([Hourly check]) --> B{Switch on?}
-       B -- no --> Z1([Do nothing])
-       B -- yes --> C{Trust already on<br/>the hub's release?}
-       C -- yes --> Z2([Do nothing])
-       C -- no --> H0{Trust healthy?}
-       H0 -- no --> X([Report 'not healthy'<br/>and wait])
-       H0 -- yes --> D{Inside the<br/>maintenance window?}
-       D -- no --> W1([Wait for the next check])
-       D -- yes --> E{A training job that<br/>uses this Trust is running?}
-       E -- yes --> W2([Wait for the next check])
-       E -- no --> G[Claim the upgrade<br/>and run helm upgrade]
-       G --> H{Healthy on the<br/>new release?}
-       H -- yes --> OK([Report success])
-       H -- no --> BAD([Stop and report failure])
-
-       classDef go fill:#F7F3F9,stroke:#61366E,color:#61366E
-       classDef wait fill:#FFF8E6,stroke:#B7791F,color:#7B4A06
-       classDef stop fill:#FDECEC,stroke:#B42318,color:#7A1A12
-       classDef ok fill:#E8F5EC,stroke:#2F7D4F,color:#1F5A37
-       class G go
-       class W1,W2,X wait
-       class BAD stop
-       class OK ok
+   What the agent decides at each hourly check (switch on).
 
 A Trust that is busy all the time can fall behind, because it only ever waits for a quiet moment. That is why My
 Trust shows **since when** an upgrade has been pending: if the date keeps getting older, schedule a gap for it (see
@@ -347,22 +323,13 @@ Nothing is done for you. The Trust stays on its current release until an operato
 The agent keeps checking in (so My Trust can still tell you the Trust is behind) but never acts. Turning the switch
 on later takes effect from the next hourly check.
 
-.. mermaid::
-   :caption: The same hub release, with the switch on and off.
+.. figure:: ../assets/auto-upgrade/switch-on-and-off.svg
+   :align: center
+   :alt: A flowchart. The hub moves to a new release. With the switch on, the agent waits for an idle moment and the
+         window and the Trust upgrades itself. With the switch off, My Trust shows 'behind the hub' until an operator
+         runs the upgrade by hand. Either way My Trust ends up showing the new release.
 
-   flowchart LR
-       R([Hub moves to<br/>a new release]) --> S{Switch}
-       S -- on --> A1[Agent waits for an idle moment<br/>and the window]
-       A1 --> A2[Trust upgrades itself]
-       A2 --> A3([My Trust shows the<br/>new release])
-       S -- off --> B1[My Trust shows<br/>'behind the hub']
-       B1 --> B2[Operator runs the upgrade<br/>command by hand]
-       B2 --> B3([My Trust shows the<br/>new release])
-
-       classDef auto fill:#F7F3F9,stroke:#61366E,color:#61366E
-       classDef manual fill:#FFF8E6,stroke:#B7791F,color:#7B4A06
-       class A1,A2 auto
-       class B1,B2 manual
+   The same hub release, with the switch on and off.
 
 *******************
 What My Trust shows
@@ -390,7 +357,8 @@ two version boxes show what the Trust runs and what the hub runs. The line under
        running, it is outside the window, the Trust is not healthy (with the check that failed), or the agent has
        not checked in recently.
    * - **Behind the hub**
-     - A newer release exists and the switch is off.
+     - A newer release exists and the switch is off. For a Trust with no upgrade agent the card says only that an
+       operator upgrades it by hand.
    * - **Upgrading**
      - The agent holds the upgrade. No new training job is sent to this Trust until it finishes.
    * - **Failed**
@@ -417,19 +385,14 @@ two version boxes show what the Trust runs and what the hub runs. The line under
 When it fails
 *************
 
-.. mermaid::
-   :caption: The agent stops on a failure, reports where the Trust is, and does not retry that release by itself.
+.. figure:: ../assets/auto-upgrade/failure-states.svg
+   :align: center
+   :alt: A state diagram. From Checking, a newer release that is not yet allowed leads to Waiting and back at the next
+         hourly check; allowed and idle leads to Upgrading. Upgrading becomes Succeeded when the services are healthy,
+         or Failed when a step fails or the Trust does not come up. Failed stops in Blocked, which returns to Checking
+         only after an operator restores the Trust and clears the failure in the portal.
 
-   stateDiagram-v2
-       [*] --> Checking
-       Checking --> Waiting: newer release, not yet allowed
-       Waiting --> Checking: next hourly check
-       Checking --> Upgrading: allowed and idle
-       Upgrading --> Succeeded: services healthy
-       Upgrading --> Failed: a step fails,<br/>or the Trust does not come up
-       Succeeded --> [*]
-       Failed --> Blocked: stop
-       Blocked --> Checking: operator restores the Trust<br/>and clears the failure in the portal
+   The agent stops on a failure, reports where the Trust is, and does not retry that release by itself.
 
 An upgrade recreates database-backed services and runs XNAT's in-place schema upgrade. Once an attempt has got that
 far, the previous release's images may no longer match the data, and the agent cannot tell from outside whether a
@@ -480,6 +443,11 @@ Turning it on or off
 - **Defaults.** The agent is off in the chart and the switch is off on the hub, so every Trust starts **off** — no
   live site is surprised. The operator enables the agent at deploy time, then a Trust Admin opts in from My Trust,
   and the setting can be turned off there at any time.
+- **The switch needs the agent.** My Trust offers the switch and the maintenance window only once the Trust's agent
+  has checked in with the hub, which it does every hour whether the switch is on or off. Until then the card reads
+  *Not available*: that is a Trust on Docker Compose, a chart deployed without the agent, or an agent installed
+  within the last hour (``make -C trust/deploy/helm upgrade-agent-tick DRY_RUN=1`` checks in at once). A switch that
+  is already on can always be switched off.
 - **XNAT.** A Trust that runs XNAT is upgraded like any other. The agent runs ``xnat-init`` on every upgrade, so a
   release that changes XNAT's configuration takes effect; and before a release that moves ``xnat-db`` to a new
   PostgreSQL major, the chart stops ``xnat-web`` and dumps the ``xnat`` database beside the running cluster for the
@@ -501,7 +469,7 @@ Turning it on or off
 - **Changing it during an upgrade.** An upgrade already running finishes. The new setting applies from the next
   release.
 - **Not covered.** A Trust on Docker Compose (on-prem, the EC2 Trust, a TRE host) is upgraded by its operator with
-  ``make upgrade-onprem-trust``.
+  ``make upgrade-onprem-trust``. It has no agent, so My Trust does not offer it the switch.
 
 .. _auto-upgrade-busy-trust:
 

@@ -17,7 +17,8 @@ Your first FLIP project
 
 This page takes a new researcher from no account to a trained model, one step at a time. Each step is short and links
 to the full instructions. The X-ray classification tutorial is used as the example app, because it ships for both FL
-frameworks and needs no data enrichment.
+frameworks and needs no data enrichment. If your model learns from health records alone, with no images, follow
+:doc:`../working-with-flip-apps/health-records-quickstart` alongside this page.
 
 .. contents:: Steps
    :local:
@@ -41,7 +42,8 @@ Step 2 — Create a project
 *************************
 
 On the Projects page, click **Create project** and give it a name and description. Add the colleagues who will work
-with you.
+with you now: members cannot be changed once the project is staged. Only you, as its owner, run the cohort query and
+stage the project; your colleagues add and train models.
 
 Decide now whether the project **includes imaging data**: you cannot change it later. The X-ray tutorial uses images,
 so leave it on, and turn **Convert DICOMs to NIfTI** off, because the tutorial app reads DICOM only.
@@ -135,9 +137,9 @@ is checked before it can be used.
 Step 7 — Start training
 ***********************
 
-On the model page, switch on **Dataset enriched**, choose the participating Trusts and click **Initiate Training**.
-You must confirm enrichment even when your data needed none. FLIP queues the model until a training net is free, then
-trains it at every selected Trust.
+On the model page, switch on **Dataset enriched** (**Data ready** in a project without imaging), choose the
+participating Trusts and click **Initiate Training**. You must confirm enrichment even when your data needed none. FLIP
+queues the model until a training net is free, then trains it at every selected Trust.
 
 .. seealso::
 

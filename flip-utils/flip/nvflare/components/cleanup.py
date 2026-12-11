@@ -51,13 +51,10 @@ class CleanupImages(Executor):
     def execute(self, task_name: str, shareable: Shareable, fl_ctx: FLContext, abort_signal: Signal) -> Shareable:
         try:
             if task_name in (FlipTasks.INIT_TRAINING, FlipTasks.INIT_TASK):
-                project_id = get_flip_project_id(fl_ctx)
-                if project_id is None:
-                    self.log_warning(fl_ctx, "No project id in the client config; deleting every project's images")
-                self._delete_images(fl_ctx, keep=project_id)
+                self._delete_images(fl_ctx, keep=get_flip_project_id(fl_ctx), job_start=True)
                 return make_reply(ReturnCode.OK)
 
-            if task_name in (FlipTasks.POST_VALIDATION, FlipTasks.POST_TASK):
+            if task_name == FlipTasks.POST_VALIDATION:
                 job_dir = os.path.join(os.getcwd(), fl_ctx.get_job_id())
                 if os.path.isdir(job_dir):
                     if not FlipConstants.LOCAL_DEV:
@@ -77,8 +74,15 @@ class CleanupImages(Executor):
 
             return make_reply(ReturnCode.EXECUTION_EXCEPTION, headers={"exception": formatted_exception})
 
-    def _delete_images(self, fl_ctx: FLContext, keep: str | None = None) -> None:
-        """Delete everything in the net's images folder except the project folder named ``keep``."""
+    def _delete_images(self, fl_ctx: FLContext, keep: str | None = None, job_start: bool = False) -> None:
+        """Delete everything in the net's images folder except the project folder named ``keep``.
+
+        Args:
+            fl_ctx: The FLARE context.
+            keep: The project folder to leave, or None to delete every one.
+            job_start: Whether a job is starting. A missing project id then means every project's images
+                go, which is warned of only past the returns that delete nothing (dev mode, a job pod).
+        """
         # LOCAL_DEV first: the other settings exist only in production.
         if FlipConstants.LOCAL_DEV:
             self.log_info(fl_ctx, "[DEV] Cleanup → images")
@@ -94,6 +98,9 @@ class CleanupImages(Executor):
         if not net_directory.is_dir():
             self.log_info(fl_ctx, f"Directory {net_directory} does not exist, nothing to clean up.")
             return
+
+        if job_start and keep is None:
+            self.log_warning(fl_ctx, "No project id in the client config; deleting every project's images")
 
         # imaging-api downloads into this folder and its retention sweep deletes from it while we walk, so an entry
         # may vanish under us. Try every entry and fail once, at the end, for what could not be deleted.

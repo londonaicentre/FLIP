@@ -12,194 +12,60 @@
 
 import json
 import os
-import traceback
 
-from nvflare.apis.client import Client
-from nvflare.apis.controller_spec import ClientTask, Task
-from nvflare.apis.event_type import EventType
-from nvflare.apis.fl_constant import ReturnCode
 from nvflare.apis.fl_context import FLContext
-from nvflare.apis.impl.controller import Controller
-from nvflare.apis.shareable import Shareable
-from nvflare.apis.signal import Signal
-from nvflare.app_common.app_constant import AppConstants
 
-from flip import FLIP, FLIPBase
 from flip.constants import FlipEvents, FlipTasks
-from flip.nvflare.runtime import get_flip_model_id
+from flip.nvflare.controllers.init_job import InitJob
 
 
-class InitEvaluation(Controller):
-    def __init__(
-        self,
-        model_id: str = "",
-        flip: FLIPBase = FLIP(),
-        cleanup_timeout: int = 600,
-    ) -> None:
-        """The controller that is executed pre-evaluation and is a part of the FLIP evaluation model.
+class InitEvaluation(InitJob):
+    """The controller that is executed pre-evaluation and is a part of the FLIP evaluation model.
 
-        The InitEvaluation workflow sends a request to the Central Hub, stating that evaluation has initiated
-        and executes the client cleanup task on every participating client.
+    The InitEvaluation workflow sends a request to the Central Hub, stating that evaluation has initiated,
+    executes the client cleanup task on every participating client, and checks the app's config.json.
+    """
 
-        Args:
-            model_id (str, optional): ID of the model that the evaluation is being performed under. When omitted
-                the ID is resolved lazily from the app's config.json at first use (``get_flip_model_id``).
-            flip (FLIPBase, optional): FLIP instance used for status updates and exception reporting (default: FLIP()).
-            cleanup_timeout (int, optional): Timeout for image cleanup, defaults to 600 seconds (10 minutes)
+    _cleanup_task = FlipTasks.INIT_TASK
+    _initiated_event = FlipEvents.TASK_INITIATED
 
-        Raises:
-           ValueError: when cleanup_timeout is less than 0
-        """
+    def _pre_check(self, fl_ctx: FLContext) -> bool:
+        """Check that config.json maps each model to its checkpoint and path, or leaves its entry empty.
 
-        super().__init__()
-
-        if cleanup_timeout < 0:
-            raise ValueError("cleanup_timeout must be greater than or equal to 0.")
-
-        self._model_id_fallback = model_id
-        self._model_id: str | None = None
-        self.flip = flip
-        self._cleanup_timeout = cleanup_timeout
-
-    def _resolve_model_id(self, fl_ctx: FLContext) -> str:
-        if self._model_id is None:
-            self._model_id = get_flip_model_id(fl_ctx, fallback=self._model_id_fallback)
-        return self._model_id
-
-    def start_controller(self, fl_ctx: FLContext) -> None:
-        self.log_info(fl_ctx, "Initializing InitEvaluation workflow.")
-        engine = fl_ctx.get_engine()
-        if not engine:
-            self.system_panic("Engine not found. InitEvaluation exiting.", fl_ctx)
-            return
-
-    def control_flow(self, abort_signal: Signal, fl_ctx: FLContext) -> None:
-        try:
-            self.log_info(fl_ctx, "Beginning InitEvaluation control flow phase...")
-            self._set_init_evaluation_status(fl_ctx)
-
-            self.log_info(fl_ctx, "Beginning initial evaluation cleanup task...")
-
-            cleanup_task = Task(
-                name=FlipTasks.INIT_TASK.value,
-                data=Shareable(),
-                timeout=self._cleanup_timeout,
-                result_received_cb=self._process_cleanup_result,
-            )
-
-            # min_responses=0 waits for every client: one that has not fetched the task by the first reply
-            # would otherwise never receive it and start evaluating on the previous job's images.
-            self.broadcast_and_wait(
-                task=cleanup_task,
-                min_responses=0,
-                wait_time_after_min_received=0,
-                fl_ctx=fl_ctx,
-                abort_signal=abort_signal,
-            )
-
-            self.log_info(fl_ctx, "Initial cleanup task completed")
-            self.log_info(fl_ctx, "Checking config.json file...")
-
-            # Look for config.json in the custom directory where user files are placed
-            engine = fl_ctx.get_engine()
-            job_id = fl_ctx.get_job_id()
-            app_root = engine.get_workspace().get_app_dir(job_id)
-            config_path = os.path.join(app_root, "custom", "config.json")
-
-            if not os.path.isfile(config_path):
-                self.log_error(fl_ctx, f"config.json is a mandatory file at: {config_path}")
-            with open(config_path, "r") as file:
-                config = json.load(file)
-            if "models" not in config.keys():
-                self.log_error(
-                    fl_ctx,
-                    "In the evaluation pipeline, a models key has to be present in config.json, "
-                    "mapping the models to their checkpoint and path.",
-                )
-            for key, model_info in config["models"].items():
-                # An empty entry names a model whose weights are already at the trusts (FLIP#1945).
-                if model_info and ("checkpoint" not in model_info or "path" not in model_info):
-                    self.log_error(
-                        fl_ctx,
-                        "Each model in config.json must have 'checkpoint' and 'path' keys, or be empty."
-                        f"Issue found in model: {key}.",
-                    )
-
-                    self.fire_event(EventType.END_RUN, fl_ctx)
-
-            if self._check_abort_signal(fl_ctx, abort_signal):
-                return
-        except BaseException as e:
-            traceback.print_exc()
-            error_msg = f"Exception in InitEvaluation control_flow: {e}"
-            self.log_exception(fl_ctx, error_msg)
-            self.system_panic(str(e), fl_ctx)
-
-    def stop_controller(self, fl_ctx: FLContext) -> None:
-        self.log_info(fl_ctx, "Stopping InitEvaluation controller")
-        self.cancel_all_tasks()
-
-    def process_result_of_unknown_task(
-        self, client: Client, task_name: str, client_task_id: str, result: Shareable, fl_ctx: FLContext
-    ) -> None:
-        self.log_error(fl_ctx, "Ignoring result from unknown task.")
-
-    def _set_init_evaluation_status(self, fl_ctx: FLContext) -> None:
-        try:
-            self.log_info(fl_ctx, "Attempting to start the step to initialise evaluation...")
-            self.fire_event(FlipEvents.TASK_INITIATED, fl_ctx)
-        except Exception as e:
-            traceback.print_exc()
-            self.log_error(fl_ctx, str(e))
-            self.system_panic(str(e), fl_ctx)
-
-    def _check_abort_signal(self, fl_ctx: FLContext, abort_signal: Signal) -> bool:
-        if abort_signal.triggered:
-            self._phase = AppConstants.PHASE_FINISHED
-            self.log_info(fl_ctx, "Abort signal received.")
-            self.fire_event(FlipEvents.ABORTED, fl_ctx)
-            return True
-        return False
-
-    def _process_cleanup_result(self, client_task: ClientTask, fl_ctx: FLContext) -> None:
-        result = client_task.result
-        client_name = client_task.client.name
-
-        self._accept_cleanup_result(client_name=client_name, result=result, fl_ctx=fl_ctx)
-
-        client_task.result = None
-
-    def _accept_cleanup_result(self, client_name: str, result: Shareable, fl_ctx: FLContext) -> bool | None:
-        """Accept one client's cleanup result, panicking the run on an execution failure.
+        A bad config panics the run, which stops it before the evaluation workflow. The END_RUN the engine
+        fires once at the end then uploads the results and reports the error to the hub.
 
         Args:
-            client_name (str): Name of the client that returned the result.
-            result (Shareable): The client's cleanup task result.
             fl_ctx (FLContext): The FL context of the run.
 
         Returns:
-            bool | None: ``False`` once the run has been panicked; ``None`` when the result needs
-            no action (an OK or unrecognised return code).
+            bool: ``False`` once the run has been panicked.
         """
-        rc = result.get_return_code()
+        self.log_info(fl_ctx, "Checking config.json file...")
 
-        if rc and rc == ReturnCode.OK:
-            return None
+        # Look for config.json in the custom directory where user files are placed
+        app_root = fl_ctx.get_engine().get_workspace().get_app_dir(fl_ctx.get_job_id())
+        config_path = os.path.join(app_root, "custom", "config.json")
 
-        if rc in [ReturnCode.EXECUTION_EXCEPTION, ReturnCode.TASK_UNKNOWN]:
-            formatted_exception = result.get_header("exception")
-
-            if formatted_exception is not None:
-                self.log_error(fl_ctx, formatted_exception)
-                self.flip.send_handled_exception(
-                    formatted_exception=formatted_exception,
-                    client_name=client_name,
-                    model_id=self._resolve_model_id(fl_ctx),
-                )
-
+        if not os.path.isfile(config_path):
+            self.system_panic(f"config.json is a mandatory file at: {config_path}. InitEvaluation exiting.", fl_ctx)
+            return False
+        with open(config_path, "r") as file:
+            config = json.load(file)
+        if "models" not in config.keys():
             self.system_panic(
-                "Execution Exception initiating client evaluation. InitEvaluation exiting.", fl_ctx=fl_ctx
+                "In the evaluation pipeline, a models key has to be present in config.json, "
+                "mapping the models to their checkpoint and path. InitEvaluation exiting.",
+                fl_ctx,
             )
             return False
-
-        return None
+        for key, model_info in config["models"].items():
+            # An empty entry names a model whose weights are already at the trusts (FLIP#1945).
+            if model_info and ("checkpoint" not in model_info or "path" not in model_info):
+                self.system_panic(
+                    "Each model in config.json must have 'checkpoint' and 'path' keys, or be empty. "
+                    f"Issue found in model: {key}. InitEvaluation exiting.",
+                    fl_ctx,
+                )
+                return False
+        return True

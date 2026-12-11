@@ -192,11 +192,11 @@ capture_demo_project: ## Capture a project as public-demo fixtures: EXTRA_ARGS="
 #
 # Every trust needs enriching, not just one: each trust's XNAT holds only its own studies, so a
 # trust left without labels takes the whole run down at that guard. SPLEEN_XNAT_URLS is the roster
-# the uploader visits in a single invocation — it defaults to the two dev trusts (GSTT :8105,
-# KCH :8107 — the XNAT_WEB_PORT of each, not XNAT_PORT, which is the DICOM SCP receiver since the
-# FLIP#993 port split; IPv4 literals because "localhost" can resolve to ::1, which the swarm-published
-# XNAT ports do not answer on). Override it for any other roster, or blank it to fall back to a
-# single XNAT_HOST.
+# the uploader visits in a single invocation — it defaults to the two dev trusts (GSTT :18105,
+# KCH :18107 — xnat-web's plain-HTTP port on the host's loopback, each XNAT_WEB_PORT + 10000; the web
+# port itself is HTTPS under the trust's own CA, FLIP#2524; IPv4 literals because the loopback port is
+# bound to 127.0.0.1 only and "localhost" can resolve to ::1). Override it for any other roster, or
+# blank it to fall back to a single XNAT_HOST.
 #
 # Prereqs: the MSD labels downloaded locally (`make -C fl-tutorials download-spleen-data
 # NUM_CASES=41`) and XNAT credentials in the environment (XNAT_USER / XNAT_PASS, or XNAT_HOST too
@@ -206,7 +206,7 @@ capture_demo_project: ## Capture a project as public-demo fixtures: EXTRA_ARGS="
 # dir, two levels below the repo root), so relative paths written from flip-api/ would not
 # resolve there.
 SPLEEN_ENRICHMENT_CWD := ../fl-tutorials/datasets/spleen
-SPLEEN_XNAT_URLS ?= http://127.0.0.1:8105 http://127.0.0.1:8107
+SPLEEN_XNAT_URLS ?= http://127.0.0.1:18105 http://127.0.0.1:18107
 # The MSD build by default whichever backend's app is uploaded: enrichment is
 # backend-agnostic, and only the MSD download can reach all 41 mapped cases.
 SPLEEN_LABELS_DIR ?= $(abspath ../fl-tutorials/data/spleen/images)
@@ -306,6 +306,8 @@ generate-flower-hub-secrets: ## Mint the Flower hub secrets into ENV_FILE (FORCE
 	uv run python -m flip_api.scripts.generate_flower_hub_secrets $(if $(ENV_FILE),--env-file $(ENV_FILE)) $(if $(FORCE),--force)
 generate-keycloak-secrets: ## Mint the dev Keycloak secrets into ENV_FILE (FORCE=1 rotates)
 	uv run python -m flip_api.scripts.generate_keycloak_secrets $(if $(ENV_FILE),--env-file $(ENV_FILE)) $(if $(FORCE),--force)
+generate-dev-secrets: ## Fill the dev hub's POSTGRES_PASSWORD, AES_KEY_BASE64 and ADMIN_USER_PASSWORD placeholders in ENV_FILE
+	uv run python -m flip_api.scripts.generate_dev_secrets $(if $(ENV_FILE),--env-file $(ENV_FILE))
 generate-xnat-credentials: ## Mint the XNAT passwords into ENV_FILE (FORCE=1 rotates the stack ones)
 	uv run python -m flip_api.scripts.generate_xnat_credentials $(if $(ENV_FILE),--env-file $(ENV_FILE)) $(if $(FORCE),--force)
 

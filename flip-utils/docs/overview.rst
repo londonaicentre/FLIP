@@ -72,7 +72,6 @@ The ``flip`` package is organized into logical modules:
    Utility helpers:
 
    - ``Utils`` — General utility functions
-   - ``model_weights_handling`` — Model weight aggregation and manipulation
 
 ``flip.training``
    Batch guards for apps using ``flip-utils[full]``:

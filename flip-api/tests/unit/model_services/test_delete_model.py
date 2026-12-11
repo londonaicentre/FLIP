@@ -98,6 +98,20 @@ def test_delete_model_success(
     mock_abort_training.assert_called_once()
 
 
+def test_delete_model_keeps_the_model_when_the_abort_fails(
+    mock_can_modify_true,
+    mock_model_status_not_deleted,
+    mock_delete_model,
+):
+    # A running job whose FL server cannot be reached is left as it was, so the model must stay
+    # too: once deleted, the request could not be sent again to stop the job.
+    with patch("flip_api.model_services.delete_model.abort_model_training", side_effect=ValueError("FL Server down")):
+        response = client.delete(f"/api/model/{test_model_id}")
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    mock_delete_model.assert_not_called()
+
+
 def test_delete_model_forbidden(
     mock_can_modify_false,
 ):

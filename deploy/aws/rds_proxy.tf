@@ -16,11 +16,11 @@
 # RDS Proxy + IAM database authentication
 ############################
 #
-# Why this exists (FLIP#556): flip-api used to read the RDS master password
-# from Secrets Manager once at boot and bake it into the SQLAlchemy engine URL.
-# The RDS-managed master secret (`rds!db-…`) auto-rotates on AWS's schedule, so
-# every rotation left the long-running ECS task holding a stale password and
-# took prod DB connectivity down until a manual `force-new-deployment`.
+# Why this exists (FLIP#556): the RDS-managed master secret (`rds!db-…`)
+# auto-rotates on AWS's schedule, so a long-running ECS task that read the
+# password once at boot and baked it into the SQLAlchemy engine URL would hold
+# a stale password after every rotation and lose the database until a manual
+# `force-new-deployment`.
 #
 # RDS Proxy removes the static credential from the application entirely:
 #   - flip-api authenticates to the *proxy* with a short-lived IAM auth token
@@ -90,7 +90,7 @@ resource "aws_security_group_rule" "rds_proxy_egress_rds" {
 }
 
 # Let the proxy's connections into RDS. This is flip-api's only path to the
-# database — the direct ECS→RDS ingress rule was removed (see main.tf).
+# database — there is no direct ECS→RDS ingress rule (see main.tf).
 resource "aws_security_group_rule" "rds_ingress_proxy" {
   type                     = "ingress"
   from_port                = 5432

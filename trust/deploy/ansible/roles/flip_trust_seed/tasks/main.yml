@@ -209,4 +209,3 @@
       file:
         path: "{{ seed_dir }}/work"
         state: absent
-

@@ -64,7 +64,15 @@ make -C docs test
 ```
 
 Runs the GIF fetcher, publisher and release-tagger suites, the `conf.py` hook tests, the rst↔spec wiring guard
-and the GIF workflow's tests, then ruff over the docs scripts.
+the GIF workflow's tests and the figures guard, then ruff over the docs scripts.
+
+## Figures
+
+Figures are FLIP-themed SVGs, never Mermaid blocks: in these docs and in every README. Each one is drawn by
+[`scripts/figures.py`](scripts/figures.py), which writes it to the path it is committed at. To add or change one, edit
+its function there, run `make figures`, look at the SVG, and commit it with the page or README that shows it;
+`make test` fails when a committed figure is out of date. The `no-mermaid` pre-commit hook refuses a Mermaid block.
+The details are in [`AGENTS.md`](AGENTS.md#figures).
 
 ## Documentation GIFs
 

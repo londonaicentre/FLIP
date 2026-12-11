@@ -189,9 +189,8 @@ class Settings(BaseSettings):
     def _check_backend_credentials(self) -> "Settings":
         """Refuse to start when the selected backend is not fully configured.
 
-        Fail-fast at import, the same stance the mandatory Postgres fields used to take: a
-        service that boots with half a connection serves its first cohort query as an opaque
-        500 instead of refusing visibly at deploy time.
+        Fail-fast at import: a service that boots with half a connection serves its first
+        cohort query as an opaque 500 instead of refusing visibly at deploy time.
         """
         if self.OMOP_BACKEND == OMOP_BACKEND_POSTGRES:
             missing = [
@@ -294,7 +293,7 @@ def get_settings() -> Settings:
     Returns:
         Settings: An instance of the Settings class containing configuration values.
     """
-    return _settings  # type: ignore
+    return _settings
 
 
 # Eager load the governance policy once, at import, so an invalid document stops the

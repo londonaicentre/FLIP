@@ -68,7 +68,6 @@ import importlib.util
 import json
 import os
 import re
-import stat
 import subprocess
 import sys
 import tempfile
@@ -110,18 +109,11 @@ def _is_placeholder(value: str) -> bool:
 
 
 def read_env_vars(env_path: Path) -> dict[str, str]:
-    """Read key=value pairs from an env file, stripping surrounding quotes."""
-    pairs: dict[str, str] = {}
+    """The kit file as every Python reader reads it (``trust_kit_lib.read_kit``); empty when there is none."""
     if not env_path.exists():
-        return pairs
-    with open(env_path) as f:
-        for line in f:
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#") or "=" not in stripped:
-                continue
-            key, _, value = stripped.partition("=")
-            pairs[key.strip()] = value.strip().strip('"').strip("'")
-    return pairs
+        return {}
+    kit: dict[str, str] = _kit_lib().read_kit(env_path)
+    return kit
 
 
 #: The kubectl invocation every call below starts from. `--kube-context` appends
@@ -329,9 +321,10 @@ def _generate_values() -> ModuleType:
 
 @functools.cache
 def _kit_lib() -> ModuleType:
-    """``trust/deploy/scripts/trust_kit_lib.py`` (stdlib only), loaded by path: its ``trust_data_seed`` is the one
-    Python reader of the kit's TRUST_DATA_SEED, shared with the onboarding checklist and the node self-test."""
-    path = REPO_ROOT / "trust" / "deploy" / "scripts" / "trust_kit_lib.py"
+    """``trust/deploy/scripts/trust_kit_lib.py`` (stdlib only), loaded by path: its ``read_kit`` and
+    ``trust_data_seed`` are the one Python reader of a kit file and of its TRUST_DATA_SEED. Located from this
+    file, as ``_generate_values`` is, so every kit read finds it even with ``REPO_ROOT`` pointed at another tree."""
+    path = Path(__file__).resolve().parents[1] / "scripts" / "trust_kit_lib.py"
     spec = importlib.util.spec_from_file_location("_flip_trust_kit_lib", path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load the kit library from {path}")
@@ -563,12 +556,12 @@ def _write_atomically(path: Path, text: str) -> None:
     deploy would roll out pods with no trust credentials.
 
     The temp file is created in the same directory (``os.replace`` is only atomic within a
-    filesystem) with mode 0600, carries over the original's mode, and is fsynced before the
-    rename so the rename cannot land ahead of the data. The parent directory is fsynced
-    after the rename too, so the rename itself survives a power loss rather than leaving the
-    old file behind while the operator has been told the realign is done.
+    filesystem) with mode 0600, so the file ends 0600 whatever mode it had before: it holds
+    the trust's credentials, like the 0600 file ``generate_values.py`` writes. It is
+    fsynced before the rename so the rename cannot land ahead of the data. The parent
+    directory is fsynced after the rename too, so the rename itself survives a power loss
+    rather than leaving the old file behind while the operator has been told the realign is done.
     """
-    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o600
     fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
     tmp = Path(tmp_name)
     try:
@@ -577,7 +570,6 @@ def _write_atomically(path: Path, text: str) -> None:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        os.chmod(tmp, mode)
         os.replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)
@@ -620,7 +612,7 @@ def align_values_secrets(path: Path, entries: dict[str, str]) -> list[str]:
     Keeping the generated values file in step with what we just patched means helm's apply
     is a no-op on those fields, so SSA raises nothing, the kit stays the single source of
     truth, and no redeploy can revert a key. Only the slots the kit owns are touched; every
-    other slot, comment and the file's 0600 mode are preserved.
+    other slot and comment is preserved, and the file is left 0600.
 
     Args:
         path: Path to ``values-secrets.yaml``. A missing file is not an error — the chart
@@ -689,7 +681,7 @@ def align_values_secrets(path: Path, entries: dict[str, str]) -> list[str]:
     _verify_realigned(path, text, entries)
 
     if aligned:
-        # Replace in one step, preserving the file's 0600 mode; never widen it.
+        # Replace in one step, as a 0600 file.
         _write_atomically(path, text)
     return aligned
 

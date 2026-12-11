@@ -53,9 +53,6 @@ def profile_display_name() -> ColumnElement[str | None]:
 
 def apply_user_profile(user: CognitoUser, session: Session) -> CognitoUser:
     """Attach DB-backed profile fields to a Cognito user response."""
-    if not hasattr(session, "get"):
-        return user
-
     profile = session.get(UserProfile, user.id)
     if not profile:
         return user

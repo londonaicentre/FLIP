@@ -166,8 +166,8 @@ monitor and the trust warehouse it is attached to (assigning a monitor needs `AC
 the single account-level grant in the whole design, exactly `CREATE DATABASE`,
 `CREATE COMPUTE POOL`, `EXECUTE TASK`. The workload root creates the
 trust database and schemas, the compute pools, the image repository, the SSE
-stages, the nightly pool-suspend task and the grants on those objects. `FLIP_<CODE>_ADMIN` is
-retired; the platform README carries the migration for an account bootstrapped with it.
+stages, the nightly pool-suspend task and the grants on those objects. An account bootstrapped
+with a `FLIP_<CODE>_ADMIN` role needs the migration in the platform README.
 
 Targets are the same in all three directories:
 

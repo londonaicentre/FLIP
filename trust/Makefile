@@ -10,7 +10,7 @@
 # limitations under the License.
 #
 
-.PHONY: build up down prepare-artifacts up-trust down-trust create-trust-network selftest-node check-node _declared-hashes restart-trust xnat-first-install-guard upgrade-trust _upgrade-trust-apply up-trust-ec2 down-trust-ec2 \
+.PHONY: build up _dev-host-ready down prepare-artifacts up-trust down-trust create-trust-network selftest-node check-node _declared-hashes restart-trust reset-data reset-data-kit xnat-first-install-guard upgrade-trust _upgrade-trust-apply up-trust-ec2 down-trust-ec2 \
 	up-fl-clients up-fl-clients-kit down-fl-clients down-fl-clients-kit onboard-onprem-trust \
 	create-networks remove-networks recreate-networks migrate-trust-layout tests \
 	seed-omop seed-orthanc seed seed-trusts remove-stray-studies ensure-seeded wait-omop-db omop-db-roles wait-pacs load-synthea-ehr load-adni-cohort \
@@ -531,7 +531,7 @@ help: ## Show a trust operator's commands
 	@echo ""
 	@echo "Data (make -C trust <verb> KIT= HUB=):"
 	@echo "  seed PROJECTS=\"...\" [CLEAR=1]                                load the published sample data"
-	@echo "  load-synthea-ehr TRUST_INDEX=<i> NUM_TRUSTS=<n>              load this site's share of the Synthea health records"
+	@echo "  load-synthea-ehr [TRUST_INDEX=<i> NUM_TRUSTS=<n>]            load this site's share of the Synthea health records"
 	@echo "  unseed PROJECTS=\"...\"                                        REMOVES those projects' rows and studies"
 	@echo "                                                               (DRY_RUN=1: counts the PACS half, skips OMOP)"
 	@echo "  remove-stray-studies PROJECTS=\"...\" [DRY_RUN=1]              REMOVES the rows an older loader left"
@@ -691,9 +691,9 @@ install-kit:
 
 # Prepare the third-party artifacts a development trust needs before `make up` (FLIP#1292): the
 # XNAT plugins its dev stack bind-mounts. They are public upstream downloads, pinned with their
-# checksums in xnat/artifacts.manifest, so no AWS access is involved. `make up` only checks the
-# cache and fails pointing here. ARTIFACTS_DIR=<dir> copies the files from a local directory
-# instead, for a host with no internet route. Run it again after a pull that changes the manifest.
+# checksums in xnat/artifacts.manifest, so no AWS access is involved. `make up` runs it (`_dev-host-ready`),
+# keeping every file that already matches. ARTIFACTS_DIR=<dir> copies the files from a local directory
+# instead, for a host with no internet route.
 prepare-artifacts:
 	$(MAKE) -C xnat xnat-plugins-download
 
@@ -910,6 +910,24 @@ else
 	$(MAKE) -C xnat down-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
 endif
 
+# Delete what the development trusts stored (FLIP#2493), for `make reset`: each kit's containers
+# and volumes, then its OMOP, PACS, XNAT, image and cohort snapshot directories, so its next `up`
+# seeds it afresh. The kit files stay, and nothing needs sudo (remove_trees). Development only.
+reset-data:
+	@[ -z "$(IS_DEPLOYED)" ] || { echo "❌ reset-data deletes trust data and is for development trusts only." >&2; exit 1; }
+	@$(call old_kits_hint,)rc=0; for kit in $(call kit_codes,); do $(MAKE) reset-data-kit KIT=$$kit || rc=1; done; exit $$rc
+
+reset-data-kit:
+	$(require_kit)
+ifneq ($(filter <%,$(TRUST_NUM)),)
+	@echo "ℹ️  $(KIT) has no FL kit slot yet (never registered), so it holds no data."
+else
+	$(check_slot_not_taken)
+	$(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) down --volumes --remove-orphans
+	$(MAKE) -C xnat reset-data-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
+	$(call remove_trees,"$(OMOP_DATA_ABS)" "$(ORTHANC_STORAGE_ABS)" "$(abspath $(IMAGES_BASE))" "$(abspath $(COHORT_SNAPSHOT_DIR_HOST))")
+endif
+
 # The guard runs first here: down-trust would otherwise stop a live trust before up-trust refused to reset it.
 # Steps in the recipe, not prerequisites, so `make -j` cannot start down-trust beside the guard.
 restart-trust:
@@ -1120,10 +1138,22 @@ down-trust-ec2:
 	@echo "🩻 Stopping XNAT for $(KIT)..."
 	$(MAKE) -C xnat down-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
 
+# What a development host needs before its trusts' XNATs start (FLIP#2492): the plugin cache, fetched once
+# (a no-op while it matches xnat/artifacts.manifest), and Docker in Swarm mode, where XNAT's Container Service
+# runs its jobs. The swarm listens on loopback only: --advertise-addr alone leaves 2377 open on every interface.
+# A deployed trust's host is prepared by its installer instead.
+_dev-host-ready:
+ifeq ($(IS_DEPLOYED),)
+	@$(MAKE) --no-print-directory prepare-artifacts
+	@[ "$$(docker info --format '{{.Swarm.LocalNodeState}}' 2>/dev/null)" = active ] || { \
+		echo "🐝 Enabling Docker Swarm mode on this host, for XNAT's Container Service jobs"; \
+		docker swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377 >/dev/null; }
+endif
+
 # Dev convenience: bring up every registered dev trust. The kit files
 # (trust/.env.<CODE>.$(ENV), written by `make register-trusts`) ARE the list —
 # each is a separate sub-make so its `-include` loads only that trust's kit.
-up: create-networks
+up: create-networks _dev-host-ready
 	@$(call old_kits_hint,)[ -n "$(call kit_codes,)" ] || echo "ℹ️  No trust/.env.*.$(ENV) kits found — run 'make register-trusts' (from repo root) first."
 	@for kit in $(call kit_codes,); do \
 	  $(MAKE) up-trust KIT=$$kit || { echo "❌ Failed to start trust $$kit"; exit 1; }; \
@@ -1255,16 +1285,15 @@ else
 	fi
 endif
 
-# Load the public Synthea-in-OMOP EHR cohort into a running trust omop-db — the populate step for
+# Load the synthetic Synthea EHR cohort into a running trust omop-db — the populate step for
 # the EHR risk-prediction tutorial (fl-tutorials/.../ehr_risk_prediction; the shipped mock OMOP has
 # no condition rows). On any trust, from its kit: the kit's OMOP port and credentials, and its
 # SOURCE_TRUST (the slot, wrapped round the NUM_TRUSTS halves, unless given) as the Synthea half.
 # Slots 1 and 3 then load the same people, so a pilot names both: TRUST_INDEX=<i> NUM_TRUSTS=<n>.
 # Refused where the kit turns the sample data off, as the seed verbs are (FLIP#2107):
+#   make -C trust load-synthea-ehr KIT=GSTT            # the dev stack (and KIT=KCH)
 #   make -C trust load-synthea-ehr KIT=BDMS HUB=prod
-# Without KIT, a dev trust by its index + published OMOP port, as before:
-#   make -C trust load-synthea-ehr TRUST_INDEX=1 OMOP_DB_PORT=5434   # GSTT
-#   make -C trust load-synthea-ehr TRUST_INDEX=2 OMOP_DB_PORT=5436   # KCH
+# Without KIT it takes TRUST_INDEX= and OMOP_DB_PORT= for an omop-db that has no kit.
 load-synthea-ehr:
 	$(if $(KIT),$(refuse_seed_when_off))
 	$(if $(and $(KIT),$(if $(TRUST_INDEX),,1)),$(note_shared_partition))

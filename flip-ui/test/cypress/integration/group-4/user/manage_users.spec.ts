@@ -120,10 +120,9 @@ describe("Manage Users as Administrator", () => {
         cy.getBySel("organisation-field").type("King's College London");
         cy.getBySel("email-field").type("testperson");
         cy.getBySel("register-user-confirm-btn").click();
-        // RegisterUserModal lost the legacy .error_message CSS hook with the
-        // Listbox-based role chooser refactor — validation errors now render
-        // as plain <div class="text-sm text-red-500"> next to the field. Match
-        // on the message text instead, which is the actual contract.
+        // RegisterUserModal renders validation errors as plain
+        // <div class="text-sm text-red-500"> next to the field, with no CSS hook.
+        // Match on the message text instead, which is the actual contract.
         cy.contains("Please enter a valid email address").should("be.visible");
     });
 

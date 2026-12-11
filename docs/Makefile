@@ -11,13 +11,13 @@
 #
 
 # Sphinx HTML build, clean, and tests for the docs scripts. Run from docs/ or as `make -C docs <target>`.
-# Usage: make docs | make clean | make test
+# Usage: make docs | make clean | make test | make figures
 
 SPHINXBUILD   = sphinx-build
 SOURCEDIR     = source
 BUILDDIR      = build
 
-.PHONY: docs clean test
+.PHONY: docs clean test figures
 
 docs:
 	uv run $(SPHINXBUILD) -b html $(SOURCEDIR) $(BUILDDIR)/html
@@ -39,3 +39,8 @@ clean:
 test:
 	uv run --no-project --with pytest --with 'requests>=2.33' --with 'huggingface_hub>=1.6' --with pyyaml --with 'sphinx>=8' pytest tests -q
 	uvx ruff@0.14.7 check scripts tests source/conf.py && uvx ruff@0.14.7 format --check scripts tests
+
+# Redraw every FLIP-themed figure that scripts/figures.py lists, at its path in the repo (docs/AGENTS.md, "Figures").
+# Commit the SVGs it changes: tests/test_figures.py fails when a committed one differs from what the script draws.
+figures:
+	uv run --no-project python scripts/figures.py ..

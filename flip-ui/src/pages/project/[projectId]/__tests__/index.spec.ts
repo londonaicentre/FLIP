@@ -210,8 +210,8 @@ describe("Project page (/project/[id]/index.vue)", () => {
         expect(grid?.className).toContain("lg:items-stretch");
         expect(grid?.className).not.toContain("items-start");
 
-        // The old absolute-position and sticky hacks are gone — nothing scrolls
-        // past the side cards any more, so nothing needs pinning to the viewport.
+        // No absolute-position or sticky classes: nothing scrolls past the side
+        // cards, so nothing needs pinning to the viewport.
         expect(wrapper.find("[data-test=stub-latest-models]").classes()).not.toContain("lg:absolute");
         expect(modelsCell?.className).not.toContain("lg:self-stretch");
         expect(wrapper.html()).not.toContain("lg:sticky");
@@ -559,8 +559,8 @@ describe("Project page (/project/[id]/index.vue)", () => {
     });
 
     test("user-count pill counts the owner once when the hub lists them in users", () => {
-        // GET /projects/{id} includes the owner in `users` (FLIP#2066): an owner-only
-        // project read "2 Users" while the old count added 1 on top.
+        // GET /projects/{id} includes the owner in `users` (FLIP#2066), so adding 1 on top
+        // would make an owner-only project read "2 Users".
         const ownerOnly = baseProject();
         ownerOnly.users = [{
             id: "owner-1",
@@ -715,7 +715,7 @@ describe("Project page (/project/[id]/index.vue)", () => {
         expect(workspace.classes()).not.toContain(
             "lg:grid-cols-[minmax(17rem,0.75fr)_minmax(22rem,1.5fr)_minmax(17rem,0.75fr)]"
         );
-        // The lifecycle no longer spans the grid — it sits above it, outside the workspace entirely.
+        // The lifecycle does not span the grid: it sits above it, outside the workspace entirely.
         expect(wrapper.find("[data-test=stub-lifecycle]").element.closest("[data-test=project-workspace]")).toBeNull();
         // The cell still stretches to the fill-height row: no sibling card defines the height here,
         // but the grid itself does, so the list scrolls internally rather than being pinned.

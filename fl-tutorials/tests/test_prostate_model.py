@@ -34,7 +34,7 @@ import torch
 from flip.constants import ResourceType
 from flip.studies import StudyFetcher
 from monai.data import DataLoader, list_data_collate
-from tutorial_apps import TUTORIALS_ROOT, app_package
+from tutorial_apps import TUTORIALS_ROOT, app_package, load_module
 
 PROSTATE_DIR = TUTORIALS_ROOT / "flower" / "image_segmentation" / "3d_prostate_segmentation"
 SHIPPED_PLAN = PROSTATE_DIR / "app" / "nnUNetPlans_segmentation.json"
@@ -437,10 +437,10 @@ def test_recreate_image_reassembles_cases_with_uneven_patch_counts(prostate_app:
         ([0, 1], [0, 2], [0, 2], [0, 2]),
     ]
     sizes = [(1, 4, 2, 2), (1, 2, 2, 2)]
+    # The standalone scripts' helper module imports app.*, which prostate_app makes importable.
+    nnunet_helpers = load_module("prostate_nnunet_helpers", PROSTATE_DIR / "nnunet_helpers.py")
 
-    logits, _, imgs, _ = prostate_app["train_helpers"].recreate_image(
-        patches, patches, patches, patches, sizes, sizes, coords, [2, 1]
-    )
+    logits, _, imgs, _ = nnunet_helpers.recreate_image(patches, patches, patches, patches, sizes, sizes, coords, [2, 1])
 
     assert torch.equal(imgs[0], case_a)
     assert torch.equal(imgs[1], case_b)

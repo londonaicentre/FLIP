@@ -294,7 +294,8 @@ seed: ## Seed OMOP + Orthanc from the canonical dataset (not with TRUST_DATA_SEE
 
 # First install: the stack is stopped before the seed and started after it. The kit is read here, on
 # this workstation, and the node's daemon is driven over the ssh docker context, so the kit never
-# has to exist on the host.
+# has to exist on the host. The swarm is the node's own Container Service's, reached through its
+# socket, so it listens on the node's loopback only (FLIP#2506).
 deploy: ## First install: networks, seed with the stack down, then start the trust stack and XNAT
 	$(require_kit)
 	$(require_trust_data_seed)
@@ -302,13 +303,13 @@ deploy: ## First install: networks, seed with the stack down, then start the tru
 	$(require_node_state)
 	$(require_provisioned_dirs)
 	@docker context inspect $(NAME) >/dev/null 2>&1 || docker context create $(NAME) --docker "host=ssh://$(NAME)"
-	@out=$$(docker --context $(NAME) swarm init 2>&1) || case "$$out" in \
+	@out=$$(docker --context $(NAME) swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377 2>&1) || case "$$out" in \
 		*"already part of a swarm"*) echo "   Swarm already initialised";; \
 		*) echo "$$out" >&2; exit 1;; esac
 	@# A first install: a node whose XNAT holds data is refused before it is stopped (FLIP#2286); upgrade moves it.
 	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust xnat-first-install-guard KIT=$(KIT) HUB=$(HUB)
 	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust create-networks create-trust-network KIT=$(KIT) HUB=$(HUB)
-	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust down-trust-ec2 KIT=$(KIT) HUB=$(HUB) 2>/dev/null || true
+	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust down-trust-ec2 KIT=$(KIT) HUB=$(HUB)
 	$(MAKE) seed KIT=$(KIT) HUB=$(HUB)
 	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust up-trust-ec2 KIT=$(KIT) HUB=$(HUB)
 	@$(MAKE) --no-print-directory check-node KIT=$(KIT) HUB=$(HUB) || echo "$(CHECK_LATER)"

@@ -165,8 +165,8 @@ def delete_imaging_project(imaging_project: ImagingProject, db: Session) -> bool
     The status is **not** marked ``DELETED`` here: queuing a task is a request, not a result, and
     the Trust may fail to carry it out. **Nothing records the outcome yet** — this is not a job that
     already lives elsewhere. `trust_tasks.py` post-processes ``CREATE_IMAGING`` results only
-    (`needs_post_processing` is gated on that task type), and `project_images_helpers.update_status`
-    has no caller, so no component can write ``XNATImageStatus.DELETED`` at all. The purge must
+    (`needs_post_processing` is gated on that task type), and no component writes
+    ``XNATImageStatus.DELETED`` at all. The purge must
     therefore add **both** halves: a caller for this function, and a ``DELETE_IMAGING`` result
     handler that sets the status once a Trust confirms the deletion — so the hub never claims
     imaging is gone while it is still present in XNAT.

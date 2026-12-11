@@ -23,7 +23,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from flip_api.db.models.main_models import FLJob, FLLogs
 from flip_api.domain.interfaces.fl import INetDetails, IRequiredTrainingInformation
-from flip_api.domain.schemas.status import ModelStatus
+from flip_api.domain.schemas.status import JobStatus, ModelStatus
 from flip_api.domain.schemas.types import FLBackend
 from flip_api.fl_services.services import fl_scheduler_service, fl_service
 from flip_api.fl_services.stop_training import stop_training
@@ -148,7 +148,6 @@ def test_training_refusal_reaches_activity_feed(net, failed_path, body):
         ),
         (SQLAlchemyError("SELECT * FROM private_table WHERE token = 'private-value'"), None),
         (ValueError("Clients unavailable: private-bucket"), None),
-        (fl_service.ClientAvailabilityError("Clients unavailable: Trust_1"), "Clients unavailable: Trust_1"),
         (fl_service.UnknownJobTypeError("Unknown job_type: example"), "Unknown job_type: example"),
         (FileNotFoundError("Base application files missing at /private/templates"), None),
         (
@@ -161,7 +160,6 @@ def test_training_refusal_reaches_activity_feed(net, failed_path, body):
         "s3",
         "sql",
         "unmarked-value-error",
-        "client-availability",
         "job-type",
         "unmarked-file-not-found",
         "model-files",
@@ -220,7 +218,7 @@ def test_abort_refusal_reaches_feed_and_router_stays_sanitized(net, failed_path,
     with (
         patch.object(httpx.Client, "request", side_effect=respond),
         patch.object(fl_scheduler_service, "get_net_by_model_id", return_value=net),
-        patch.object(fl_scheduler_service, "remove_job_from_queue") as dequeue,
+        patch.object(fl_scheduler_service, "remove_job_from_queue", return_value=[JobStatus.IN_PROGRESS]) as dequeue,
         patch.object(fl_scheduler_service, "release_scheduler_for_model") as release,
         patch.object(fl_service, "get_fl_backend_job_id_by_model_id", return_value="job-1"),
         patch("flip_api.fl_services.stop_training.can_modify_model", return_value=True),
@@ -245,6 +243,7 @@ def test_abort_refusal_reaches_feed_and_router_stays_sanitized(net, failed_path,
     assert_failure_in_feed(session, model_id, message)
     logged.assert_any_call("FL API request failed: %s", upstream_error)
     assert all("private" not in str(call) for call in logged.call_args_list)
-    dequeue.assert_called_once_with(model_id, session)
+    # A job the FL server could not be asked about is left as it was, so a retried Stop finds it.
+    assert dequeue.called == (failed_path == "/abort_job")
     update_status.assert_not_called()
     release.assert_not_called()

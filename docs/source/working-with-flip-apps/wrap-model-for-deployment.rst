@@ -158,7 +158,7 @@ downstream depends on this.
 .. code-block:: shell
 
    cd flip-utils
-   uv run python scripts/inspect_checkpoint.py /path/to/FL_global_model.pt \
+   uv run --extra full python scripts/inspect_checkpoint.py /path/to/FL_global_model.pt \
        --app-dir /path/to/your/app_files
 
 The script reports the checkpoint's structure, then loads it strictly into ``get_model()`` from your
@@ -185,7 +185,7 @@ Run :mod:`flip.export` from the command line:
 .. code-block:: shell
 
    cd flip-utils
-   uv run python -m flip.export \
+   uv run --extra full python -m flip.export \
        --checkpoint  /path/to/FL_global_model.pt \
        --app-dir     /path/to/your/app_files \
        --out         bundle/model.ts \
@@ -294,7 +294,7 @@ To write a directory bundle:
 
 .. code-block:: shell
 
-   uv run python -m flip.export \
+   uv run --extra full python -m flip.export \
        --checkpoint /path/to/FL_global_model.pt \
        --app-dir    /path/to/your/app_files \
        --out        bundle \
@@ -416,6 +416,14 @@ Application templates live in ``map-apps/``: ``map-apps/segmentation`` for model
 ``map-apps/classification`` for models that output labels. A MAP consumes trained weights, not FL configuration, so
 the same templates serve apps trained with either FLARE or Flower.
 
+Each template is written for the tutorial model it ships with, so adapt it to yours before packaging:
+
+- **Segmentation**: the segment description in ``app.py`` (label, SNOMED CT codes, algorithm name and version, set
+  for the spleen model) and the series rule, which selects CT.
+- **Classification**: ``LABELS`` in ``classifier_operator.py`` (``Effusion`` and ``Edema``, in the network's output
+  order) and the series rule in ``app.py``, which selects CR and DX radiographs.
+- **Both**: the ``title`` in ``app.yaml``.
+
 .. code-block:: shell
 
    holoscan package map-apps/segmentation \
@@ -471,13 +479,11 @@ Orthanc with the OHIF viewer plugin:
        -e OHIF_PLUGIN_ENABLED=true \
        orthancteam/orthanc:latest
 
-   # upload the source series and the MAP output
-   for f in dicom_series/*.dcm; do
-       curl -s -X POST http://localhost:8142/instances --data-binary @"$f" \
-            -H "Content-Type: application/dicom" > /dev/null
+   # upload the source series and the MAP output, one file at a time
+   for f in dicom_series/*.dcm output/*.dcm; do
+       curl -sf -X POST http://localhost:8142/instances --data-binary @"$f" \
+            -H "Content-Type: application/dicom" > /dev/null || echo "upload failed: $f"
    done
-   curl -s -X POST http://localhost:8142/instances --data-binary @output/*.dcm \
-        -H "Content-Type: application/dicom" > /dev/null
 
 .. warning::
 

@@ -53,14 +53,6 @@ export interface ITrustResponse {
     services_updated_at?: string | null;
 }
 
-// Bootstrap / picker list. Errors are intentionally swallowed → []: a trust-list
-// failure is not actionable for the user (the surrounding forms already handle
-// "no trusts available" by disabling submit), and throwing would bubble up to a
-// generic SWRV error overlay with no recovery path.
-export async function getTrusts(): Promise<ITrustResponse[]> {
-    return getTrustStatuses().catch(() => []);
-}
-
 /** A trust's latest cohort-query answer for a project, as its Trust Admin sees it (FLIP#1258). */
 export interface ITrustCohortCount {
     recordCount: number | null;
@@ -189,6 +181,9 @@ export type AutoUpgradeBlocker =
 /** The auto-upgrade policy and status of one trust, as its Trust Admin sees it. */
 export interface IAutoUpgrade {
     enabled: boolean;
+    // Whether an upgrade agent has ever checked in for this trust. False for a trust that cannot upgrade
+    // itself: one on Docker Compose, or a Kubernetes trust deployed without the agent.
+    agentSeen: boolean;
     // The release the hub runs, i.e. what the trust upgrades to; null until the hub reports one.
     targetRelease: string | null;
     // The release the trust's FL client reports; null when the trust has not reported one.

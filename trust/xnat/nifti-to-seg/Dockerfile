@@ -20,7 +20,7 @@
 # trust/xnat/tests/test_nifti_to_seg_image_pin.py). Bump all three with any change here.
 # The package must be **public**: the Container Service pulls with no credentials.
 
-FROM python:3.13-slim-bookworm
+FROM python:3.13-slim-trixie
 
 ARG NIFTI_TO_SEG_VERSION=1.0.0
 
