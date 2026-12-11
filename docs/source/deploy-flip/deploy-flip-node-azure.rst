@@ -95,7 +95,8 @@ address the node's traffic leaves from**, and tell them whenever it changes.
 **What the Trust's firewall must allow, outbound only.** Everything in
 :ref:`deploy-trust-node-network`, plus two first-boot extras on the VM:
 
-- ``github.com``: first boot clones FLIP at a pinned commit.
+- ``github.com``: first boot clones FLIP at a pinned commit, and the node fetches FLIP again to move to a new
+  release or another commit.
 - ``astral.sh`` and ``releases.astral.sh``: first boot installs uv.
 
 **What leaves the site.** Model updates during training, and aggregate results. Patient records,
@@ -258,17 +259,70 @@ checking the running stack (``make check-onprem-trust KIT=<CODE>`` on the node r
 client dials the hub's FL edge outbound. The edge admits only declared trust addresses, so the FLIP
 team must have added the node's egress address first (see :ref:`deploy-flip-node-azure-network`).
 
+.. _deploy-flip-node-azure-upgrade:
+
+******************************
+Move the node to a new release
+******************************
+
+A node that has joined a hub moves to a new FLIP release with ``upgrade``, from ``vm/``. Its data stays: this is the
+on-premises upgrade (:ref:`admin-upgrading-sites`), run on the node.
+
+.. code-block:: bash
+
+   make upgrade AZ_SUBSCRIPTION="$SUB" KIT=<CODE> HUB=<env>               # the release the hub runs
+   make upgrade AZ_SUBSCRIPTION="$SUB" KIT=<CODE> HUB=<env> TAG=vX.Y.Z    # or a release you name
+   make logs    AZ_SUBSCRIPTION="$SUB" UNIT=flip-upgrade-<CODE>
+
+On the node, ``upgrade``:
+
+#. Refuses unless the node joined as ``KIT`` and holds that trust's kit file for ``HUB``.
+#. Fetches the release tags and, without ``TAG``, asks the hub which release it runs. A hub on the ``sha-`` build of a
+   release commit names that release; a hub on any other build is refused, and you pass ``TAG``.
+#. Checks the release from the code the trust runs now. A move to an older release, or to a release whose images are
+   not all published, is refused here, with nothing changed.
+#. Moves the node's checkout to the release tag.
+#. Runs ``make upgrade-onprem-trust KIT=<CODE> HUB=<env> TAG=<release> YES=1``: the readiness checklist, then the
+   upgrade (pull the release's images, recreate what changed and upgrade XNAT in place, with no re-seed and no XNAT
+   reset), then the node check.
+#. Installs that release's ``flip-node``, once the upgrade has finished.
+
+It runs as a unit on the node, so Run Command's time limit does not cut it off: follow it with ``make logs``. If it
+stops after the checkout has moved, the checkout stays at the release and the node keeps the ``flip-node`` that
+started the upgrade: fix what the log names and run the same ``make upgrade`` again. When the log says XNAT was backed
+up and then stopped (an upgrade that moves an older layout stops it), the backup cannot be taken again with XNAT down:
+resume with ``make upgrade ... TAG=<the same release> XNAT_PREPARED=1``, which skips it.
+
+Keep the node running until the upgrade finishes: a ``make stop`` or the evening auto-shutdown part-way through stops
+it, and it does not resume on its own. Start it well before the 19:00 shutdown, or turn the shutdown off for the day
+(the Terraform variable ``auto_shutdown_enabled``).
+
+``upgrade`` moves the code with a checkout and does not run the provisioning play again. The play sets up the host,
+which a release upgrade does not need, and it would reset the ownership of the images directories for the FL backend
+the node was first built with, not the joined kit's. When a release's notes ask for a host change, run
+``make reprovision`` (without ``REF``) after the upgrade.
+
+.. note::
+
+   ``upgrade`` is newer than v0.18.0. On a node whose code is older, the node answers it with ``flip-node``'s usage
+   line. Move its code once with ``make reprovision REF=vX.Y.Z``, the release you are moving to, then run
+   ``make upgrade ... TAG=vX.Y.Z``. That reprovision runs the provisioning play under the running trust, with the
+   effects above: it may restart Docker, and it sets the images directories' owners for the FL backend the node was
+   first built with, which on a node that joined a kit for the other backend is the wrong one. Do it when no job is
+   running.
+
+``upgrade`` only moves forward: it refuses an older release and takes no ``FORCE``. Rolling a node back is not a node
+command yet; talk to the FLIP team first.
+
 ******************
 Operate and remove
 ******************
 
 Run these from ``vm/`` with ``AZ_SUBSCRIPTION="$SUB"``, like every node command.
 
-- ``make reprovision REF=<sha or vX.Y.Z>`` moves the node's code without rebuilding it. Without ``REF`` it runs the
-  play again on the code the node is already at: the ref given to ``plan`` is the one for first boot only.
-- There is no release upgrade for an Azure VM node yet. ``join`` is a first install, which refuses once XNAT holds
-  data, and ``reprovision`` moves the code without upgrading the running trust. Talk to the FLIP team before a node
-  that holds data needs a new release.
+- ``make reprovision REF=<sha or vX.Y.Z>`` moves the node's code without rebuilding it, and leaves the running trust on
+  its release: ``make upgrade`` moves both (:ref:`deploy-flip-node-azure-upgrade`). Without ``REF`` it runs the play
+  again on the code the node is already at: the ref given to ``plan`` is the one for first boot only.
 - ``make stop`` / ``make start`` deallocate and start the VM (a stopped VM costs only its disks,
   plus the NAT gateway on a standalone node). The VM also shuts itself down at 19:00 UK time by default.
 - ``make destroy`` (with the same ``SUBNET_ID``) removes the node, its network and the kit drop,

@@ -33,7 +33,7 @@ FL_KIT_DIR="${FLIP_FL_KIT_DIR:-${FLIP_DIR}/fl-kit}"
 source "${NODE_ENV}"
 
 usage() {
-    echo "usage: flip-node provision [REF] | reprovision [REF] | status | fetch-kit NAME.tar.gz | selftest nvflare|flower | join NAME.tar.gz KIT HUB | logs UNIT [LINES] | report nvflare|flower" >&2
+    echo "usage: flip-node provision [REF] | reprovision [REF] | status | fetch-kit NAME.tar.gz | selftest nvflare|flower | join NAME.tar.gz KIT HUB | upgrade KIT HUB [vX.Y.Z] | logs UNIT [LINES] | report nvflare|flower" >&2
     exit 2
 }
 
@@ -107,17 +107,22 @@ checkout() {
     git -C "${REPO_DIR}" checkout --quiet --detach "${ref}"
 }
 
-provision() {
-    check_ref "${1:-${FLIP_REF}}"
-    mount_data_disk
-    checkout "${1:-}"
-    # cloud-init wrote flip-node once, at first boot; the checkout's copy is the one for this ref.
-    # Refs before FLIP#1438 ship it under deploy/providers/azure.
+# cloud-init wrote flip-node once, at first boot; the checkout's copy is the one for its ref.
+# Refs before FLIP#1438 ship it under deploy/providers/azure. install removes the old file before
+# writing the new one, so a flip-node that is running this keeps reading its own copy.
+install_shipped_flip_node() {
     local shipped="${REPO_DIR}/trust/deploy/terraform/azure/vm/templates/flip-node.sh"
     [ -f "${shipped}" ] || shipped="${REPO_DIR}/deploy/providers/azure/vm/templates/flip-node.sh"
     if [ -f "${shipped}" ]; then
         install -m 0755 "${shipped}" "${FLIP_NODE_BIN}"
     fi
+}
+
+provision() {
+    check_ref "${1:-${FLIP_REF}}"
+    mount_data_disk
+    checkout "${1:-}"
+    install_shipped_flip_node
     ansible-galaxy install -r "${REPO_DIR}/trust/deploy/ansible/requirements.yml"
     ansible-playbook -i localhost, -c local "${REPO_DIR}/trust/deploy/ansible/azure.yml" \
         -e "flip_owner=${FLIP_ADMIN_USER}" -e "fl_backend=${FL_BACKEND}"
@@ -286,6 +291,95 @@ NODE
     make -C "${REPO_DIR}" up-onprem-trust "KIT=${kit}" "HUB=${hub}"
 }
 
+check_upgrade_args() { # KIT HUB [TAG [xnat-prepared]]
+    if [ "$#" -lt 2 ] || [ "$#" -gt 4 ] || ! [[ "$1" =~ ^[A-Za-z0-9_]+$ ]] || ! [[ "$2" =~ ^(stag|prod)$ ]] ||
+        { [ -n "${3:-}" ] && ! [[ "$3" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; } ||
+        { [ "$#" -eq 4 ] && { [ "$4" != xnat-prepared ] || [ -z "$3" ]; }; }; then
+        echo "usage: flip-node upgrade KIT HUB [vX.Y.Z [xnat-prepared]] (e.g. upgrade AZ1 stag v0.19.0; no tag: the" >&2
+        echo "       release the hub runs; xnat-prepared resumes an upgrade to that tag whose XNAT is backed up)" >&2
+        exit 2
+    fi
+}
+
+# An upgrade moves the trust that join installed, so it needs that trust's marker and kit file.
+refuse_unless_installed() { # KIT HUB
+    local joined=""
+    if [ -f "${JOINED_MARKER}" ]; then joined="$(cat "${JOINED_MARKER}")"; fi
+    if [ -z "${joined}" ]; then
+        echo "ERROR: this node has not joined a hub, so it has no trust to upgrade: make join installs one." >&2
+        exit 1
+    fi
+    if [ "${joined}" != "$1" ]; then
+        echo "ERROR: this node joined as trust ${joined}, not $1: pass KIT=${joined}." >&2
+        exit 1
+    fi
+    if [ ! -f "${REPO_DIR}/trust/.env.$1.$2" ]; then
+        echo "ERROR: trust $1 has no kit file for HUB=$2 (${REPO_DIR}/trust/.env.$1.$2): pass the HUB it joined." >&2
+        exit 1
+    fi
+}
+
+site_upgrade() {
+    uv run --no-config "${REPO_DIR}/trust/deploy/scripts/site_upgrade.py" "$@"
+}
+
+# Move the installed trust to a release, data kept: the on-prem upgrade verb, never up-onprem-trust,
+# the first install. The compose files and the verb itself come from the checkout, so it moves to
+# the release first. Before it moves, the current checkout's resolver names the release the hub runs
+# (when no tag is given) and its planner checks the target, so a downgrade or an unpublished release
+# is refused while the checkout still matches the running trust. The move is a fetch and checkout,
+# not provision: the Ansible play sets up the host, which a Compose upgrade does not need, and it
+# resets the owner of the net-N images dirs for first boot's FL_BACKEND, not the joined kit's.
+# The release's own flip-node replaces this one only once the upgrade has finished: until then the
+# retry the error asks for runs this flip-node, which has the verb, whatever the release ships.
+# xnat-prepared resumes an upgrade that stopped once XNAT was backed up and stopped (migrate-trust-layout
+# says so): the checkout is already at the tag, and the backup cannot be taken again with XNAT down.
+run_upgrade() {
+    local kit="$1" hub="$2" target="${3:-}" prepared="${4:-}" kit_file
+    kit_file="${REPO_DIR}/trust/.env.${kit}.${hub}"
+    refuse_unless_installed "${kit}" "${hub}"
+    if [ -n "${prepared}" ]; then
+        if [ "$(git -C "${REPO_DIR}" rev-parse HEAD)" != "$(git -C "${REPO_DIR}" rev-parse "${target}^{commit}")" ]; then
+            echo "ERROR: XNAT_PREPARED=1 resumes an upgrade that stopped at ${target}, but the checkout is not at" >&2
+            echo "       ${target}; nothing changed. Run make upgrade TAG=${target} without it." >&2
+            exit 1
+        fi
+        make -C "${REPO_DIR}" upgrade-onprem-trust "KIT=${kit}" "HUB=${hub}" "TAG=${target}" YES=1 XNAT_PREPARED=1 ||
+            { upgrade_stopped "${kit}" "${hub}" "${target}"; exit 1; }
+        install_shipped_flip_node
+        return
+    fi
+    git -C "${REPO_DIR}" fetch --quiet --tags origin
+    if [ -z "${target}" ]; then
+        if ! target="$(site_upgrade resolve --kit-file "${kit_file}")"; then
+            echo "ERROR: no release to move to (above); nothing changed. Pass one: make upgrade TAG=vX.Y.Z" >&2
+            exit 1
+        fi
+        if ! [[ "${target}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "ERROR: the resolver named '${target}', not a vX.Y.Z release; nothing changed." >&2
+            exit 1
+        fi
+        echo "The hub runs ${target}."
+    fi
+    echo "Checking ${target} from the checkout the trust runs now (so it is not at ${target} yet):"
+    if ! site_upgrade plan --kit-file "${kit_file}" --tag "${target}" --dry-run --allow-checkout-drift; then
+        echo "ERROR: ${target} was refused (above); nothing changed." >&2
+        exit 1
+    fi
+    git -C "${REPO_DIR}" checkout --quiet --detach "${target}"
+    if ! make -C "${REPO_DIR}" upgrade-onprem-trust "KIT=${kit}" "HUB=${hub}" "TAG=${target}" YES=1; then
+        upgrade_stopped "${kit}" "${hub}" "${target}"
+        exit 1
+    fi
+    install_shipped_flip_node
+}
+
+upgrade_stopped() { # KIT HUB TAG
+    echo "ERROR: the upgrade to $3 stopped (above). The checkout stays at $3: fix what it" >&2
+    echo "       names, then run the same make upgrade again (KIT=$1 HUB=$2 TAG=$3). If it says XNAT was" >&2
+    echo "       backed up and stopped, add XNAT_PREPARED=1." >&2
+}
+
 start_unit() {
     local unit="$1"
     shift
@@ -327,6 +421,15 @@ case "${cmd}" in
     run-join)
         check_join_args "$@"
         run_join "$1" "$2" "$3"
+        ;;
+    upgrade)
+        check_upgrade_args "$@"
+        refuse_unless_installed "$1" "$2"
+        start_unit "flip-upgrade-$1" "${FLIP_NODE_BIN}" run-upgrade "$@"
+        ;;
+    run-upgrade)
+        check_upgrade_args "$@"
+        run_upgrade "$@"
         ;;
     run-selftest)
         check_backend "${1:-}"

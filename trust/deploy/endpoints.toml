@@ -76,7 +76,7 @@ platform = "azure-vm"
 hosts = ["github.com", "astral.sh", "releases.astral.sh"]
 port = 443
 when = "provisioning"
-why = "First boot clones FLIP at a pinned commit and installs uv"
+why = "First boot clones FLIP at a pinned commit and installs uv; a release upgrade or reprovision fetches FLIP again"
 
 [[endpoint]]
 name = "kubernetes-seed-job"

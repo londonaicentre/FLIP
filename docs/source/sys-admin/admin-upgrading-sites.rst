@@ -52,6 +52,10 @@ Two rules apply throughout:
    * - AWS EC2 node
      - Whoever deployed it
      - ``make -C trust/deploy/terraform/aws/ec2 upgrade KIT=<CODE> HUB=<env>``
+   * - Azure VM node
+     - Whoever deployed it
+     - ``make -C trust/deploy/terraform/azure/vm upgrade AZ_SUBSCRIPTION="<name>" KIT=<CODE> HUB=<env>`` (the node
+       moves its own checkout to the release)
    * - Central Hub
      - FLIP admin
      - ``make -C deploy/aws deploy-centralhub HUB=prod TAG=vX.Y.Z`` (see :ref:`upgrade-hub`)
@@ -64,8 +68,8 @@ Two rules apply throughout:
 The operator's runbook
 **********************
 
-This is the procedure for an on-premises (Docker Compose) site, the common case. The Kubernetes and EC2 variants
-follow it.
+This is the procedure for an on-premises (Docker Compose) site, the common case. The Kubernetes, EC2 and Azure VM
+variants follow it.
 
 Step 1 — Read the release
 =========================
@@ -498,6 +502,22 @@ It takes the same options as the on-premises upgrade and never re-seeds data. It
 on-premises upgrade does; ``make -C trust/deploy/terraform/aws/ec2 check-node KIT=<CODE> HUB=<env>`` runs it again. ``make deploy`` remains the
 first-install command: it seeds an empty OMOP and Orthanc and resets the XNAT archive. On a node whose XNAT holds
 data it stops before touching anything; ``RESET_XNAT=1`` is the deliberate wipe.
+
+Azure VM node
+=============
+
+*Who: whoever deployed the node*, from their workstation. The node is reached only through Azure Run Command, so the
+upgrade runs on the node: it moves the node's own checkout to the release, then runs ``make upgrade-onprem-trust``
+there with ``YES=1``. Your workstation's checkout need not be at the release.
+
+.. code-block:: shell
+
+   make -C trust/deploy/terraform/azure/vm upgrade AZ_SUBSCRIPTION="<name>" KIT=<CODE> HUB=<env> [TAG=vX.Y.Z]
+   make -C trust/deploy/terraform/azure/vm logs AZ_SUBSCRIPTION="<name>" UNIT=flip-upgrade-<CODE>
+
+Without ``TAG`` it targets the release the hub runs, as the on-premises upgrade does. It moves only forward, to a
+``vX.Y.Z`` release, so it takes no ``FORCE``, ``FL_TAG`` or ``ALLOW_CHECKOUT_DRIFT``. What it runs, and how to start
+on a node whose code predates it: :ref:`deploy-flip-node-azure-upgrade`. ``make join`` remains the first install.
 
 .. _upgrade-rolling-back:
 

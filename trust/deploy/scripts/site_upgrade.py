@@ -54,18 +54,23 @@ Everything that decides *what* to move to happens here, before any container is 
    from the rest (the FL images' CI builds are path-filtered like orthanc's, so a ``sha-``
    move usually needs it); a release moves everything to one tag and never does.
 
+``resolve`` prints only the release the hub runs, for a caller that must move its checkout to the
+target before ``plan`` will take it: the Azure VM node's ``flip-node upgrade`` (FLIP#2503).
+
 Usage:
     uv run --no-config trust/deploy/scripts/site_upgrade.py plan --kit-file trust/.env.<CODE>.<env> \\
         [--tag vX.Y.Z] [--fl-tag vX.Y.Z] [--force] [--yes] [--hub-url URL] [--dry-run] \\
         [--allow-checkout-drift]
+    uv run --no-config trust/deploy/scripts/site_upgrade.py resolve --kit-file trust/.env.<CODE>.<env> \\
+        [--hub-url URL]
 
 Exit codes (the Makefile's contract): 0 pinned (or, with ``--dry-run``, resolved and checked
-without pinning); 2 no usable target — pass ``--tag`` (also a malformed ``--fl-tag``, or no hub
-URL to ask); 3 refused downgrade (pass ``--force``); 4 not confirmed (pass ``--yes`` for a
-scripted run), or stopped to move to a newer release the hub already runs; 5 an image is
-missing at the target tag, or the registry could not be asked (the message says which); 6 the
-checkout is not at the target release (``git fetch --tags origin && git checkout <tag>``, then
-re-run from the new checkout), or git could not say which commit it is at.
+without pinning; for ``resolve``, the release printed); 2 no usable target — pass ``--tag`` (also a
+malformed ``--fl-tag``, or no hub URL to ask); 3 refused downgrade (pass ``--force``); 4 not
+confirmed (pass ``--yes`` for a scripted run), or stopped to move to a newer release the hub
+already runs; 5 an image is missing at the target tag, or the registry could not be asked (the
+message says which); 6 the checkout is not at the target release (``git fetch --tags origin && git
+checkout <tag>``, then re-run from the new checkout), or git could not say which commit it is at.
 """
 
 from __future__ import annotations
@@ -491,6 +496,24 @@ def release_for_sha(target: str, repo_root: Path = _REPO_ROOT) -> str | None:
     return max((t for t in tags if _RELEASE_TAG.match(t)), key=_release_order, default=None)
 
 
+def release_of_build(target: str, repo_root: Path = _REPO_ROOT) -> str | None:
+    """The newest stable release tag on the commit a ``sha-<short7>`` build was made from.
+
+    Unlike :func:`release_for_sha`, the commit need not be HEAD: it is looked up among the commits
+    and tags this checkout has fetched, so the caller fetches first. None when the target is not a
+    sha tag, no fetched commit (or more than one) abbreviates to it, or that commit carries no
+    stable release tag.
+    """
+    if not _SHA_TAG.match(target):
+        return None
+    try:
+        commit = _run_git(repo_root, "rev-parse", "--verify", "--quiet", f"{target[4:]}^{{commit}}").stdout.strip()
+        tags = _run_git(repo_root, "tag", "--points-at", commit).stdout.split()
+    except CheckoutUnknown:
+        return None
+    return max((t for t in tags if _STABLE_RELEASE.match(t)), key=_release_order, default=None)
+
+
 def describe_checkout(repo_root: Path = _REPO_ROOT) -> str:
     """Where the checkout sits, for the message — a tag, ``v0.6.0-12-gabc1234``, or a bare sha.
 
@@ -653,6 +676,36 @@ def plan(args: argparse.Namespace) -> int:
     return 0
 
 
+def resolve(args: argparse.Namespace) -> int:
+    """Print the stable release the hub runs, and nothing else on stdout; why not, on stderr.
+
+    A hub on the ``sha-`` build of a release commit (the CI apply) names that release. A release
+    candidate, or a build of an untagged commit, names none: the caller passes a tag instead.
+    """
+    hub_url = args.hub_url or read_kit(Path(args.kit_file)).get("CENTRAL_HUB_API_URL", "")
+    if not hub_url:
+        print(
+            "❌ No CENTRAL_HUB_API_URL in the kit and no --hub-url — cannot ask the hub. Pass TAG=vX.Y.Z",
+            file=sys.stderr,
+        )
+        return EXIT_NEEDS_TAG
+    try:
+        target, _ = resolve_target(None, hub_url)
+    except NeedsTag as e:
+        print(f"❌ {e}", file=sys.stderr)
+        return EXIT_NEEDS_TAG
+    release = target if _STABLE_RELEASE.match(target) else release_of_build(target)
+    if release is None:
+        print(
+            f"❌ The hub at {hub_url} runs {target}, which names no stable release this checkout has fetched "
+            "(a release candidate, or a build of an untagged commit). Pass the release explicitly: TAG=vX.Y.Z",
+            file=sys.stderr,
+        )
+        return EXIT_NEEDS_TAG
+    print(release)
+    return 0
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__.splitlines()[0], formatter_class=argparse.RawDescriptionHelpFormatter
@@ -671,8 +724,11 @@ def main() -> None:
         action="store_true",
         help="proceed when this checkout is not at the target release tag (testing a branch)",
     )
+    r = sub.add_parser("resolve", help="print the release the hub runs, for a checkout to move to before plan")
+    r.add_argument("--kit-file", required=True, help="trust/.env.<CODE>.<env>")
+    r.add_argument("--hub-url", default=None, help="override the kit's CENTRAL_HUB_API_URL")
     args = parser.parse_args()
-    sys.exit(plan(args))
+    sys.exit(resolve(args) if args.command == "resolve" else plan(args))
 
 
 if __name__ == "__main__":

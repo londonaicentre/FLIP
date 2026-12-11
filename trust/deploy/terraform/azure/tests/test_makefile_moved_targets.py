@@ -21,7 +21,7 @@ from conftest import run_make
 from test_static_guards import TARGETS
 
 # Added in vm/ after the move, so it never had a name here.
-NEVER_HERE = {"help", "kit-upload-ui"}
+NEVER_HERE = {"help", "kit-upload-ui", "upgrade"}
 
 
 @pytest.mark.parametrize(
