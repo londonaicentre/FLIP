@@ -67,11 +67,11 @@ sim: ## Run the job in the FLARE simulator (CPU is enough; needs the Synthea dat
 		--num_rounds $(NUM_ROUNDS)
 
 # --- README figure ---
-# Trains both models (config.json's MODEL values) each site alone, federated and on pooled data,
+# Trains both models (config.json's MODEL values) each site alone, federated and centralised,
 # over SEEDS seeds, with the app's own modules; writes docs/model_comparison.png and prints the
-# README's table. CPU, about 10 minutes at the default 10 seeds.
+# README's table. CPU, about 15 minutes at the default 10 seeds.
 SEEDS ?= 10
-comparison-figure: ## Redraw docs/model_comparison.png and print its table (CPU, ~10 min; needs the Synthea dataset)
+comparison-figure: ## Redraw docs/model_comparison.png and print its table (CPU, ~15 min; needs the Synthea dataset)
 	$(UV_RUN) python docs/make_comparison_figure.py --seeds $(SEEDS)
 
 clean: ## Remove ./fl_job

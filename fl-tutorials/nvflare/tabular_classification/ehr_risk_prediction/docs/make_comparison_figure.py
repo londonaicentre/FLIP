@@ -11,18 +11,19 @@
 
 """Compare the two models and the three ways of training them; draw the README's figure.
 
-For each seed and each way of cutting the cohort into two sites (the columns of the dataset's
-``sites.csv``: like-for-like halves, regions, a large and a small site, different diagnosis rates,
-age bands), train the shipped model:
+For each seed, each model (``logistic``, ``mlp``) and each way of cutting the cohort into two sites
+(the columns of the dataset's ``sites.csv``: like-for-like halves, regions, a large and a small
+site, different diagnosis rates, age bands), train:
 
     local      each site alone, on its own training split
     federated  both sites, weights averaged after every round
-    pooled     one model on the two training splits put together (what federation stands in for)
+    centralised  one model on the two training splits put together (what federation stands in for)
 
-and score every model on the two sites' held-out splits put together. The other ``MODEL`` value is
-trained the same three ways on the like-for-like halves. The splits are the app's own
+and score every model on the two sites' held-out splits put together. The table has every model
+and cut; the figure draws the ROC curves of the shipped model under the two cuts where the arms
+separate. The splits are the app's own
 (``split_frame``: a pure function of ``person_id`` and the seed), so all three arms hold out the same
-persons and the pooled arm never trains on one of them.
+persons and the centralised arm never trains on one of them.
 
 This is not the simulator. It trains with the app's modules (``feature_engineering``, ``models`` and
 the trainer's ``local_train``, with ``config.json``'s hyperparameters) and averages the sites'
@@ -63,7 +64,7 @@ import feature_engineering as fe  # noqa: E402
 import trainer  # noqa: E402
 from models import MODELS, get_model  # noqa: E402
 
-REGIMES = ("local", "federated", "pooled")
+KEYS = ("site1", "site2", "federated", "centralised")  # the four models of one run
 # sites.csv column -> how the figure and the table name the two sites it makes
 SPLITS = {
     "person_id_modulo": "Like-for-like halves",
@@ -73,12 +74,11 @@ SPLITS = {
     "age": "Younger / older",
 }
 REFERENCE_SPLIT = "person_id_modulo"  # the split the two models are compared on
-CONTRAST_SPLIT = "age"  # the split whose ROC curves the figure draws
+DRAWN_SPLITS = ("size", "age")  # the splits whose ROC curves the figure draws; the table has all five
 FPR_GRID = np.linspace(0.0, 1.0, 201)
 
 # Categorical slots in fixed order, one per entity drawn anywhere in the figure.
-COLORS = {"logistic": "#257de0", "mlp": "#f47230", "local": "#00b894", "federated": "#f2a600", "pooled": "#ee7fac"}
-LINESTYLES = {"logistic": "-", "mlp": "-", "local": "--", "federated": "-", "pooled": ":"}
+COLORS = {"logistic": "#257de0", "mlp": "#f47230", "local": "#00b894", "federated": "#f2a600", "centralised": "#ee7fac"}
 NAMES = {"logistic": "Logistic regression", "mlp": "MLP"}
 TEXT, TEXT_SECONDARY, GRID = "#191919", "#666666", "#e6e6e6"
 
@@ -163,7 +163,7 @@ def _score(model: torch.nn.Module, config: dict, tests: list[pd.DataFrame], stat
 
 
 def run_once(config: dict, frame: pd.DataFrame, site_index: np.ndarray, model_name: str) -> dict[str, dict]:
-    """One seed, one model, one site cut: the three arms, scored on the same held-out persons."""
+    """One seed, one model, one site cut: the four models, scored on the same held-out persons."""
     parts = [
         fe.split_frame(frame[site_index == site], config["VAL_SPLIT"], config["TEST_SPLIT"], config["SEED"])
         for site in (0, 1)
@@ -175,16 +175,12 @@ def run_once(config: dict, frame: pd.DataFrame, site_index: np.ndarray, model_na
     federated = _score(_fit(config, model_name, sites), config, tests, site_stats)
     alone = [_score(_fit(config, model_name, [site]), config, tests, site_stats) for site in sites]
     together = _train_set(config, pd.concat([train for train, _, _ in parts]), pd.concat([val for _, val, _ in parts]))
-    pooled = _score(_fit(config, model_name, [together]), config, tests, [together["stats"]] * 2)
+    centralised = _score(_fit(config, model_name, [together]), config, tests, [together["stats"]] * 2)
     return {
         "site1": alone[0],
         "site2": alone[1],
-        "local": {
-            "auroc": float(np.mean([result["auroc"] for result in alone])),
-            "tpr": np.mean([result["tpr"] for result in alone], axis=0),
-        },
         "federated": federated,
-        "pooled": pooled,
+        "centralised": centralised,
     }
 
 
@@ -205,20 +201,21 @@ def _legend(ax: plt.Axes, title: str | None, **kwargs: object) -> None:
         text.set_color(TEXT)
 
 
-def _roc_panel(ax: plt.Axes, title: str, curves: list[tuple[str, str, list[dict]]]) -> None:
+def _roc_panel(ax: plt.Axes, title: str, curves: list[tuple[str, str, str, list[dict]]]) -> None:
+    """Mean ROC with a ± 1 SD band per curve: (colour key, line style, label, one result per seed)."""
     ax.plot([0, 1], [0, 1], color=GRID, linewidth=1.5, zorder=1)
-    for key, label, results in curves:
+    for colour, linestyle, label, results in curves:
         tprs = np.array([result["tpr"] for result in results])
         aurocs = np.array([result["auroc"] for result in results])
         mean = tprs.mean(axis=0)
         ax.fill_between(
-            FPR_GRID, mean - tprs.std(axis=0), mean + tprs.std(axis=0), color=COLORS[key], alpha=0.15, linewidth=0
+            FPR_GRID, mean - tprs.std(axis=0), mean + tprs.std(axis=0), color=COLORS[colour], alpha=0.12, linewidth=0
         )
         ax.plot(
             FPR_GRID,
             mean,
-            color=COLORS[key],
-            linestyle=LINESTYLES[key],
+            color=COLORS[colour],
+            linestyle=linestyle,
             linewidth=2,
             label=f"{label}  {aurocs.mean():.3f} ± {aurocs.std():.3f}",
         )
@@ -228,100 +225,57 @@ def _roc_panel(ax: plt.Axes, title: str, curves: list[tuple[str, str, list[dict]
     ax.set_xlim(0, 1)
     ax.set_ylim(0, 1)
     ax.set_box_aspect(1)
-    _legend(ax, "AUROC, mean ± SD over seeds", loc="lower right")
+    _legend(ax, None, loc="lower right")
 
 
-# The four models of one site cut, top to bottom within its row: (result key, colour key, marker, filled, label)
+# The curves of one site cut: (result key, colour key, line style, label)
 ARMS = (
-    ("site1", "local", "o", False, "First site alone"),
-    ("site2", "local", "s", False, "Second site alone"),
-    ("federated", "federated", "o", True, "Federated"),
-    ("pooled", "pooled", "D", True, "Pooled data"),
+    ("site1", "local", "--", "First site alone"),
+    ("site2", "local", "-.", "Second site alone"),
+    ("federated", "federated", "-", "Federated"),
+    ("centralised", "centralised", ":", "Centralised"),
 )
 
 
-def _split_panel(ax: plt.Axes, title: str, by_split: dict[str, dict], sizes: dict[str, str]) -> None:
-    """One row per site cut; a marker with a ± 1 SD bar for each of the four models trained on it."""
-    lanes = np.linspace(-0.27, 0.27, len(ARMS))  # the y axis is inverted: the first arm is drawn on top
-    for row, split in enumerate(SPLITS):
-        for (key, colour, marker, filled, label), lane in zip(ARMS, lanes, strict=True):
-            aurocs = np.array([result["auroc"] for result in by_split[split][key]])
-            ax.errorbar(
-                aurocs.mean(),
-                row + lane,
-                xerr=aurocs.std(),
-                fmt=marker,
-                markersize=8,
-                color=COLORS[colour],
-                markerfacecolor=COLORS[colour] if filled else "white",
-                markeredgewidth=2,
-                elinewidth=2,
-                label=label if row == 0 else None,
-            )
-    ax.set_yticks(range(len(SPLITS)), [f"{SPLITS[split]}\n{sizes[split]}" for split in SPLITS])
-    ax.invert_yaxis()
-    _style(ax, title)
-    ax.grid(axis="y", visible=False)
-    for tick in ax.get_yticklabels():
-        tick.set_color(TEXT)
-    low, high = ax.get_xlim()
-    ax.set_xlim(low - 0.005, high + 0.005)
-    ax.set_xlabel("AUROC on the held-out persons of both sites", color=TEXT_SECONDARY)
-    _legend(ax, None, loc="upper center", bbox_to_anchor=(0.5, -0.24), ncol=len(ARMS))
-
-
-def draw(models: dict, splits: dict, sizes: dict[str, str], n_seeds: int, shipped: str, output: Path) -> None:
-    fig = plt.figure(figsize=(11, 9.4), facecolor="white")
-    grid = fig.add_gridspec(1, 2, left=0.08, right=0.97, top=0.94, bottom=0.5, wspace=0.22)
+def draw(results: dict, sizes: dict[str, str], n_seeds: int, shipped: str, output: Path) -> None:
+    """Three ROC panels: the two models, then the shipped model under the two cuts that separate the curves."""
+    fig, axes = plt.subplots(1, 3, figsize=(15, 5.7), facecolor="white")
     _roc_panel(
-        fig.add_subplot(grid[0, 0]),
-        "The two models, trained federated\n(like-for-like sites)",
-        [(model, NAMES[model], models[model]["federated"]) for model in MODELS[::-1]],
+        axes[0],
+        f"The two models, trained federated\n{SPLITS[REFERENCE_SPLIT]}",
+        [(model, "-", NAMES[model], results[model][REFERENCE_SPLIT]["federated"]) for model in MODELS[::-1]],
     )
-    _roc_panel(
-        fig.add_subplot(grid[0, 1]),
-        f"Three ways to train the {NAMES[shipped]}\n(a younger site and an older site)",
-        [
-            ("local", "Each site alone", splits[CONTRAST_SPLIT]["local"]),
-            ("federated", "Federated", splits[CONTRAST_SPLIT]["federated"]),
-            ("pooled", "Pooled data", splits[CONTRAST_SPLIT]["pooled"]),
-        ],
-    )
-    _split_panel(
-        fig.add_axes((0.25, 0.14, 0.72, 0.25)),  # a wide left margin: each row is named by its two sites
-        f"The {NAMES[shipped]} under five ways of cutting the cohort into two sites; persons (diagnosed) per site",
-        splits,
-        sizes,
-    )
+    for ax, split in zip(axes[1:], DRAWN_SPLITS, strict=True):
+        _roc_panel(
+            ax,
+            f"{NAMES[shipped]}: {SPLITS[split][0].lower()}{SPLITS[split][1:]}\n{sizes[split]} persons (diagnosed)",
+            [(colour, linestyle, label, results[shipped][split][key]) for key, colour, linestyle, label in ARMS],
+        )
     fig.text(
         0.01,
-        0.008,
-        f"Held-out persons of both sites together; seeds: {n_seeds}; bands and bars = ± 1 SD. "
-        "Synthetic data (Synthea).",
+        0.012,
+        f"Held-out persons of both sites together; legends give AUROC, mean ± SD over {n_seeds} seeds; "
+        "bands = ± 1 SD. Synthetic data (Synthea).",
         color=TEXT_SECONDARY,
         fontsize=8.5,
     )
+    fig.tight_layout(rect=(0, 0.04, 1, 1), w_pad=1.5)
     output.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(output, dpi=150)
 
 
-def _cell(runs: list[dict]) -> str:
-    aurocs = [run["auroc"] for run in runs]
-    return f"{np.mean(aurocs):.3f} ± {np.std(aurocs):.3f}"
-
-
-def tables(models: dict, splits: dict, sizes: dict[str, str]) -> str:
-    lines = ["| Model | Each site alone | Federated | Pooled data |", "| --- | --- | --- | --- |"]
-    for model in MODELS[::-1]:
-        lines.append(f"| {NAMES[model]} | " + " | ".join(_cell(models[model][regime]) for regime in REGIMES) + " |")
-    lines += [
-        "",
-        "| Sites | Persons (diagnosed) | First site alone | Second site alone | Federated | Pooled data |",
-        "| --- | --- | --- | --- | --- | --- |",
+def table(results: dict, sizes: dict[str, str]) -> str:
+    lines = [
+        "| Sites | Persons (diagnosed) | Model | First site alone | Second site alone | Federated | Centralised |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
     ]
     for split, name in SPLITS.items():
-        cells = " | ".join(_cell(splits[split][key]) for key in ("site1", "site2", "federated", "pooled"))
-        lines.append(f"| {name} | {sizes[split]} | {cells} |")
+        for model in MODELS[::-1]:
+            cells = []
+            for key in KEYS:
+                aurocs = [run["auroc"] for run in results[model][split][key]]
+                cells.append(f"{np.mean(aurocs):.3f} ± {np.std(aurocs):.3f}")
+            lines.append(f"| {name} | {sizes[split]} | {NAMES[model]} | " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
 
@@ -336,7 +290,6 @@ def main() -> None:
 
     logging.getLogger("trainer").setLevel(logging.WARNING)
     config = json.loads((TUTORIAL_DIR / "app_files" / "config.json").read_text())
-    shipped = config.get("MODEL", "mlp")
     frame = pd.read_csv(args.data_dir / "dataframe.csv")
     sites = pd.read_csv(args.data_dir / "sites.csv").set_index("person_id").reindex(frame["person_id"])
 
@@ -345,27 +298,18 @@ def main() -> None:
         counts = frame.groupby(sites[split].to_numpy())["label_t2dm"].agg(["size", "sum"])
         sizes[split] = " / ".join(f"{int(n):,} ({int(positive)})" for n, positive in counts.to_numpy())
 
-    keys = ("site1", "site2", *REGIMES)
-    by_split: dict = {split: {key: [] for key in keys} for split in SPLITS}
-    by_model: dict = {model: {key: [] for key in keys} for model in MODELS}
+    results: dict = {model: {split: {key: [] for key in KEYS} for split in SPLITS} for model in MODELS}
     for seed in range(args.seeds):
         seeded = {**config, "SEED": config["SEED"] + seed}
-        jobs = [(split, shipped) for split in SPLITS] + [(REFERENCE_SPLIT, m) for m in MODELS if m != shipped]
-        for split, model in jobs:
-            run = run_once(seeded, frame, sites[split].to_numpy(), model)
-            targets = [by_model[model]] if model != shipped else [by_split[split]]
-            if model == shipped and split == REFERENCE_SPLIT:
-                targets.append(by_model[model])
-            for target in targets:
-                for key in keys:
-                    target[key].append(run[key])
-            print(
-                f"seed {seeded['SEED']} {split:17s} {model:8s} "
-                + " ".join(f"{key}={run[key]['auroc']:.3f}" for key in ("site1", "site2", "federated", "pooled")),
-                flush=True,
-            )
-    draw(by_model, by_split, sizes, args.seeds, shipped, args.output)
-    print(f"\n✅ {args.output}\n\n{tables(by_model, by_split, sizes)}")
+        for split in SPLITS:
+            for model in MODELS:
+                run = run_once(seeded, frame, sites[split].to_numpy(), model)
+                for key in KEYS:
+                    results[model][split][key].append(run[key])
+                scores = " ".join(f"{key}={run[key]['auroc']:.3f}" for key in KEYS)
+                print(f"seed {seeded['SEED']} {split:17s} {model:8s} {scores}", flush=True)
+    draw(results, sizes, args.seeds, config.get("MODEL", "mlp"), args.output)
+    print(f"\n✅ {args.output}\n\n{table(results, sizes)}")
 
 
 if __name__ == "__main__":

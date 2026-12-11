@@ -151,48 +151,51 @@ global model reaches about **0.72 held-out AUROC** after the default 5 rounds, a
 site 2, in about a minute on a laptop CPU. Each site's held-out split holds about 58 diagnosed
 persons, so two runs that differ by 0.02 are not different.
 
-![ROC curves for the two models and the three ways of training, and AUROC under five ways of cutting the cohort into two sites](docs/model_comparison.png)
+![ROC curves: logistic regression against the MLP trained federated, then the MLP trained at each site alone, federated and centralised when one site is small and when the sites differ in age](docs/model_comparison.png)
 
-*Top left: the two models `config.json`'s `MODEL` key offers, trained federated across two
-like-for-like sites. Top right: the MLP trained three ways when one site holds the younger half of
-the cohort and the other the older half. Bottom: the MLP under five ways of cutting the cohort into
-two sites. Held-out persons of both sites together, mean and ± 1 SD over 10 seeds.*
+*Left: the two models `config.json`'s `MODEL` key offers, trained federated across two like-for-like
+sites. Middle and right: the MLP trained at each site alone, federated, and centralised, under the
+two site cuts where the curves separate. Held-out persons of both sites together, mean and ± 1 SD
+over 10 seeds.*
 
-The two models, on like-for-like sites:
+The table has both models under five ways of cutting the cohort into two sites (`--split-by` in the
+dataset builder). **Centralised** is one model trained on both sites' training data put together,
+which a real deployment cannot do; it is the reference federation aims for. AUROC on the held-out
+persons of both sites, mean ± SD over 10 seeds:
 
-| Model | Each site alone | Federated | Pooled data |
-| --- | --- | --- | --- |
-| Logistic regression | 0.706 ± 0.021 | 0.709 ± 0.022 | 0.708 ± 0.021 |
-| MLP | 0.702 ± 0.017 | 0.720 ± 0.019 | 0.719 ± 0.018 |
-
-The MLP, under each way of cutting the sites (`--split-by` in the dataset builder):
-
-| Sites | Persons (diagnosed) | First site alone | Second site alone | Federated | Pooled data |
-| --- | --- | --- | --- | --- | --- |
-| Like-for-like halves (`person_id`) | 8,349 (292) / 8,244 (286) | 0.700 ± 0.024 | 0.705 ± 0.020 | 0.720 ± 0.019 | 0.719 ± 0.018 |
-| Larger / smaller counties (`region`) | 9,458 (309) / 7,135 (269) | 0.708 ± 0.021 | 0.687 ± 0.022 | 0.721 ± 0.017 | 0.715 ± 0.014 |
-| Large / small site (`size`) | 14,984 (538) / 1,609 (40) | 0.715 ± 0.017 | 0.619 ± 0.044 | 0.712 ± 0.016 | 0.717 ± 0.017 |
-| More / fewer diagnosed (`outcome`) | 8,436 (379) / 8,157 (199) | 0.703 ± 0.015 | 0.696 ± 0.016 | 0.721 ± 0.017 | 0.717 ± 0.019 |
-| Younger / older (`age`) | 8,297 (202) / 8,296 (376) | 0.609 ± 0.032 | 0.648 ± 0.015 | 0.670 ± 0.013 | 0.716 ± 0.015 |
+| Sites | Persons (diagnosed) | Model | First site alone | Second site alone | Federated | Centralised |
+| --- | --- | --- | --- | --- | --- | --- |
+| Like-for-like halves (`person_id`) | 8,349 (292) / 8,244 (286) | Logistic regression | 0.705 ± 0.019 | 0.707 ± 0.024 | 0.709 ± 0.022 | 0.708 ± 0.021 |
+| Like-for-like halves (`person_id`) | 8,349 (292) / 8,244 (286) | MLP | 0.700 ± 0.024 | 0.705 ± 0.020 | 0.720 ± 0.019 | 0.719 ± 0.018 |
+| Larger / smaller counties (`region`) | 9,458 (309) / 7,135 (269) | Logistic regression | 0.706 ± 0.020 | 0.707 ± 0.020 | 0.709 ± 0.021 | 0.709 ± 0.020 |
+| Larger / smaller counties (`region`) | 9,458 (309) / 7,135 (269) | MLP | 0.708 ± 0.021 | 0.687 ± 0.022 | 0.721 ± 0.017 | 0.715 ± 0.014 |
+| Large / small site (`size`) | 14,984 (538) / 1,609 (40) | Logistic regression | 0.709 ± 0.021 | 0.673 ± 0.030 | 0.708 ± 0.021 | 0.708 ± 0.022 |
+| Large / small site (`size`) | 14,984 (538) / 1,609 (40) | MLP | 0.715 ± 0.017 | 0.619 ± 0.044 | 0.712 ± 0.016 | 0.717 ± 0.017 |
+| More / fewer diagnosed (`outcome`) | 8,436 (379) / 8,157 (199) | Logistic regression | 0.705 ± 0.022 | 0.705 ± 0.020 | 0.707 ± 0.020 | 0.710 ± 0.021 |
+| More / fewer diagnosed (`outcome`) | 8,436 (379) / 8,157 (199) | MLP | 0.703 ± 0.015 | 0.696 ± 0.016 | 0.721 ± 0.017 | 0.717 ± 0.019 |
+| Younger / older (`age`) | 8,297 (202) / 8,296 (376) | Logistic regression | 0.627 ± 0.026 | 0.679 ± 0.017 | 0.687 ± 0.019 | 0.709 ± 0.020 |
+| Younger / older (`age`) | 8,297 (202) / 8,296 (376) | MLP | 0.609 ± 0.032 | 0.648 ± 0.015 | 0.670 ± 0.013 | 0.716 ± 0.015 |
 
 What the comparison shows:
 
-- **The two models score the same.** The MLP's 0.01 lead over logistic regression is inside the
-  spread between seeds. The signal in these eleven features is close to linear.
-- **Federated matches pooled in four of the five cuts**: like-for-like halves, regions, unequal
-  sizes and unequal diagnosis rates. The data never left the sites and nothing was lost.
-- **A small site gains the most.** With 1,600 persons and 40 diagnosed, a site's own model scores
-  0.62 and varies widely between seeds. The federated model it helps train scores 0.71.
-- **Similar-sized sites gain little.** A site with 8,000 persons already has enough data: its own
-  model is within 0.02 of the federated one, whether the sites are regions or differ in how many
-  are diagnosed.
-- **Federated falls short of pooled when one predictor is distributed differently** (younger /
-  older: 0.67 against 0.72, still above either site alone). Each site standardises its features
-  with its own statistics, so the same standardised age means a different age at each site.
-  Federated statistics would close part of that gap; the tutorial keeps per-site scaling for
-  simplicity.
+- **The two models score the same.** Federated, the MLP leads logistic regression by 0.01, inside
+  the spread between seeds. The signal in these eleven features is close to linear.
+- **Federated matches centralised in four of the five cuts**, for both models: like-for-like
+  halves, regions, unequal sizes and unequal diagnosis rates. The data never left the sites and
+  nothing was lost. Centralised is a reference, not a strict ceiling: where federated scores a few
+  thousandths higher, the difference is smaller than its spread between seeds.
+- **A small site gains the most.** With 1,600 persons and 40 diagnosed, a site's own MLP scores
+  0.62 and varies widely between seeds; the federated model it helps train scores 0.71.
+- **Logistic regression needs less data.** The small site's own logistic regression scores 0.67,
+  and at sites of 8,000 persons it is already within 0.005 of the federated model. The MLP has
+  more to gain from federation (about 0.02 at those sites) and more to lose alone.
+- **Federated falls short of centralised when one predictor is distributed differently** (younger /
+  older: 0.67 against 0.72 for the MLP, 0.69 against 0.71 for logistic regression, still above
+  either site alone). Each site standardises its features with its own statistics, so the same
+  standardised age means a different age at each site. Federated statistics would close part of
+  that gap; the tutorial keeps per-site scaling for simplicity.
 
-The figure and tables come from `make comparison-figure` in this directory (about 10 minutes on a
+The figure and table come from `make comparison-figure` in this directory (about 15 minutes on a
 laptop CPU). It trains with the app's own modules and hyperparameters and averages weights as the
 FedAvg recipe does, outside the simulator; the simulator run above is the check that the two agree.
 
