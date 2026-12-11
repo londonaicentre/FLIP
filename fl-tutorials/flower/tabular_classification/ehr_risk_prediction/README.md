@@ -95,7 +95,7 @@ after the default 5 rounds (0.747 to 0.759 across the rounds of one simulator ru
 differential privacy on). `config.json`'s `MODEL` key switches between the MLP and logistic
 regression; the two score the same on this cohort.
 
-![ROC curves: logistic regression against the MLP, and the MLP trained at each site alone, federated and on pooled data](../../../nvflare/tabular_classification/ehr_risk_prediction/docs/model_comparison.png)
+![ROC curves for the two models and the three ways of training, and AUROC under five ways of cutting the cohort into two sites](../../../nvflare/tabular_classification/ehr_risk_prediction/docs/model_comparison.png)
 
 The comparison behind the figure, and what it shows, is in the
 [FLARE README](../../../nvflare/tabular_classification/ehr_risk_prediction/README.md#expected-performance).

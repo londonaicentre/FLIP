@@ -89,8 +89,10 @@ def tables() -> dict[str, pd.DataFrame]:
             "person_id": [1, 2, 3, 4, 5, 6, 7],
             "gender_concept_id": [8532, 8507, 8532, 8507, 8532, 8507, 8532],
             "year_of_birth": [1960, 1985, 1990, 1970, 2000, 1950, 1970],
+            "location_id": [10, 20, 10, 10, 10, 10, 10],
         }
     )
+    location = pd.DataFrame({"location_id": [10, 20], "county": ["Big County", "Small County"]})
     condition = pd.DataFrame(
         [
             (1, PREDIABETES, "2010-05-01"),  # before the look-back: flags, but is not counted
@@ -148,6 +150,7 @@ def tables() -> dict[str, pd.DataFrame]:
     death = pd.DataFrame([(6, "2015-06-06"), (7, "2020-01-01")], columns=["person_id", "death_date"])
     return {
         "person": person,
+        "location": location,
         "condition_occurrence": condition,
         "visit_occurrence": visit,
         "observation": observation,
@@ -236,7 +239,7 @@ def test_write_outputs_splits_sites_by_person_id_modulo(
 ):
     """site<k> holds person_id % num_sites == k-1 — the convention the trust loader also uses."""
     frame = build.derive_features(tables)
-    build.write_outputs(frame, tmp_path, num_sites=2)
+    build.write_outputs(frame, build.site_table(frame, tables, 2), tmp_path)
 
     everyone = pd.read_csv(tmp_path / "dataframe.csv")
     site1 = pd.read_csv(tmp_path / "site1" / "dataframe.csv")
@@ -249,12 +252,42 @@ def test_write_outputs_splits_sites_by_person_id_modulo(
     assert "positives" in capsys.readouterr().err
 
 
-def test_write_outputs_can_split_sites_by_age(build: ModuleType, tables: dict[str, pd.DataFrame], tmp_path: Path):
-    """--split-by age: equal-sized age bands, youngest first, so the sites' populations differ."""
+def test_site_table_gives_every_split_for_every_person(build: ModuleType, tables: dict[str, pd.DataFrame]):
+    """One row per cohort person, one column per --split-by choice, each a 0-based site index."""
     frame = build.derive_features(tables)
-    build.write_outputs(frame, tmp_path, num_sites=2, split_by="age")
+    sites = build.site_table(frame, tables, 2).set_index("person_id")
 
-    site1 = pd.read_csv(tmp_path / "site1" / "dataframe.csv")
-    site2 = pd.read_csv(tmp_path / "site2" / "dataframe.csv")
-    assert sorted(site1["person_id"]) == [2, 7]  # aged 31 and 46
-    assert sorted(site2["person_id"]) == [1]  # aged 56
+    assert sorted(sites.index) == [1, 2, 7]
+    assert list(sites.columns) == [build.SPLIT_COLUMNS[split] for split in build.SPLITS]
+    assert sites["person_id_modulo"].to_dict() == {1: 1, 2: 0, 7: 1}
+    # Persons 1 and 7 live in the larger county, which is dealt first; person 2 in the smaller one.
+    assert sites["region"].to_dict() == {1: 0, 2: 1, 7: 0}
+    # Aged 31 and 46 in the younger band, 56 in the older.
+    assert sites["age"].to_dict() == {1: 1, 2: 0, 7: 0}
+
+
+def test_size_and_outcome_splits_on_a_larger_cohort(build: ModuleType):
+    """size: nine persons in ten at the first of two sites. outcome: the diagnosed dealt 2 : 1."""
+    frame = pd.DataFrame({"person_id": range(600), "age": 40, "label_t2dm": [1] * 300 + [0] * 300})
+    tables = {
+        "person": pd.DataFrame({"person_id": range(600), "location_id": 1}),
+        "location": pd.DataFrame({"location_id": [1], "county": ["Only County"]}),
+    }
+    sites = build.site_table(frame, tables, 2)
+
+    assert sites["size"].value_counts().to_dict() == {0: 540, 1: 60}
+    diagnosed = sites.loc[frame["label_t2dm"] == 1, "outcome"].value_counts().to_dict()
+    undiagnosed = sites.loc[frame["label_t2dm"] == 0, "outcome"].value_counts().to_dict()
+    assert diagnosed == {0: 200, 1: 100}
+    assert undiagnosed == {0: 150, 1: 150}
+    assert set(sites["region"]) == {0}, "one county cannot be cut in two"
+
+
+def test_write_outputs_writes_the_chosen_split(build: ModuleType, tables: dict[str, pd.DataFrame], tmp_path: Path):
+    """--split-by picks which column of sites.csv becomes site<k>/."""
+    frame = build.derive_features(tables)
+    build.write_outputs(frame, build.site_table(frame, tables, 2), tmp_path, split_by="age")
+
+    assert sorted(pd.read_csv(tmp_path / "site1" / "dataframe.csv")["person_id"]) == [2, 7]
+    assert sorted(pd.read_csv(tmp_path / "site2" / "dataframe.csv")["person_id"]) == [1]
+    assert list(pd.read_csv(tmp_path / "sites.csv").columns) == ["person_id", *build.SPLIT_COLUMNS.values()]

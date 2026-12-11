@@ -9,25 +9,23 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Build the EHR risk-prediction tutorial dataframe from the public Synthea-in-OMOP dataset.
+"""Build the EHR risk-prediction tutorial dataframe from a Synthea cohort in OMOP CDM tables.
 
-Downloads three OMOP CDM tables of the fully synthetic 1k-person Synthea dataset from the
-AWS Open Data Registry (https://registry.opendata.aws/synthea-omop/ — anonymous HTTPS, no
-credentials, ~5 MB total) and derives the training CSVs the tutorial's ``.env.app`` points at:
+Reads seven OMOP tables (person, location, condition_occurrence, visit_occurrence, observation,
+measurement, death) as CSVs under ``--base-url`` and derives the training CSVs the tutorial's
+``.env.app`` points at:
 
-    <output-dir>/dataframe.csv           # every person (the DEV_DATAFRAME fallback)
-    <output-dir>/site1/dataframe.csv     # person_id % num_sites == 0
-    <output-dir>/site2/dataframe.csv     # person_id % num_sites == 1
+    <output-dir>/dataframe.csv           # every person at risk (the DEV_DATAFRAME fallback)
+    <output-dir>/sites.csv               # every person's site under each --split-by choice
+    <output-dir>/site1/dataframe.csv     # the first site under --split-by (default: person_id modulo)
+    <output-dir>/site2/dataframe.csv     # the second
 
 The feature/label logic deliberately mirrors the tutorial's ``query.sql`` (the OMOP SQL a
-deployed run sends to each trust): binary pre-diagnosis condition-history flags + visit and
-condition counts + demographics, labelled with first type-2-diabetes diagnosis. Sites are
-split by ``person_id`` modulo — the same convention ``omop_db_tools.dataset`` uses for the
-mock trusts. Change either file's feature logic and change the other to match.
-
-Note the 1k Synthea-OMOP export carries no numeric measurement values (``value_as_number``
-is empty throughout), which is why the features are condition-history flags rather than
-labs/vitals.
+deployed run sends to each trust): a landmark cohort of adults at risk on the index date, history
+flags, look-back counts and last measurements, labelled with a first type-2-diabetes diagnosis in
+follow-up. Change either file's feature logic and change the other to match. The default site
+split is ``person_id`` modulo, the convention ``omop_db_tools.dataset`` uses for the mock trusts;
+``site_table`` describes the others.
 
 Run via the Makefile (``make -C fl-tutorials download-synthea-data``), which invokes:
     uv run --project synthea python synthea/build_synthea_dataframe.py --output-dir ../data/synthea
@@ -48,10 +46,11 @@ import pandas as pd
 
 # The 1k-person split of the Synthea-in-OMOP dataset on the AWS Open Data Registry.
 DEFAULT_BASE_URL = "https://synthea-omop.s3.amazonaws.com/synthea1k"
-TABLES = ("person", "condition_occurrence", "visit_occurrence", "observation", "measurement", "death")
+TABLES = ("person", "location", "condition_occurrence", "visit_occurrence", "observation", "measurement", "death")
 
 REQUIRED_COLUMNS = {
-    "person": ["person_id", "gender_concept_id", "year_of_birth"],
+    "person": ["person_id", "gender_concept_id", "year_of_birth", "location_id"],
+    "location": ["location_id", "county"],
     "condition_occurrence": ["person_id", "condition_source_value", "condition_start_date"],
     "visit_occurrence": ["person_id", "visit_start_date"],
     "observation": ["person_id", "observation_source_value", "observation_date"],
@@ -94,6 +93,10 @@ FEATURE_COLUMNS = [
     *MEASUREMENTS,
 ]
 
+# The ways to cut the cohort into sites; `sites.csv` carries all of them, `--split-by` picks the one
+# written to site<k>/. See site_table() for what each does.
+SPLITS = ("person_id", "region", "size", "outcome", "age")
+
 # Below this many positives per site the AUROC on a 20% validation split becomes mostly
 # noise; the tutorial README documents switching the label (e.g. to another SNOMED code)
 # as the fix.
@@ -113,10 +116,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--num-sites", type=int, default=2, help="Number of site splits to write")
     parser.add_argument(
         "--split-by",
-        choices=("person_id", "age"),
+        choices=SPLITS,
         default="person_id",
-        help="How sites are cut: person_id modulo (like-for-like sites, the trust loader's convention) "
-        "or age bands of equal size (sites whose populations differ)",
+        help="How sites are cut: person_id modulo (like-for-like sites, the trust loader's convention), "
+        "region (the larger counties against the smaller), size (one large site, the rest small), "
+        "outcome (sites with different diagnosis rates) or age (age bands of equal size)",
     )
     return parser.parse_args()
 
@@ -226,22 +230,70 @@ def derive_features(tables: dict[str, pd.DataFrame]) -> pd.DataFrame:
     return frame[["person_id", *FEATURE_COLUMNS, "label_t2dm"]]
 
 
-def site_of(frame: pd.DataFrame, num_sites: int, split_by: str) -> pd.Series:
-    """The 0-based site index of each row."""
-    if split_by == "age":
-        # Equal-sized age bands, youngest first; ties broken by person_id so the cut is reproducible.
-        rank = frame.sort_values(["age", "person_id"]).index
-        return pd.Series(range(len(frame)), index=rank).reindex(frame.index) * num_sites // len(frame)
-    return frame["person_id"] % num_sites
+def _bands(frame: pd.DataFrame, order: list[str], num_sites: int) -> pd.Series:
+    """Equal-sized bands along ``order`` (ties broken by person_id), as a 0-based site index."""
+    rank = frame.sort_values([*order, "person_id"]).index
+    return pd.Series(range(len(frame)), index=rank).reindex(frame.index) * num_sites // len(frame)
 
 
-def write_outputs(frame: pd.DataFrame, output_dir: Path, num_sites: int, split_by: str = "person_id") -> None:
+def site_table(frame: pd.DataFrame, tables: dict[str, pd.DataFrame], num_sites: int) -> pd.DataFrame:
+    """The 0-based site of every person under each way of cutting the cohort (one column per split).
+
+    ``person_id``  person_id modulo: like-for-like sites.
+    ``region``     whole counties, the most populous first, dealt to sites in equal shares: sites that
+                   differ the way real catchment areas do.
+    ``size``       the first site holds 90% of the persons when there are two sites (each further
+                   site takes a tenth): a small site beside a large one.
+    ``outcome``    the diagnosed are dealt to sites in the ratio n : n-1 : ... : 1, the undiagnosed
+                   evenly: sites whose diagnosis rates differ.
+    ``age``        age bands of equal size, youngest first: a strong shift in one predictor.
+    """
+    if not 2 <= num_sites <= 10:
+        raise SystemExit("❌ --num-sites must be between 2 and 10")
+    person_id = frame["person_id"]
+    sites = pd.DataFrame({"person_id": person_id, "person_id_modulo": person_id % num_sites})
+
+    person = tables["person"].merge(tables["location"], on="location_id", how="left")
+    county = person_id.map(person.set_index("person_id")["county"]).fillna("")
+    county_size = county.map(county.value_counts())
+    ahead = (
+        frame.assign(county=county, county_size=county_size)
+        .sort_values(["county_size", "county", "person_id"], ascending=[False, True, True])
+        .groupby("county", sort=False)
+        .ngroup()
+    )
+    # Persons in counties larger than this one, as a share of the cohort, picks the county's site.
+    people_ahead = ahead.map(county_size.groupby(ahead).first().cumsum().shift(fill_value=0))
+    sites["region"] = (people_ahead * num_sites // len(frame)).clip(upper=num_sites - 1).reindex(frame.index)
+
+    sites["size"] = (person_id % 10 - (10 - num_sites)).clip(lower=0)
+
+    shares = [share for site in range(num_sites) for share in [site] * (num_sites - site)]
+    diagnosed = (person_id % len(shares)).map(dict(enumerate(shares)))
+    sites["outcome"] = diagnosed.where(frame["label_t2dm"] == 1, person_id % num_sites)
+
+    sites["age"] = _bands(frame, ["age"], num_sites)
+    return sites.astype(int)
+
+
+SPLIT_COLUMNS = {
+    "person_id": "person_id_modulo",
+    "region": "region",
+    "size": "size",
+    "outcome": "outcome",
+    "age": "age",
+}
+
+
+def write_outputs(frame: pd.DataFrame, sites: pd.DataFrame, output_dir: Path, split_by: str = "person_id") -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
     frame.to_csv(output_dir / "dataframe.csv", index=False)
+    sites.to_csv(output_dir / "sites.csv", index=False)
     print(f"✅ {output_dir / 'dataframe.csv'}: {len(frame)} persons, {frame['label_t2dm'].sum()} positive")
+    print(f"✅ {output_dir / 'sites.csv'}: every person's site under each of {', '.join(SPLITS)}")
 
-    site_index = site_of(frame, num_sites, split_by)
-    for site in range(1, num_sites + 1):
+    site_index = sites[SPLIT_COLUMNS[split_by]].to_numpy()
+    for site in range(1, int(site_index.max()) + 2):
         site_frame = frame[site_index == site - 1]
         site_dir = output_dir / f"site{site}"
         site_dir.mkdir(parents=True, exist_ok=True)
@@ -261,7 +313,7 @@ def main() -> None:
     cache_dir = args.cache_dir or (args.output_dir / ".synthea-raw")
     tables = fetch_tables(args.base_url, cache_dir)
     frame = derive_features(tables)
-    write_outputs(frame, args.output_dir, args.num_sites, args.split_by)
+    write_outputs(frame, site_table(frame, tables, args.num_sites), args.output_dir, args.split_by)
 
 
 if __name__ == "__main__":
