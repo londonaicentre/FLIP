@@ -21,8 +21,8 @@ agent in the Trust's own namespace notices that the hub has moved to a new relea
 release for the operator, when it is safe to.
 
 Automatic upgrades are for **Kubernetes Trusts** (Helm, including AKS and EKS). A Trust on Docker Compose keeps the
-manual upgrade, ``make upgrade-onprem-trust``: the switch on My Trust does nothing for it, and its card shows when it
-is behind the hub.
+manual upgrade, ``make upgrade-onprem-trust``: My Trust does not offer it the switch, and its card shows when it is
+behind the hub.
 
 The switch lives on the **My Trust** page and belongs to the Trust. A Trust Admin controls it for their own Trust; a
 FLIP admin can change it for support, from the same page (the **Trust** picker), and the card then tells the Trust's
@@ -390,7 +390,8 @@ two version boxes show what the Trust runs and what the hub runs. The line under
        running, it is outside the window, the Trust is not healthy (with the check that failed), or the agent has
        not checked in recently.
    * - **Behind the hub**
-     - A newer release exists and the switch is off.
+     - A newer release exists and the switch is off. For a Trust with no upgrade agent the card says only that an
+       operator upgrades it by hand.
    * - **Upgrading**
      - The agent holds the upgrade. No new training job is sent to this Trust until it finishes.
    * - **Failed**
@@ -480,6 +481,11 @@ Turning it on or off
 - **Defaults.** The agent is off in the chart and the switch is off on the hub, so every Trust starts **off** — no
   live site is surprised. The operator enables the agent at deploy time, then a Trust Admin opts in from My Trust,
   and the setting can be turned off there at any time.
+- **The switch needs the agent.** My Trust offers the switch and the maintenance window only once the Trust's agent
+  has checked in with the hub, which it does every hour whether the switch is on or off. Until then the card reads
+  *Not available*: that is a Trust on Docker Compose, a chart deployed without the agent, or an agent installed
+  within the last hour (``make -C trust/deploy/helm upgrade-agent-tick DRY_RUN=1`` checks in at once). A switch that
+  is already on can always be switched off.
 - **XNAT.** A Trust that runs XNAT is upgraded like any other. The agent runs ``xnat-init`` on every upgrade, so a
   release that changes XNAT's configuration takes effect; and before a release that moves ``xnat-db`` to a new
   PostgreSQL major, the chart stops ``xnat-web`` and dumps the ``xnat`` database beside the running cluster for the
@@ -501,7 +507,7 @@ Turning it on or off
 - **Changing it during an upgrade.** An upgrade already running finishes. The new setting applies from the next
   release.
 - **Not covered.** A Trust on Docker Compose (on-prem, the EC2 Trust, a TRE host) is upgraded by its operator with
-  ``make upgrade-onprem-trust``.
+  ``make upgrade-onprem-trust``. It has no agent, so My Trust does not offer it the switch.
 
 .. _auto-upgrade-busy-trust:
 

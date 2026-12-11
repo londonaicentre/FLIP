@@ -229,6 +229,7 @@ describe("trust-service", () => {
     describe("auto-upgrade", () => {
         const policy: IAutoUpgrade = {
             enabled: true,
+            agentSeen: true,
             targetRelease: "v0.11.0",
             currentRelease: "v0.10.0",
             windowStart: "22:00",

@@ -189,6 +189,9 @@ export type AutoUpgradeBlocker =
 /** The auto-upgrade policy and status of one trust, as its Trust Admin sees it. */
 export interface IAutoUpgrade {
     enabled: boolean;
+    // Whether an upgrade agent has ever checked in for this trust. False for a trust that cannot upgrade
+    // itself: one on Docker Compose, or a Kubernetes trust deployed without the agent.
+    agentSeen: boolean;
     // The release the hub runs, i.e. what the trust upgrades to; null until the hub reports one.
     targetRelease: string | null;
     // The release the trust's FL client reports; null when the trust has not reported one.
