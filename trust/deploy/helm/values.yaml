@@ -796,7 +796,7 @@ orthanc:
 xnat:
   enabled: true
   image:
-    # Beats global.image.tag for xnat-web, xnat-db and xnat-nginx together (the kit's
+    # Beats global.image.tag for xnat-web, xnat-db and web-proxy together (the kit's
     # XNAT_TAG, the same role it plays for the compose stack in trust/xnat/Makefile).
     pin: ""
   initJob:
@@ -945,31 +945,75 @@ xnat:
       limits:
         memory: "2Gi"
         cpu: "500m"
-  nginx:
-    enabled: true
-    image:
-      repository: ghcr.io/londonaicentre/xnat-nginx
-      tag: stag
-      pullPolicy: Always
-    service:
-      port: 80
-      type: ClusterIP
-    probes:
-      liveness:
-        initialDelaySeconds: 10
-        periodSeconds: 10
-        timeoutSeconds: 5
-      readiness:
-        initialDelaySeconds: 5
-        periodSeconds: 5
-        timeoutSeconds: 3
-    resources:
-      requests:
-        memory: "128Mi"
-        cpu: "100m"
-      limits:
-        memory: "256Mi"
-        cpu: "200m"
+
+# ---------------------------------------------------------------------------
+# web-proxy — the trust web UIs over HTTPS (FLIP#2549)
+# ---------------------------------------------------------------------------
+# The one way a browser reaches XNAT, Orthanc's UI and MONAI Label: an HTTPS listener per UI the
+# chart runs, each behind a Service of its own (web-proxy-xnat, -orthanc, -monailabel). xnat-web,
+# orthanc and monailabel themselves stay ClusterIP. Nothing is exposed by default; a site sets a
+# listener's service to NodePort or LoadBalancer, with allowedCIDRs naming who may browse to it.
+webProxy:
+  enabled: true
+  image:
+    repository: ghcr.io/londonaicentre/web-proxy
+    # Pinned with xnat-web and xnat-db by xnat.image.pin.
+    tag: stag
+    pullPolicy: Always
+  # Run beside xnat-web, so with externalTrafficPolicy: Local every UI and the DICOM receiver answer
+  # on one node address. Set false to place the pod yourself, and list its node in tls.hostnames.
+  coScheduleWithXnat: true
+  tls:
+    # The names and addresses clinicians type, for the certificate the proxy makes under its own
+    # name-constrained CA. Fetch the CA for their browsers with
+    #   kubectl -n <namespace> exec deploy/<release>-flip-trust-web-proxy -- cat /etc/nginx/tls/ca.crt
+    hostnames: []
+    # A kubernetes.io/tls Secret holding the site's own certificate (tls.crt, tls.key), used instead.
+    existingSecret: ""
+    # Where the generated CA lives. Kept on uninstall and rollback: clinicians have installed it.
+    persistence:
+      size: 64Mi
+      storageClassName: ""
+  listeners:
+    xnat:
+      service:
+        type: ClusterIP
+        port: 443
+        # A fixed port for NodePort, e.g. 30069; empty lets Kubernetes pick.
+        nodePort: ""
+        annotations: {}
+      # Who may browse to the listener once exposed; required then, and never 0.0.0.0/0.
+      allowedCIDRs: []
+    orthanc:
+      service:
+        type: ClusterIP
+        port: 8444
+        nodePort: ""
+        annotations: {}
+      allowedCIDRs: []
+    monailabel:
+      service:
+        type: ClusterIP
+        port: 8445
+        nodePort: ""
+        annotations: {}
+      allowedCIDRs: []
+  probes:
+    liveness:
+      initialDelaySeconds: 10
+      periodSeconds: 10
+      timeoutSeconds: 5
+    readiness:
+      initialDelaySeconds: 5
+      periodSeconds: 5
+      timeoutSeconds: 3
+  resources:
+    requests:
+      memory: "128Mi"
+      cpu: "100m"
+    limits:
+      memory: "256Mi"
+      cpu: "200m"
 
 # ---------------------------------------------------------------------------
 # MONAI Label — optional AI-assisted annotation in the XNAT OHIF viewer

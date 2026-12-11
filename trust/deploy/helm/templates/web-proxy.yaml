@@ -1,0 +1,172 @@
+# Copyright (c) 2026 Guy's and St Thomas' NHS Foundation Trust & King's College London
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#     http://www.apache.org/licenses/LICENSE-2.0
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+{{- /*
+The one way a browser reaches the trust's web UIs (FLIP#2549): an HTTPS listener per UI, each with
+a Service of its own, ClusterIP unless the site exposes it (webProxy.listeners.<name>.service). The
+image (trust/xnat/nginx) writes a listener for each WEB_PROXY_<NAME>_UPSTREAM and makes the
+certificate in /etc/nginx/tls, unless the site's own is there.
+*/}}
+{{- $listeners := include "flip-trust.webProxyListeners" . | fromJsonArray }}
+{{- if and .Values.webProxy.enabled $listeners }}
+{{- $tlsClaim := printf "%s-web-proxy-tls" (include "flip-trust.fullname" .) }}
+{{- range $listeners }}
+{{- $service := (index $.Values.webProxy.listeners .name).service }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web-proxy-{{ .name }}
+  namespace: {{ include "flip-trust.namespace" $ }}
+  labels:
+    {{- include "flip-trust.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: web-proxy
+  {{- with $service.annotations }}
+  # Quoted: Kubernetes refuses a non-string annotation, and `true` in a values file is a boolean.
+  annotations:
+    {{- range $key, $value := . }}
+    {{ $key }}: {{ $value | toString | quote }}
+    {{- end }}
+  {{- end }}
+spec:
+  type: {{ $service.type }}
+  {{- if ne $service.type "ClusterIP" }}
+  # Keep the browser's address: SNAT to the node's would never match the listener's
+  # NetworkPolicy. Only the node running the proxy answers, the one xnat-web runs on by default.
+  externalTrafficPolicy: Local
+  {{- end }}
+  ports:
+    - name: https
+      port: {{ $service.port }}
+      targetPort: {{ .port }}
+      protocol: TCP
+      {{- if and (ne $service.type "ClusterIP") $service.nodePort }}
+      nodePort: {{ $service.nodePort }}
+      {{- end }}
+  selector:
+    {{- include "flip-trust.selectorLabels" $ | nindent 4 }}
+    app.kubernetes.io/component: web-proxy
+{{- end }}
+{{- if not .Values.webProxy.tls.existingSecret }}
+---
+# The generated CA and certificate. Clinicians install the CA, so it outlives restarts and upgrades,
+# and `keep` stops a rollback or an uninstall deleting it. The image makes a new one only when
+# WEB_TLS_HOSTNAMES changes.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $tlsClaim }}
+  namespace: {{ include "flip-trust.namespace" . }}
+  labels:
+    {{- include "flip-trust.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web-proxy
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- with .Values.webProxy.tls.persistence.storageClassName }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.webProxy.tls.persistence.size }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "flip-trust.fullname" . }}-web-proxy
+  namespace: {{ include "flip-trust.namespace" . }}
+  labels:
+    {{- include "flip-trust.labels" . | nindent 4 }}
+    app.kubernetes.io/component: web-proxy
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "flip-trust.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: web-proxy
+  template:
+    metadata:
+      labels:
+        {{- include "flip-trust.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: web-proxy
+    spec:
+      {{- if .Values.imagePullSecrets }}
+      imagePullSecrets:
+{{ include "flip-trust.imagePullSecrets" . | nindent 8 }}
+      {{- end }}
+      # nginx (uid 101) writes the generated certificate; a fresh cloud disk mounts root-owned.
+      securityContext:
+        fsGroup: 101
+      {{- if and .Values.webProxy.coScheduleWithXnat .Values.xnat.enabled .Values.xnat.web.enabled }}
+      # With externalTrafficPolicy: Local the listeners answer on this pod's node: beside xnat-web,
+      # every UI and the DICOM receiver share one address for the firewall and the certificate.
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  {{- include "flip-trust.selectorLabels" . | nindent 18 }}
+                  app.kubernetes.io/component: xnat-web
+              topologyKey: kubernetes.io/hostname
+      {{- end }}
+      containers:
+        - name: nginx
+          image: "{{ .Values.webProxy.image.repository }}:{{ include "flip-trust.imageTag" (dict "pin" .Values.xnat.image.pin "global" .Values.global.image.tag "own" .Values.webProxy.image.tag) }}"
+          imagePullPolicy: {{ .Values.webProxy.image.pullPolicy }}
+          env:
+            {{- range $listeners }}
+            - name: WEB_PROXY_{{ upper .name }}_UPSTREAM
+              value: {{ .upstream | quote }}
+            {{- end }}
+            - name: WEB_TLS_HOSTNAMES
+              value: {{ join "," .Values.webProxy.tls.hostnames | quote }}
+          ports:
+            {{- range $listeners }}
+            - name: {{ .name | trunc 15 }}
+              containerPort: {{ .port }}
+              protocol: TCP
+            {{- end }}
+          volumeMounts:
+            - name: tls
+              mountPath: /etc/nginx/tls
+            - name: tmp
+              mountPath: /tmp
+          {{- $probePort := (first $listeners).port }}
+          livenessProbe:
+            tcpSocket:
+              port: {{ $probePort }}
+            initialDelaySeconds: {{ .Values.webProxy.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.webProxy.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.webProxy.probes.liveness.timeoutSeconds }}
+          readinessProbe:
+            tcpSocket:
+              port: {{ $probePort }}
+            initialDelaySeconds: {{ .Values.webProxy.probes.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.webProxy.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.webProxy.probes.readiness.timeoutSeconds }}
+          resources:
+            {{- toYaml .Values.webProxy.resources | nindent 12 }}
+      volumes:
+        - name: tls
+          {{- if .Values.webProxy.tls.existingSecret }}
+          secret:
+            secretName: {{ .Values.webProxy.tls.existingSecret }}
+          {{- else }}
+          persistentVolumeClaim:
+            claimName: {{ $tlsClaim }}
+          {{- end }}
+        # The listener configs the image writes at start.
+        - name: tmp
+          emptyDir: {}
+{{- end }}

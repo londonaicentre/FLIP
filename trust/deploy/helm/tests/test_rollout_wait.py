@@ -53,7 +53,7 @@ def test_core_services_are_waited_on():
             wl("deployment", "t-orthanc", "orthanc"),
             wl("statefulset", "t-xnat-db", "xnat-db"),
             wl("deployment", "t-xnat-web", "xnat-web"),
-            wl("deployment", "t-xnat-nginx", "xnat-nginx"),
+            wl("deployment", "t-web-proxy", "web-proxy"),
         ]
     )
     assert skipped == []

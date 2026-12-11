@@ -363,3 +363,22 @@ deploy passes its hash as secrets.xnatCredentialsChecksum.
 {{- .Values.secrets.xnatCredentialsChecksum -}}
 {{- end -}}
 {{- end }}
+
+{{/*
+web-proxy's listeners, one per trust web UI that this install runs (FLIP#2549), as a JSON list of
+{name, port, upstream}. The port is the listener's own in the image (trust/xnat/nginx/40-web-proxy-listeners.sh).
+Orthanc's only when the chart runs it: an external PACS's UI is the site's.
+*/}}
+{{- define "flip-trust.webProxyListeners" -}}
+{{- $listeners := list }}
+{{- if and .Values.xnat.enabled .Values.xnat.web.enabled }}
+{{- $listeners = append $listeners (dict "name" "xnat" "port" 8443 "upstream" (printf "xnat-web:%v" .Values.xnat.web.service.port)) }}
+{{- end }}
+{{- if .Values.orthanc.enabled }}
+{{- $listeners = append $listeners (dict "name" "orthanc" "port" 8444 "upstream" (printf "orthanc:%v" .Values.orthanc.service.port)) }}
+{{- end }}
+{{- if .Values.monailabel.enabled }}
+{{- $listeners = append $listeners (dict "name" "monailabel" "port" 8445 "upstream" (printf "monailabel:%v" .Values.monailabel.port)) }}
+{{- end }}
+{{- toJson $listeners }}
+{{- end }}
