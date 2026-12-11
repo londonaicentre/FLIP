@@ -133,6 +133,10 @@ class AutoUpgradeView(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     enabled: bool
+    # Whether an upgrade agent has ever asked for this trust's policy. The hub does not record how a trust is
+    # deployed; a trust no agent has checked in for (Docker Compose, or a chart without the agent) cannot upgrade
+    # itself, so the UI does not offer it the switch.
+    agent_seen: bool = Field(default=False, alias="agentSeen")
     target_release: str | None = Field(default=None, alias="targetRelease")
     current_release: str | None = Field(default=None, alias="currentRelease")
     window_start: str | None = Field(default=None, alias="windowStart")
