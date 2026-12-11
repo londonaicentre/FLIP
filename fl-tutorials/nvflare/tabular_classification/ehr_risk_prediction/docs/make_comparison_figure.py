@@ -275,7 +275,9 @@ def table(results: dict, sizes: dict[str, str]) -> str:
             cells = [f"{np.mean(a):.3f} ± {np.std(a):.3f}" for a in aurocs]
             best = max(cell[:5] for cell in cells)  # the row's highest mean, as printed, in bold
             cells = [f"**{cell}**" if cell.startswith(best) else cell for cell in cells]
-            lines.append(f"| {name} | {sizes[split]} | {NAMES[model]} | " + " | ".join(cells) + " |")
+            # The sites are named on the first of their two rows only.
+            sites = f"| {name} | {sizes[split]} |" if model == MODELS[-1] else "| | |"
+            lines.append(f"{sites} {NAMES[model]} | " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
 
