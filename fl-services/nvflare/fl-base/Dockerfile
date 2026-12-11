@@ -10,7 +10,7 @@
 # limitations under the License.
 #
 
-FROM python:3.13-slim-bookworm AS base
+FROM python:3.13-slim-trixie AS base
 
 ARG LOCAL_DEV=false
 # Job code runs as the image user, so everything it imports stays root-owned. PYTHONSAFEPATH keeps the
