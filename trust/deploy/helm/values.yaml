@@ -776,7 +776,7 @@ orthanc:
   # networkPolicies.allowedIngressCIDRsWithPorts (port 4242).
   dicomService:
     type: ClusterIP
-    # A fixed port for NodePort; empty lets Kubernetes pick.
+    # The node port of a NodePort, required: the senders need a fixed one to dial.
     nodePort: ""
     annotations: {}
   persistence:
@@ -989,7 +989,8 @@ webProxy:
       service:
         type: ClusterIP
         port: 443
-        # A fixed port for NodePort, e.g. 30443; empty lets Kubernetes pick.
+        # The node port of a NodePort, e.g. 30443, required: bookmarks, the firewall rule and MONAI Label's
+        # publicUrl need a fixed one.
         nodePort: ""
         annotations: {}
       # Who may browse to the listener once exposed; required then, and never 0.0.0.0/0.

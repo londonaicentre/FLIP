@@ -449,7 +449,8 @@ further consequences on a real trust:
   publishes the port on loopback only, and the trust host gains no listener reachable from the
   network (the trust deployment model is otherwise strictly outbound). That default is deliberately *not* browser-usable
   from another machine. To give clinicians access, set `MONAI_LABEL_BIND_HOST` to an interface you
-  have explicitly firewalled to the clinical network, and `MONAI_LABEL_PUBLIC_URL` to match. On
+  have explicitly firewalled to the clinical network, `MONAI_LABEL_PUBLIC_URL` to match, and add that
+  address to `WEB_TLS_HOSTNAMES` so the certificate names it. On
   Kubernetes, expose `webProxy.listeners.monailabel` with its `allowedCIDRs` (the chart README,
   "Opening the trust web UIs").
 

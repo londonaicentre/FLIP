@@ -402,6 +402,9 @@ A browser reaches the trust web UIs only through web-proxy, and only from the ra
 {{- if not $listener.allowedCIDRs }}
 {{- fail (printf "webProxy.listeners.%s.service.type is %s but webProxy.listeners.%s.allowedCIDRs is empty: list the ranges clinicians browse from. The listener's NetworkPolicy admits only those." .name $listener.service.type .name) }}
 {{- end }}
+{{- if not $.Values.networkPolicies.enabled }}
+{{- fail (printf "webProxy.listeners.%s.service.type is %s but networkPolicies.enabled is false: the listener's allowedCIDRs are enforced only by its NetworkPolicy, so it would be open to every source. Keep network policies on, or set the listener back to ClusterIP while they are off." .name $listener.service.type) }}
+{{- end }}
 {{- range $listener.allowedCIDRs }}
 {{- if eq (trim .) "0.0.0.0/0" }}
 {{- fail (printf "webProxy.listeners.%s.allowedCIDRs contains 0.0.0.0/0, which opens the UI to every source rather than the site's clinicians. Scope it to their ranges. (This matches the literal 0.0.0.0/0 only: Helm cannot evaluate a CIDR, so 0.0.0.0/1 and ::/0 pass this check and are forbidden by the same rule.)" $name) }}
@@ -415,6 +418,9 @@ A browser reaches the trust web UIs only through web-proxy, and only from the ra
 {{- /* Orthanc answers C-FIND and C-MOVE to XNAT's AE title from any caller, so its DICOM port opens
 only to the senders' addresses listed for 4242. */}}
 {{- if and .Values.orthanc.enabled (ne .Values.orthanc.dicomService.type "ClusterIP") }}
+{{- if not .Values.networkPolicies.enabled }}
+{{- fail (printf "orthanc.dicomService.type is %s but networkPolicies.enabled is false: the ranges on port 4242 are enforced only by NetworkPolicy, so Orthanc's DICOM port would be open to every source. Keep network policies on, or set orthanc.dicomService.type back to ClusterIP while they are off." .Values.orthanc.dicomService.type) }}
+{{- end }}
 {{- $ranges := list }}
 {{- range .Values.networkPolicies.allowedIngressCIDRsWithPorts }}
 {{- if eq (int .port) 4242 }}

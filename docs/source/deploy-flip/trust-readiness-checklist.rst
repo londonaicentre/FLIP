@@ -243,8 +243,8 @@ have been tested behind a deny-everything firewall, is on :ref:`deploy-trust-nod
 - ☐ **Outbound access to the container registries and package sources** the node installs and updates from, as
   listed on :ref:`deploy-trust-node-network`. A trust with no route to the registries needs a mirror; see
   :doc:`deploy-flip-node-in-tre`.
-- ☐ **Optional: clinicians' access to the node's web pages.** For clinicians to open XNAT, its viewer or the links in
-  its emails from their own machines, one rule inside the trust from their network to the node, on the ports
+- ☐ **Optional: clinicians' access to the node's web pages.** For clinicians to open XNAT (its viewer and the links in
+  its emails included), Orthanc's UI or MONAI Label from their own machines, one rule inside the trust from their network to the node, on the ports
   listed in :ref:`deploy-trust-node-internal-rules`. Internal only, never from the internet.
 - ☐ **A secure channel to receive the kit.** The kit is a small file holding the trust's keys and must not travel by
   plain email.

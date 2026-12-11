@@ -42,6 +42,11 @@ endif
 # which is not up before the XNAT stack (FLIP#2549). PACS_UI_PORT + 10000 unless the kit sets it, as
 # XNAT_LOOPBACK_PORT is for xnat-web. Exported for the compose files, which read it.
 export PACS_LOOPBACK_PORT := $(or $(PACS_LOOPBACK_PORT),$(if $(PACS_UI_PORT),$(shell expr $(PACS_UI_PORT) + 10000 2>/dev/null)))
+ifneq ($(strip $(PACS_UI_PORT)$(PACS_LOOPBACK_PORT)),)
+ifeq ($(shell [ "$(PACS_LOOPBACK_PORT)" -ge 1 ] 2>/dev/null && [ "$(PACS_LOOPBACK_PORT)" -le 65535 ] && echo ok),)
+$(error PACS_LOOPBACK_PORT is '$(PACS_LOOPBACK_PORT)' (PACS_UI_PORT is '$(PACS_UI_PORT)'), not a port: set PACS_UI_PORT to a port below 55536, or PACS_LOOPBACK_PORT to a free one, in $(or $(KIT_FILE),the kit file))
+endif
+endif
 # MONAI_LABEL_PORT is web-proxy's HTTPS listener, and the https viewer blocks an http MONAI Label as
 # mixed content, so a kit's old http address is refused rather than left to fail in the browser (FLIP#2549).
 ifeq ($(strip $(MONAI_LABEL)),true)

@@ -23,7 +23,7 @@ COPY --chmod=755 30-web-tls.sh 40-web-proxy-listeners.sh /docker-entrypoint.d/
 # Fix permissions while still root: cache dirs and the pid file are created
 # by the base image owned by root; the nginx user needs write access to them.
 # Compose runs the image as the kit's FLIP_UID instead; either way it writes only under /tmp
-# (custom-nginx.conf).
+# (custom-nginx.conf) and its certificate folder, /etc/nginx/tls (30-web-tls.sh).
 RUN chmod 644 /etc/nginx/nginx.conf \
     && chown -R nginx:nginx /var/cache/nginx /var/log/nginx \
     && touch /run/nginx.pid \

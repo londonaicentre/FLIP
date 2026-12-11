@@ -498,6 +498,8 @@ monailabel:
   publicUrl: "https://<node-ip>:30445"  # REQUIRED: web-proxy's address for it, as the clinician's
                                         # BROWSER reaches it; XNAT stores it and never proxies it
 webProxy:
+  tls:
+    hostnames: ["<node-ip>"]            # the certificate must name the address in publicUrl
   listeners:
     monailabel:
       service: {type: NodePort, nodePort: 30445}
@@ -1032,7 +1034,8 @@ and query, so XNAT's emailed links work either way.
 
 **The certificate.** Unless the site gives its own, the proxy makes one under a CA of its own on first start, for
 `localhost`, `127.0.0.1` and `webProxy.tls.hostnames`, and keeps both on the `<release>-flip-trust-web-proxy-tls`
-PVC. The CA is name-constrained to those names, and it changes only when they do. Install it on the clinicians'
+PVC. The CA is name-constrained to those names. It changes when they do, or when the PVC is lost, and the
+server certificate is re-issued under it at a restart within 30 days of expiry. Install it on the clinicians'
 machines:
 
 ```bash
@@ -1080,7 +1083,9 @@ Each exposed listener gets a NetworkPolicy admitting `allowedCIDRs` on that list
 Service keeps the browser's address (`externalTrafficPolicy: Local`), so only the proxy's node answers. The proxy
 runs beside xnat-web (`webProxy.coScheduleWithXnat`), so every UI and the DICOM receiver share that node's
 address. The render fails when an exposed listener has no `allowedCIDRs`, lists the literal `0.0.0.0/0`, or is a
-`NodePort` without a fixed `nodePort`. `LoadBalancer` works too, with `service.annotations` choosing the load
+`NodePort` without a fixed `nodePort`, or when `networkPolicies.enabled` is false, since the policy is what
+enforces `allowedCIDRs`. Keep `allowedCIDRs` off the cluster's pod range: some network plugins match an
+`ipBlock` against pod addresses too, which would let the FL client's pods past their isolation. `LoadBalancer` works too, with `service.annotations` choosing the load
 balancer (an internal one on AKS).
 
 The trust's own firewall must also let those ranges reach the node on that port. The rules a site requests inside
@@ -1705,7 +1710,7 @@ page is [Trust node on Kubernetes](../../../docs/source/troubleshooting/trust-no
 1. **Kit not on the node**: The pod stays `Pending` with a `hostPath type check failed` event naming `flClient.kitHostPath`. Stage the kit first — `make stage-kit KIT=<CODE> HUB=<env> KIT_SRC=<local kit dir> KUBE_CONTEXT=<context>` — then re-deploy. It goes to `fl-kit/` under the kit file's `FLIP_DATA_ROOT`, else its `FL_KIT_DIR`, the path a deploy of that kit mounts. The chart holds no AWS credentials and cannot fetch it.
    A kit that IS on the node but was staged with the wrong owner (a Flower SuperNode logging `Permission denied` on `/certs` or `/keys`) means `stage-kit` chowned it for the other backend — it reads the backend off the kit's shape, so re-stage from the slot's own kit directory (or pass `FL_BACKEND=flower` explicitly).
 2. **Kit path mismatch**: Verify `flClient.kitHostPath` points at the directory ON THE NODE holding this trust's provisioned kit, and that it contains the slot's contents (FLARE: `local/`, `startup/`, `transfer/`; Flower: `certificates/` and `keys/` with this slot's credential). The chart never fetches the kit — it is delivered out-of-band and placed on the node before the workload starts. A missing path fails scheduling with the path named.
-3. **Network policy blocking**: Check egress CIDRs allow reaching the Central Hub and FL server. Temporarily disable policies with `--set networkPolicies.enabled=false` to isolate.
+3. **Network policy blocking**: Check egress CIDRs allow reaching the Central Hub and FL server. Temporarily disable policies with `--set networkPolicies.enabled=false` to isolate. A site with an exposed web-proxy listener or `orthanc.dicomService` must set them back to `ClusterIP` for that test: the chart refuses to expose them without the policies.
 4. **GPU not visible**: Check the fl-client container requests `nvidia.com/gpu` (`flClient.gpu.allocation: devicePlugin`) and the node lists it in its allocatable, or, with `allocation: runtime`, that `NVIDIA_VISIBLE_DEVICES=0` is set and the node's default runtime is `nvidia`. `CUDA_VISIBLE_DEVICES=0` is set in both modes by `flClient.gpu.enabled: true`.
 5. **Jobs never start ("waiting for resources")**: the FL server logs `sites without the requested resources: {'<slot>': {'num_of_gpus': 1}}`. The trust offers fewer GPUs than the job asks for: `grep num_of_gpus` in the client's `local/resources.json` shows 0 while `flClient.gpu.enabled` is false. Enable the GPU, or use job pods (`flClient.nvflare.jobPods`) on a GPU pool.
 6. **Flower superlink**: For Flower backend, verify `flClient.flower.superlink` is a reachable endpoint and root certificates are in the kit.
@@ -1717,7 +1722,7 @@ Symptoms: trust-api can't reach imaging-api or data-access-api (connection timeo
 
 1. Check namespace labels: the intra-namespace rule of the `egress` policy uses `namespaceSelector` matching `kubernetes.io/metadata.name: <namespace>`. Verify the label exists.
 2. Check if `allowKubeSystemIngress` needs to be enabled for your CNI (e.g., Cilium, Calico with strict policies).
-3. Temporarily disable network policies to isolate: `helm upgrade trust-release . --set networkPolicies.enabled=false`
+3. Temporarily disable network policies to isolate: `helm upgrade trust-release . --set networkPolicies.enabled=false` (with any exposed web-proxy listener or `orthanc.dicomService` set back to `ClusterIP`, or the chart refuses)
 4. Re-enable with `networkPolicies.enabled=true` and add specific `allowedEgressCIDRs` for the Central Hub and FL server.
 
 ### XNAT takes very long to start

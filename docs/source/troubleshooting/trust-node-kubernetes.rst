@@ -963,16 +963,17 @@ Each message names its fix:
    * - ``xnat.web.dicomService.type is ClusterIP``
      - Expose the DICOM receiver: ``NodePort`` with ``xnat.web.dicomNodePort`` (equal to ``xnat.web.dicomPort``), or
        ``LoadBalancer``.
-   * - ``xnat.web.service.type is NodePort`` (or ``LoadBalancer``)
-     - That Service is now the web console only. Move the value to ``xnat.web.dicomService.type`` and set
-       ``xnat.web.service.type`` back to ``ClusterIP``. Clinicians reach the console through web-proxy: expose
-       ``webProxy.listeners.xnat`` (the chart README, "Opening the trust web UIs").
    * - ``xnat.web.dicomNodePort is unset``
      - Set it, equal to ``xnat.web.dicomPort``, widening the API server's node-port range if needed.
    * - ``allowedIngressCIDRsWithPorts contains 0.0.0.0/0``
      - Scope the rule to the PACS's own address. Never open the DICOM port to every address.
    * - ``no egress rule reaches its query/retrieve port``
      - Add the PACS to ``networkPolicies.allowedEgressCIDRsWithPorts``.
+
+On any install, mocked PACS or real, ``helm`` also stops with ``xnat.web.service.type is NodePort, but it must stay
+ClusterIP`` (or ``LoadBalancer``). That Service is now the web console only: move the value to
+``xnat.web.dicomService.type`` for the DICOM receiver, set ``xnat.web.service.type`` back to ``ClusterIP``, and
+expose ``webProxy.listeners.xnat`` for clinicians (the chart README, "Opening the trust web UIs").
 
 A trust that worked around the old single Service with its own hand-made Service and NetworkPolicy must delete them
 once the chart manages DICOM exposure. Helm does not own them, so it neither adopts nor removes them:

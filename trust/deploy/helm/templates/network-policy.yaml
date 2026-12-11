@@ -167,7 +167,7 @@ metadata:
   labels:
     {{- include "flip-trust.labels" . | nindent 4 }}
 spec:
-  # XNAT's receiver, and Orthanc's DICOM port when orthanc.dicomService exposes it.
+  # XNAT's receiver and Orthanc, whatever orthanc.dicomService is: each entry admits its port on both pods.
   podSelector:
     matchLabels:
       {{- include "flip-trust.selectorLabels" . | nindent 6 }}

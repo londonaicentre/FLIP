@@ -283,7 +283,10 @@ The upgrade never re-seeds data and never resets XNAT.
 .. note::
 
    **After a PostgreSQL major upgrade** the old XNAT database stays on disk, so going back to the previous release
-   (pin ``XNAT_TAG`` to it) still finds it. Once XNAT is confirmed on the new release, remove it:
+   (pin ``XNAT_TAG`` to it) still finds it. A pin to a release before web-proxy (FLIP#2549) asks for a
+   ``web-proxy`` image that was never published: on Compose the XNAT stack does not start, so roll back the whole
+   checkout instead ("Rolling back to a release before web-proxy"); on Kubernetes web-proxy alone waits to pull,
+   and XNAT runs without its web pages until the pin is removed. Once XNAT is confirmed on the new release, remove it:
 
    .. code-block:: shell
 
@@ -699,6 +702,15 @@ XNAT's web UI answers only ``https://`` after the upgrade
    Orthanc's DICOM port, opened to systems outside the cluster that send it studies, must list their addresses: add an
    ``allowedIngressCIDRsWithPorts`` entry on port 4242 (never ``0.0.0.0/0``) and, for a ``NodePort``, set
    ``orthanc.dicomService.nodePort``. Then upgrade again.
+
+``webProxy.listeners.<name>.service.type is … but networkPolicies.enabled is false`` (or ``orthanc.dicomService.type is …``)
+   The allowed ranges are enforced only by NetworkPolicies, so the chart will not expose a web page or Orthanc's
+   DICOM port without them. Turn ``networkPolicies.enabled`` back on, or set the Service back to ``ClusterIP``
+   while they are off. Then upgrade again.
+
+``PACS_LOOPBACK_PORT is '…' (PACS_UI_PORT is '…'), not a port``
+   Orthanc's own HTTP is published on loopback at ``PACS_UI_PORT`` + 10000, which must be a port: set
+   ``PACS_UI_PORT`` below 55536, or ``PACS_LOOPBACK_PORT`` to a free port, in the kit file. Nothing was changed.
 
 *Data dir paths* fails: ``COHORT_SNAPSHOT_STORAGE_DIR (unset, so /opt/flip/cohort-snapshots/trust-<N>; … is not writable)``
    A site installed before approved cohorts were frozen (FLIP#857) has no ``COHORT_SNAPSHOT_STORAGE_DIR`` in its kit,

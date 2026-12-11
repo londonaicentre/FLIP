@@ -90,10 +90,11 @@ class Proxy:
         return self.curl("--cacert", str(self.tls / "ca.crt"), *args, url)
 
 
-def _start(image: str, network: str, tmp_path: Path, env: dict[str, str]) -> tuple[str, Path]:
-    tls = tmp_path / "tls"
-    tls.mkdir(mode=0o777)
-    tls.chmod(0o777)
+def _start(image: str, network: str, tmp_path: Path, env: dict[str, str], tls: Path | None = None) -> tuple[str, Path]:
+    if tls is None:
+        tls = tmp_path / f"tls-{uuid.uuid4().hex[:6]}"
+        tls.mkdir(mode=0o777)
+        tls.chmod(0o777)
     name = f"{network}-proxy-{uuid.uuid4().hex[:6]}"
     args = ["run", "-d", "--name", name, "--network", network, "-v", f"{tls}:/etc/nginx/tls"]
     for port in LISTENERS.values():
@@ -121,8 +122,8 @@ ALL_UPSTREAMS = {f"WEB_PROXY_{n.upper()}_UPSTREAM": f"{h}:{STUB_PORTS[n]}" for n
 def proxy_factory(image: str, network: str, tmp_path: Path) -> Iterator:
     started: list[str] = []
 
-    def start(env: dict[str, str]) -> Proxy:
-        name, tls = _start(image, network, tmp_path, env)
+    def start(env: dict[str, str], tls: Path | None = None) -> Proxy:
+        name, tls = _start(image, network, tmp_path, env, tls)
         started.append(name)
         return Proxy(name, tls)
 
@@ -168,6 +169,41 @@ def test_only_xnat_sets_cookies(proxy: Proxy, listener: str, sets_cookie: bool):
     headers = proxy.https(listener, "/", "-D", "-", "-o", "/dev/null").stdout.lower()
 
     assert ("set-cookie:" in headers) is sets_cookie, headers
+    if sets_cookie:
+        assert "; secure" in headers, "the app sees plain http behind the proxy, so the proxy marks it Secure"
+
+
+def test_the_ca_survives_a_restart(proxy_factory):
+    """Clinicians install ca.crt once: a new proxy on the same folder keeps it, until the names change."""
+    first = proxy_factory({"WEB_PROXY_XNAT_UPSTREAM": "xnat-web:8080", "WEB_TLS_HOSTNAMES": "xnat.example"})
+    _wait_ready(first, "xnat")
+    ca = (first.tls / "ca.crt").read_bytes()
+    _docker("rm", "-f", first.container)
+
+    again = proxy_factory({"WEB_PROXY_XNAT_UPSTREAM": "xnat-web:8080", "WEB_TLS_HOSTNAMES": "xnat.example"}, first.tls)
+    _wait_ready(again, "xnat")
+    assert (again.tls / "ca.crt").read_bytes() == ca
+    _docker("rm", "-f", again.container)
+
+    renamed = proxy_factory({"WEB_PROXY_XNAT_UPSTREAM": "xnat-web:8080", "WEB_TLS_HOSTNAMES": "web.example"}, first.tls)
+    _wait_ready(renamed, "xnat")
+    assert (renamed.tls / "ca.crt").read_bytes() != ca
+
+
+def test_a_read_only_folder_without_a_certificate_names_the_files(image: str, network: str, tmp_path: Path):
+    """A Secret (webProxy.tls.existingSecret) is mounted read-only: one missing its keys must say so."""
+    tls = tmp_path / "secret"
+    tls.mkdir()
+    (tls / "cert.pem").write_text("not the expected key name\n")
+    name = f"{network}-proxy-{uuid.uuid4().hex[:6]}"
+    result = _docker(
+        "run", "--rm", "--name", name, "-v", f"{tls}:/etc/nginx/tls:ro", "-e", "WEB_PROXY_XNAT_UPSTREAM=x:8080", image,
+        check=False,
+    )  # fmt: skip
+
+    assert result.returncode != 0
+    assert "tls.crt" in result.stdout + result.stderr
+    assert "tls.key" in result.stdout + result.stderr
 
 
 def test_starts_with_an_absent_upstream(proxy_factory):

@@ -176,3 +176,20 @@ def test_monailabel_public_url_is_the_proxy_address():
 def test_monailabel_public_url_is_https():
     """The viewer is https, so it blocks an http MONAI Label as mixed content: refuse it, not lose it."""
     assert "https" in _refused("monailabel.enabled=true", "monailabel.publicUrl=http://10.0.0.5:30030")
+
+
+@pytest.mark.parametrize(
+    "exposure",
+    [
+        (*EXPOSED_XNAT, "webProxy.listeners.xnat.allowedCIDRs={10.0.0.0/8}"),
+        ("orthanc.dicomService.type=LoadBalancer", *SENDERS_4242),
+    ],
+)
+def test_exposure_needs_the_policies_that_scope_it(exposure):
+    """The allowed ranges are enforced only by NetworkPolicies, so an exposure without them is open to every source."""
+    assert "networkPolicies.enabled" in _refused(*exposure, "networkPolicies.enabled=false")
+
+
+def test_app_ports_stay_cluster_only_without_web_proxy():
+    """Turning web-proxy off does not turn the guard off: the app's own port is still plain HTTP."""
+    assert "webProxy.listeners.xnat" in _refused("webProxy.enabled=false", "xnat.web.service.type=NodePort")

@@ -425,7 +425,8 @@ NetworkPolicies are a second lock: each rule also needs its entry in the site's 
        vendor-managed PACS may also need its supplier to open its own firewall
        (:doc:`../components/component-pacs`).
    * - Clinicians' machines → the node's web pages
-     - XNAT: ``XNAT_WEB_PORT`` on Compose, ``webProxy.listeners.xnat.service.nodePort`` on Kubernetes. Orthanc's
+     - XNAT: ``XNAT_WEB_PORT`` on Compose, ``webProxy.listeners.xnat.service.nodePort`` on Kubernetes (its
+       ``service.port`` for a ``LoadBalancer``). Orthanc's
        UI: ``PACS_UI_PORT``, or the ``orthanc`` listener's. MONAI Label: ``MONAI_LABEL_PORT``, or the
        ``monailabel`` listener's
      - Optional

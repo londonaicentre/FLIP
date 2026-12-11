@@ -23,22 +23,27 @@
 #
 # The CA is name-constrained to those names, so the machines that trust it accept it for this trust's web
 # UIs and nothing else, and its key, beside nginx's, is worth no more than the server key. So a change to
-# the names makes a new CA, which clinicians must install again; the server certificate is re-issued under
-# the same CA when it is 30 days from expiry.
+# the names, or a lost ca.key, makes a new CA, which clinicians must install again; a start within 30 days of
+# the server certificate's expiry re-issues it under the same CA.
 set -eu
 
 dir=/etc/nginx/tls
 log() { echo "30-web-tls.sh: $*"; }
 remind() {
 	log "WARNING: $1 Give clinicians its CA, ca.crt in this folder (xnat-data/tls/ on Compose),"
-	log "         or set WEB_TLS_CERT_FILE and WEB_TLS_KEY_FILE in the kit to the site's own."
+	log "         or give it the site's own: WEB_TLS_CERT_FILE and WEB_TLS_KEY_FILE in the kit on Compose,"
+	log "         webProxy.tls.existingSecret on Kubernetes."
 }
 
 if [ -f "$dir/tls.crt" ] && [ -f "$dir/tls.key" ] && [ ! -f "$dir/self-signed.names" ]; then
 	log "using the site's certificate"
 	exit 0
 fi
-[ -w "$dir" ] || { log "ERROR: $dir is not writable by uid $(id -u); nginx has no certificate"; exit 1; }
+[ -w "$dir" ] || {
+	log "ERROR: $dir holds no tls.crt and tls.key to use, and uid $(id -u) cannot write one there; nginx has no"
+	log "       certificate. A Secret mounted here (webProxy.tls.existingSecret) must carry both keys."
+	exit 1
+}
 
 names="$({ printf 'localhost\n127.0.0.1\n'; printf '%s\n' "${WEB_TLS_HOSTNAMES:-}" | tr ',[:blank:]' '\n'; } \
 	| grep -v '^$' | sort -u | tr '\n' ',' | sed 's/,$//')"

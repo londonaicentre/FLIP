@@ -1269,6 +1269,13 @@ class OrthancLoopbackPort(unittest.TestCase):
         out = dry_run("seed-orthanc", "PROJECTS=p")
         assert "PACS_LOOPBACK_PORT=18099" in out, out
 
+    def test_a_port_that_gives_no_loopback_port_is_refused(self):
+        """Not a number, or past 65535 once 10000 is added: Compose would publish Orthanc on a random port."""
+        for line in ("PACS_UI_PORT=pacs\n", "PACS_UI_PORT=60000\n", "PACS_LOOPBACK_PORT=70000\n"):
+            result = run_target("wait-pacs", kit=KIT + line, dry=True)
+            assert result.returncode != 0, f"{line.strip()} accepted:\n{result.stdout}"
+            assert "PACS_LOOPBACK_PORT" in result.stderr, result.stderr
+
 
 if __name__ == "__main__":
     main()

@@ -29,6 +29,8 @@ on:
       - "tests/make_dry_run.py"
       - "trust/deploy/compose/compose_trust.development.yml"
       - "trust/deploy/compose/compose_trust.prod.yml"
+      - "trust/deploy/compose/compose_trust.development.monailabel.yml"
+      - "trust/deploy/compose/compose_trust.prod.monailabel.yml"
       - "trust/deploy/helm/templates/xnat-init-job.yaml"
       # The pre-upgrade xnat-db dump hook (FLIP#2071): test_xnat_db_migrate_hook.py runs these scripts for
       # real against two released xnat-db images, and a PR that changes only them must not skip it. Like the
@@ -60,6 +62,8 @@ on:
       - "tests/make_dry_run.py"
       - "trust/deploy/compose/compose_trust.development.yml"
       - "trust/deploy/compose/compose_trust.prod.yml"
+      - "trust/deploy/compose/compose_trust.development.monailabel.yml"
+      - "trust/deploy/compose/compose_trust.prod.monailabel.yml"
       - "trust/deploy/helm/templates/xnat-init-job.yaml"
       # The pre-upgrade xnat-db dump hook (FLIP#2071): test_xnat_db_migrate_hook.py runs these scripts for
       # real against two released xnat-db images, and a PR that changes only them must not skip it. Like the
