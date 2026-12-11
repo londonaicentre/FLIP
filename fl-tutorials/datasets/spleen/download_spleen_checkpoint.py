@@ -24,7 +24,7 @@ from huggingface_hub import hf_hub_download
 REPO_ID = "londonaicentre/tutorials-evaluation-3d-seg-model"
 # Pinned to a commit, so a later push to the model repo's main cannot change what the tutorial evaluates; the
 # evaluation tutorials' .env.app pins the same commit.
-REVISION = "b4a2a29288dff7ffd33398cefb9a6211061f0233"
+REVISION = "b4a2a29288dff7ffd33398cefb9a6211061f0233"  # pragma: allowlist secret
 FILE_NAME = "model.safetensors"
 
 
