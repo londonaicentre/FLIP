@@ -123,7 +123,7 @@ Standalone enrichment, outside the smoke (both dev trusts; `DRY_RUN=1` to check 
 
 ```bash
 make -C fl-tutorials upload-prostate-labels FLIP_PROJECT_ID=<uuid> \
-  XNAT_URLS="http://127.0.0.1:8105 http://127.0.0.1:8107" DRY_RUN=1
+  XNAT_URLS="http://127.0.0.1:18105 http://127.0.0.1:18107" DRY_RUN=1
 ```
 
 Or upload `app/` by hand in the UI (`query.sql` is the cohort), run the enrichment, confirm it, and

@@ -10,7 +10,7 @@
 # limitations under the License.
 #
 
-.PHONY: build up down up-xnat down-xnat upgrade-xnat xnat-backup xnat-backup-writable xnat-shell xnat-stack-down clean \
+.PHONY: build up down up-xnat down-xnat upgrade-xnat xnat-tls xnat-backup xnat-backup-writable xnat-shell xnat-stack-down clean \
 	xnat-upgrade-prepare xnat-db-migrate-dump xnat-db-drop-unused-dump xnat-db-remove-old-cluster \
 	xnat-war-download xnat-plugins-download xnat-plugins-check xnat-reset xnat-first-install-guard xnat-configure \
 	xnat-configure-export-mask xnat-configure-nifti-to-seg xnat-prepare-dirs xnat-web-dirs xnat-check-ports \
@@ -124,6 +124,11 @@ TRUST_NUM := $(FL_KIT_SLOT_NUMBER)
 # collides — so every kit must set it explicitly, single-trust hosts included.
 XNAT_PORT_EFFECTIVE := $(or $(XNAT_PORT),8104)
 XNAT_WEB_PORT_EFFECTIVE := $(or $(XNAT_WEB_PORT),$(XNAT_PORT_EFFECTIVE))
+# XNAT_WEB_PORT is xnat-nginx's, over TLS (FLIP#2524). xnat-web keeps a plain-HTTP port on the host's
+# loopback only, for the Container Service's jobs, which run on the host's network and reach it at
+# XNAT's processingUrl. The web port plus 10000 unless the kit sets one, so the two dev trusts on one
+# host get two (18105, 18107); xnat-check-ports refuses one past 65535.
+XNAT_LOOPBACK_PORT_EFFECTIVE := $(or $(XNAT_LOOPBACK_PORT),$(shell expr $(XNAT_WEB_PORT_EFFECTIVE) + 10000 2>/dev/null))
 # XNAT's AE title, applied to the SCP receiver, dqrCallingAe and the C-MOVE destination.
 # $(if $(filter undefined,...)) rather than $(or): $(or) treats an empty value as false and
 # would substitute the default, cancelling configure-xnat.sh's guard on an empty kit value.
@@ -192,10 +197,11 @@ export XNAT_CS_CONTAINER_USER := $(if $(FLIP_UID),$(FLIP_UID):$(FLIP_GID))
 # ownership change made there would look right and reach nothing.
 XNAT_DIR_OWNER := $(XNAT_CONTAINER_UID):$(XNAT_CONTAINER_GID)
 
-# The bind-mount sources xnat-web itself writes — what upgrade-xnat checks on a LIVE site. xnat-db-data
+# The bind-mount sources xnat-web itself writes — what upgrade-xnat checks on a LIVE site — and tls/,
+# xnat-nginx's certificate and key, which it runs as the same uid to read (FLIP#2524). xnat-db-data
 # is excluded there: Postgres's entrypoint re-owns it to its own uid on first boot, so on
 # a running site it is legitimately not 1001 and the reset-time check does not apply.
-XNAT_WEB_DATA_DIRS := $(addprefix $(XNAT_DATA_DIR)/xnat-data/,tomcat_logs archive build cache prearchive)
+XNAT_WEB_DATA_DIRS := $(addprefix $(XNAT_DATA_DIR)/xnat-data/,tomcat_logs archive build cache prearchive tls)
 # The bind-mount sources xnat-reset provisions: those, plus xnat-db-data. That one is stag/prod-only:
 # the development stack gives xnat-db no persistent bind mount.
 XNAT_DATA_DIRS := $(XNAT_WEB_DATA_DIRS) $(if $(IS_DEPLOYED),$(XNAT_DATA_DIR)/xnat-db-data)
@@ -389,6 +395,7 @@ up:
 # Starts or updates XNAT's Compose project, for up-xnat and upgrade-xnat.
 XNAT_COMPOSE_UP = XNAT_PATH=${XNAT_PATH} XNAT_TAG=$(XNAT_TAG) \
 	XNAT_PORT=$(XNAT_PORT_EFFECTIVE) XNAT_WEB_PORT=$(XNAT_WEB_PORT_EFFECTIVE) \
+	XNAT_LOOPBACK_PORT=$(XNAT_LOOPBACK_PORT_EFFECTIVE) \
 	XNAT_AETITLE=$(XNAT_AETITLE_EFFECTIVE) PACS_UI_PORT=$(PACS_UI_PORT_EFFECTIVE) \
 	TRUST_NETWORK_NAME=$(TRUST_NETWORK) docker compose -p $(XNAT_STACK) ${STACK_FILES} up -d
 
@@ -411,6 +418,7 @@ ifdef XNAT_PLUGINS_FROM_HOST
 endif
 	$(MAKE) down-xnat KIT=$(KIT)
 	$(MAKE) xnat-reset KIT=$(KIT)
+	$(MAKE) xnat-tls KIT=$(KIT)
 	$(XNAT_COMPOSE_UP)
 	$(MAKE) xnat-configure XNAT_PROJECT=$(XNAT_STACK)
 
@@ -466,6 +474,7 @@ xnat-check-ports:
 	$(require_kit)
 	@KIT='$(subst ','"'"',$(KIT))' KIT_FILE='$(subst ','"'"',$(KIT_FILE))' XNAT_STACK='$(XNAT_STACK)' \
 	  XNAT_PORT='$(subst ','"'"',$(XNAT_PORT_EFFECTIVE))' XNAT_WEB_PORT='$(subst ','"'"',$(XNAT_WEB_PORT_EFFECTIVE))' \
+	  XNAT_LOOPBACK_PORT='$(subst ','"'"',$(XNAT_LOOPBACK_PORT_EFFECTIVE))' \
 	  REAL_PACS='$(subst ','"'"',$(REAL_PACS))' bash scripts/xnat_check_ports.sh
 
 # ── Release upgrade (FLIP#1204) ───────────────────────────────────────────
@@ -484,6 +493,7 @@ upgrade-xnat: xnat-check-ports create-xnat-network
 	$(require_xnat_passwords)
 	@echo "⬆️  Upgrading XNAT $(XNAT_STACK) to $(XNAT_TAG) (data dir $(XNAT_DATA_DIR) kept)..."
 	$(if $(XNAT_PREPARED),,$(MAKE) xnat-upgrade-prepare KIT=$(KIT))
+	$(MAKE) xnat-tls KIT=$(KIT)
 	$(XNAT_COMPOSE_UP) \
 	  || { $(xnat_db_drop_unused_dump); exit 1; }
 	$(MAKE) xnat-db-drop-unused-dump KIT=$(KIT)
@@ -626,6 +636,35 @@ xnat-web-dirs:
 	     echo "   chown -R $(XNAT_DIR_OWNER) $(XNAT_DATA_DIR)/xnat-data"; exit 1 ;; \
 	  *) echo "❌ Could not create the XNAT data dirs under $(XNAT_DATA_DIR)/xnat-data (docker run failed)."; exit 1 ;; \
 	esac
+
+# The web UI's certificate (FLIP#2524). A kit that sets XNAT_TLS_CERT_FILE and XNAT_TLS_KEY_FILE (paths
+# on this machine; the certificate file holds the chain, leaf first) has them copied into the XNAT
+# tree's tls/, as tls.crt and tls.key, owned by xnat-nginx's uid. They are streamed through a throwaway
+# container, like xnat-web-dirs's, so a key only the operator can read still gets there, and a remote
+# Docker host too. With neither, nothing is copied: nginx/30-xnat-tls.sh makes a self-signed one on
+# xnat-nginx's first start and keeps it. Run before every start of the stack, so a renewed certificate
+# is picked up by the next upgrade.
+xnat-tls:
+	$(require_kit)
+	@cert='$(subst ','"'"',$(XNAT_TLS_CERT_FILE))'; key='$(subst ','"'"',$(XNAT_TLS_KEY_FILE))'; \
+	if [ -z "$$cert$$key" ]; then \
+	  echo "🔐 No XNAT_TLS_CERT_FILE in the kit: xnat-nginx keeps the certificate in $(XNAT_DATA_DIR)/xnat-data/tls,"; \
+	  echo "   or makes a self-signed one there (its CA: ca.crt)."; \
+	  exit 0; \
+	fi; \
+	if [ -z "$$cert" ] || [ -z "$$key" ]; then \
+	  echo "❌ The kit sets one of XNAT_TLS_CERT_FILE and XNAT_TLS_KEY_FILE: set both, or neither for a self-signed certificate."; exit 1; \
+	fi; \
+	for f in "$$cert" "$$key"; do \
+	  [ -r "$$f" ] || { echo "❌ $$f (from the kit's XNAT_TLS_*_FILE) is not a readable file on this machine."; exit 1; }; \
+	done; \
+	tls=/x/xnat-data/tls; \
+	run() { docker run --rm -i --user $(XNAT_DIR_OWNER) -v "$(XNAT_DATA_DIR):/x" $(HOST_TOOLS_IMAGE) sh -c "umask 077; $$1"; }; \
+	run "mkdir -p $$tls && cat > $$tls/tls.crt.new" < "$$cert" \
+	  && run "cat > $$tls/tls.key.new && chmod 644 $$tls/tls.crt.new && mv $$tls/tls.crt.new $$tls/tls.crt \
+	          && mv $$tls/tls.key.new $$tls/tls.key && rm -f $$tls/self-signed.names" < "$$key" \
+	  || { echo "❌ Could not copy the site's certificate into $(XNAT_DATA_DIR)/xnat-data/tls as uid $(XNAT_DIR_OWNER)."; exit 1; }; \
+	echo "🔐 The site's certificate ($$cert) is in $(XNAT_DATA_DIR)/xnat-data/tls."
 
 # Get a shell in the running xnat-web container for the selected trust.
 xnat-shell:

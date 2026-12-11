@@ -170,9 +170,10 @@ def test_base_stack_publishes_only_the_web_ui():
     """The DICOM receiver accepts C-STORE from anyone who reaches it, so the base stack keeps it unpublished.
 
     The mocked Orthanc reaches xnat-web over the container network; only a real PACS needs the host
-    port (FLIP#1142).
+    port (FLIP#1142). The web UI is xnat-nginx's, over TLS; xnat-web's own plain-HTTP port is bound
+    to the host's loopback, for the Container Service's jobs alone (FLIP#2524).
     """
-    assert published_ports() == ["${XNAT_WEB_PORT}:8080"]
+    assert published_ports() == ["127.0.0.1:${XNAT_LOOPBACK_PORT}:8080", "${XNAT_WEB_PORT}:8443"]
 
 
 def test_real_pacs_overlay_publishes_the_receiver_on_the_port_xnat_binds():

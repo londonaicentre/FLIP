@@ -12,7 +12,7 @@ Trust services run at each healthcare institution (cloud EC2 or on-prem). All tr
 | fl-client | — | FL participant (connects outbound to FL server via NLB) |
 | omop-db | 5432 | Mocked OMOP patient database (PostgreSQL); dir also holds the image build source + populate tooling (#834, see `omop-db/AGENTS.md`) and the `seed-omop` loader (#1100) |
 | orthanc | 8042 | Mocked DICOM PACS server (UI/REST behind HTTP basic auth — kit file's `ORTHANC_USERNAME`/`ORTHANC_PASSWORD`; DICOM port 4242 is internal to the trust network and not bound to the host) |
-| xnat | 8104/8105 | Mocked neuroimaging platform. `XNAT_PORT` (8104) is the **DICOM SCP receiver** port; `XNAT_WEB_PORT` (8105) is the web UI. The web UI is host-published; the receiver only when `PACS_HOST` names a real PACS, so it can C-STORE back in (`docker-compose-stack.real-pacs.yml`, FLIP#1142). The two must differ on every kit; the deploy refuses a collision (FLIP#993) |
+| xnat | 8104/8105 | Mocked neuroimaging platform. `XNAT_PORT` (8104) is the **DICOM SCP receiver** port; `XNAT_WEB_PORT` (8105) is the web UI, HTTPS from `xnat-nginx` (FLIP#2524: the site's certificate from the kit's `XNAT_TLS_CERT_FILE`/`XNAT_TLS_KEY_FILE`, else a self-signed one under the trust's own CA, `xnat-data/tls/ca.crt`); xnat-web's plain HTTP is only on the host's loopback, `XNAT_LOOPBACK_PORT` (web port + 10000), for XNAT's jobs and local tools. The web UI is host-published; the receiver only when `PACS_HOST` names a real PACS, so it can C-STORE back in (`docker-compose-stack.real-pacs.yml`, FLIP#1142). The two must differ on every kit; the deploy refuses a collision (FLIP#993) |
 | observability | 3000/3100 | Grafana + Loki monitoring stack |
 
 ## Kit file structure
@@ -241,8 +241,14 @@ make -C trust/deploy/helm upgrade-agent-tick [DRY_RUN=1]  # Auto-upgrade trusts:
   `XNAT_SERVICE_PASSWORD`, so the kit, the deploy targets and the upgrade verbs carry nothing for them. A new data
   route takes its headers from `data_account.data_headers(<hub project id>)`, never from `get_xnat_auth_headers`. See
   `imaging-api/README.md` ("Two XNAT identities").
+- `XNAT_TLS_CERT_FILE` / `XNAT_TLS_KEY_FILE` / `XNAT_TLS_HOSTNAMES` / `XNAT_LOOPBACK_PORT` (kit file,
+  optional, Compose only; FLIP#2524): the web UI's certificate chain and key, paths on the host that
+  `make -C trust/xnat xnat-tls` copies into `xnat-data/tls/` before every start; without them
+  `xnat-nginx` makes a self-signed certificate under a CA of the trust's own on first start, for
+  localhost, 127.0.0.1 and `XNAT_TLS_HOSTNAMES`, and keeps both. `XNAT_LOOPBACK_PORT` is xnat-web's
+  plain-HTTP port on 127.0.0.1 (default `XNAT_WEB_PORT` + 10000), XNAT's `processingUrl`.
 - `XNAT_PORT` / `XNAT_WEB_PORT` / `XNAT_AETITLE` — XNAT's DICOM SCP receiver port, its host-published
-  web-UI port, and its AE title. `XNAT_PORT` was historically one variable doing both jobs, which is
+  HTTPS web-UI port, and its AE title. `XNAT_PORT` was historically one variable doing both jobs, which is
   why host 8104 served Tomcat while the DICOM receiver's 8104 was an unpublished container port
   (FLIP#993). `XNAT_AETITLE` is applied to the SCP receiver, `dqrCallingAe`, and the C-MOVE
   destination in `ImportStudyRequest` — DQR matches that destination against a registered receiver by
