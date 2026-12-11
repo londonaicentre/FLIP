@@ -91,8 +91,7 @@ The full history is about 1.4 GB. To run FLIP rather than work on it, add
 ``--depth 1`` to the clone: under 20 MB.
 
 Run every command below from the repository root, as your own user (never
-with ``sudo`` — the containers run with your UID). ``make up`` asks for your
-password itself at one point (Step 6), so run it in an interactive terminal.
+with ``sudo`` — the containers run with your UID).
 
 ************************************
 Step 2 — Create the environment file
@@ -272,13 +271,13 @@ loaded into Orthanc. Later runs skip anything already seeded.
 
 .. note::
 
-   Before each Trust's XNAT starts, ``make up`` resets its data directory,
-   which XNAT's container owns as UID 1001. That step runs ``sudo`` itself, so
-   expect a **password prompt** (usually just one: sudo remembers it for the
-   second Trust). Answer it in the terminal; do not
-   rerun the whole command as ``sudo make up``, which leaves root-owned files
-   behind (see `Troubleshooting`_). From a script, CI job or any shell without a
-   terminal it fails with ``sudo: A terminal is required to authenticate``.
+   Before each Trust's XNAT starts, ``make up`` resets its data directory. When
+   it first creates the Trusts' kit files it writes your user and group ids into
+   them (``FLIP_UID`` and ``FLIP_GID``), so the Trusts' containers run as you
+   and the reset needs no password. With passwordless sudo the containers keep
+   their images' own users instead, as a site runs them. Do not run the whole
+   command as ``sudo make up``, which leaves root-owned files behind (see
+   `Troubleshooting`_).
 
 The two Trusts run side by side on one host as separate Compose projects,
 ``trust1`` (GSTT) and ``trust2`` (KCH), each with its own network, data
@@ -464,9 +463,19 @@ The UI loads but sign-in fails
    that ``UI_PORT`` is the port in the address bar and that nothing else is
    using port ``8180``.
 
-``make up`` stops with ``sudo: A terminal is required to authenticate``
-   The XNAT reset needs your password (Step 6). Run ``make up`` again in an
-   interactive terminal; the hub and anything already seeded are skipped.
+``make up`` asks for a sudo password, or stops with ``sudo: a terminal is required …``
+   Your kit files predate ``FLIP_UID`` and ``FLIP_GID`` (Step 6), so the XNAT
+   reset needs root. sudo-rs words the error ``A terminal is required to
+   authenticate``. To run the Trusts as you from now on, hand yourself their
+   data once and add your ids to both kits:
+
+   .. code-block:: bash
+
+      make down
+      cd trust
+      sudo chown -R "$(id -u):$(id -g)" omop-db/volumes orthanc/orthanc-storage-trust* xnat/xnat-data-*
+      printf 'FLIP_UID=%s\nFLIP_GID=%s\n' "$(id -u)" "$(id -g)" | tee -a .env.GSTT.development .env.KCH.development
+      cd .. && make up
 
 Cohort queries return no records
    If the query joins ``omop.concept``, load the OMOP vocabulary (Step 7). An

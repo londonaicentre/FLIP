@@ -693,6 +693,30 @@ class MakeKitSelection(unittest.TestCase):
         result = self.make("sync-trust-kits", "HUB=prod")
         assert result.returncode != 0, result.stdout + result.stderr
 
+    def register_dev_kit(self, sudo_rc: int) -> str:
+        """register-trust KIT=NEW on a dev hub, with the hub, its register CLI and sudo stubbed; the kit it leaves."""
+        for name, body in (("curl", "exit 0"), ("docker", "exit 0"), ("sudo", f"exit {sudo_rc}")):
+            stub = self.root / "bin" / name
+            stub.write_text(f"#!/bin/sh\n{body}\n")
+            stub.chmod(0o755)
+        (self.root / "trust/.env.NEW.development.example").write_text("TRUST_NAME=New\nTRUST_CODE=NEW\n")
+        result = self.make("register-trust", "KIT=NEW", "ALLOW_FOREIGN_PROJECT=1")
+        assert result.returncode == 0, result.stdout + result.stderr
+        return (self.root / "trust/.env.NEW.development").read_text()
+
+    def test_a_seeded_dev_kit_runs_the_trust_as_the_operator_without_passwordless_sudo(self):
+        """Every `make up` resets the dev XNAT, which needs root unless the trust runs as the operator (FLIP#2487)."""
+        ids = f"FLIP_UID={os.getuid()}\nFLIP_GID={os.getgid()}\n"
+        for sudo_rc in (1, 0):
+            with self.subTest(sudo_rc=sudo_rc):
+                (self.root / "trust/.env.NEW.development").unlink(missing_ok=True)
+                assert (ids in self.register_dev_kit(sudo_rc)) is (sudo_rc != 0 and os.getuid() != 0)
+
+    def test_an_existing_dev_kit_keeps_its_users(self):
+        """FLIP_UID is a first-install choice: the trust's data dirs already carry the ids the kit gave them."""
+        (self.root / "trust/.env.NEW.development").write_text("TRUST_NAME=New\nTRUST_CODE=NEW\n")
+        assert "FLIP_UID" not in self.register_dev_kit(sudo_rc=1)
+
     def test_the_aws_and_helm_targets_find_an_old_named_kit(self):
         self.write_kits(".env.SITE.lza-prod")
         env_file = self.root / "hub.env"
