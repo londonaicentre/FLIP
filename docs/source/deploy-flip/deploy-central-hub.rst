@@ -316,7 +316,9 @@ keeps the number from being used again, and the hub's log then lists that slot a
 
 Deleting a trust (``make -C deploy/aws delete-trust``) retires its slot. The slot's FL kit was issued to that trust,
 which may still hold a copy, so the hub never gives the slot to another trust and each deletion uses one up. On
-NVFLARE the hub also tells the FL server to refuse the retired name.
+NVFLARE the hub also tells the FL server to refuse the retired name, and ``delete-trust`` warns when it could not;
+the hub repeats it before each job. The FL server refuses the name until it is replaced, so after restoring the hub
+database to a point before a deletion, start a new deployment of the FL server.
 
 .. warning::
 

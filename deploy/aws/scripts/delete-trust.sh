@@ -102,6 +102,10 @@ case "$status" in
         retired_slot="$(echo "$result_json" | jq -r '.retired_fl_kit_slot')"
         # Compact one-line summary of which dependent tables got cleaned and how many rows.
         cascade="$(echo "$result_json" | jq -r '.dependent_rows_deleted | to_entries | map("\(.key)=\(.value)") | join(", ")')"
+        not_updated="$(echo "$result_json" | jq -r '(.fl_servers_not_updated // []) | join(", ")')"
+        if [ -n "$not_updated" ]; then
+            log_warn "The FL server was not told to refuse '$retired_slot' ($not_updated). The hub tries again before each job on that net; until then the slot's old kit can still connect."
+        fi
         log_success "Deleted trust '$NAME' → retired FL kit slot '$retired_slot' (never handed out again; add-fl-kits makes a new one) + cascaded ($cascade)."
         ;;
     not_found)

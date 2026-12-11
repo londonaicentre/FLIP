@@ -49,7 +49,8 @@ Contract:
 - **stdout** — a single JSON object:
 
   - ``status: "deleted"`` — hard-delete succeeded. Includes ``trust_id``,
-    ``name``, ``retired_fl_kit_slot``, and a ``dependent_rows_deleted`` dict
+    ``name``, ``retired_fl_kit_slot``, ``fl_servers_not_updated`` (the NVFLARE FL APIs that
+    did not accept the retired name; the hub sends it again before each job), and a ``dependent_rows_deleted`` dict
     summarising the cascade.
   - ``status: "not_found"`` — no trust with that name; nothing to do.
     Includes ``name``.
@@ -176,8 +177,14 @@ def delete_one_trust(name: str, session: Session) -> dict[str, Any]:
     # path where invalidation matters.
     trust_key_cache.invalidate()
 
+    # The trust is gone and its slot retired whatever happens here, so nothing may fail the delete now.
+    fl_servers_not_updated: list[str] = []
     if retired_slot is not None:
-        disable_retired_clients(session)
+        try:
+            fl_servers_not_updated = disable_retired_clients(session)
+        except Exception:
+            logger.exception("Could not tell the FL servers to refuse retired FL kit slot %r.", retired_slot)
+            fl_servers_not_updated = ["unknown"]
 
     logger.info(
         "Hard-deleted trust %r (id=%s) — retired FL kit slot %r, dependent rows: %s.",
@@ -191,6 +198,7 @@ def delete_one_trust(name: str, session: Session) -> dict[str, Any]:
         "trust_id": str(trust_id),
         "name": trust_name,
         "retired_fl_kit_slot": retired_slot,
+        "fl_servers_not_updated": fl_servers_not_updated,
         "dependent_rows_deleted": deleted_counts,
     }
 

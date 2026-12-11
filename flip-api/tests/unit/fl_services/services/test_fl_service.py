@@ -3090,7 +3090,7 @@ def _session_returning(*results):
 def test_disable_retired_clients_names_every_retired_slot_to_the_given_net(mock_post):
     session = _session_returning(["Trust_2", "Trust_5"])
 
-    fl_service.disable_retired_clients(session, "http://fl-api-net-1:8000")
+    assert fl_service.disable_retired_clients(session, "http://fl-api-net-1:8000") == []
 
     assert [c.args[0] for c in mock_post.call_args_list] == [
         "http://fl-api-net-1:8000/disable_client/Trust_2",
@@ -3114,7 +3114,7 @@ def test_disable_retired_clients_without_a_net_goes_to_every_nvflare_net(mock_po
 def test_disable_retired_clients_calls_nothing_when_no_slot_is_retired(mock_post):
     session = _session_returning([])
 
-    fl_service.disable_retired_clients(session)
+    assert fl_service.disable_retired_clients(session) == []
 
     mock_post.assert_not_called()
     assert session.exec.call_count == 1
@@ -3126,10 +3126,26 @@ def test_disable_retired_clients_never_raises_and_still_tries_the_next_net(mock_
     mock_post.side_effect = [httpx.ConnectError("down"), None, None]
     session = _session_returning(["Trust_2", "Trust_5"], ["http://fl-api-net-1:8000", "http://fl-api-net-2:8000"])
 
-    fl_service.disable_retired_clients(session)
+    assert fl_service.disable_retired_clients(session) == ["http://fl-api-net-1:8000"]
 
     assert [c.args[0] for c in mock_post.call_args_list] == [
         "http://fl-api-net-1:8000/disable_client/Trust_2",
         "http://fl-api-net-2:8000/disable_client/Trust_2",
         "http://fl-api-net-2:8000/disable_client/Trust_5",
+    ]
+
+
+@patch("flip_api.fl_services.services.fl_service.http_post")
+def test_disable_retired_clients_a_refused_name_does_not_stop_the_next_name(mock_post):
+    """A name the FL API answers with an error status is reported, and the names after it are still sent."""
+    request = httpx.Request("POST", "http://fl-api-net-1:8000/disable_client/Trust_2")
+    refused = httpx.HTTPStatusError("422", request=request, response=httpx.Response(422, request=request))
+    mock_post.side_effect = [refused, None]
+    session = _session_returning(["Trust_2", "Trust_5"])
+
+    assert fl_service.disable_retired_clients(session, "http://fl-api-net-1:8000") == ["http://fl-api-net-1:8000"]
+
+    assert [c.args[0] for c in mock_post.call_args_list] == [
+        "http://fl-api-net-1:8000/disable_client/Trust_2",
+        "http://fl-api-net-1:8000/disable_client/Trust_5",
     ]

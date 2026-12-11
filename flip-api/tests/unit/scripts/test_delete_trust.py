@@ -31,7 +31,7 @@ from flip_api.scripts.delete_trust import _DEPENDENT_TABLES, delete_one_trust
 @pytest.fixture(autouse=True)
 def disable_retired_clients():
     """The call to the FL servers, which has its own tests (test_fl_service.py)."""
-    with patch("flip_api.scripts.delete_trust.disable_retired_clients") as mock:
+    with patch("flip_api.scripts.delete_trust.disable_retired_clients", return_value=[]) as mock:
         yield mock
 
 
@@ -100,6 +100,25 @@ def test_delete_one_trust_strips_whitespace_before_lookup():
     assert result["name"] == "GSTT"
 
 
+@pytest.mark.parametrize(
+    ("outcome", "expected"),
+    [
+        ({"return_value": ["http://fl-api-net-2:8000"]}, ["http://fl-api-net-2:8000"]),
+        ({"side_effect": RuntimeError("boom")}, ["unknown"]),
+    ],
+)
+def test_delete_one_trust_reports_fl_servers_that_were_not_told(disable_retired_clients, outcome, expected):
+    """The trust is deleted whatever the FL servers answer, and the result names those not told."""
+    disable_retired_clients.configure_mock(**outcome)
+    trust = _make_trust("GSTT")
+    slot = FLKitSlot(slot_name="Trust_007", slot_number=7, assigned_to_trust_id=trust.id)
+
+    result = delete_one_trust("GSTT", _make_session(trust=trust, slot=slot))
+
+    assert result["status"] == "deleted"
+    assert result["fl_servers_not_updated"] == expected
+
+
 def test_delete_one_trust_happy_path_cascades_dependents_and_retires_slot(disable_retired_clients):
     """End-to-end: trust found + slot found + every dependent table cleared +
     trust row deleted + session committed.
@@ -121,6 +140,7 @@ def test_delete_one_trust_happy_path_cascades_dependents_and_retires_slot(disabl
     assert result["trust_id"] == str(trust.id)
     assert result["name"] == "GSTT"
     assert result["retired_fl_kit_slot"] == "Trust_007"
+    assert result["fl_servers_not_updated"] == []
 
     # One row per dependent table; the script reports its `__tablename__`.
     counts = result["dependent_rows_deleted"]
