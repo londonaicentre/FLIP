@@ -302,9 +302,13 @@ ClientApp: fetching the FLIP DataFrame
 ****************************************
 
 On the client side, fetch the cohort DataFrame at the start of each training round with ``flip.get_dataframe``. The
-call runs the project's saved cohort query (see :ref:`create-cohort-query`) and returns a pandas ``DataFrame`` with
-at least an ``accession_id`` column, plus whatever other columns your SQL ``SELECT`` returns. The X-ray tutorial's
-``query.sql`` returns its OMOP labels this way.
+call runs the project's saved cohort query (see :ref:`create-cohort-query`) and returns a pandas ``DataFrame`` with the columns your SQL
+``SELECT`` returns. Which identifier it must include depends on the project:
+
+- **Imaging project**: ``accession_id``, one row per study, which you then use to fetch the images (below). The
+  X-ray tutorial's ``query.sql`` returns its OMOP labels beside it this way.
+- **Health-records project** (imaging turned off): ``person_id``, one row per person, with your features and label
+  as columns. The type 2 diabetes tutorial (:doc:`health-records-quickstart`) works this way and fetches no images.
 
 Minimal in-line version
 ========================
@@ -318,6 +322,18 @@ Minimal in-line version
    query = context.run_config.get("flip-cohort-query", "*")
 
    df = flip_client.get_dataframe(project_id=project_id, query=query)
+
+For a health-records project the DataFrame is the training data itself. Check that the query returned ``person_id``
+and the columns your model reads, then select them. Here ``config`` is the app's own ``config.json``, as in the type
+2 diabetes tutorial:
+
+.. code-block:: python
+
+   missing = {"person_id", *config["FEATURES"], config["LABEL_COLUMN"]} - set(df.columns)
+   if missing:
+       raise ValueError(f"The cohort query did not return {sorted(missing)}.")
+   features = df[config["FEATURES"]]
+   labels = df[config["LABEL_COLUMN"]]
 
 Wrapper pattern (from the spleen tutorial)
 ===========================================

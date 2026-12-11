@@ -220,9 +220,13 @@ Fetching the FLIP DataFrame
 ===========================
 
 Fetch the cohort DataFrame once, before the round loop, with ``flip.get_dataframe``. The call runs the project's
-saved cohort query (see :ref:`create-cohort-query`) and returns a pandas ``DataFrame`` with at least an
-``accession_id`` column, plus whatever other columns your SQL ``SELECT`` returns. The X-ray tutorial's
-``query.sql`` returns its OMOP labels this way.
+saved cohort query (see :ref:`create-cohort-query`) and returns a pandas ``DataFrame`` with the columns your SQL
+``SELECT`` returns. Which identifier it must include depends on the project:
+
+- **Imaging project**: ``accession_id``, one row per study, which you then use to fetch the images (below). The
+  X-ray tutorial's ``query.sql`` returns its OMOP labels beside it this way.
+- **Health-records project** (imaging turned off): ``person_id``, one row per person, with your features and label
+  as columns. The type 2 diabetes tutorial (:doc:`health-records-quickstart`) works this way and fetches no images.
 
 .. code-block:: python
 
@@ -233,6 +237,18 @@ saved cohort query (see :ref:`create-cohort-query`) and returns a pandas ``DataF
    dataframe = flip.get_dataframe(args.project_id, load_query())
    if "accession_id" not in dataframe.columns:
        raise ValueError("The dataframe must contain 'accession_id' column.")
+
+For a health-records project, check for ``person_id`` and your own columns instead, and train on the rows
+themselves:
+
+.. code-block:: python
+
+   dataframe = flip.get_dataframe(args.project_id, load_query())
+   missing = {"person_id", *config["FEATURES"], config["LABEL_COLUMN"]} - set(dataframe.columns)
+   if missing:
+       raise ValueError(f"The cohort query did not return {sorted(missing)}.")
+   features = dataframe[config["FEATURES"]]
+   labels = dataframe[config["LABEL_COLUMN"]]
 
 ``FLIP()`` picks up its connection details from the Trust's environment, so no configuration is needed. In local
 development (``LOCAL_DEV``) the call ignores ``project_id`` and ``query`` and reads the CSV named by
