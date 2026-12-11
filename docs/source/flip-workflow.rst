@@ -166,16 +166,18 @@ reach the model as a column of the cohort query and need no enrichment.
 
 .. figure:: assets/workflow/image-enrichment.svg
    :align: center
-   :alt: A sequence diagram. The project page shows a project member the import progress per trust; the member signs in
-         to the trust's XNAT and adds segmentations, labels or annotations.
+   :alt: A sequence diagram. The project page shows a project member the import progress per trust. The member, on a
+         machine inside the trust's network, where alone XNAT is reachable, signs in to the trust's XNAT and adds
+         segmentations, labels or annotations.
 
    Image enrichment, inside each trust's XNAT.
 
 **1.** Enrichment can start at a trust once the project page shows its studies imported (and converted to NIfTI, if
 the project converts them).
 
-**2.** Project members sign in to that trust's XNAT. New users first set their password through the link FLIP emailed
-them at approval; others use their existing XNAT login. Only the project's members are given access to it.
+**2.** Project members sign in to that trust's XNAT, from a machine inside the trust's network: XNAT is reachable only
+there. New users first set their password through the link FLIP emailed them at approval; others use their existing XNAT
+login. Only the project's members are given access to it.
 
 **3.** They add the annotations, by hand in the XNAT web interface or for the whole cohort with the ``flip-xnat``
 upload tool.

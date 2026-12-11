@@ -626,16 +626,17 @@ def workflow_approval_imaging() -> Svg:
 def workflow_enrichment() -> Svg:
     return sequence(
         Seq(
-            "Image enrichment: a project member follows import progress on the hub, then signs in to the trust's XNAT "
-            "to add segmentations, labels or annotations",
+            "Image enrichment: a project member follows import progress on the hub, then, from inside the trust's "
+            "network, signs in to the trust's XNAT to add segmentations, labels or annotations",
             [
-                P("M", "Project member", "person"),
                 P("Hub", "Hub API and UI", "api", "hub"),
+                P("M", "Project member", "person", "trust"),
                 P("X", "XNAT", "store", "trust"),
             ],
-            {"hub": "Central Hub", "trust": "Each trust"},
+            {"hub": "Central Hub", "trust": "Each trust's network"},
             [
                 ("Hub", "M", "Import progress per trust (project page)", "reply"),
+                ("note", "M", "On a machine inside the trust's network"),
                 ("M", "X", "Sign in to the trust's XNAT"),
                 ("M", "X", "Add segmentations, labels or annotations"),
             ],
