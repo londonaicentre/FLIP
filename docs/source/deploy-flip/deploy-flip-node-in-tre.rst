@@ -123,41 +123,17 @@ Two communication pathways connect the FLIP node to the Central Hub (hosted on A
 
 Both pathways use **outbound-only** connections; the next section explains how.
 
-.. mermaid::
-   :caption: A FLIP node in a TRE. Data comes in only through the TRE's own ingress; the node opens every connection
-             to the hub.
-   :alt: The Trust's data team sends a DAC-approved, anonymised project extract through the TRE's ingress process
-         into an OMOP database and a PACS inside the TRE. Inside the TRE, the FLIP node's data-access-api reads the
-         OMOP database and XNAT retrieves images from the PACS. trust-api polls the hub's flip-api over HTTPS 443, and
-         the FL client connects out to the FL server over TLS. Nothing connects in to the TRE.
+.. figure:: ../assets/tre/flip-tre-deployment.svg
+   :align: center
+   :width: 100%
+   :alt: Five workflow steps beside three zones. The Trust's data team sends a DAC-approved, anonymised extract of
+         its EHR and PACS through the TRE's ingress process into an OMOP project subset and a PACS project subset
+         inside the TRE. Inside the TRE, the FLIP node's data-access-api reads the OMOP subset and XNAT retrieves
+         studies from the PACS subset. trust-api polls the hub's flip-api over HTTPS 443, and the FL client connects
+         out to the FL server over TLS. Nothing connects in to the TRE.
 
-   flowchart LR
-       SRC[(Trust EHR<br/>and PACS)] -- "DAC-approved extract,<br/>anonymised" --> AIR
-       subgraph TRE["TRE boundary"]
-           direction TB
-           AIR[TRE ingress<br/>process] --> O[(OMOP:<br/>project subset)]
-           AIR --> P[(PACS:<br/>project subset)]
-           subgraph NODE["FLIP node"]
-               direction TB
-               TA[trust-api]
-               DA[data-access-api]
-               X[XNAT]
-               FC[FL client]
-           end
-           DA --> O
-           X -- "C-FIND / C-MOVE" --> P
-       end
-       subgraph HUB["Central Hub"]
-           direction TB
-           API[flip-api]
-           FLS[FL server]
-       end
-       TA -- "HTTPS 443: polls for work" --> API
-       FC -- "TLS: model updates<br/>and metrics" --> FLS
-
-       style HUB fill:#F8EAF2,stroke:#61366E,color:#61366E
-       style TRE fill:#EAEDF2,stroke:#2C3E6B,color:#2C3E6B
-       style NODE fill:#FFFFFF,stroke:#2C3E6B,color:#2C3E6B
+   A FLIP node in a TRE. Data comes in only through the TRE's own ingress; the node opens every connection to the
+   hub.
 
 Communication: outbound-only design
 -----------------------------------
