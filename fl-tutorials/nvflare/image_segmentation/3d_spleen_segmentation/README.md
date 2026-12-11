@@ -8,12 +8,12 @@ JSON configs required.
 The training code is adapted from the MONAI spleen example:
 <https://github.com/Project-MONAI/tutorials/blob/main/3d_segmentation/spleen_segmentation_3d.ipynb>
 
-![One CT slice, the same slice with its reference spleen mask, and with the mask the trained model predicts](docs/ct_reference_and_prediction.png)
+![One CT slice, the same slice with its reference spleen mask, and with the mask the trained model predicts](../../../flower/image_segmentation/3d_spleen_segmentation/docs/ct_reference_and_prediction.png)
 
 *The task: outline the spleen on a CT scan. One slice, its reference mask, and the mask a trained model predicts.
 The picture is from a run of the [Flower version](../../../flower/image_segmentation/3d_spleen_segmentation/README.md#expected-performance)
-of this tutorial, which trains the same network on the same data; its README says how it was made. `docs/` is a
-symlink to that tutorial's, and `make prediction-figure WEIGHTS=<best_FL_global_model.pt>` here redraws it.*
+of this tutorial, which trains the same network on the same data; its README says how it was made. The figure and
+its script live there, and `make prediction-figure WEIGHTS=<best_FL_global_model.pt>` here redraws it.*
 
 ## At a glance
 
