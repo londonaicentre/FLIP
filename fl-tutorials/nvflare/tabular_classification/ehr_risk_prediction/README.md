@@ -305,7 +305,7 @@ patient-level prediction study would address:
   usually index each person on a clinical event (a visit, a birthday) and check several dates.
 - **Follow-up is assumed complete.** Synthea records every person until death or the end of the
   simulation. Real records end when a patient moves away, which needs a censoring rule.
-- **Discrimination only.** The tutorial reports AUROC and AUPRC. A risk model also needs
+- **Discrimination only.** The tutorial reports AUROC and accuracy. A risk model also needs
   calibration, and a decision threshold chosen for its use.
 - **Synthetic data.** The associations are the ones Synthea's disease modules encode, so the scores
   say how the pipeline behaves, not how well type 2 diabetes can be predicted.
