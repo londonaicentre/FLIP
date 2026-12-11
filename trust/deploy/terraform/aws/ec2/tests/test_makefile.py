@@ -486,6 +486,7 @@ def test_deploy_seeds_between_stopping_and_starting_the_stack(kit):
 
     down, seed, up = first("down-trust-ec2"), first(" seed KIT=TEST"), first("up-trust-ec2")
     assert down < seed < up, f"deploy order is down={down}, seed={seed}, up={up}"
+    assert "||" not in lines[down], "a failed stop, or the kit-slot refusal, must stop deploy before the seed"
     assert any("create-trust-network KIT=TEST" in line for line in lines), "the kit's own slot network"
     assert all("DOCKER_CONTEXT=flip-stag-test" in lines[i] for i in (down, up))
 

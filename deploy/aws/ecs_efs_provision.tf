@@ -177,9 +177,9 @@ resource "aws_ecs_task_definition" "efs_provision" {
         # keys/ sync below alone as its command (no wipe), to copy new keys
         # beside the ones already there.
         mkdir -p /mnt/flower-certs /mnt/flower-keys /mnt/flower-jobs /mnt/flower-ca
-        find /mnt/flower-certs -mindepth 1 -delete 2>/dev/null || true
-        find /mnt/flower-keys -mindepth 1 -delete 2>/dev/null || true
-        find /mnt/flower-ca -mindepth 1 -delete 2>/dev/null || true
+        find /mnt/flower-certs -mindepth 1 -delete
+        find /mnt/flower-keys -mindepth 1 -delete
+        find /mnt/flower-ca -mindepth 1 -delete
         aws s3 sync "$S3_BASE/certificates/" /mnt/flower-certs/
         aws s3 sync "$S3_BASE/keys/" /mnt/flower-keys/ --exclude "*" --include "*.pub"
         # The ServerApp's access point gets the CA certificate and nothing else (efs.tf).
@@ -213,8 +213,8 @@ resource "aws_ecs_task_definition" "efs_provision" {
         # cheaper than recreating the access point and avoids a DB-level
         # lifecycle on the EFS file system.
         mkdir -p /mnt/fl-api/local /mnt/fl-api/startup
-        find /mnt/fl-api/local -mindepth 1 -delete 2>/dev/null || true
-        find /mnt/fl-api/startup -mindepth 1 -delete 2>/dev/null || true
+        find /mnt/fl-api/local -mindepth 1 -delete
+        find /mnt/fl-api/startup -mindepth 1 -delete
         aws s3 sync "$S3_BASE/flip-fl-api-net-1/local/" /mnt/fl-api/local/
         aws s3 sync "$S3_BASE/flip-fl-api-net-1/startup/" /mnt/fl-api/startup/
 
@@ -223,8 +223,8 @@ resource "aws_ecs_task_definition" "efs_provision" {
         # synced here. transfer/ is created empty for runtime use by the
         # NVFLARE server (training jobs write checkpoints there).
         mkdir -p /mnt/fl-server/local /mnt/fl-server/startup /mnt/fl-server/transfer
-        find /mnt/fl-server/local -mindepth 1 -delete 2>/dev/null || true
-        find /mnt/fl-server/startup -mindepth 1 -delete 2>/dev/null || true
+        find /mnt/fl-server/local -mindepth 1 -delete
+        find /mnt/fl-server/startup -mindepth 1 -delete
         aws s3 sync "$S3_BASE/fl-server-net-1/local/" /mnt/fl-server/local/
         aws s3 sync "$S3_BASE/fl-server-net-1/startup/" /mnt/fl-server/startup/
 
