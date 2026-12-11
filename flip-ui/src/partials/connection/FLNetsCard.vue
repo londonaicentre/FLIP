@@ -38,7 +38,7 @@
                         >
                             <div class="px-4 py-2 bg-white border-b border-gray-200 dark:border-dark-border dark:bg-dark-canvas">
                                 <h3 class="text-lg font-medium leading-6 text-gray-900 dark:text-gray-300">
-                                    {{ net.name }}<span v-if="net.fl_backend"> ({{ formatBackend(net.fl_backend) }})</span>
+                                    {{ net.name }}<span v-if="net.fl_backend"> ({{ flBackendShortLabel(net.fl_backend) }})</span>
                                 </h3>
                             </div>
                             <ul
@@ -144,7 +144,7 @@ import AiLoader from "@/components/AiLoader/AiLoader.vue";
 import { useFLStatus } from "@/composables/useTrustPolls";
 import { IFLStatusClients } from "@/services/fl-service";
 import { ITrustResponse } from "@/services/trust-service";
-import { jobModeLabel } from "@/utils/connection-health";
+import { flBackendShortLabel, jobModeLabel } from "@/utils/connection-health";
 
 // The trust list the page already fetches: its fl-client heartbeat entry says how each trust runs a job (FLIP#1739).
 const props = defineProps<{ trusts?: ITrustResponse[] }>();
@@ -160,8 +160,5 @@ const sortedClients = (clients: IFLStatusClients[]): IFLStatusClients[] =>
 
 // A trust the current run does not include reads online=false, but that is not a fault.
 const isNotInRun = (client: IFLStatusClients) => client.status === "NOT_IN_RUN";
-
-const formatBackend = (backend: "nvflare" | "flower") =>
-    backend === "nvflare" ? "FLARE" : "Flower";
 
 </script>

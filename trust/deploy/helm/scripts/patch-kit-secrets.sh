@@ -30,6 +30,8 @@
 # kit or a free GPU it stays Pending, and the wait could only time out (scripts/rollout_wait.py).
 # No trust API at all means the wrong release or namespace, whose Secret the patch just created.
 
+set -euo pipefail
+
 # KUBECTL is a command with its arguments (kubectl --context <ctx>), split on whitespace.
 KUBECTL=${KUBECTL:-kubectl}
 read -ra kube <<<"$KUBECTL"
@@ -42,7 +44,7 @@ fingerprint() {
 	printf '%s' "$v" | python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())'
 }
 before=$(fingerprint) || { echo "❌  could not read $secret — nothing patched or restarted."; exit 1; }
-"$@" || exit 1
+"$@"
 now=$(fingerprint) && [ -n "$now" ] || {
 	echo "❌  could not read $secret after the patch — nothing restarted."
 	exit 1
@@ -50,7 +52,7 @@ now=$(fingerprint) && [ -n "$now" ] || {
 rows='{range .items[*]}{.metadata.labels.app\.kubernetes\.io/component}={.metadata.name}'
 rows="$rows"'={.status.readyReplicas}={.metadata.annotations.flip/internal-service-key-sha256}{" "}{end}'
 deployments=$("${kube[@]}" get deployment -n "$NAMESPACE" -l app.kubernetes.io/instance="$RELEASE_NAME" \
-	-o jsonpath="$rows") || exit 1
+	-o jsonpath="$rows")
 apis=; clients=; record=; wait=
 for d in $deployments; do
 	component=${d%%=*}; d=${d#*=}; name=${d%%=*}; d=${d#*=}; ready=${d%%=*}; recorded=${d#*=}
@@ -72,15 +74,15 @@ done
 	exit 1
 }
 for name in $apis; do
-	"${kube[@]}" rollout restart "deployment/$name" -n "$NAMESPACE" || exit 1
+	"${kube[@]}" rollout restart "deployment/$name" -n "$NAMESPACE"
 done
 for name in $clients; do
-	"${kube[@]}" annotate "deployment/$name" -n "$NAMESPACE" --overwrite "$mark=pending" > /dev/null \
-	&& "${kube[@]}" rollout restart "deployment/$name" -n "$NAMESPACE" || exit 1
+	"${kube[@]}" annotate "deployment/$name" -n "$NAMESPACE" --overwrite "$mark=pending" > /dev/null
+	"${kube[@]}" rollout restart "deployment/$name" -n "$NAMESPACE"
 done
 for name in $clients $record; do
-	"${kube[@]}" annotate "deployment/$name" -n "$NAMESPACE" --overwrite "$mark=$now" > /dev/null || exit 1
+	"${kube[@]}" annotate "deployment/$name" -n "$NAMESPACE" --overwrite "$mark=$now" > /dev/null
 done
 for name in $wait; do
-	"${kube[@]}" rollout status "deployment/$name" -n "$NAMESPACE" --timeout=120s || exit 1
+	"${kube[@]}" rollout status "deployment/$name" -n "$NAMESPACE" --timeout=120s
 done

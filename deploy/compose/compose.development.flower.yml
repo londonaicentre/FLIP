@@ -123,7 +123,7 @@ services:
     # Dev-only: run as the host user rather than root (FLIP#1320). The image user
     # (app, uid 49999) cannot read the host-provisioned 0640 TLS keys; root can, but
     # a root SuperLink rewrites every host-owned file it touches as root:root, which
-    # is how the operator's AWS SSO token used to end up unreadable to their own CLI.
+    # can leave the operator's AWS SSO token unreadable to their own CLI.
     # The uid is the host's, so the provisioned keys are readable; the gid stays the
     # image's, so the rest of the image tree is readable as it is for the baked user.
     # Prod uses an ECS task IAM role and sets no `user:` at all, so this is confined

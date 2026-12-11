@@ -13,9 +13,8 @@
 # Standalone Flower FL dev stack (insecure): builds the four flower-* :dev images
 # and runs a single SuperLink + 2 SuperNodes + fl-api, no central hub / trusts.
 # flip-utils installs from the in-repo source (fl-base build context = repo
-# root), so the old fliputils_dist
-# additional-context dev target is gone. Used by fl-services/flower/Makefile
-# (build / up / submit). The central-hub multi-net Flower topology is the separate
+# root). Used by fl-services/flower/Makefile (build / up / submit). The
+# central-hub multi-net Flower topology is the separate
 # deploy/compose/compose.development.flower.yml.
 services:
   # build the flower-fl-base image for a Flower app
@@ -24,8 +23,6 @@ services:
     build:
       context: ../../
       dockerfile: fl-services/flower/fl-base/Dockerfile
-      args:
-        LOCAL_DEV: ${LOCAL_DEV:-false}
     profiles: ["build-only"]
 
   fl-api:

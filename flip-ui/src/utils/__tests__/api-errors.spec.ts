@@ -51,8 +51,8 @@ describe("extractErrorDetail", () => {
     });
 
     it("flattens a request-validation detail list into one sentence", () => {
-        // FastAPI answers a pydantic failure with detail: [{loc, msg, type}], not a string, so every
-        // validation error used to show the generic fallback and the user never learnt which field was wrong.
+        // FastAPI answers a pydantic failure with detail: [{loc, msg, type}], not a string. Read as a string,
+        // every validation error would show the generic fallback and never say which field was wrong.
         const err = axiosErrorWithBody({
             detail: [
                 {

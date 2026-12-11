@@ -20,7 +20,7 @@ class Settings(BaseSettings):
 
 
 # Eager load once (for app use)
-_settings = Settings()  # type: ignore
+_settings = Settings()
 
 
 # Accessor to allow override in tests
@@ -31,4 +31,4 @@ def get_settings() -> Settings:
     Returns:
         Settings: An instance of the Settings class containing configuration values.
     """
-    return _settings  # type: ignore
+    return _settings

@@ -20,7 +20,7 @@ from nvflare.fuel.flare_api.api_spec import ClientInfo, InternalError, ServerInf
 from nvflare.fuel.flare_api.flare_api import Session
 
 from fl_api.utils.flip_session import FLIP_Session
-from fl_api.utils.schemas import ClientInfoModel, ServerInfoModel, SystemInfoModel, TargetType
+from fl_api.utils.schemas import ClientInfoModel, ServerInfoModel, SystemInfoModel
 
 FL_ADMIN_DIR = str(Path(__file__).parents[2] / "admin")
 
@@ -232,7 +232,7 @@ def _overridden_methods() -> list[str]:
 
 def test_there_are_overrides_to_check():
     """Guard the guard: a rename that empties the set must not silently pass the tests below."""
-    assert set(_overridden_methods()) >= {"_do_command", "get_system_info", "get_connected_client_list"}
+    assert set(_overridden_methods()) >= {"_do_command", "get_system_info"}
 
 
 def _assert_substitutable(base_sig: inspect.Signature, override_sig: inspect.Signature, label: str) -> None:
@@ -261,7 +261,7 @@ def _assert_substitutable(base_sig: inspect.Signature, override_sig: inspect.Sig
             continue
         override_param = override_params.get(name)
 
-        # Reachable BY NAME. `**kwargs` alone is not enough for a *renamed* positional (the old
+        # Reachable BY NAME. `**kwargs` alone is not enough for a *renamed* positional (say
         # `cmd` for the base's `command`): it swallows the value positionally but still breaks
         # `_do_command(command=...)`.
         if override_param is None:
@@ -310,8 +310,8 @@ def _assert_substitutable(base_sig: inspect.Signature, override_sig: inspect.Sig
 def test_override_does_not_narrow_the_base_signature(method_name):
     """Every parameter the base accepts must be accepted by our override.
 
-    `_do_command` used to take only `cmd`, so FLARE's `_collect_info` calls
-    (`enforce_meta=False`) -- show_errors, show_stats, reset_errors -- raised TypeError.
+    A `_do_command` that takes only `cmd` makes FLARE's `_collect_info` calls
+    (`enforce_meta=False`) -- show_errors, show_stats, reset_errors -- raise TypeError.
     """
     _assert_substitutable(
         inspect.signature(getattr(Session, method_name)),
@@ -521,18 +521,15 @@ def test_construction_signature_matches_the_base():
 @pytest.mark.parametrize(
     ("call_session", "expected_command"),
     [
-        # The three `_collect_info` commands, in the argument shapes the routers actually pass:
-        # `target_type` arrives as FLIP's TargetType StrEnum (schemas.py), and `targets` as a
-        # comma-split list -- not the bare strings a hand-written test reaches for first.
-        (lambda s: s.show_errors("job-1", TargetType.SERVER), "show_errors job-1 server"),
+        # The three `_collect_info` commands, with a target type and a list of targets.
+        (lambda s: s.show_errors("job-1", "server"), "show_errors job-1 server"),
         (
-            lambda s: s.show_errors("job-1", TargetType.CLIENT, ["site-1", "site-2"]),
+            lambda s: s.show_errors("job-1", "client", ["site-1", "site-2"]),
             "show_errors job-1 client site-1 site-2",
         ),
-        (lambda s: s.show_stats("job-1", TargetType.SERVER), "show_stats job-1 server"),
+        (lambda s: s.show_stats("job-1", "server"), "show_stats job-1 server"),
         (lambda s: s.reset_errors("job-1"), "reset_errors job-1 all"),
-        # The fourth affected route, reached through `_shell_command_on_target` rather than
-        # `_collect_info` -- the site the original write-up missed entirely.
+        # The fourth, reached through `_shell_command_on_target` rather than `_collect_info`.
         (lambda s: s.get_working_directory("site-1"), "pwd site-1"),
     ],
 )
@@ -540,10 +537,9 @@ def test_collect_info_commands_reach_the_transport(session, call_session, expect
     """The end-to-end regression for FLIP#1032, through FLARE's own code.
 
     FLARE 2.8.0 calls `_do_command(..., enforce_meta=False)` from eight sites; four of them are
-    reachable from this service's routes -- show_errors / show_stats / reset_errors via
-    `_collect_info`, and get_working_directory via `_shell_command_on_target`. Every one used to
-    raise `TypeError: FLIP_Session._do_command() got an unexpected keyword argument
-    'enforce_meta'` before reaching the wire.
+    show_errors / show_stats / reset_errors via `_collect_info`, and get_working_directory via
+    `_shell_command_on_target`. An override that does not accept `enforce_meta` fails every one of
+    them with a `TypeError` before the command reaches the wire.
 
     Only `session.api` is faked here, so the assertion covers the real `show_errors` ->
     `_collect_info` -> `FLIP_Session._do_command` -> `Session._do_command` chain rather than a

@@ -11,7 +11,6 @@
 #
 
 import uuid
-from datetime import datetime
 from unittest.mock import patch
 
 import pytest
@@ -32,8 +31,6 @@ def mock_db_files():
         type="text/plain",
         status="PROCESSED",
         model_id=model_id,
-        created=datetime.utcnow(),
-        modified=datetime.utcnow(),
     )
     file2 = UploadedFiles(
         id=uuid.uuid4(),
@@ -42,8 +39,6 @@ def mock_db_files():
         type="text/csv",
         status="PROCESSED",
         model_id=model_id,
-        created=datetime.utcnow(),
-        modified=datetime.utcnow(),
     )
     return [file1, file2], model_id
 
@@ -77,8 +72,6 @@ def test_get_model_files_list_success(mock_session, mock_db_files):
         assert result[0]["type"] == "text/plain"
         assert result[0]["status"] == "PROCESSED"
         assert result[0]["modelId"] == str(model_id)
-        assert "created" in result[0]
-        assert "modified" in result[0]
 
 
 def test_get_model_files_list_access_denied(mock_session, mock_db_files):

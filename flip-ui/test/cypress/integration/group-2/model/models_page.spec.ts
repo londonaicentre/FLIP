@@ -11,9 +11,8 @@
  * limitations under the License.
  */
 
-// The estate-wide Models page, which absorbed the per-project model list. Covers the behaviours
-// the deleted group-2/model/model_list.spec.ts used to cover (error state, empty state, search,
-// row navigation) plus the project scoping that replaced that page.
+// The estate-wide Models page, which also lists one project's models. Covers the error state, empty
+// state, search, row navigation and the project scoping.
 
 const trust = (code: string) => ({
     id: code,

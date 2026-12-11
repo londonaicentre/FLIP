@@ -17,30 +17,28 @@ This module provides the FLIP() factory function that returns the appropriate
 FLIP implementation based on job type and environment.
 """
 
-from typing import Any
-
 from flip.constants.flip_constants import FlipConstants
 from flip.constants.job_types import JobType, JobTypeStr
 from flip.core.base import FLIPBase
 
 
-def FLIP(job_type: JobType | JobTypeStr = JobType.STANDARD, **kwargs: Any) -> FLIPBase:
+def FLIP(job_type: JobType | JobTypeStr = JobType.STANDARD) -> FLIPBase:
     """
-    Factory function to create appropriate FLIP instance based on job type.
+    Factory function to create the FLIP instance for a job.
 
-    This is the main entry point for users to create FLIP instances.
-    The factory automatically selects the correct implementation based on:
-
-        1. The job type (standard, evaluation, fed_opt)
-        2. The environment (LOCAL_DEV or production)
+    This is the main entry point for users to create FLIP instances. Every job type gets the same
+    implementation, chosen by the environment: ``FLIPStandardDev`` when ``LOCAL_DEV`` is set,
+    ``FLIPStandardProd`` otherwise.
 
     Args:
-        job_type: One of "standard", "evaluation", "fed_opt"
+        job_type: One of "standard", "evaluation", "fed_opt", "inference"
                   or a JobType enum value. Defaults to "standard".
-        **kwargs: Additional arguments passed to the constructor
 
     Returns:
-        FLIPBase: Appropriate FLIP instance for the job type and environment
+        FLIPBase: The FLIP instance for the environment.
+
+    Raises:
+        ValueError: If ``job_type`` is not a JobType value.
 
     Examples:
         Create a standard FLIP instance:
@@ -50,7 +48,7 @@ def FLIP(job_type: JobType | JobTypeStr = JobType.STANDARD, **kwargs: Any) -> FL
             flip = FLIP()
             df = flip.get_dataframe(project_id, query)
 
-        Create an evaluation-specific FLIP instance:
+        Name the job type:
 
         .. code-block:: python
 
@@ -63,26 +61,12 @@ def FLIP(job_type: JobType | JobTypeStr = JobType.STANDARD, **kwargs: Any) -> FL
             from flip.constants import JobType
             flip = FLIP(job_type=JobType.EVALUATION)
     """
-    is_dev = FlipConstants.LOCAL_DEV
-
-    # Normalize job_type string to enum
-    if isinstance(job_type, str):
-        try:
-            job_type = JobType(job_type)
-        except ValueError:
-            valid_types = [t.value for t in JobType]
-            raise ValueError(f"Unknown job_type: {job_type}. Must be one of {valid_types}")
-
-    # Map job types to their implementations
-    if job_type in (JobType.STANDARD, JobType.EVALUATION, JobType.FED_OPT, JobType.INFERENCE):
-        return _create_standard_flip(is_dev, **kwargs)
-    else:
+    try:
+        JobType(job_type)
+    except ValueError:
         valid_types = [t.value for t in JobType]
         raise ValueError(f"Unknown job_type: {job_type}. Must be one of {valid_types}")
 
-
-def _create_standard_flip(is_dev: bool, **kwargs: Any) -> FLIPBase:
-    """Create a standard FLIP instance based on environment."""
     from flip.core.standard import FLIPStandardDev, FLIPStandardProd
 
-    return FLIPStandardDev(**kwargs) if is_dev else FLIPStandardProd(**kwargs)
+    return FLIPStandardDev() if FlipConstants.LOCAL_DEV else FLIPStandardProd()

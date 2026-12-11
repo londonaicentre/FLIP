@@ -18,7 +18,7 @@ import pytest
 from nvflare.app_common.app_constant import DefaultCheckpointFileName
 from nvflare.app_opt.pt.file_model_persistor import PTFileModelPersistor
 
-from flip.constants import PTConstants
+from flip.constants import FlipEvents
 from flip.exceptions import ResultsUploadError
 from flip.nvflare.components.persist_and_cleanup import PersistToS3AndCleanup
 
@@ -37,7 +37,6 @@ class TestPersistToS3AndCleanup:
         assert component.persistor_id == "persistor"
         assert component.flip == flip
         assert component.model_persistor is None
-        assert component.model_inventory == {}
 
     def test_resolves_model_id_from_fallback_arg(self):
         """_resolve_model_id returns the constructor fallback when no job-metadata prop is set."""
@@ -93,8 +92,8 @@ class TestPersistToS3AndCleanup:
         assert "must be PTFileModelPersistor" in str(component.system_panic.call_args)
 
     @patch("flip.nvflare.components.persist_and_cleanup.FlipConstants")
-    def test_execute_success_with_model_inventory(self, mock_constants):
-        """Test successful execute with model inventory"""
+    def test_execute_success(self, mock_constants):
+        """Test successful execute: the results are uploaded between the two events, then cleaned up"""
         mock_constants.LOCAL_DEV = True
         model_id = "123e4567-e89b-12d3-a456-426614174000"
         flip = MagicMock()
@@ -104,47 +103,21 @@ class TestPersistToS3AndCleanup:
         fl_ctx.get_peer_context.return_value = None
         engine = MagicMock()
         fl_ctx.get_engine.return_value = engine
+        engine.get_component.return_value = Mock(spec=PTFileModelPersistor)
 
-        # Mock PTFileModelPersistor
-        persistor = Mock(spec=PTFileModelPersistor)
-        model_location = MagicMock()
-        model_location.location = "/path/to/model"
-        persistor.get_model_inventory.return_value = {PTConstants.PTFileModelName: model_location}
-        engine.get_component.return_value = persistor
+        with (
+            patch.object(component, "upload_results_to_s3_bucket") as upload,
+            patch.object(component, "cleanup") as cleanup,
+            patch.object(component, "fire_event") as fire_event,
+        ):
+            component.execute(fl_ctx)
 
-        with patch.object(component, "upload_results_to_s3_bucket"):
-            with patch.object(component, "cleanup"):
-                with patch.object(component, "fire_event"):
-                    component.execute(fl_ctx)
-
-        assert component.model_dir == "/path/to/model"
-
-    @patch("flip.nvflare.components.persist_and_cleanup.FlipConstants")
-    def test_execute_without_model_inventory(self, mock_constants):
-        """Test execute when model inventory doesn't have model"""
-        mock_constants.LOCAL_DEV = True
-        model_id = "123e4567-e89b-12d3-a456-426614174000"
-
-        flip = MagicMock()
-        component = PersistToS3AndCleanup(model_id=model_id, flip=flip)
-        component.log_warning = MagicMock()
-
-        fl_ctx = MagicMock()
-        fl_ctx.get_peer_context.return_value = None
-        engine = MagicMock()
-        fl_ctx.get_engine.return_value = engine
-
-        persistor = Mock(spec=PTFileModelPersistor)
-        persistor.get_model_inventory.return_value = {}
-        engine.get_component.return_value = persistor
-
-        with patch.object(component, "upload_results_to_s3_bucket"):
-            with patch.object(component, "cleanup"):
-                with patch.object(component, "fire_event"):
-                    component.execute(fl_ctx)
-
-        component.log_warning.assert_called_once()
-        assert "Unable to retrieve" in str(component.log_warning.call_args)
+        upload.assert_called_once_with(fl_ctx)
+        cleanup.assert_called_once_with(fl_ctx)
+        assert [c.args[0] for c in fire_event.call_args_list] == [
+            FlipEvents.RESULTS_UPLOAD_STARTED,
+            FlipEvents.RESULTS_UPLOAD_COMPLETED,
+        ]
 
     @patch("flip.nvflare.components.persist_and_cleanup.FlipConstants")
     @patch("shutil.copytree")
@@ -324,11 +297,7 @@ class TestPersistToS3AndCleanup:
         engine = MagicMock()
         fl_ctx.get_engine.return_value = engine
 
-        persistor = Mock(spec=PTFileModelPersistor)
-        model_location = MagicMock()
-        model_location.location = "/path/to/model"
-        persistor.get_model_inventory.return_value = {PTConstants.PTFileModelName: model_location}
-        engine.get_component.return_value = persistor
+        engine.get_component.return_value = Mock(spec=PTFileModelPersistor)
 
         with (
             patch.object(component, "upload_results_to_s3_bucket", side_effect=KeyboardInterrupt),
@@ -361,11 +330,7 @@ class TestPersistToS3AndCleanup:
         engine = MagicMock()
         fl_ctx.get_engine.return_value = engine
 
-        persistor = Mock(spec=PTFileModelPersistor)
-        model_location = MagicMock()
-        model_location.location = "/path/to/model"
-        persistor.get_model_inventory.return_value = {PTConstants.PTFileModelName: model_location}
-        engine.get_component.return_value = persistor
+        engine.get_component.return_value = Mock(spec=PTFileModelPersistor)
 
         with (
             patch.object(component, "upload_results_to_s3_bucket", side_effect=ResultsUploadError("S3 upload failed")),

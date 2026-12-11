@@ -15,6 +15,9 @@
 # Exit on first error, undefined variable, or pipe failure.
 set -euo pipefail
 
+# shellcheck source=./xnat-lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/xnat-lib.sh"
+
 # Registers the export_mask container-service command and its event subscription.
 #
 # When a user saves a segmentation in the XNAT OHIF viewer it lands as a DICOM-SEG assessor.
@@ -50,57 +53,29 @@ if [[ -z "${XNAT_JOB_NETWORK:-}" ]]; then
   exit 1
 fi
 
-# Helper: curl wrapper for XNAT's REST API. Mirrors configure-dcm2niix.sh — on 2xx it emits
-# the response body on stdout; on anything else it reports the request and body on stderr and
-# returns non-zero, which `set -e` turns into an abort at the call site (so don't call it
-# inside `if`/`||` without handling the failure).
-xnat_curl() {
-  local response status body curl_exit=0
-  response=$(curl -sS --connect-timeout 10 --max-time 120 -w '\n%{http_code}' "$@" \
-    -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}") || curl_exit=$?
-  if [[ "$curl_exit" -ne 0 ]]; then
-    echo "ERROR: curl transport failure (exit $curl_exit)" >&2
-    echo "  args: $*" >&2
-    return 1
-  fi
-  status=$(printf '%s' "$response" | tail -n1)
-  body=$(printf '%s' "$response" | sed '$d')
-  # Strip CRs so a middlebox emitting \r\n can't break the numeric guards below.
-  status=${status//$'\r'/}
-  body=${body//$'\r'/}
-  if ! [[ "$status" =~ ^2[0-9]{2}$ ]]; then
-    echo "ERROR: XNAT request failed with HTTP $status" >&2
-    echo "  args: $*" >&2
-    echo "  body: $body" >&2
-    return 1
-  fi
-  printf '%s' "$body"
-}
+# xnat_curl (xnat-lib.sh) as the admin, which every call here is.
+admin_curl() { xnat_curl -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" "$@"; }
 
 # ----------------------------------------------------------------
 # COMMAND
 # ----------------------------------------------------------------
 
 echo "Checking if $EXPORT_MASK_NAME command exists..."
-COMMAND_ID=$(xnat_curl "$XNAT_URL/xapi/commands?name=$EXPORT_MASK_NAME" | jq -r '.[0].id // empty')
+COMMAND_ID=$(admin_curl "$XNAT_URL/xapi/commands?name=$EXPORT_MASK_NAME" | jq -r '.[0].id // empty')
 if [[ -n "$COMMAND_ID" ]]; then
   echo "Found existing command ID: $COMMAND_ID. Deleting..."
-  xnat_curl -X DELETE "$XNAT_URL/xapi/commands/$COMMAND_ID" >/dev/null
+  admin_curl -X DELETE "$XNAT_URL/xapi/commands/$COMMAND_ID" >/dev/null
 fi
 
 # Pin the launched container to the network that reaches xnat-web. The JSON ships a placeholder
 # rather than a name because the deploy decides it (docker-compose-stack.yml).
 echo "Adding $EXPORT_MASK_NAME command on network $XNAT_JOB_NETWORK..."
 CMD_ID=$(jq --arg network "$XNAT_JOB_NETWORK" '.network = $network' export_mask_command.json \
-  | xnat_curl -X POST "$XNAT_URL/xapi/commands" -H "Content-Type: application/json" -d @-)
+  | admin_curl -X POST "$XNAT_URL/xapi/commands" -H "Content-Type: application/json" -d @-)
 
 # POST /xapi/commands returns the new command's numeric id as a bare JSON number (see the
 # longer note in configure-dcm2niix.sh), so guard on that rather than re-GETting by name.
-if ! [[ "$CMD_ID" =~ ^[0-9]+$ ]]; then
-  echo "ERROR: POST /xapi/commands did not return a numeric command id." >&2
-  echo "  body: $CMD_ID" >&2
-  exit 1
-fi
+require_numeric_id "XNAT returned the $EXPORT_MASK_NAME command" "$CMD_ID"
 
 WRAPPER_NAME=$(jq -r '.xnat[0].name // empty' export_mask_command.json)
 if [[ -z "$WRAPPER_NAME" ]]; then
@@ -112,7 +87,7 @@ echo "Command ID: $CMD_ID"
 echo "Wrapper Name: $WRAPPER_NAME"
 
 echo "Enabling $EXPORT_MASK_NAME command site-wide..."
-xnat_curl -X PUT "$XNAT_URL/xapi/commands/$CMD_ID/wrappers/$WRAPPER_NAME/enabled" >/dev/null
+admin_curl -X PUT "$XNAT_URL/xapi/commands/$CMD_ID/wrappers/$WRAPPER_NAME/enabled" >/dev/null
 
 # ----------------------------------------------------------------
 # EVENT SUBSCRIPTION
@@ -121,34 +96,34 @@ xnat_curl -X PUT "$XNAT_URL/xapi/commands/$CMD_ID/wrappers/$WRAPPER_NAME/enabled
 # Replace any previous copy so re-running this script is idempotent rather than accumulating
 # duplicate subscriptions that would each launch a container for the same assessor.
 echo "Removing any previous '$EXPORT_MASK_SUBSCRIPTION_NAME' subscription..."
-EXISTING=$(xnat_curl "$XNAT_URL/xapi/events/subscriptions" \
+EXISTING=$(admin_curl "$XNAT_URL/xapi/events/subscriptions" \
   | jq -r --arg name "$EXPORT_MASK_SUBSCRIPTION_NAME" '.[] | select(.name == $name) | .id')
 for SUB_ID in $EXISTING; do
   echo "  deleting subscription $SUB_ID"
-  xnat_curl -X DELETE "$XNAT_URL/xapi/events/subscription/$SUB_ID" >/dev/null
+  admin_curl -X DELETE "$XNAT_URL/xapi/events/subscription/$SUB_ID" >/dev/null
 done
 
 echo "Creating event subscription for $EXPORT_MASK_NAME..."
 sed "s/\${CMD_ID}/$CMD_ID/g" export_mask_event.json \
-  | xnat_curl -X POST "$XNAT_URL/xapi/events/subscription" \
+  | admin_curl -X POST "$XNAT_URL/xapi/events/subscription" \
       -H "Content-Type: application/json" -d @- >/dev/null
 
 # ----------------------------------------------------------------
 # VALIDATION
 # ----------------------------------------------------------------
 
-# Every xnat_curl above aborts on a non-2xx, so reaching here means each write was accepted;
+# Every admin_curl above aborts on a non-2xx, so reaching here means each write was accepted;
 # these re-GETs check the resulting state actually persisted.
 echo " "
 echo "Validating export_mask setup..."
-WRAPPER_ENABLED=$(xnat_curl "$XNAT_URL/xapi/commands/$CMD_ID/wrappers/$WRAPPER_NAME/enabled")
+WRAPPER_ENABLED=$(admin_curl "$XNAT_URL/xapi/commands/$CMD_ID/wrappers/$WRAPPER_NAME/enabled")
 if [ "$WRAPPER_ENABLED" != "true" ]; then
   echo "ERROR: export_mask wrapper is not enabled site-wide (expected true)" >&2
   echo "  body: $WRAPPER_ENABLED" >&2
   exit 1
 fi
 
-SUBSCRIPTIONS=$(xnat_curl "$XNAT_URL/xapi/events/subscriptions")
+SUBSCRIPTIONS=$(admin_curl "$XNAT_URL/xapi/events/subscriptions")
 
 SUB_COUNT=$(printf '%s' "$SUBSCRIPTIONS" \
   | jq -r --arg name "$EXPORT_MASK_SUBSCRIPTION_NAME" '[.[] | select(.name == $name)] | length')

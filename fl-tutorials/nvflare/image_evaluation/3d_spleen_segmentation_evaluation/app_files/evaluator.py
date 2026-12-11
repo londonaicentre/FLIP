@@ -11,8 +11,7 @@
 
 """Client-API evaluator for the 3D spleen segmentation evaluation tutorial.
 
-This is the FLARE Client-API counterpart of the legacy ``FLIP_EVALUATOR(Executor)``. The server
-(``CrossSiteModelEval`` + ``EvaluationModelLocator``, wired by ``FlipEvalRecipe``) loads the uploaded
+The server (``CrossSiteModelEval`` + ``EvaluationModelLocator``, wired by ``FlipEvalRecipe``) loads the uploaded
 checkpoint and broadcasts it to every client as a single ``FLModel``; this script implements the
 canonical ``is_evaluate()`` loop — receive the global model, score it on the local cohort, and send back
 **aggregate-only** metrics. There is no ``Executor``/``Shareable`` plumbing and no multi-model
@@ -64,10 +63,7 @@ def load_query() -> str:
     """
     client_cfg = Path(__file__).parent.parent / "config" / "config_fed_client.json"
     if client_cfg.exists():
-        try:
-            return json.loads(client_cfg.read_text()).get("query", "")
-        except Exception:
-            return ""
+        return json.loads(client_cfg.read_text()).get("query", "")
     return ""
 
 

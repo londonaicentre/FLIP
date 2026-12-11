@@ -46,7 +46,6 @@ FLIP_CUSTOM_PROPS_KEY = "custom_props"
 FLIP_MODEL_ID_KEY = "model_id"
 # The app config.json key the FLIP-API writes the model id under (fl_api.utils.constants.FLIP_MODEL_ID).
 FLIP_MODEL_ID_CONFIG_KEY = "FLIP_MODEL_ID"
-FLIP_PARTICIPATING_CLIENTS_KEY = "participating_clients"
 
 
 def _get_job_meta(fl_ctx: FLContext) -> dict[str, Any]:

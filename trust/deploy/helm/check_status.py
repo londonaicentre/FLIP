@@ -40,6 +40,7 @@ EXIT CODES:
 
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 import time
@@ -139,16 +140,7 @@ def check_command(command: str) -> bool:
     Returns:
         True if command exists, False otherwise
     """
-    try:
-        subprocess.run(
-            ["which", command],
-            capture_output=True,
-            check=True,
-            timeout=5,
-        )
-        return True
-    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
-        return False
+    return shutil.which(command) is not None
 
 
 def run_command(args: list[str], timeout: int = 30) -> tuple[bool, str]:

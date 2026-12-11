@@ -32,9 +32,8 @@ def main() -> None:
         Exception: Any error encountered during seeding is re-raised after rolling back the
             session.
     """
-    # Schema is created by `alembic upgrade head` in the entrypoint, before this
-    # runs (previously this was SQLModel.metadata.create_all). Seeding now assumes
-    # the schema is already at head and only inserts idempotent essential data.
+    # The entrypoint's `alembic upgrade head` creates the schema before this runs, so seeding
+    # assumes the schema is at head and only inserts idempotent essential data.
     logger.debug("About to seed the database...")
 
     with Session(get_engine()) as session:

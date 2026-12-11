@@ -63,11 +63,11 @@ def preprocess(src: Path, dst: Path, config_key: str) -> None:
     state_dict = proc["extract"](ckpt)
 
     print("  Processing weights ...")
-    load_arkplus_state_dict(model, state_dict, {"LOAD_BACKBONE_ONLY": False})
+    load_arkplus_state_dict(model, state_dict)
 
     # Strip classification heads — fine-tuning trains its own head from
     # scratch with the runtime's default nn.Linear init, matching whichever
-    # seed the FLIP_TRAINER uses. Including the pretrained 6-head weights
+    # seed the trainer uses. Including the pretrained 6-head weights
     # would cause shape mismatches (different NUM_CLASSES_LIST) and couple
     # head initialisation to the preprocessing seed.
     cleaned = model.state_dict()

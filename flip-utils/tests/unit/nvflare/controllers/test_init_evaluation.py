@@ -21,7 +21,7 @@ from flip.nvflare.controllers.init_evaluation import InitEvaluation
 
 
 class TestInitEvaluation:
-    @patch("flip.nvflare.controllers.init_evaluation.Task")
+    @patch("flip.nvflare.controllers.init_job.Task")
     @patch("flip.nvflare.controllers.init_evaluation.json.load")
     @patch("builtins.open", create=True)
     @patch("flip.nvflare.controllers.init_evaluation.os.path.isfile")
@@ -50,7 +50,7 @@ class TestInitEvaluation:
         # The cleanup must reach every client, not just the first to reply.
         assert controller.broadcast_and_wait.call_args.kwargs["min_responses"] == 0
 
-    @patch("flip.nvflare.controllers.init_evaluation.Task")
+    @patch("flip.nvflare.controllers.init_job.Task")
     @patch("flip.nvflare.controllers.init_evaluation.json.load")
     @patch("builtins.open", create=True)
     @patch("flip.nvflare.controllers.init_evaluation.os.path.isfile")
@@ -109,7 +109,7 @@ class TestInitEvaluation:
         controller._accept_cleanup_result.assert_called_once_with(client_name="client1", result=result, fl_ctx=fl_ctx)
         assert client_task.result is None
 
-    def test_set_init_evaluation_status_panics_when_the_event_fails(self):
+    def test_set_init_status_panics_when_the_event_fails(self):
         """A failure announcing the start is logged and panics the run"""
         controller = InitEvaluation(model_id="123e4567-e89b-12d3-a456-426614174000")
         controller.log_info = MagicMock()
@@ -119,12 +119,12 @@ class TestInitEvaluation:
 
         fl_ctx = MagicMock()
 
-        controller._set_init_evaluation_status(fl_ctx)
+        controller._set_init_status(fl_ctx)
 
         controller.log_error.assert_called_once_with(fl_ctx, "hub unreachable")
         controller.system_panic.assert_called_once_with("hub unreachable", fl_ctx)
 
-    @patch("flip.nvflare.controllers.init_evaluation.Task")
+    @patch("flip.nvflare.controllers.init_job.Task")
     def test_control_flow_panics_when_the_cleanup_broadcast_fails(self, mock_task):
         """An exception in the control flow is logged and panics the run instead of escaping"""
         controller = InitEvaluation(model_id="123e4567-e89b-12d3-a456-426614174000")
@@ -161,7 +161,7 @@ class TestInitEvaluation:
         # As on the server, where the runner answers a panic by triggering the run's abort signal.
         controller.system_panic.side_effect = lambda *args, **kwargs: setattr(abort_signal, "triggered", True)
 
-        with patch("flip.nvflare.controllers.init_evaluation.Task"):
+        with patch("flip.nvflare.controllers.init_job.Task"):
             controller.control_flow(abort_signal, fl_ctx)
         return controller
 

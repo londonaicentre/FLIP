@@ -10,7 +10,7 @@
 # limitations under the License.
 #
 
-"""Endpoint for retrieving available job types and their required files (moved to model_services)."""
+"""Endpoint for retrieving available job types and their required files."""
 
 from uuid import UUID
 

@@ -56,9 +56,6 @@ class PersistToS3AndCleanup(FLComponent):
         self._model_id: str | None = None
         self.persistor_id: str = persistor_id
         self.model_persistor: PTFileModelPersistor | None = None
-        self.model_inventory: dict = {}
-        self.model_dir: str = ""
-        self.bucket_name: str = ""
 
         self.flip = flip
 
@@ -92,17 +89,6 @@ class PersistToS3AndCleanup(FLComponent):
                 return
 
             self.log_info(fl_ctx, "Beginning PersistToS3AndCleanup")
-            self.model_inventory = self.model_persistor.get_model_inventory(fl_ctx)
-
-            if self.model_inventory.get(PTConstants.PTFileModelName) is not None:
-                self.model_dir = self.model_inventory[PTConstants.PTFileModelName].location
-                self.log_info(fl_ctx, f"Model dir: {self.model_dir}")
-            else:
-                self.log_warning(
-                    fl_ctx,
-                    "Unable to retrieve the details of the aggregated model. "
-                    "Will attempt to zip everything within the final run using a manual path.",
-                )
 
             self.fire_event(FlipEvents.RESULTS_UPLOAD_STARTED, fl_ctx)
 

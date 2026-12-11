@@ -31,6 +31,17 @@ def test_each_xnat_gets_the_password_of_the_kit_that_publishes_its_port(tmp_path
     assert kit_admin_password("http://127.0.0.1:8107", trust_dir) == "kch-pass"  # pragma: allowlist secret
 
 
+def test_the_loopback_port_finds_the_kit_too(tmp_path):
+    """xnat-web's loopback port is the web port + 10000, unless the kit sets XNAT_LOOPBACK_PORT (FLIP#2524)."""
+    trust_dir = _kits(tmp_path)
+    assert kit_admin_password("http://127.0.0.1:18105", trust_dir) == "gstt-pass"  # pragma: allowlist secret
+    (trust_dir / ".env.KCH.development").write_text(
+        "XNAT_WEB_PORT=8107\nXNAT_LOOPBACK_PORT=28107\nXNAT_ADMIN_PASSWORD=kch-pass\n"  # pragma: allowlist secret
+    )
+    assert kit_admin_password("http://127.0.0.1:28107", trust_dir) == "kch-pass"  # pragma: allowlist secret
+    assert kit_admin_password("http://127.0.0.1:18107", trust_dir) is None
+
+
 def test_no_kit_for_the_port_gives_none(tmp_path):
     # The .example template is not a kit.
     assert kit_admin_password("http://127.0.0.1:8109", _kits(tmp_path)) is None

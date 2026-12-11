@@ -14,6 +14,5 @@
   "value_to_numerical": {
     "1": "Yes",
     "0": "No"
-  },
-  "VALIDATE_EVERY": 1
+  }
 }

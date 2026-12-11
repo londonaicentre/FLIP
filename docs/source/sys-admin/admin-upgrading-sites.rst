@@ -651,6 +651,17 @@ What can go wrong
    A kit written before FLIP#993 sets only ``XNAT_PORT``, which was then the web UI's port and is now the DICOM
    receiver's. Add ``XNAT_WEB_PORT`` to the kit with a free port for the web UI, then re-run. Nothing was changed.
 
+``xnat-web's loopback port for KIT=… is '…'`` or ``XNAT_LOOPBACK_PORT (…) must differ``
+   Since FLIP#2524 the XNAT web UI on ``XNAT_WEB_PORT`` is HTTPS, and xnat-web keeps plain HTTP only on the host's
+   loopback, at ``XNAT_WEB_PORT`` + 10000 unless the kit sets ``XNAT_LOOPBACK_PORT``. Set ``XNAT_LOOPBACK_PORT`` to a
+   free port up to 65535 that differs from the other two, then re-run. Nothing was changed.
+
+XNAT's web UI answers only ``https://`` after the upgrade
+   Expected since FLIP#2524: plain ``http://`` to the same port is redirected. With no ``XNAT_TLS_CERT_FILE`` in the kit
+   the certificate is self-signed, so browsers warn until the trust's CA, ``xnat-data/tls/ca.crt`` under the kit's
+   ``XNAT_DATA_DIR``, is installed on clinicians' machines; or set ``XNAT_TLS_CERT_FILE`` and ``XNAT_TLS_KEY_FILE`` to a
+   certificate from your trust's CA and upgrade again.
+
 *Data dir paths* fails: ``COHORT_SNAPSHOT_STORAGE_DIR (unset, so /opt/flip/cohort-snapshots/trust-<N>; … is not writable)``
    A site installed before approved cohorts were frozen (FLIP#857) has no ``COHORT_SNAPSHOT_STORAGE_DIR`` in its kit,
    and its default under ``/opt/flip`` needs root to create. Either set it in the kit to a directory you can create,

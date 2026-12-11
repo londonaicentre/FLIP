@@ -15,14 +15,13 @@
 # apps that share data_utils.py and arkplus_flat_models.py between themselves) and the EHR
 # risk-prediction tutorial's cross-backend files (the Flower copy must match the FLARE one).
 #
-# The Flower half used to live here too, as six hand-written pairs. It moved to
-# fl-tutorials/tests/test_flower_platform_parity.py, which derives the same pairs from the
-# tree -- every fl-tutorials/flower/*/*/app against the fl-apps template its config.json job
+# The Flower tutorials' copies of the fl-apps templates are checked by
+# fl-tutorials/tests/test_flower_platform_parity.py, which derives its pairs from the tree
+# -- every fl-tutorials/flower/*/*/app against the fl-apps template its config.json job
 # type selects. A hand-maintained list only holds while every future author remembers to
-# extend it, and a new tutorial that never got added would have deployed drifted code with
-# CI green. These FLARE pairs stay listed because they are tutorial-to-tutorial: nothing
-# in the tree says the two Ark+ apps are meant to share a file, so there is nothing to
-# derive them from.
+# extend it, and a new tutorial left off it would deploy drifted code with CI green. These
+# FLARE pairs are listed here because they are tutorial-to-tutorial: nothing in the tree
+# says the two Ark+ apps are meant to share a file, so there is nothing to derive them from.
 #
 # These files cannot be symlinks: `flwr build` excludes symlinks from the FAB,
 # so each tutorial keeps a real copy of the shared ServerApp and strategy, and an
@@ -34,8 +33,8 @@
 # /opt/flip-utils source baked into the FL images, torch pinned to the cu132
 # index -- FLIP#767) that must not reach the tutorials, whose pyprojects drive
 # workstation venvs where /opt/flip-utils does not exist. Accepted trade-off:
-# dependency-list drift between a tutorial pyproject and its template is no
-# longer CI-guarded -- keep their [project] dependencies aligned by hand.
+# dependency-list drift between a tutorial pyproject and its template is not
+# CI-guarded -- keep their [project] dependencies aligned by hand.
 #
 # Paths are relative to the repo root (this script lives in scripts/, so cd up one).
 cd "$(dirname "$0")/.." || exit 1

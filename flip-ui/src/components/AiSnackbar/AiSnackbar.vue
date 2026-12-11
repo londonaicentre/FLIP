@@ -58,7 +58,7 @@
                                 data-test="snackbar-action-button"
                                 @click="() => {
                                     notification.action?.();
-                                    close(notification.id)
+                                    remove(notification.id)
                                 }"
                             >
                                 {{ notification.actionText }}
@@ -86,8 +86,6 @@ import { computed, onMounted, Ref, ref } from "vue";
 
 import { events } from "./events";
 import { ISnackBarWithId } from "./notify";
-
-const emit = defineEmits(["close"]);
 
 onMounted( () =>
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -117,11 +115,6 @@ const add = ({ notification, timeout }: { notification: ISnackBarWithId, timeout
 
 const remove = (id: number) => {
     notifications.value.splice(notifications.value.findIndex(n => n.id === id), 1);
-};
-
-const close = (id: number) => {
-    emit("close");
-    remove(id);
 };
 
 </script>
