@@ -62,6 +62,7 @@ def test_no_secret_is_read(workflow):
 
 def test_the_dataset_token_reaches_exactly_one_step(workflow, jobs):
     assert "HF_OIDC_RESOURCE" not in yaml.safe_dump(workflow.get("env", {}))
+    assert all("HF_OIDC_RESOURCE" not in yaml.safe_dump(job.get("env", {})) for job in jobs.values())
     holders = [
         step["name"]
         for job in jobs.values()
