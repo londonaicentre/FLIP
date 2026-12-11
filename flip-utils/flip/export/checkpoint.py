@@ -21,7 +21,7 @@ FLIP produces two on-disk checkpoint shapes, and both are handled here:
   checkpoints.
 
 Either shape can be stored as a PyTorch file (``.pt``) or as safetensors (``.safetensors``), told apart
-by the file's suffix, the same rule the hub uses to decide which uploads to pickle-scan. Safetensors
+by the file's suffix in any case, the same rule the hub uses to decide which uploads to pickle-scan. Safetensors
 holds tensors only, so :func:`save_safetensors` keeps ``train_conf`` and ``meta_props`` as JSON in the
 file's metadata and :func:`load_checkpoint` rebuilds the persistence format from them.
 
@@ -108,7 +108,7 @@ def load_checkpoint(path: Path | str, allow_pickle: bool = False, device: str = 
     if not path.is_file():
         raise FileNotFoundError(f"No checkpoint at {path}")
 
-    if path.suffix == SAFETENSORS_SUFFIX:
+    if path.suffix.lower() == SAFETENSORS_SUFFIX:
         return _load_safetensors(path, device)
 
     data = torch.load(path, map_location=device, weights_only=not allow_pickle)

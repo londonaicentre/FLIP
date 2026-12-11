@@ -160,7 +160,7 @@ true` (`flip.flower.privacy.LocalDpConfig`; a statistics app sets `false`, §5);
 as a TOML int ≥ 2 at line start (`sim-tutorial.sh` seds it for the site count, the min_clients guard
 asserts it, fl-api overrides it — it is a quorum, never a partition count); `best-model-metric` /
 `best-model-metric-minimize`, a key the evaluate reply reports. Evaluation apps drop the `dp-*` and
-best-model keys, set `num-server-rounds = 1` and add `checkpoint = "model.pt"`.
+best-model keys, set `num-server-rounds = 1` and add `checkpoint = "model.safetensors"`.
 
 `client_app.py` contract: identity from `client_identity(context)` (`flip.flower.identity`) —
 **never `os.getenv("SUPERNODE_NAME")`**, which the simulator does not set, so every simulated site

@@ -22,7 +22,9 @@
 # Fine-tuned model, multimodel evaluation only (--finetuned): a no-op if FINETUNED_DEST exists;
 # else FINETUNED_CHECKPOINT, a URL (downloaded) or a local file (copied), else DEFAULT_FINETUNED_URL.
 # FINETUNED_DEST is a .safetensors file, so a source that is not one (a run's FL_global_model.pt, say)
-# is converted, with flip-utils' save_safetensors after a weights-only load (FLIP#2547).
+# is converted, with flip-utils' save_safetensors after a weights-only load (FLIP#2547). Either way the
+# file is built beside FINETUNED_DEST and moved into place, so an interrupted run leaves nothing that
+# the next one would take for a finished checkpoint.
 #
 # Environment, from the tutorial's Makefile: APP_DIR, PROCESSED_CHECKPOINT, RAW_CHECKPOINT (may be
 # empty), UV_RUN (the flip-utils `uv run`), FETCH_WEIGHTS, ARKPLUS_ARCH; with --finetuned also
@@ -70,10 +72,8 @@ if [ -f "$FINETUNED_DEST" ]; then
 	exit 0
 fi
 source="${FINETUNED_CHECKPOINT:-${DEFAULT_FINETUNED_URL:?}}"
-case "$source" in
-	*.safetensors) fetched="$FINETUNED_DEST" ;;
-	*) fetched="$(mktemp "${FINETUNED_DEST%.*}.XXXXXX")"; trap 'rm -f "$fetched"' EXIT ;;
-esac
+fetched="$(mktemp "${FINETUNED_DEST%.*}.XXXXXX")"
+trap 'rm -f "$fetched" "$fetched.safetensors"' EXIT
 case "$source" in
 	http*)
 		echo "Downloading finetuned checkpoint from $source..."
@@ -82,9 +82,13 @@ case "$source" in
 		echo "Copying finetuned checkpoint from $source..."
 		cp "$source" "$fetched";;
 esac
-if [ "$fetched" != "$FINETUNED_DEST" ]; then
-	echo "Converting it to $FINETUNED_DEST..."
-	# shellcheck disable=SC2086
-	$UV_RUN python -c 'import sys; from flip.export.checkpoint import load_checkpoint, save_safetensors; save_safetensors(load_checkpoint(sys.argv[1]), sys.argv[2])' \
-		"$fetched" "$FINETUNED_DEST"
-fi
+# The name says the format; a URL's query (?download=true, as Hugging Face's download links add) is not part of it.
+case "${source%%\?*}" in
+	*.safetensors) mv "$fetched" "$FINETUNED_DEST" ;;
+	*)
+		echo "Converting it to $FINETUNED_DEST..."
+		# shellcheck disable=SC2086
+		$UV_RUN python -c 'import sys; from flip.export.checkpoint import load_checkpoint, save_safetensors; save_safetensors(load_checkpoint(sys.argv[1]), sys.argv[2])' \
+			"$fetched" "$fetched.safetensors"
+		mv "$fetched.safetensors" "$FINETUNED_DEST";;
+esac

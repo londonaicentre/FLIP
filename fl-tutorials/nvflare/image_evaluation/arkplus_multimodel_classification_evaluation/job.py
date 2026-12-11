@@ -63,7 +63,7 @@ from nvflare.recipe import SimEnv  # noqa: E402
 
 
 def stage_app_files(job: FedJob) -> None:
-    """Bundle ``app_files/`` into the job — code + config to every site, ``.pt`` checkpoints for the server.
+    """Bundle ``app_files/`` into the job — code + config to every site, checkpoints for the server.
 
     The recipe wires only the FLARE components; the user-supplied app files (``evaluator.py``,
     ``models.py``, ``config.json``, the Ark+ model code) must be added to the job explicitly so they land
@@ -87,7 +87,7 @@ def stage_app_files(job: FedJob) -> None:
         if src.name == "meta.json":
             continue
         job.add_file_to_server(str(src))
-        if src.suffix != ".pt":
+        if src.suffix not in (".pt", ".safetensors"):
             job.add_file_to_clients(str(src))
 
 

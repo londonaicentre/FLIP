@@ -63,6 +63,14 @@ def test_safetensors_round_trips_either_shape(name: str, tmp_path: Path):
         assert loaded.get(block) == data.get(block)
 
 
+def test_the_safetensors_suffix_is_read_in_any_case(tmp_path: Path):
+    """The hub lowercases a name before matching it, so ``MODEL.SAFETENSORS`` is safetensors here too."""
+    path = tmp_path / "MODEL.SAFETENSORS"
+    save_file(dict(WEIGHTS), path)
+
+    assert load_checkpoint(path).keys() == WEIGHTS.keys()
+
+
 def test_safetensors_metadata_that_is_not_a_persistence_block_leaves_a_bare_state_dict(tmp_path: Path):
     """A file written elsewhere (here, with the provenance keys the Hugging Face copies carry) loads bare."""
     path = tmp_path / "model.safetensors"
