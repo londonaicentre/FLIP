@@ -27,7 +27,7 @@
 # latest ACTIVE revision of its family, and every service tracks
 #   max(<Terraform-owned revision>, <latest ACTIVE revision>)
 # (the provider-documented pattern for externally-updated task definitions), so an
-# unrelated `terraform apply` no longer repoints services at the older Terraform
+# unrelated `terraform apply` does not repoint services at the older Terraform
 # revision — i.e. it does not roll back a CLI-deployed image. When Terraform itself
 # changes a task-definition config (new revision registered at apply), its revision
 # wins the max() and goes live with the env-file bootstrap image tag — re-run
@@ -124,7 +124,7 @@ resource "aws_ecs_service" "flip_api" {
   # Unconditional, so it holds in production as well: a prod service scaled by
   # hand stays where it was put, and is neither restored by an apply nor reported
   # by drift. Nothing stops production, so no automation moves it, but the
-  # desired count there is now operational state rather than code. README,
+  # desired count there is operational state rather than code. README,
   # "Staging is stopped between deploys".
   lifecycle {
     ignore_changes = [desired_count]

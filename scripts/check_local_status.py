@@ -208,58 +208,6 @@ def check_http_endpoint(url: str, name: str, expected_status: int | list[int] = 
         return False
 
 
-def check_endpoint_rejects_insecure(url: str, name: str) -> bool:
-    """Verify that an HTTP endpoint properly rejects insecure connections.
-
-    For endpoints that MUST be HTTPS-only, this verifies that HTTP requests are rejected.
-    Returns True if the connection is properly rejected (fails or redirects).
-    Returns False (FAIL) if an insecure connection succeeds with 200.
-
-    Args:
-        url: The URL to check (typically HTTP version of an HTTPS endpoint)
-        name: Descriptive name of the endpoint
-
-    Returns:
-        True if insecure connection is properly rejected, False if it unwisely succeeds
-    """
-    print_status("INFO", f"Verifying {name} rejects insecure connection at {url}...")
-
-    try:
-        req = urllib.request.Request(url, method="GET")
-        with urllib.request.urlopen(req, timeout=5) as response:
-            if response.status == 200:
-                print_status(
-                    "FAIL",
-                    f"{name} CRITICALLY responded with HTTP 200 to insecure request. Endpoint should be HTTPS-only.",
-                )
-                return False
-            else:
-                print_status(
-                    "PASS",
-                    f"{name} properly rejected insecure connection (HTTP {response.status})",
-                )
-                return True
-    except urllib.error.HTTPError as e:
-        if e.code == 200:
-            print_status(
-                "FAIL",
-                f"{name} CRITICALLY responded with HTTP 200 to insecure request",
-            )
-            return False
-        else:
-            print_status(
-                "PASS",
-                f"{name} properly rejected insecure connection (HTTP {e.code})",
-            )
-            return True
-    except (urllib.error.URLError, ConnectionRefusedError, TimeoutError):
-        print_status("PASS", f"{name} properly rejected insecure connection")
-        return True
-    except Exception as e:
-        print_status("PASS", f"{name} properly rejected insecure connection: {e}")
-        return True
-
-
 def load_env_file(env_file: Path) -> dict[str, str]:
     """Load environment variables from a file.
 
