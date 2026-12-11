@@ -457,7 +457,8 @@ class UiPathsAreMadeFirst(unittest.TestCase):
             with self.subTest(target=target):
                 result = run_target(target, "ALLOW_FOREIGN_PROJECT=1", subdir=".", hub="", dry=True)
                 lines = result.stdout.splitlines()
-                made = next(i for i, line in enumerate(lines) if "mkdir -p flip-ui/node_modules flip-ui/public/js" in line)
+                mkdir = "mkdir -p flip-ui/node_modules flip-ui/public/js"
+                made = next(i for i, line in enumerate(lines) if mkdir in line)
                 started = next(i for i, line in enumerate(lines) if " up --remove-orphans -d" in line)
                 assert made < started, result.stdout
                 assert ": > flip-ui/public/js/window.js" in lines[made], lines[made]
