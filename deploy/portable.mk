@@ -50,7 +50,8 @@ XNAT_CONTAINER_GID := $(or $(FLIP_GID),1001)
 
 # Delete directories without root, for a development reset (FLIP#2493). Each argument is one
 # quoted path. The operator deletes what they can; a tree a container's uid owns (a kit without
-# FLIP_UID leaves Orthanc's storage to uid 999, mode 700) goes from a throwaway container instead.
+# FLIP_UID leaves Orthanc's storage to uid 999, mode 700; the FL servers write the jobs directory
+# as their image's uid 1000) goes from a throwaway container instead.
 # /, the home directory and the checkout or any directory holding it are refused.
 define remove_trees
 	@top="$$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)"; \

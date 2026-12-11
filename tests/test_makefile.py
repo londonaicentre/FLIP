@@ -1223,6 +1223,10 @@ def compose_targets(makefile: str) -> set[str]:
     return targets
 
 
+#: The fragments the root Makefile includes, which a scratch copy of it needs beside it.
+HUB_FRAGMENTS = ("deploy/env_mode.mk", "deploy/fl_backend.mk", "deploy/instance.mk", "deploy/portable.mk")
+
+
 class HubProjectOwnerGuard(unittest.TestCase):
     """Targets that drive the hub compose project refuse one another checkout created (FLIP#1227)."""
 
@@ -1231,7 +1235,7 @@ class HubProjectOwnerGuard(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         base = Path(tmp.name).resolve()
         self.root = base / "checkout"
-        for rel in ("Makefile", "deploy/env_mode.mk", "deploy/fl_backend.mk", "deploy/instance.mk"):
+        for rel in ("Makefile", *HUB_FRAGMENTS):
             target = self.root / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(REPO / rel, target)
@@ -1498,7 +1502,7 @@ class FlipApiEnvFile(unittest.TestCase):
         assert self.env_file("prod", env={"MAIN_ENV_FILE": ".env.b.development"}) == ".env.b.development"
 
 
-HUB_MAKEFILES = ("Makefile", "deploy/env_mode.mk", "deploy/fl_backend.mk", "deploy/instance.mk")
+HUB_MAKEFILES = ("Makefile", *HUB_FRAGMENTS)
 
 
 # What `make up` mints into the env file and must hand compose fresh, not as exported at parse time.

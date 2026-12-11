@@ -72,6 +72,7 @@ endif
 
 include deploy/fl_backend.mk
 include deploy/instance.mk
+include deploy/portable.mk
 
 # Host gid for group_add on FL containers reading host-provisioned 640 certs/keys (dev).
 export DOCKER_GID := $(shell id -g)
@@ -445,7 +446,7 @@ reset: _check-compose-project-owner generate-keycloak-secrets
 	$(MAKE) -C trust reset-data
 	$(FRESH_FLOWER_HUB_SECRETS) $(FRESH_FL_API_KEY) ${DOCKER_COMMAND} down --volumes --remove-orphans
 	$(if $(FLIP_INSTANCE),@$(MAKE) --no-print-directory remove-networks)
-	rm -rf "$(OBJECT_STORE_DIR)" "$(FL_JOBS_DIR)"
+	$(call remove_trees,"$(OBJECT_STORE_DIR)" "$(FL_JOBS_DIR)")
 	@# An older UI container left these two root-owned: the empty mount point and the generated config.
 	@rmdir flip-ui/node_modules 2>/dev/null; rm -f flip-ui/public/js/window.js
 	@echo "✅ Stopped, and its data deleted: the next 'make up' starts afresh."
