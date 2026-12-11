@@ -540,13 +540,15 @@ def test_upgrade_starts_a_detached_unit(tmp_path):
         ("AZ1", "stag", "sha-1234567"),
         ("AZ1", "stag", "v0.19.0; id"),
         ("AZ1", "stag", "v0.19.0", "extra"),
+        ("AZ1", "stag", "", "xnat-prepared"),
+        ("AZ1", "stag", "v0.19.0", "xnat-prepared", "extra"),
     ],
 )
 @pytest.mark.parametrize("command", ["upgrade", "run-upgrade"])
 def test_upgrade_rejects_unsafe_arguments(tmp_path, command, args):
     _, log, result = _upgrade(tmp_path, command, *args)
     assert result.returncode == 2
-    assert "usage: flip-node upgrade KIT HUB [vX.Y.Z]" in result.stderr
+    assert "usage: flip-node upgrade KIT HUB [vX.Y.Z" in result.stderr
     assert not [c for c in _calls(log) if c.split()[0] in {"systemd-run", "git", "make"}], "nothing ran"
 
 
@@ -631,6 +633,30 @@ def test_a_failed_upgrade_says_how_to_resume(tmp_path):
     assert result.returncode == 1
     assert "The checkout stays at v0.19.0" in result.stderr
     assert "run the same make upgrade again" in result.stderr
+    assert "add XNAT_PREPARED=1" in result.stderr, "the resume a layout move that stopped XNAT needs"
     assert not Path(env["FLIP_NODE_BIN"]).exists(), (
         "the retry runs the flip-node that has the verb, not the release's, which may predate it"
     )
+
+
+def test_a_resume_after_xnat_was_prepared_skips_the_backup_and_the_move(tmp_path):
+    """migrate-trust-layout stopped XNAT after backing it up: the retry passes XNAT_PREPARED=1, whose backup
+    would refuse with XNAT down, and the checkout is already at the tag."""
+    env, log, result = _upgrade(tmp_path, "run-upgrade", "AZ1", "stag", "v0.19.0", "xnat-prepared")
+    assert result.returncode == 0, result.stderr
+    repo = Path(env["FLIP_DIR"]) / "FLIP"
+    calls = _calls(log)
+    assert f"make -C {repo} upgrade-onprem-trust KIT=AZ1 HUB=stag TAG=v0.19.0 YES=1 XNAT_PREPARED=1" in calls
+    assert not [c for c in calls if " checkout " in c or " fetch " in c or " plan " in c], calls
+    assert Path(env["FLIP_NODE_BIN"]).read_text() == "#!/bin/bash\necho target release\n"
+
+
+def test_a_resume_refuses_a_checkout_not_at_the_tag(tmp_path):
+    env, log, _ = _upgrade(tmp_path, "upgrade", "AZ1", "stag")  # sets the node up
+    bin_dir = Path(env["PATH"].split(":")[0])
+    _stub(bin_dir, "git", f'echo "git $*" >> "{log}"; case "$*" in *"rev-parse HEAD") echo aaa ;; *) echo bbb ;; esac')
+    log.write_text("")
+    result = _run(env, "run-upgrade", "AZ1", "stag", "v0.19.0", "xnat-prepared")
+    assert result.returncode == 1
+    assert "the checkout is not at" in result.stderr
+    assert not [c for c in _calls(log) if c.startswith("make ")], "nothing ran"

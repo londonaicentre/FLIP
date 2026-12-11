@@ -291,10 +291,12 @@ NODE
     make -C "${REPO_DIR}" up-onprem-trust "KIT=${kit}" "HUB=${hub}"
 }
 
-check_upgrade_args() { # KIT HUB [TAG]
-    if [ "$#" -lt 2 ] || [ "$#" -gt 3 ] || ! [[ "$1" =~ ^[A-Za-z0-9_]+$ ]] || ! [[ "$2" =~ ^(stag|prod)$ ]] ||
-        { [ -n "${3:-}" ] && ! [[ "$3" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; }; then
-        echo "usage: flip-node upgrade KIT HUB [vX.Y.Z] (e.g. upgrade AZ1 stag v0.19.0; no tag: the release the hub runs)" >&2
+check_upgrade_args() { # KIT HUB [TAG [xnat-prepared]]
+    if [ "$#" -lt 2 ] || [ "$#" -gt 4 ] || ! [[ "$1" =~ ^[A-Za-z0-9_]+$ ]] || ! [[ "$2" =~ ^(stag|prod)$ ]] ||
+        { [ -n "${3:-}" ] && ! [[ "$3" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; } ||
+        { [ "$#" -eq 4 ] && { [ "$4" != xnat-prepared ] || [ -z "$3" ]; }; }; then
+        echo "usage: flip-node upgrade KIT HUB [vX.Y.Z [xnat-prepared]] (e.g. upgrade AZ1 stag v0.19.0; no tag: the" >&2
+        echo "       release the hub runs; xnat-prepared resumes an upgrade to that tag whose XNAT is backed up)" >&2
         exit 2
     fi
 }
@@ -330,10 +332,23 @@ site_upgrade() {
 # resets the owner of the net-N images dirs for first boot's FL_BACKEND, not the joined kit's.
 # The release's own flip-node replaces this one only once the upgrade has finished: until then the
 # retry the error asks for runs this flip-node, which has the verb, whatever the release ships.
+# xnat-prepared resumes an upgrade that stopped once XNAT was backed up and stopped (migrate-trust-layout
+# says so): the checkout is already at the tag, and the backup cannot be taken again with XNAT down.
 run_upgrade() {
-    local kit="$1" hub="$2" target="${3:-}" kit_file
+    local kit="$1" hub="$2" target="${3:-}" prepared="${4:-}" kit_file
     kit_file="${REPO_DIR}/trust/.env.${kit}.${hub}"
     refuse_unless_installed "${kit}" "${hub}"
+    if [ -n "${prepared}" ]; then
+        if [ "$(git -C "${REPO_DIR}" rev-parse HEAD)" != "$(git -C "${REPO_DIR}" rev-parse "${target}^{commit}")" ]; then
+            echo "ERROR: XNAT_PREPARED=1 resumes an upgrade that stopped at ${target}, but the checkout is not at" >&2
+            echo "       ${target}; nothing changed. Run make upgrade TAG=${target} without it." >&2
+            exit 1
+        fi
+        make -C "${REPO_DIR}" upgrade-onprem-trust "KIT=${kit}" "HUB=${hub}" "TAG=${target}" YES=1 XNAT_PREPARED=1 ||
+            { upgrade_stopped "${kit}" "${hub}" "${target}"; exit 1; }
+        install_shipped_flip_node
+        return
+    fi
     git -C "${REPO_DIR}" fetch --quiet --tags origin
     if [ -z "${target}" ]; then
         if ! target="$(site_upgrade resolve --kit-file "${kit_file}")"; then
@@ -353,11 +368,16 @@ run_upgrade() {
     fi
     git -C "${REPO_DIR}" checkout --quiet --detach "${target}"
     if ! make -C "${REPO_DIR}" upgrade-onprem-trust "KIT=${kit}" "HUB=${hub}" "TAG=${target}" YES=1; then
-        echo "ERROR: the upgrade to ${target} stopped (above). The checkout stays at ${target}: fix what it" >&2
-        echo "       names, then run the same make upgrade again." >&2
+        upgrade_stopped "${kit}" "${hub}" "${target}"
         exit 1
     fi
     install_shipped_flip_node
+}
+
+upgrade_stopped() { # KIT HUB TAG
+    echo "ERROR: the upgrade to $3 stopped (above). The checkout stays at $3: fix what it" >&2
+    echo "       names, then run the same make upgrade again (KIT=$1 HUB=$2 TAG=$3). If it says XNAT was" >&2
+    echo "       backed up and stopped, add XNAT_PREPARED=1." >&2
 }
 
 start_unit() {

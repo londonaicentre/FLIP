@@ -40,6 +40,11 @@ def _sent(calls: list[str]) -> list[str]:
         ("join", {"NAME": "flip-trust-kit-AZ1.tar.gz", "KIT": "AZ1", "HUB": "stag"}, None),
         ("upgrade", {"KIT": "AZ1", "HUB": "stag"}, "flip-node upgrade AZ1 stag "),
         ("upgrade", {"KIT": "AZ1", "HUB": "prod", "TAG": "v0.19.0"}, "flip-node upgrade AZ1 prod v0.19.0"),
+        (
+            "upgrade",
+            {"KIT": "AZ1", "HUB": "stag", "TAG": "v0.19.0", "XNAT_PREPARED": "1"},
+            "flip-node upgrade AZ1 stag v0.19.0 xnat-prepared",
+        ),
         ("logs", {}, "flip-node logs flip-provision 80"),
         ("report", {"FL_BACKEND": "nvflare"}, "flip-node report nvflare"),
     ],
@@ -71,6 +76,13 @@ def test_a_valid_argument_reaches_the_node(tmp_path, target, variables, sent):
         # The node moves its checkout to TAG: a release tag, never a branch or a sha- image tag.
         ("upgrade", {"KIT": "AZ1", "HUB": "stag", "TAG": "main"}, "TAG"),
         ("upgrade", {"KIT": "AZ1", "HUB": "stag", "TAG": "sha-1234567"}, "TAG"),
+        # A resume is to the tag the stopped upgrade checked out, and the value is never run.
+        ("upgrade", {"KIT": "AZ1", "HUB": "stag", "XNAT_PREPARED": "1"}, "XNAT_PREPARED"),
+        (
+            "upgrade",
+            {"KIT": "AZ1", "HUB": "stag", "TAG": "v0.19.0", "XNAT_PREPARED": '1" ]; touch PWNED; [ "'},
+            "XNAT_PREPARED",
+        ),
         ("logs", {"UNIT": "flip-provision; touch PWNED"}, "UNIT"),
         ("logs", {"LINES": "80 && touch PWNED"}, "LINES"),
         ("report", {"FL_BACKEND": "both"}, "FL_BACKEND"),

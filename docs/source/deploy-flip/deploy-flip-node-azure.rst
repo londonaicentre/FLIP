@@ -289,7 +289,13 @@ On the node, ``upgrade``:
 
 It runs as a unit on the node, so Run Command's time limit does not cut it off: follow it with ``make logs``. If it
 stops after the checkout has moved, the checkout stays at the release and the node keeps the ``flip-node`` that
-started the upgrade: fix what the log names and run the same ``make upgrade`` again.
+started the upgrade: fix what the log names and run the same ``make upgrade`` again. When the log says XNAT was backed
+up and then stopped (an upgrade that moves an older layout stops it), the backup cannot be taken again with XNAT down:
+resume with ``make upgrade ... TAG=<the same release> XNAT_PREPARED=1``, which skips it.
+
+Keep the node running until the upgrade finishes: a ``make stop`` or the evening auto-shutdown part-way through stops
+it, and it does not resume on its own. Start it well before the 19:00 shutdown, or turn the shutdown off for the day
+(the Terraform variable ``auto_shutdown_enabled``).
 
 ``upgrade`` moves the code with a checkout and does not run the provisioning play again. The play sets up the host,
 which a release upgrade does not need, and it would reset the ownership of the images directories for the FL backend
@@ -300,7 +306,10 @@ the node was first built with, not the joined kit's. When a release's notes ask 
 
    ``upgrade`` is newer than v0.18.0. On a node whose code is older, the node answers it with ``flip-node``'s usage
    line. Move its code once with ``make reprovision REF=vX.Y.Z``, the release you are moving to, then run
-   ``make upgrade ... TAG=vX.Y.Z``.
+   ``make upgrade ... TAG=vX.Y.Z``. That reprovision runs the provisioning play under the running trust, with the
+   effects above: it may restart Docker, and it sets the images directories' owners for the FL backend the node was
+   first built with, which on a node that joined a kit for the other backend is the wrong one. Do it when no job is
+   running.
 
 ``upgrade`` only moves forward: it refuses an older release and takes no ``FORCE``. Rolling a node back is not a node
 command yet; talk to the FLIP team first.

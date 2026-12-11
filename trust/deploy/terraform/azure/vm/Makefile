@@ -139,13 +139,15 @@ join: ## Install a hub-registered kit on the node and bring the trust up (NAME=<
 
 # The data-safe release upgrade of the trust join installed: the node moves its checkout to the
 # release (TAG, else the one the hub runs) and runs upgrade-onprem-trust, never join's first install.
+# XNAT_PREPARED=1 TAG=vX.Y.Z resumes one that stopped after XNAT was backed up and stopped, as its error says.
 upgrade: ## Move the joined trust to a release, data kept (KIT=<code> HUB=<env> [TAG=vX.Y.Z], default the hub's)
 	@[ -n "$(KIT)" ] && [ -n "$(HUB)" ] || { echo "❌ KIT=<trust code> HUB=<env> are required."; exit 1; }
 	@$(call check_arg,KIT,$(KIT),$(KIT_PATTERN))
 	@$(call check_arg,HUB,$(HUB),$(HUB_PATTERN))
 	@$(if $(TAG),$(call check_arg,TAG,$(TAG),$(RELEASE_PATTERN)),true)
+	@$(if $(XNAT_PREPARED),$(if $(or $(filter-out 1,$(XNAT_PREPARED)),$(if $(TAG),,missing)),echo "❌ XNAT_PREPARED=1 resumes an upgrade to a TAG=vX.Y.Z: give both." && exit 1,true),true)
 	$(require_subscription)
-	@$(call run_on_node,flip-node upgrade $(KIT) $(HUB) $(TAG))
+	@$(call run_on_node,flip-node upgrade $(KIT) $(HUB) $(TAG)$(if $(XNAT_PREPARED), xnat-prepared))
 
 logs: ## Tail a node unit's log (UNIT=flip-selftest-nvflare LINES=80)
 	@$(call check_arg,UNIT,$(UNIT),$(UNIT_PATTERN))
