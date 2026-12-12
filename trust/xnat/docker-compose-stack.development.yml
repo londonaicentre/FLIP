@@ -34,8 +34,8 @@ services:
       - ${XNAT_DATA_DIR}/xnat-data/cache:${XNAT_ROOT}/cache
       - ${XNAT_DATA_DIR}/xnat-data/prearchive:${XNAT_ROOT}/prearchive
 
-  # The web UI's certificate and key (FLIP#2524): the site's, or the self-signed one it makes here.
-  xnat-nginx:
+  # The web UIs' certificate and key (FLIP#2524): the site's, or the self-signed one it makes here.
+  web-proxy:
     volumes:
       - ${XNAT_DATA_DIR}/xnat-data/tls:/etc/nginx/tls
 

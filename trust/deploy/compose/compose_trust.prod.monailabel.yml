@@ -42,19 +42,17 @@ services:
       # Comma-separated XNAT project allowlist; empty means every project.
       - MONAI_LABEL_DATASTORE_PROJECT=${MONAI_LABEL_PROJECTS:-}
       - MONAI_LABEL_MODELS=${MONAI_LABEL_MODELS:-deepedit}
-      # Reached from the clinician's BROWSER, never proxied by XNAT — must be
-      # browser-resolvable, and same-origin/TLS-fronted when XNAT is HTTPS.
+      # Reached from the clinician's BROWSER, never proxied by XNAT: web-proxy's https address for it,
+      # https://<host as clinicians type it>:${MONAI_LABEL_PORT} (trust/xnat/docker-compose-stack.monailabel.yml).
       - MONAI_LABEL_PUBLIC_URL=${MONAI_LABEL_PUBLIC_URL:?set it in the kit; the clinician browser calls this URL directly}
       # Explicit, not inherited — MONAI Label defaults this to False and its RBAC dependencies
       # are no-ops while it is. Enabling it needs an OAuth realm FLIP does not run, so the
-      # containment is the bind address below. Stated so the posture is visible where chosen.
+      # containment is web-proxy's bind address, MONAI_LABEL_BIND_HOST. Stated so the posture is visible.
       - MONAI_LABEL_AUTH_ENABLE=${MONAI_LABEL_AUTH_ENABLE:-false}
-    ports:
-      # Loopback by default — the API is unauthenticated and holds this trust's XNAT
-      # service-account credentials. Set MONAI_LABEL_BIND_HOST to a deliberately firewalled
-      # interface, or front it through the XNAT nginx (which also fixes mixed content on an
-      # HTTPS XNAT). See trust/README.md#monai-label-optional.
-      - "${MONAI_LABEL_BIND_HOST:-127.0.0.1}:${MONAI_LABEL_PORT:-8030}:${MONAI_LABEL_PORT:-8030}"
+    # No ports: web-proxy is its only way in, over https on MONAI_LABEL_PORT, on the host's loopback unless
+    # MONAI_LABEL_BIND_HOST names a deliberately firewalled interface (FLIP#2549). The API is
+    # unauthenticated and holds this trust's XNAT service-account credentials. See
+    # trust/README.md#monai-label-optional.
     shm_size: ${MONAI_LABEL_SHM_SIZE:-8gb}
     deploy:
       resources:

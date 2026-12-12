@@ -55,9 +55,10 @@ MAKE_USE = r"\$[({]KEY[)}]|\$\$\{?KEY(?![A-Za-z0-9_])|\^KEY="
 QUOTED = r'"KEY"'
 # The text is joined, so `\s*` spans a call that wraps after `kit.get(`.
 KIT_LOOKUP = r'\bkit(?:\.get\(\s*|\[)"KEY"'
-# The XNAT stack file and the two Makefiles serve the deployed and the development trust alike.
+# The XNAT stack files and the two Makefiles serve the deployed and the development trust alike.
 COMPOSE_SHARED = (
     ("trust/xnat/docker-compose-stack.yml", COMPOSE_VAR),
+    ("trust/xnat/docker-compose-stack.monailabel.yml", COMPOSE_VAR),
     ("trust/Makefile", MAKE_USE),
     ("trust/xnat/Makefile", MAKE_USE),
 )
@@ -83,10 +84,11 @@ READERS = {
 }
 
 HOST_PORTS = (
-    "OMOP_DB_PORT PACS_UI_PORT XNAT_WEB_PORT XNAT_LOOPBACK_PORT GRAFANA_PORT LOKI_PORT DATA_ACCESS_API_PORT "
+    "OMOP_DB_PORT PACS_UI_PORT PACS_LOOPBACK_PORT PACS_UI_BIND_HOST XNAT_WEB_PORT XNAT_LOOPBACK_PORT "
+    "GRAFANA_PORT LOKI_PORT DATA_ACCESS_API_PORT "
     "IMAGING_API_PORT TRUST_API_PORT TRUST_BIND_ADDRESS"
 )
-XNAT_TLS = "XNAT_TLS_CERT_FILE XNAT_TLS_KEY_FILE XNAT_TLS_HOSTNAMES"
+WEB_TLS = "WEB_TLS_CERT_FILE WEB_TLS_KEY_FILE WEB_TLS_HOSTNAMES"
 MONAI_LABEL = (
     "MONAI_LABEL MONAI_LABEL_PORT MONAI_LABEL_MODELS MONAI_LABEL_PROJECTS MONAI_LABEL_PUBLIC_URL "
     "MONAI_LABEL_SHM_SIZE MONAI_LABEL_BIND_HOST MONAI_LABEL_AUTH_ENABLE"
@@ -133,7 +135,7 @@ NOT_APPLICABLE = {
         "no effect off SPCS yet, as trust/.env.example says": SNOWFLAKE_OMOP,
         "Snowflake only: the hub's external access integration": "HUB_EGRESS",
         "Compose only for now: the converter pod's route to XNAT on Kubernetes is unchecked (#1945)": "NIFTI_TO_SEG",
-        "Compose only: the chart's XNAT is reached by kubectl port-forward (#2524)": XNAT_TLS,
+        "Helm reads webProxy.tls from the site's values file, not the kit (#2549)": WEB_TLS,
         "not wired (#2047 H10)": "COHORT_REMOVAL_GRACE_HOURS COHORT_RECONCILE_MINUTES IMAGE_CACHE_RETENTION_HOURS",
         "not wired (#2316, Compose only so far)": "SITE_CA_BUNDLE",
         "Docker network range; the cluster's network plugin assigns pod addresses": "TRUST_NETWORK_SUBNET",
@@ -160,7 +162,7 @@ NOT_APPLICABLE = {
         "SPCS injects it into every container": "SNOWFLAKE_ACCOUNT SNOWFLAKE_HOST",
         "no Grafana on SPCS; logs go to the event table": "GRAFANA_ADMIN_PASSWORD",
         "MONAI Label is not deployed on SPCS": MONAI_LABEL,
-        "xnat-nginx is not deployed on SPCS": XNAT_TLS,
+        "web-proxy is not deployed on SPCS": WEB_TLS,
         "Compose only for now: nifti_to_seg is not registered on SPCS (#1945)": "NIFTI_TO_SEG",
         "host file; SPCS egress passes no site proxy": "SITE_CA_BUNDLE",
         "Docker network range; SPCS assigns its own": "TRUST_NETWORK_SUBNET",

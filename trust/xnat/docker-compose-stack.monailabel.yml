@@ -1,0 +1,25 @@
+# Copyright (c) 2026 Guy's and St Thomas' NHS Foundation Trust & King's College London
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#     http://www.apache.org/licenses/LICENSE-2.0
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# MONAI Label's browser port, as web-proxy's third listener (FLIP#2549).
+#
+# trust/xnat/Makefile adds this file when the kit sets MONAI_LABEL=true, the same switch that adds
+# the monailabel service to the trust project (deploy/compose/compose_trust.*.monailabel.yml). The OHIF
+# viewer, served by XNAT over https, calls MONAI_LABEL_PUBLIC_URL from the browser, so MONAI Label has
+# to be https too: a browser blocks plain-http calls from an https page. MONAI Label itself publishes
+# nothing; web-proxy reaches it over the trust network.
+services:
+  web-proxy:
+    ports:
+      # The host's loopback unless the kit names an interface clinicians browse from.
+      - ${MONAI_LABEL_BIND_HOST:-127.0.0.1}:${MONAI_LABEL_PORT:-8030}:8445
+    environment:
+      - WEB_PROXY_MONAILABEL_UPSTREAM=monailabel:${MONAI_LABEL_PORT:-8030}

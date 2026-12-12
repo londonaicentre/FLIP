@@ -706,7 +706,7 @@ def main(
         "orthanc": 1,
         "fl-client": 1,
         "xnat-web": 1,
-        "xnat-nginx": 1,
+        "web-proxy": 1,
         "xnat-db": 1,
         "minio": 0,  # Optional — warn if missing, pass if present
     }
@@ -968,7 +968,7 @@ def main(
         "orthanc",
         "fl-client",
         "xnat-web",
-        "xnat-nginx",
+        "web-proxy",
     )
 
     for svc_name in critical_containers:

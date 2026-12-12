@@ -376,11 +376,43 @@
         }
       }
     },
+    "webProxy": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "coScheduleWithXnat": { "type": "boolean" },
+        "tls": {
+          "type": "object",
+          "properties": {
+            "hostnames": { "type": "array", "items": { "type": "string" } },
+            "existingSecret": { "type": "string" }
+          }
+        },
+        "listeners": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "xnat": { "$ref": "#/definitions/webProxyListener" },
+            "orthanc": { "$ref": "#/definitions/webProxyListener" },
+            "monailabel": { "$ref": "#/definitions/webProxyListener" }
+          }
+        }
+      }
+    },
     "orthanc": {
       "type": "object",
       "additionalProperties": true,
       "properties": {
         "enabled": { "type": "boolean" },
+        "dicomService": {
+          "type": "object",
+          "properties": {
+            "type": { "type": "string", "enum": ["ClusterIP", "NodePort", "LoadBalancer"] },
+            "nodePort": { "$ref": "#/definitions/nodePort" },
+            "annotations": { "$ref": "#/definitions/serviceAnnotations" }
+          }
+        },
         "replicas": { "type": "integer", "minimum": 1 },
         "resources": {
           "type": "object",
@@ -602,23 +634,8 @@
         "service": {
           "type": "object",
           "properties": {
-            "type": {
-              "type": "string",
-              "enum": ["ClusterIP", "NodePort", "LoadBalancer"]
-            },
-            "nodePort": {
-              "anyOf": [
-                { "type": "integer", "minimum": 30000, "maximum": 32767 },
-                { "type": "null" },
-                { "type": "string", "maxLength": 0 }
-              ]
-            },
-            "allowExternalIngress": { "type": "boolean" }
+            "type": { "type": "string" }
           }
-        },
-        "allowedIngressCIDRs": {
-          "type": "array",
-          "items": { "type": "string" }
         },
         "authEnable": { "type": "boolean" },
         "persistence": {
@@ -629,6 +646,35 @@
           }
         },
         "resources": { "type": "object" }
+      }
+    }
+  },
+  "definitions": {
+    "nodePort": {
+      "anyOf": [
+        { "type": "integer", "minimum": 30000, "maximum": 32767 },
+        { "type": "null" },
+        { "type": "string", "maxLength": 0 }
+      ]
+    },
+    "serviceAnnotations": {
+      "type": "object",
+      "description": "Scalars only: the template quotes each value",
+      "additionalProperties": { "type": ["string", "boolean", "number"] }
+    },
+    "webProxyListener": {
+      "type": "object",
+      "properties": {
+        "service": {
+          "type": "object",
+          "properties": {
+            "type": { "type": "string", "enum": ["ClusterIP", "NodePort", "LoadBalancer"] },
+            "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "nodePort": { "$ref": "#/definitions/nodePort" },
+            "annotations": { "$ref": "#/definitions/serviceAnnotations" }
+          }
+        },
+        "allowedCIDRs": { "type": "array", "items": { "type": "string" } }
       }
     }
   }

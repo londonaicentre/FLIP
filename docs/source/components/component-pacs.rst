@@ -246,7 +246,7 @@ Compose deployment, or in the Helm values for Kubernetes. The PACS team supplies
    * - ``XNAT_WEB_PORT``
      - none (Compose only)
      - Host-published port for XNAT's web UI and REST API, over HTTPS (the site's certificate from
-       ``XNAT_TLS_CERT_FILE`` and ``XNAT_TLS_KEY_FILE``, else a self-signed one). Unrelated to DICOM, but it must differ from
+       ``WEB_TLS_CERT_FILE`` and ``WEB_TLS_KEY_FILE``, else a self-signed one). Unrelated to DICOM, but it must differ from
        ``XNAT_PORT`` because a real PACS's receiver is host-published too. The deploy refuses a collision, with
        the mocked PACS as well
      - none; every kit must set it (``8105`` in the kit template)
@@ -345,8 +345,10 @@ configuration that would leave either direction closed or the inbound path too w
 - ``dicomService.type`` left at ``ClusterIP``, or ``NodePort`` without ``dicomNodePort``;
 - no egress rule to the PACS's query/retrieve port;
 - no ingress entry on ``xnat.web.dicomPort`` (the failure where queries succeed and retrievals time out);
-- an ingress entry for ``0.0.0.0/0``;
-- an externally exposed web console (``xnat.web.service.type`` other than ``ClusterIP``).
+- an ingress entry for ``0.0.0.0/0``.
+
+On every install it also refuses an externally exposed web console (``xnat.web.service.type`` other than
+``ClusterIP``): browsers reach XNAT through ``web-proxy`` (``webProxy.listeners.xnat``).
 
 It also refuses any ingress entry with no ``port``, which Kubernetes reads as *all* ports.
 

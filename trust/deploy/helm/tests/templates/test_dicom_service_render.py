@@ -209,15 +209,13 @@ def test_real_pacs_with_an_exposed_web_console_is_refused() -> None:
         )
 
 
-def test_the_mocked_orthanc_install_may_still_expose_the_console() -> None:
-    """The console guard is scoped to a real PACS, as every other check in the partial is.
-
-    A mocked-Orthanc install is a developer's cluster; refusing a NodePort console there would
-    break local workflows to protect data that is synthetic.
-    """
+def test_the_mocked_orthanc_install_does_not_expose_the_console_either() -> None:
+    """Browsers reach XNAT through web-proxy on every install (FLIP#2549): the console's own port is
+    plain HTTP, and a developer's cluster reaches it with `kubectl port-forward`."""
     rendered = _render("xnat.web.service.type=NodePort")
 
-    assert rendered.returncode == 0, f"the web-console guard fired on a mocked-Orthanc install:\n{rendered.stderr}"
+    assert rendered.returncode != 0
+    assert "webProxy.listeners.xnat" in rendered.stderr
 
 
 def test_dicom_service_carries_operator_annotations() -> None:

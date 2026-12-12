@@ -275,7 +275,7 @@ class SiteImages(unittest.TestCase):
             "orthanc:v0.6.1",
             "xnat-web:v0.6.1",
             "xnat-db:v0.6.1",
-            "xnat-nginx:v0.6.1",
+            "web-proxy:v0.6.1",
             "omop-db:v0.6.1",
             "flare-fl-client:v0.6.1",
         }
@@ -304,7 +304,7 @@ class SiteImages(unittest.TestCase):
     def test_a_separately_pinned_image_is_checked_at_its_pin(self):
         kit = {"OMOP_DB_TAG": "latest", "ORTHANC_TAG": "sha-2bf07b9", "XNAT_TAG": "v0.6.0"}
         names = {ref.rsplit("/", 1)[1] for ref in su.site_images(kit, "v0.6.1")}
-        pinned = {"omop-db:latest", "orthanc:sha-2bf07b9", "xnat-web:v0.6.0", "xnat-db:v0.6.0", "xnat-nginx:v0.6.0"}
+        pinned = {"omop-db:latest", "orthanc:sha-2bf07b9", "xnat-web:v0.6.0", "xnat-db:v0.6.0", "web-proxy:v0.6.0"}
         assert pinned <= names
         assert not any(name in {"omop-db:v0.6.1", "orthanc:v0.6.1", "xnat-web:v0.6.1"} for name in names)
         assert "trust-api:v0.6.1" in names
@@ -319,7 +319,7 @@ class SiteImages(unittest.TestCase):
     def test_a_sha_move_keeps_all_three_xnat_images_at_the_shared_pin(self):
         for pin in ("v0.6.0", "stag", "prod"):
             names = {ref.rsplit("/", 1)[1] for ref in su.site_images({"XNAT_TAG": pin}, "sha-1234567")}
-            assert {f"xnat-{image}:{pin}" for image in ("web", "db", "nginx")} <= names
+            assert {f"{image}:{pin}" for image in ("xnat-web", "xnat-db", "web-proxy")} <= names
             assert "trust-api:sha-1234567" in names
 
     def test_manifest_probe_reads_absence_only_from_the_registrys_answer(self):
