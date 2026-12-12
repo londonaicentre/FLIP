@@ -350,40 +350,36 @@ def release_scheduler_for_model(model_id: UUID, session: Session) -> int:
     return len(schedulers)
 
 
-def get_net_by_model_id(model_id: UUID, session: Session) -> INetDetails:
+def get_net_by_job_id(job_id: UUID, session: Session) -> INetDetails:
     """
-    Get information for the net a model's newest pinned job is on.
+    Get information for the net pinned to a job.
 
-    A net stays pinned to the last job it ran until it takes another, so a model started more than once can have
-    an old job pinned to one net and its current job to another.
+    A net stays pinned to the last job it ran until it takes another or is released.
 
     Args:
-        model_id (UUID): The model ID.
+        job_id (UUID): The FL job ID.
         session (Session): SQLModel session.
 
     Returns:
         INetDetails: Details of the net.
 
     Raises:
-        flip_api.utils.exceptions.NotFoundError: If no net is associated with the given ``model_id``.
+        flip_api.utils.exceptions.NotFoundError: If no net is pinned to the job.
         DatabaseError: If the query fails at the DB layer.
     """
-    logger.info("Getting the net endpoint via its model ID...")
+    logger.info("Getting the net endpoint via its job ID...")
     try:
         statement = (
             select(FLNets.endpoint, FLNets.name, FLNets.fl_backend)
             .join(FLScheduler)
-            .join(FLJob)
-            .where(FLJob.model_id == model_id)
-            .order_by(cast(Column, FLJob.created).desc())
-            .limit(1)
+            .where(FLScheduler.job_id == job_id)
         )
         result = session.exec(statement).first()
 
         if not result or not result[0]:
-            # Not logged here: a model with no net is the normal case for an abort, and the
+            # Not logged here: a job with no net is the normal case for an abort, and the
             # training start that treats it as a failure logs the exception itself.
-            raise NotFoundError(f"Net not found for model ID: {model_id}")
+            raise NotFoundError(f"Net not found for job ID: {job_id}")
 
         endpoint, name, fl_backend = result
         # The auto-mapped Enum column yields a real FLBackend at runtime; sqlmodel just types a
@@ -391,8 +387,8 @@ def get_net_by_model_id(model_id: UUID, session: Session) -> INetDetails:
         return INetDetails(endpoint=endpoint, name=name, fl_backend=cast("FLBackend", fl_backend))
 
     except SQLAlchemyError as e:
-        logger.error(f"Error getting net by model ID: {e}")
-        raise DatabaseError("Error getting net by model ID") from e
+        logger.error(f"Error getting net by job ID: {e}")
+        raise DatabaseError("Error getting net by job ID") from e
 
 
 def get_net_by_id(net_id: UUID, session: Session) -> INetDetails | None:
@@ -828,11 +824,12 @@ def prepare_and_start_training(model_id: UUID, fl_job_id: UUID, trust_ids: list[
         session (Session): The database session.
 
     Returns:
-        bool: True when the job was submitted to the fl-server. False when it was not, and the net
-            is released: a concurrent abort (#787) deleted the job before or during prepare (an
-            abort gate at the top of the function catches aborts landed since the pickup commit),
-            or a request to the FL API could not connect (#1962) — it never reached the FL API, so
-            nothing started, and the job goes back in the queue for the next pass.
+        bool: True when the job was submitted to the fl-server and left running. False when it was
+            not, and the net is released: a concurrent abort (#787) deleted the job before or during
+            prepare (an abort gate at the top of the function catches aborts landed since the pickup
+            commit) or during the submit, whose run is then aborted (#2553); or a request to the FL
+            API could not connect (#1962) — it never reached the FL API, so nothing started, and the
+            job goes back in the queue for the next pass.
 
     Raises:
         Exception: If the FL backend is unsupported, the net endpoint cannot be resolved, or
@@ -852,7 +849,7 @@ def prepare_and_start_training(model_id: UUID, fl_job_id: UUID, trust_ids: list[
         # Resolve the backend from the net this job is pinned to. The value is the net's
         # canonical seeded backend (FLNets.fl_backend), read from the DB, never a boot-time env var.
         try:
-            net_details = get_net_by_model_id(model_id, session)
+            net_details = get_net_by_job_id(fl_job_id, session)
         except NotFoundError:
             # The abort can land between the gate above and this lookup and unpin the net;
             # reclassify if so, otherwise a missing net is a genuine error.
@@ -914,10 +911,10 @@ def prepare_and_start_training(model_id: UUID, fl_job_id: UUID, trust_ids: list[
         return True
 
     except JobAbortedError:
-        # A user abort deleted the job while it was being prepared (#787): not a scheduler
-        # error. The job is already DELETED and the model STOPPED — just make sure the net is
-        # free (the abort usually released it already; this is an idempotent belt-and-braces).
-        logger.info(f"Job {fl_job_id} for model {model_id} was aborted mid-prepare; skipping submission.")
+        # The job stopped being IN_PROGRESS while it was prepared or submitted (a Stop, #787, or
+        # the watchdog): not a scheduler error. start_training has aborted any run it created —
+        # just make sure the net is free (usually released already; this is idempotent).
+        logger.info(f"Job {fl_job_id} for model {model_id} ended while it was prepared or submitted; not started.")
         release_scheduler_for_model(model_id, session)
         return False
 

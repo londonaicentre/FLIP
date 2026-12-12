@@ -112,7 +112,7 @@ def run_jobs_core(db: Session) -> None:
 
         started = prepare_and_start_training(job.model_id, job.id, job.trust_ids, db)
 
-        message = "Training started successfully! 🚀" if started else "Job not submitted this pass; net released. 🛑"
+        message = "Training started successfully! 🚀" if started else "Job not started this pass; net released. 🛑"
         logger.info({"message": message, "net": scheduler.netId, "job": job.id, "model": job.model_id})
 
     except Exception as e:

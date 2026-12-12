@@ -61,7 +61,7 @@ def test_prepare_and_start_training_success(fake_session, model_id, fl_job_id):
             "flip_api.fl_services.services.fl_scheduler_service.bundle_nvflare_application",
             return_value="s3://dest/model",
         ) as mock_bundle,
-        patch("flip_api.fl_services.services.fl_scheduler_service.get_net_by_model_id") as mock_get_net,
+        patch("flip_api.fl_services.services.fl_scheduler_service.get_net_by_job_id") as mock_get_net,
         patch(
             "flip_api.fl_services.services.fl_scheduler_service.unavailable_clients", return_value=[]
         ) as mock_validate_clients,
@@ -96,7 +96,7 @@ def test_prepare_and_start_training_submits_despite_an_offline_trust(fake_sessio
     with (
         patch("flip_api.fl_services.services.fl_scheduler_service.bundle_nvflare_application", return_value="s3://d"),
         patch("flip_api.fl_services.services.fl_scheduler_service.bundle_flower_application", return_value="s3://d"),
-        patch("flip_api.fl_services.services.fl_scheduler_service.get_net_by_model_id") as mock_get_net,
+        patch("flip_api.fl_services.services.fl_scheduler_service.get_net_by_job_id") as mock_get_net,
         patch(
             "flip_api.fl_services.services.fl_scheduler_service.unavailable_clients", return_value=["Trust_2"]
         ) as mock_unavailable,
@@ -147,7 +147,7 @@ def test_prepare_and_start_training_failure(fake_session, model_id, fl_job_id):
             "flip_api.fl_services.services.fl_scheduler_service.bundle_nvflare_application",
             side_effect=Exception("bundle failed"),
         ),
-        patch("flip_api.fl_services.services.fl_scheduler_service.get_net_by_model_id") as mock_get_net,
+        patch("flip_api.fl_services.services.fl_scheduler_service.get_net_by_job_id") as mock_get_net,
         patch("flip_api.fl_services.services.fl_scheduler_service.remove_job") as mock_remove,
         patch("flip_api.fl_services.services.fl_scheduler_service.add_log") as mock_log,
         patch("flip_api.fl_services.services.fl_scheduler_service.update_model_status") as mock_status,
@@ -183,9 +183,9 @@ def _start_training_raising(error, requeued=True):
         "bundle_nvflare_application": patch.object(
             fl_scheduler_service, "bundle_nvflare_application", return_value="s3://d"
         ),
-        "get_net_by_model_id": patch.object(
+        "get_net_by_job_id": patch.object(
             fl_scheduler_service,
-            "get_net_by_model_id",
+            "get_net_by_job_id",
             return_value=INetDetails(endpoint="http://fl-api-net-1:8000", name="net-1", fl_backend=FLBackend.NVFLARE),
         ),
         "unavailable_clients": patch.object(fl_scheduler_service, "unavailable_clients", return_value=[]),
@@ -266,7 +266,7 @@ def test_prepare_and_start_training_aborted_mid_prepare_returns_false(fake_sessi
             "flip_api.fl_services.services.fl_scheduler_service.bundle_nvflare_application",
             return_value="s3://dest/model",
         ),
-        patch("flip_api.fl_services.services.fl_scheduler_service.get_net_by_model_id") as mock_get_net,
+        patch("flip_api.fl_services.services.fl_scheduler_service.get_net_by_job_id") as mock_get_net,
         patch("flip_api.fl_services.services.fl_scheduler_service.unavailable_clients", return_value=[]),
         patch("flip_api.fl_services.services.fl_scheduler_service.get_bundle_urls", return_value=["url1"]),
         patch(
@@ -297,16 +297,15 @@ def test_prepare_and_start_training_aborted_mid_prepare_returns_false(fake_sessi
 def test_prepare_and_start_training_aborted_before_prepare_returns_false(fake_session, model_id, fl_job_id):
     """An abort landed between the pickup commit and this tick takes the clean aborted branch.
 
-    Before the gate, the abort's net release made the first ``get_net_by_model_id`` raise
-    ``NotFoundError`` into the generic failure handler: a "Failed to start training: Net not
-    found" false-alarm log for what was a normal abort.
+    Without the gate the unpinned net would surface as a "Failed to start training: Net not
+    found" false alarm for what was a normal abort.
     """
     with (
         patch(
             "flip_api.fl_services.services.fl_scheduler_service._raise_if_job_aborted",
             side_effect=JobAbortedError("aborted"),
         ),
-        patch("flip_api.fl_services.services.fl_scheduler_service.get_net_by_model_id") as mock_get_net,
+        patch("flip_api.fl_services.services.fl_scheduler_service.get_net_by_job_id") as mock_get_net,
         patch("flip_api.fl_services.services.fl_scheduler_service.release_scheduler_for_model") as mock_release,
         patch("flip_api.fl_services.services.fl_scheduler_service.remove_job") as mock_remove,
         patch("flip_api.fl_services.services.fl_scheduler_service.add_log") as mock_log,
@@ -339,7 +338,7 @@ def test_prepare_and_start_training_net_unpinned_by_concurrent_abort_reclassifie
             side_effect=[None, JobAbortedError("aborted")],
         ) as mock_gate,
         patch(
-            "flip_api.fl_services.services.fl_scheduler_service.get_net_by_model_id",
+            "flip_api.fl_services.services.fl_scheduler_service.get_net_by_job_id",
             side_effect=NotFoundError("Net not found"),
         ),
         patch("flip_api.fl_services.services.fl_scheduler_service.release_scheduler_for_model") as mock_release,
@@ -371,7 +370,7 @@ def test_prepare_and_start_training_genuine_net_not_found_still_errors(fake_sess
     with (
         patch("flip_api.fl_services.services.fl_scheduler_service._raise_if_job_aborted", return_value=None),
         patch(
-            "flip_api.fl_services.services.fl_scheduler_service.get_net_by_model_id",
+            "flip_api.fl_services.services.fl_scheduler_service.get_net_by_job_id",
             side_effect=NotFoundError("Net not found"),
         ),
         patch("flip_api.fl_services.services.fl_scheduler_service.release_scheduler_for_model") as mock_release,
@@ -526,10 +525,10 @@ def test_release_scheduler_for_model_lookup_db_error(fake_session, model_id):
     mock_revert.assert_not_called()
 
 
-def test_get_net_by_model_id(fake_session, model_id):
+def test_get_net_by_job_id(fake_session, fl_job_id):
     fake_session.exec.return_value.first.return_value = ("endpoint", "name", FLBackend.NVFLARE)
 
-    result = fl_scheduler_service.get_net_by_model_id(model_id, fake_session)
+    result = fl_scheduler_service.get_net_by_job_id(fl_job_id, fake_session)
 
     assert isinstance(result, INetDetails)
     assert result.endpoint == "endpoint"
@@ -537,10 +536,10 @@ def test_get_net_by_model_id(fake_session, model_id):
     assert result.fl_backend == FLBackend.NVFLARE
 
 
-def test_get_net_by_model_id_not_found(fake_session, model_id, caplog):
+def test_get_net_by_job_id_not_found(fake_session, fl_job_id, caplog):
     fake_session.exec.return_value.first.return_value = None
-    with pytest.raises(NotFoundError, match=f"Net not found for model ID: {model_id}"):
-        fl_scheduler_service.get_net_by_model_id(model_id, fake_session)
+    with pytest.raises(NotFoundError, match=f"Net not found for job ID: {fl_job_id}"):
+        fl_scheduler_service.get_net_by_job_id(fl_job_id, fake_session)
     # The caller decides whether a missing net is an error; an abort expects it.
     assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
 
@@ -1269,7 +1268,7 @@ def test_check_for_queued_jobs_ignores_an_expired_lease(fake_session, scheduler_
         ("remove_job_from_queue", uuid4(), "Error removing job from queue", True),
         ("revert_scheduler_pickup", uuid4(), "Error reverting scheduler pickup", True),
         ("update_fl_scheduler", uuid4(), "Error updating FL scheduler", True),
-        ("get_net_by_model_id", uuid4(), "Error getting net by model ID", False),
+        ("get_net_by_job_id", uuid4(), "Error getting net by job ID", False),
         ("get_required_training_details", uuid4(), "Error getting required training details", False),
     ],
 )
