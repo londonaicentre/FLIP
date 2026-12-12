@@ -22,7 +22,7 @@ import requests
 
 TAG = "20260907T122006Z-5945242"
 COMMIT = "28a0f427e623cde17bf35690ffdc2a0d7e79a9cf"  # pragma: allowlist secret (a dataset commit sha)
-REPO = "aicentreflip/docs-gifs"
+REPO = "londonaicentre/docs-gifs"
 BASE = f"https://huggingface.co/datasets/{REPO}/resolve"
 API = f"https://huggingface.co/api/datasets/{REPO}/revision"
 
@@ -333,7 +333,7 @@ class TestManifestContract:
 class TestRepo:
     def test_repo_from_env(self, fetcher, monkeypatch):
         monkeypatch.delenv(fetcher.REPO_ENV, raising=False)
-        assert fetcher.repo_from_env() == "aicentreflip/docs-gifs"
+        assert fetcher.repo_from_env() == "londonaicentre/docs-gifs"
         monkeypatch.setenv(fetcher.REPO_ENV, "someone/fork")
         assert fetcher.repo_from_env() == "someone/fork"
 

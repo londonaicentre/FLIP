@@ -68,7 +68,10 @@ services:
     # FLIP_UID or the image's orthanc user (FLIP#1731, see omop-db).
     user: "${FLIP_UID:-999}:${FLIP_GID:-999}"
     ports:
-      - "${TRUST_BIND_ADDRESS:-127.0.0.1}:${PACS_UI_PORT}:8042"
+      # Plain HTTP on the host's loopback only, for seeding and the host's tools: browsers reach Orthanc's
+      # UI through web-proxy, over HTTPS on PACS_UI_PORT (FLIP#2549). PACS_LOOPBACK_PORT is PACS_UI_PORT +
+      # 10000 unless the kit sets it (trust/Makefile).
+      - "127.0.0.1:${PACS_LOOPBACK_PORT}:8042"
     security_opt:
       - no-new-privileges:true
     cap_drop:

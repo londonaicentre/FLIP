@@ -16,7 +16,7 @@ This is the populate side of the EHR risk-prediction tutorial
 ``query.sql`` reads ``omop.person`` / ``omop.condition_occurrence`` / ``omop.visit_occurrence``,
 but the shipped mock OMOP carries no condition rows at all — so without this loader the cohort
 query returns nothing. Here we download six OMOP CDM tables of a fully synthetic 29,028-person
-Synthea cohort from ``aicentreflip/trust-data`` on Hugging Face (``omop-csv/synthea_ehr_project/``,
+Synthea cohort from ``londonaicentre/trust-data`` on Hugging Face (``omop-csv/synthea_ehr_project/``,
 anonymous HTTPS, about 120 MB: the extract the tutorial's query reads, not a whole CDM) and append
 this trust's share into a **running** trust database, the same seed-once model as
 ``load_core_vocab.sh``.
@@ -56,10 +56,10 @@ import pandas as pd
 from sqlalchemy import Connection, Engine, create_engine, text
 
 from omop_db_tools.config import get_settings
+from omop_db_tools.dataset import HF_TRUST_DATA_REPO, check_sha256, load_manifest, pin
 
-# The tutorial's extract of a 29,028-person Synthea cohort on aicentreflip/trust-data. The Makefile
-# passes the URL at the data version trust/.data_version pins; this default is the same tree on main.
-DEFAULT_BASE_URL = "https://huggingface.co/datasets/aicentreflip/trust-data/resolve/main/omop-csv/synthea_ehr_project"
+# The tutorial's extract of a 29,028-person Synthea cohort: omop-csv/<PROJECT>/ on londonaicentre/trust-data.
+PROJECT = "synthea_ehr_project"
 SOURCE_TABLES = ("person", "condition_occurrence", "visit_occurrence", "observation", "measurement", "death")
 
 # Columns the derivation reads: upstream schema drift must fail loudly here, not surface as an
@@ -111,18 +111,23 @@ _STANDARD_GENDER_CONCEPT_IDS = (8507, 8532)
 _NO_MATCHING_CONCEPT_ID = 0
 
 
-def fetch_source_tables(base_url: str, cache_dir: Path) -> dict[str, pd.DataFrame]:
-    """Download (or reuse cached) the raw Synthea OMOP tables and validate their schema.
+def fetch_source_tables(
+    base_url: str, cache_dir: Path, expected: dict[str, str] | None = None
+) -> dict[str, pd.DataFrame]:
+    """Download (or reuse cached) the raw Synthea OMOP tables and validate their bytes and schema.
 
     Args:
         base_url (str): Base URL of the Synthea-OMOP CSV tables.
         cache_dir (Path): Where the raw CSVs are cached (never committed).
+        expected (dict[str, str] | None): The manifest's sha256 by path in the dataset; None loads
+            the tables unchecked.
 
     Returns:
         dict[str, pd.DataFrame]: The source tables keyed by name.
 
     Raises:
-        SystemExit: If a table cannot be downloaded or is missing an expected column.
+        SystemExit: If a table cannot be downloaded, is not the file the manifest pins, or is
+            missing an expected column.
     """
     cache_dir.mkdir(parents=True, exist_ok=True)
     tables: dict[str, pd.DataFrame] = {}
@@ -138,8 +143,14 @@ def fetch_source_tables(base_url: str, cache_dir: Path) -> dict[str, pd.DataFram
                 path.unlink(missing_ok=True)
                 raise SystemExit(
                     f"❌ Could not download {url}: {err}\n"
-                    "   Is that data version tagged on https://huggingface.co/datasets/aicentreflip/trust-data ?"
+                    "   Is that data version tagged on https://huggingface.co/datasets/londonaicentre/trust-data ?"
                 ) from err
+        try:
+            check_sha256(f"omop-csv/{PROJECT}/{table}.csv", path.read_bytes(), expected)
+        except RuntimeError as err:
+            raise SystemExit(
+                f"❌ {path} is not the pinned file: {err}\n   Remove {cache_dir} and run again to download it afresh."
+            ) from err
         frame = pd.read_csv(path, dtype=_SOURCE_VALUE_DTYPES, low_memory=False)
         missing = [column for column in REQUIRED_SOURCE_COLUMNS[table] if column not in frame.columns]
         if missing:
@@ -336,7 +347,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--trust-index", type=int, required=True, help="1-based index of this trust.")
     parser.add_argument("--num-trusts", type=int, default=2, help="Total number of trusts (person_id split).")
-    parser.add_argument("--base-url", default=DEFAULT_BASE_URL, help="Base URL of the Synthea-OMOP CSV tables.")
+    parser.add_argument(
+        "--revision",
+        default=None,
+        help="Data version of londonaicentre/trust-data to load (default: the one trust/.data_manifest.json pins).",
+    )
+    parser.add_argument(
+        "--base-url",
+        default=None,
+        help="Load the tables from this URL instead of the dataset; they are then not checked against the manifest.",
+    )
     parser.add_argument(
         "--cache-dir",
         type=Path,
@@ -351,7 +371,14 @@ def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     if args.num_trusts < 1 or not 1 <= args.trust_index <= args.num_trusts:
         raise SystemExit(f"❌ Need 1 <= --trust-index <= --num-trusts (got {args.trust_index}/{args.num_trusts})")
-    tables = fetch_source_tables(args.base_url, args.cache_dir)
+    if args.base_url:
+        print(f"⚠️  loading from {args.base_url}: these tables are not checked against the dataset manifest")
+        base_url, expected = args.base_url, None
+    else:
+        manifest = load_manifest()
+        commit, expected = pin(args.revision or manifest["version"], manifest)
+        base_url = f"https://huggingface.co/datasets/{HF_TRUST_DATA_REPO}/resolve/{commit}/omop-csv/{PROJECT}"
+    tables = fetch_source_tables(base_url, args.cache_dir, expected)
     engine = create_engine(get_settings().OMOP_DATABASE_URL.get_secret_value(), echo=False)
     load_synthea_ehr(engine, tables, args.num_trusts, args.trust_index)
     print("🎉 Synthea EHR cohort loaded — run the tutorial's query.sql to fetch it.")

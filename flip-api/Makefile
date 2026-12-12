@@ -201,7 +201,7 @@ capture_demo_project: ## Capture a project as public-demo fixtures: EXTRA_ARGS="
 # Prereqs: the MSD labels downloaded locally (`make -C fl-tutorials download-spleen-data
 # NUM_CASES=41`) and XNAT credentials in the environment (XNAT_USER / XNAT_PASS, or XNAT_HOST too
 # when not using SPLEEN_XNAT_URLS). The accession-to-case mapping is fetched at run time from the
-# public aicentreflip/trust-data dataset, so no private repo is required (FLIP#776).
+# public londonaicentre/trust-data dataset, so no private repo is required (FLIP#776).
 # Absolute paths: the command runs with cwd=SPLEEN_ENRICHMENT_CWD (the shared dataset-tooling
 # dir, two levels below the repo root), so relative paths written from flip-api/ would not
 # resolve there.
@@ -227,7 +227,7 @@ e2e_smoke_spleen: e2e_smoke ## The smoke on the spleen segmentation tutorial
 
 # Spleen-segmentation evaluation variant of e2e_smoke_spleen: same cohort query
 # and same data-enrichment step, but uploads the evaluation tutorial's app dir
-# instead of the training one. That dir must hold the pre-trained model.pt
+# instead of the training one. That dir must hold the pre-trained model.safetensors
 # (the tutorial's `make download-checkpoints`) -- the e2e smoke uploads it as
 # part of the model files, and the evaluation server loads it at submit time.
 e2e_smoke_spleen_evaluation: MODEL_FILES_DIR := $(if $(filter flower,$(FL_BACKEND)),$(SPLEEN_EVAL_FLOWER_DIR)/app,$(SPLEEN_EVAL_NVFLARE_DIR)/app_files)

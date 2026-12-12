@@ -53,6 +53,43 @@ spec:
   selector:
     {{- include "flip-trust.selectorLabels" . | nindent 4 }}
     app.kubernetes.io/component: orthanc
+{{- if ne .Values.orthanc.dicomService.type "ClusterIP" }}
+---
+# Orthanc's DICOM port for systems outside the cluster that send it studies (a site that keeps Orthanc
+# as a drop-off point), on a Service of its own so its exposure
+# never also exposes the HTTP API (8042, the UI's: browsers reach that through web-proxy, FLIP#2549).
+# In-cluster DICOM, XNAT's included, keeps using the orthanc Service above.
+apiVersion: v1
+kind: Service
+metadata:
+  name: orthanc-dicom
+  namespace: {{ include "flip-trust.namespace" . }}
+  labels:
+    {{- include "flip-trust.labels" . | nindent 4 }}
+    app.kubernetes.io/component: orthanc
+  {{- with .Values.orthanc.dicomService.annotations }}
+  # Quoted: Kubernetes refuses a non-string annotation, and `true` in a values file is a boolean.
+  annotations:
+    {{- range $key, $value := . }}
+    {{ $key }}: {{ $value | toString | quote }}
+    {{- end }}
+  {{- end }}
+spec:
+  type: {{ .Values.orthanc.dicomService.type }}
+  # Keep the sender's address, so networkPolicies.allowedIngressCIDRsWithPorts can match it.
+  externalTrafficPolicy: Local
+  ports:
+    - port: 4242
+      targetPort: dicom
+      protocol: TCP
+      name: dicom
+      {{- if and (eq .Values.orthanc.dicomService.type "NodePort") .Values.orthanc.dicomService.nodePort }}
+      nodePort: {{ .Values.orthanc.dicomService.nodePort }}
+      {{- end }}
+  selector:
+    {{- include "flip-trust.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: orthanc
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment

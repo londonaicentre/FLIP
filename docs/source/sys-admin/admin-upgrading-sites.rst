@@ -283,7 +283,10 @@ The upgrade never re-seeds data and never resets XNAT.
 .. note::
 
    **After a PostgreSQL major upgrade** the old XNAT database stays on disk, so going back to the previous release
-   (pin ``XNAT_TAG`` to it) still finds it. Once XNAT is confirmed on the new release, remove it:
+   (pin ``XNAT_TAG`` to it) still finds it. A pin to a release before web-proxy (FLIP#2549) asks for a
+   ``web-proxy`` image that was never published: on Compose the XNAT stack does not start, so roll back the whole
+   checkout instead ("Rolling back to a release before web-proxy"); on Kubernetes web-proxy alone waits to pull,
+   and XNAT runs without its web pages until the pin is removed. Once XNAT is confirmed on the new release, remove it:
 
    .. code-block:: shell
 
@@ -510,6 +513,14 @@ Check out the previous release's tag, then run the upgrade with that tag and ``F
 
    make upgrade-onprem-trust KIT=<CODE> TAG=vX.Y.Z FORCE=1
 
+**Rolling back to a release before web-proxy (FLIP#2549).** Older releases do not know the ``web-proxy`` container
+and do not remove it, so it keeps ``XNAT_WEB_PORT`` and ``PACS_UI_PORT`` and the rollback stops when Orthanc cannot
+bind its port. Remove it first (``docker ps --filter name=web-proxy`` shows its name), then run the rollback:
+
+.. code-block:: shell
+
+   docker rm -f <xnat-stack>-web-proxy-1
+
 **Rolling back to v0.7.0 or earlier.** Those releases have no ``:vX.Y.Z`` images (the registry check refuses
 ``TAG=v0.7.0``) and their checkouts have no upgrade command. Stay on your current checkout and use the images built from
 that release's commit:
@@ -657,10 +668,49 @@ What can go wrong
    free port up to 65535 that differs from the other two, then re-run. Nothing was changed.
 
 XNAT's web UI answers only ``https://`` after the upgrade
-   Expected since FLIP#2524: plain ``http://`` to the same port is redirected. With no ``XNAT_TLS_CERT_FILE`` in the kit
+   Expected since FLIP#2524: plain ``http://`` to the same port is redirected. With no ``WEB_TLS_CERT_FILE`` in the kit
    the certificate is self-signed, so browsers warn until the trust's CA, ``xnat-data/tls/ca.crt`` under the kit's
-   ``XNAT_DATA_DIR``, is installed on clinicians' machines; or set ``XNAT_TLS_CERT_FILE`` and ``XNAT_TLS_KEY_FILE`` to a
-   certificate from your trust's CA and upgrade again.
+   ``XNAT_DATA_DIR``, is installed on clinicians' machines; or set ``WEB_TLS_CERT_FILE`` and ``WEB_TLS_KEY_FILE`` to a
+   certificate from your trust's CA and upgrade again. Since FLIP#2549 Orthanc's UI on ``PACS_UI_PORT``, and MONAI
+   Label on ``MONAI_LABEL_PORT``, are ``https://`` too, under the same certificate; Orthanc's own plain HTTP is on the
+   host's loopback only, at ``PACS_LOOPBACK_PORT``. Orthanc's UI is now bound to ``PACS_UI_BIND_HOST``, loopback
+   unless the kit sets it, rather than ``TRUST_BIND_ADDRESS``: a site whose staff open it from the hospital network
+   sets ``PACS_UI_BIND_HOST`` to the host's address on that network.
+
+``… is not published for every image this site runs`` naming ``web-proxy:<tag>``
+   The kit pins ``XNAT_TAG`` to a release from before FLIP#2549, which has no ``web-proxy`` image. Set ``XNAT_TAG`` to
+   the release you are upgrading to, or remove it, then re-run. Nothing was changed. On Kubernetes the same pin,
+   ``xnat.image.pin``, leaves the web-proxy pod unable to pull its image: raise or remove it and upgrade again.
+
+``MONAI_LABEL_PUBLIC_URL is http://…, but web-proxy serves MONAI Label over https``
+   Since FLIP#2549 ``MONAI_LABEL_PORT`` is web-proxy's HTTPS listener, and the https viewer blocks an http MONAI Label.
+   Change the kit's value to the ``https://`` address the message prints, then re-run. Nothing was changed. On
+   Kubernetes, ``monailabel.publicUrl`` is refused the same way: set it to web-proxy's address,
+   ``https://<node>:<webProxy.listeners.monailabel.service.nodePort>``.
+
+``XNAT_TLS_CERT_FILE is now WEB_TLS_CERT_FILE (FLIP#2549)`` (or ``_KEY_FILE``, ``_HOSTNAMES``)
+   The proxy that serves XNAT's web UI now serves Orthanc's and MONAI Label's too, so its kit keys were renamed. Rename
+   the key in the kit file the message names, keeping its value, then re-run. Nothing was changed.
+
+``xnat.nginx is now webProxy (FLIP#2549)``, or a ``monailabel`` key "is now" or "is gone"
+   On Kubernetes the proxy's values moved to ``webProxy``, and MONAI Label is reached through it rather than on its own
+   NodePort. Move the keys in the site's values file as the message says, then upgrade again. A Service of
+   ``xnat-web``, ``orthanc`` or ``monailabel`` set to anything but ``ClusterIP`` is refused the same way: expose
+   ``webProxy.listeners.<name>`` instead (the chart README, "Opening the trust web UIs").
+
+``orthanc.dicomService.type is … but networkPolicies.allowedIngressCIDRsWithPorts has no entry on port 4242``
+   Orthanc's DICOM port, opened to systems outside the cluster that send it studies, must list their addresses: add an
+   ``allowedIngressCIDRsWithPorts`` entry on port 4242 (never ``0.0.0.0/0``) and, for a ``NodePort``, set
+   ``orthanc.dicomService.nodePort``. Then upgrade again.
+
+``webProxy.listeners.<name>.service.type is … but networkPolicies.enabled is false`` (or ``orthanc.dicomService.type is …``)
+   The allowed ranges are enforced only by NetworkPolicies, so the chart will not expose a web page or Orthanc's
+   DICOM port without them. Turn ``networkPolicies.enabled`` back on, or set the Service back to ``ClusterIP``
+   while they are off. Then upgrade again.
+
+``PACS_LOOPBACK_PORT is '…' (PACS_UI_PORT is '…'), not a port``
+   Orthanc's own HTTP is published on loopback at ``PACS_UI_PORT`` + 10000, which must be a port: set
+   ``PACS_UI_PORT`` below 55536, or ``PACS_LOOPBACK_PORT`` to a free port, in the kit file. Nothing was changed.
 
 *Data dir paths* fails: ``COHORT_SNAPSHOT_STORAGE_DIR (unset, so /opt/flip/cohort-snapshots/trust-<N>; … is not writable)``
    A site installed before approved cohorts were frozen (FLIP#857) has no ``COHORT_SNAPSHOT_STORAGE_DIR`` in its kit,

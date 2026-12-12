@@ -11,8 +11,8 @@ Trust services run at each healthcare institution (cloud EC2 or on-prem). All tr
 | data-access-api | 8010 | OMOP database queries for cohort analysis |
 | fl-client | — | FL participant (connects outbound to FL server via NLB) |
 | omop-db | 5432 | Mocked OMOP patient database (PostgreSQL); dir also holds the image build source + populate tooling (#834, see `omop-db/AGENTS.md`) and the `seed-omop` loader (#1100) |
-| orthanc | 8042 | Mocked DICOM PACS server (UI/REST behind HTTP basic auth — kit file's `ORTHANC_USERNAME`/`ORTHANC_PASSWORD`; DICOM port 4242 is internal to the trust network and not bound to the host) |
-| xnat | 8104/8105 | Mocked neuroimaging platform. `XNAT_PORT` (8104) is the **DICOM SCP receiver** port; `XNAT_WEB_PORT` (8105) is the web UI, HTTPS from `xnat-nginx` (FLIP#2524: the site's certificate from the kit's `XNAT_TLS_CERT_FILE`/`XNAT_TLS_KEY_FILE`, else a self-signed one under the trust's own CA, `xnat-data/tls/ca.crt`); xnat-web's plain HTTP is only on the host's loopback, `XNAT_LOOPBACK_PORT` (web port + 10000), for XNAT's jobs and local tools. The web UI is host-published; the receiver only when `PACS_HOST` names a real PACS, so it can C-STORE back in (`docker-compose-stack.real-pacs.yml`, FLIP#1142). The two must differ on every kit; the deploy refuses a collision (FLIP#993) |
+| orthanc | 8042 | Mocked DICOM PACS server (UI/REST behind HTTP basic auth — kit file's `ORTHANC_USERNAME`/`ORTHANC_PASSWORD`; DICOM port 4242 is internal to the trust network and not bound to the host). Its UI is HTTPS through `web-proxy` on `PACS_UI_PORT`; its own HTTP only on the host's loopback, `PACS_LOOPBACK_PORT` (FLIP#2549) |
+| xnat | 8104/8105 | Mocked neuroimaging platform. `XNAT_PORT` (8104) is the **DICOM SCP receiver** port; `XNAT_WEB_PORT` (8105) is the web UI, HTTPS from `web-proxy` (FLIP#2524, #2549: the site's certificate from the kit's `WEB_TLS_CERT_FILE`/`WEB_TLS_KEY_FILE`, else a self-signed one under the trust's own CA, `xnat-data/tls/ca.crt`); xnat-web's plain HTTP is only on the host's loopback, `XNAT_LOOPBACK_PORT` (web port + 10000), for XNAT's jobs and local tools. The web UI is host-published; the receiver only when `PACS_HOST` names a real PACS, so it can C-STORE back in (`docker-compose-stack.real-pacs.yml`, FLIP#1142). The two must differ on every kit; the deploy refuses a collision (FLIP#993) |
 | observability | 3000/3100 | Grafana + Loki monitoring stack |
 
 ## Kit file structure
@@ -175,7 +175,7 @@ make seed-orthanc KIT=GSTT PROJECTS=brain_mri_project DICOM_SOURCE=/abs/dicom TA
 make unseed KIT=GSTT PROJECTS=spleen_project HF_TRUST_DATA_REVISION=20260911  # take a project OUT (rows by its person ids, studies by its accessions, as those tables name them) — the move off a re-cut project; other projects untouched
 make unseed KIT=GSTT PROJECTS=… DRY_RUN=1  # counts the PACS half and skips the OMOP half, which has no dry run
 make seed KIT=GSTT SOURCE_TRUST=1  # Override the OMOP partition; defaults to the FL kit slot wrapped round the two partitions (slot 3 gets 1), which is a convention, not an invariant (see README "Which partition a trust is seeded with")
-make publish-trust-data VERSION=<tag> [OMOP_CSV=… DICOM=… CARD=… DELETE=…]  # ONE commit on aicentreflip/trust-data + ONE tag; then bump trust/.data_version (the single pin, OMOP + Orthanc) and commit the trust/.data_manifest.json it writes. DELETE= retires a file from main (earlier tags keep it)
+make publish-trust-data VERSION=<tag> [OMOP_CSV=… DICOM=… CARD=… DELETE=…]  # ONE commit on londonaicentre/trust-data + ONE tag; then bump trust/.data_version (the single pin, OMOP + Orthanc) and commit the trust/.data_manifest.json it writes. DELETE= retires a file from main (earlier tags keep it)
 make test-trust-data-tools  # publisher + Makefile pytest (tests/, ensure-seeded among them) + ruff, and shellcheck over seed_trust.sh
 make check-governance KIT=GSTT   # Validate the trust's governance document — both halves, on the host's Python (no project sync), starts nothing
 make omop-db-roles KIT=GSTT      # Re-apply the OMOP read-only role's grants in the RUNNING omop-db from the script its image ships; upgrade-trust runs it after the recreate (the postgres entrypoint only runs it at first initdb)
@@ -218,7 +218,7 @@ make -C trust/deploy/helm upgrade-agent-tick [DRY_RUN=1]  # Auto-upgrade trusts:
 - In production all runtime config comes from the kit file (`trust/.env.<CODE>.<env>`): neither `trust/Makefile` nor `trust/xnat/Makefile` includes a hub `.env.*`. In dev, `trust/Makefile` also `-include`s `../$(MAIN_ENV_FILE)` for the Hub-shared values (see *Kit file structure*). `HUB` also selects the compose-file suffix (`development` / `prod`: `stag` and `prod` both run the prod compose).
 - Trust identity: `TRUST_API_KEY` (per-trust, from the kit file `trust/.env.<CODE>.<env>`); optional `EXPECTED_TRUST_ID` self-check. The hub identifies the trust by API key alone.
 - Encryption: `AES_KEY_BASE64` for trust-to-hub payload encryption (hub-shared; synced into the kit file).
-- `TRUST_BIND_ADDRESS` (kit file, optional): the address the trust composes publish their host ports on — Orthanc, Grafana, omop-db and the three trust APIs. Default `127.0.0.1`: a trust host promises no inbound, so operators reach these over an SSH tunnel. Loki's port ignores it and is always on loopback, since Loki has no authentication. `make new-trust` mints every Trust-local password (`TRUST_LOCAL_PASSWORD_KEYS`, one list in `trust_kit_lib.py`) and the readiness checklist refuses a deployed kit (`HUB=stag|prod`, whatever the file is called) that still carries a template value.
+- `TRUST_BIND_ADDRESS` (kit file, optional): the address the trust composes publish their host ports on — Grafana, omop-db and the three trust APIs. Orthanc's own HTTP is always on loopback (`PACS_LOOPBACK_PORT`), and its UI is web-proxy's, on `PACS_UI_BIND_HOST`. Default `127.0.0.1`: a trust host promises no inbound, so operators reach these over an SSH tunnel. Loki's port ignores it and is always on loopback, since Loki has no authentication. `make new-trust` mints every Trust-local password (`TRUST_LOCAL_PASSWORD_KEYS`, one list in `trust_kit_lib.py`) and the readiness checklist refuses a deployed kit (`HUB=stag|prod`, whatever the file is called) that still carries a template value.
 - `XNAT_ADMIN_PASSWORD` / `XNAT_SERVICE_PASSWORD` (FLIP#1413): every kit carries its own, like the XNAT stack passwords. The templates hold the `<run-make-generate-xnat-credentials>` placeholder; `make register-trust` / `generate-xnat-credentials` mint them in a dev kit (also over the `admin`/`flip` the templates shipped before), `make new-trust` and `install-kit` in a deployed one, and `selftest_kit.py` in the self-test kit. `FORCE=1` never rotates these two, because the administrator's password must change in XNAT first. `require_xnat_passwords` (`trust/xnat/Makefile`) refuses the placeholder and the old values, and so does the readiness checklist's *Trust-local passwords* row on a deployed kit (`FORMER_TEMPLATE_PASSWORDS` in `onboard_onprem_trust.py`, since the old values no longer match the template). An XNAT still on the old admin password is moved onto the kit's by `configure-xnat.sh`, once, after the kit's password is refused for both accounts. The dev demo scripts read each XNAT's admin password from the dev kit whose `XNAT_WEB_PORT` it publishes (`kit_admin_password` in `flip-api/tests/xnat_seg_upload.py`).
 - `TRUST_NETWORK_SUBNET` (kit file, optional, Compose only): the address range of the trust's own bridge network, which its services and its XNAT share (`flip-trust-network`, Compose projects `flip-trust` and `flip-xnat`, on a deployed host; `deploy_trust-network-<N>`, `trust<N>` and `xnat<N>` in development, where two trusts share a host; all named in `deploy/instance.mk`), e.g. `172.31.0.0/16`, for a host whose firewall passes container traffic only from ranges it names. Unset, Docker picks one. `ensure_trust_network` (`deploy/instance.mk`) creates the network with it, refuses an existing bridge on another range (remove the network and start again) and refuses a swarm overlay from before FLIP#2356, which `upgrade-trust` replaces (`trust-network-to-bridge`). The host is still a swarm manager: XNAT's Container Service runs its jobs as one-shot swarm services on the host network, reaching xnat-web through XNAT's `processingUrl` (`XNAT_PROCESSING_URL`, `http://127.0.0.1:${XNAT_WEB_PORT}`).
 - Site-enforced FL privacy policy (FLARE only, FLIP#851): `FL_SITE_PRIVACY_POLICY=percentile` (+ optional `FL_SITE_PRIVACY_*` params, see `trust/.env.example`) in the kit's Host-local profile. Rendered into the fl-client's FLARE `local/privacy.json` by `python -m flip.nvflare.site_policy` in the one-shot `fl-client-init` step (Compose service / Helm init container, FLIP#1570), which does every write into the kit but the governance extract below: the client mounts `local/` and `startup/` read-only and checks the render with `--assert-rendered` — composes on top of (runs before) any app-level filter, a job's configuration can't opt out or pick a weaker scope, invalid values fail the fl-client closed. Job code is not isolated from it: every FLARE template runs `"execution_mode": "in_process"`, so job code shares the client process with the filter (FLIP#1572 tracks the fix). Unset = no site policy. Apply with `make -C trust up-fl-clients-kit KIT=<CODE>`.
@@ -244,12 +244,19 @@ make -C trust/deploy/helm upgrade-agent-tick [DRY_RUN=1]  # Auto-upgrade trusts:
   `XNAT_SERVICE_PASSWORD`, so the kit, the deploy targets and the upgrade verbs carry nothing for them. A new data
   route takes its headers from `data_account.data_headers(<hub project id>)`, never from `get_xnat_auth_headers`. See
   `imaging-api/README.md` ("Two XNAT identities").
-- `XNAT_TLS_CERT_FILE` / `XNAT_TLS_KEY_FILE` / `XNAT_TLS_HOSTNAMES` / `XNAT_LOOPBACK_PORT` (kit file,
-  optional, Compose only; FLIP#2524): the web UI's certificate chain and key, paths on the host that
-  `make -C trust/xnat xnat-tls` copies into `xnat-data/tls/` before every start; without them
-  `xnat-nginx` makes a self-signed certificate under a CA of the trust's own on first start, for
-  localhost, 127.0.0.1 and `XNAT_TLS_HOSTNAMES`, and keeps both. `XNAT_LOOPBACK_PORT` is xnat-web's
-  plain-HTTP port on 127.0.0.1 (default `XNAT_WEB_PORT` + 10000), XNAT's `processingUrl`.
+- `WEB_TLS_CERT_FILE` / `WEB_TLS_KEY_FILE` / `WEB_TLS_HOSTNAMES` / `XNAT_LOOPBACK_PORT` (kit file,
+  optional, Compose only; FLIP#2524, renamed from `XNAT_TLS_*` in #2549, which `trust/xnat/Makefile`
+  refuses): the web UIs' certificate chain and key, paths on the host that
+  `make -C trust/xnat web-tls` copies into `xnat-data/tls/` before every start; without them
+  `web-proxy` makes a self-signed certificate under a CA of the trust's own on first start, for
+  localhost, 127.0.0.1 and `WEB_TLS_HOSTNAMES`, and keeps both. `XNAT_LOOPBACK_PORT` is xnat-web's
+  plain-HTTP port on 127.0.0.1 (default `XNAT_WEB_PORT` + 10000), XNAT's `processingUrl`. On Helm
+  the same come from `webProxy.tls` in the site's values file.
+- `PACS_LOOPBACK_PORT` / `PACS_UI_BIND_HOST` (kit file, optional, Compose; FLIP#2549): Orthanc's
+  own plain HTTP on 127.0.0.1 (default `PACS_UI_PORT` + 10000), which seeding, `wait-pacs` and the
+  host's tools use, and the address web-proxy's Orthanc listener (`PACS_UI_PORT`) binds, loopback
+  unless a site names the interface clinicians browse from. A browser reaches every trust web UI
+  only through `web-proxy`; on Helm the apps' Services must stay ClusterIP.
 - `XNAT_PORT` / `XNAT_WEB_PORT` / `XNAT_AETITLE` — XNAT's DICOM SCP receiver port, its host-published
   HTTPS web-UI port, and its AE title. `XNAT_PORT` was historically one variable doing both jobs, which is
   why host 8104 served Tomcat while the DICOM receiver's 8104 was an unpublished container port
@@ -351,7 +358,7 @@ make -C trust remove-stray-studies KIT=BDMS PROJECTS=arkplus_project DRY_RUN=1  
 **Trust data has one path — seeding (FLIP#1101/#1187).** `make up` starts each trust's omop-db and
 Orthanc on empty volumes and then seeds them from the published canonical tables at the version
 pinned in `trust/.data_version` — the one pin for OMOP and Orthanc together, a data version being a
-git tag on `aicentreflip/trust-data`. Only an empty store is seeded, so a pin bump is an explicit
+git tag on `londonaicentre/trust-data`. Only an empty store is seeded, so a pin bump is an explicit
 re-seed (the release checklist names it).
 
 **Trust data has one path: seeding (FLIP#1101/#1187).** `make up` starts each trust's omop-db and
@@ -408,7 +415,7 @@ then loads on its own (`make -C trust/omop-db load-dicom-vocab` with the kit's `
 service needs it at run time (data-access-api's modality chart LEFT JOINs `omop.concept`), only OMOP rows that
 reference DICOM attribute concepts.
 
-**One copy of every artefact; a data version is a git tag.** `aicentreflip/trust-data` holds each
+**One copy of every artefact; a data version is a git tag.** `londonaicentre/trust-data` holds each
 file once, at an unversioned path on `main` (`omop-csv/<project>/`, `dicom/<project>.tar.gz`). A data
 version is a tag on that dataset, and `trust/.data_version` is the ONE pin, for OMOP and Orthanc
 together: every consumer (`omop_db_tools.dataset`, `seed_orthanc.py`, the

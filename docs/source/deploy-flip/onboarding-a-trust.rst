@@ -344,7 +344,7 @@ allow that redistribution.
 
    It skips itself when the vocabulary is already there. It needs ``uv`` and access to PyPI, and downloads the bundle
    from Hugging Face; on a host that cannot reach Hugging Face, fetch ``vocab_dicom_paulnagy_20260109.zip`` from the
-   ``aicentreflip/trust-data`` dataset elsewhere and copy it in first:
+   ``londonaicentre/trust-data`` dataset elsewhere and copy it in first:
 
    .. code-block:: shell
 

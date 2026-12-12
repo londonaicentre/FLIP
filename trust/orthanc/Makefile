@@ -24,8 +24,12 @@ run_clean = run --rm --remove-orphans
 
 network1 = deploy_trust-network-1
 
+# Orthanc's plain HTTP on the host's loopback, as trust/Makefile derives it (FLIP#2549): PACS_UI_PORT is
+# web-proxy's HTTPS listener for the UI.
+PACS_LOOPBACK_PORT ?= $(if $(PACS_UI_PORT),$(shell expr $(PACS_UI_PORT) + 10000 2>/dev/null))
+
 TRUST_1_VARS = \
-	PACS_UI_PORT=${PACS_UI_PORT} \
+	PACS_LOOPBACK_PORT=${PACS_LOOPBACK_PORT} \
 	ORTHANC_STORAGE_DIR=${ORTHANC_STORAGE_DIR} \
 	ORTHANC_USERNAME=${ORTHANC_USERNAME} \
 	ORTHANC_PASSWORD=${ORTHANC_PASSWORD} \
@@ -52,7 +56,7 @@ shell: ## A shell in a fresh Orthanc container
 # existing studies first (e.g. to replace unpatched instances — Orthanc never
 # overwrites an AlreadyStored one). Normally via `make -C trust seed-orthanc
 # KIT=<CODE>`, which supplies the slot, port and credentials from the kit:
-#   make seed-orthanc TRUST_INDEX=2 PACS_UI_PORT=8044 PROJECTS="spleen_project"
+#   make seed-orthanc TRUST_INDEX=2 PACS_LOOPBACK_PORT=18044 PROJECTS="spleen_project"
 # TRUST_INDEX names the TRUST (its FL kit slot, hence its port);
 # SOURCE_TRUST names the OMOP partition whose accessions are uploaded into it.
 # Coupled by default, separable for a trust whose slot and partition differ —
@@ -73,7 +77,7 @@ ifdef HF_TRUST_DATA_REVISION
 export TRUST_DATA_UNPINNED = 1
 endif
 seed-orthanc: ## Upload the listed projects' studies to a running Orthanc: PROJECTS="..."
-	PACS_UI_PORT=$(PACS_UI_PORT) ORTHANC_USERNAME=$(ORTHANC_USERNAME) ORTHANC_PASSWORD='$(ORTHANC_PASSWORD)' \
+	PACS_LOOPBACK_PORT=$(PACS_LOOPBACK_PORT) ORTHANC_USERNAME=$(ORTHANC_USERNAME) ORTHANC_PASSWORD='$(ORTHANC_PASSWORD)' \
 	  uv run seed_orthanc.py --trust-index $(SOURCE_TRUST) --projects $(PROJECTS) \
 	  $(if $(DICOM_SOURCE),--source $(DICOM_SOURCE)) $(if $(TABLES_DIR),--tables-dir $(TABLES_DIR)) \
 	  $(if $(filter 1,$(CLEAR)),--clear-projects) $(if $(filter 1,$(DRY_RUN)),--dry-run)
@@ -82,7 +86,7 @@ seed-orthanc: ## Upload the listed projects' studies to a running Orthanc: PROJE
 # HF_TRUST_DATA_REVISION (or TABLES_DIR=) name them, and upload nothing — the PACS half
 # of moving off a re-cut project.
 unseed-orthanc: ## DELETE the listed projects' studies from a running Orthanc: PROJECTS="..."
-	PACS_UI_PORT=$(PACS_UI_PORT) ORTHANC_USERNAME=$(ORTHANC_USERNAME) ORTHANC_PASSWORD='$(ORTHANC_PASSWORD)' \
+	PACS_LOOPBACK_PORT=$(PACS_LOOPBACK_PORT) ORTHANC_USERNAME=$(ORTHANC_USERNAME) ORTHANC_PASSWORD='$(ORTHANC_PASSWORD)' \
 	  uv run seed_orthanc.py --trust-index $(SOURCE_TRUST) --projects $(PROJECTS) --remove-only \
 	  $(if $(TABLES_DIR),--source $(or $(DICOM_SOURCE),.) --tables-dir $(TABLES_DIR)) \
 	  $(if $(filter 1,$(DRY_RUN)),--dry-run)

@@ -216,16 +216,8 @@ nothing is listening on. `externalTrafficPolicy: Local` does render — it is ga
 — but with a random node port no packet reaches it. That is the same queries-succeed /
 retrievals-time-out failure, reached through the one combination the other refusals leave open.
 
-The web console is held at ClusterIP for a real-PACS install, rather than only being documented as
-such. The split means `xnat.web.service.type` no longer has anything to do with DICOM reachability,
-so the one reason an operator ever had to raise it is gone — but an install that set it to NodePort
-under the *old* single-Service chart carries that value across the upgrade, where it now exposes the
-Tomcat console (session cookies, the admin login, the whole archive's metadata) on a node address
-instead of the DICOM port it was set for. That is a silent widening on upgrade, in the one direction
-this split exists to make impossible, so it is refused with a message that names the upgrade as the
-likely cause. It is scoped to a real PACS for the same reason every other check here is: a mocked
-Orthanc install is a developer's cluster, and `make port-forward` is not the only legitimate way to
-reach a console there.
+The web console's own Service is held at ClusterIP by flip-trust.validateWebExposure, on every install:
+browsers reach it through web-proxy (FLIP#2549).
 
 The wide-open-CIDR check at the end of this partial is a tripwire, not a CIDR validator: Go
 templates cannot evaluate a CIDR, so it compares each entry against the exact literal 0.0.0.0/0
@@ -240,9 +232,6 @@ binds whether or not this check can see it.
 {{- if and .Values.xnat.enabled .Values.xnat.web.enabled (ne .Values.pacs.host "orthanc") }}
 {{- if eq .Values.xnat.web.dicomService.type "ClusterIP" }}
 {{- fail (printf "pacs.host is %s but xnat.web.dicomService.type is ClusterIP, so the DICOM receiver is unreachable from outside the cluster and the C-STORE return leg the PACS opens after C-MOVE can never arrive. Set xnat.web.dicomService.type: NodePort plus xnat.web.dicomNodePort (equal to xnat.web.dicomPort), or set it to LoadBalancer." .Values.pacs.host) }}
-{{- end }}
-{{- if ne .Values.xnat.web.service.type "ClusterIP" }}
-{{- fail (printf "pacs.host is %s but xnat.web.service.type is %s. That Service is the Tomcat web console, not the DICOM receiver: exposing it puts the admin login and the archive's metadata on an external address, and it does nothing for retrieval. If you are upgrading an install that set this to reach DICOM, that is what it used to do — the DICOM SCP now has its own Service, so move the value to xnat.web.dicomService.type and return xnat.web.service.type to ClusterIP. Reach the console with `kubectl port-forward` (see the chart README) rather than by exposing it." .Values.pacs.host .Values.xnat.web.service.type) }}
 {{- end }}
 {{- if and (eq .Values.xnat.web.dicomService.type "NodePort") (not .Values.xnat.web.dicomNodePort) }}
 {{- fail (printf "pacs.host is %s and xnat.web.dicomService.type is NodePort, but xnat.web.dicomNodePort is unset, so the receiver's node port is allocated at random. The PACS cannot be given a stable destination port — it is told to dial xnat.web.dicomPort while the node answers on whatever Kubernetes picked, so queries succeed and retrievals silently time out. Set xnat.web.dicomNodePort (equal to xnat.web.dicomPort, %v), widening the API server's --service-node-port-range if needed." .Values.pacs.host (.Values.xnat.web.dicomPort | default 8104)) }}
@@ -362,4 +351,95 @@ deploy passes its hash as secrets.xnatCredentialsChecksum.
 {{- else -}}
 {{- .Values.secrets.xnatCredentialsChecksum -}}
 {{- end -}}
+{{- end }}
+
+{{/*
+web-proxy's listeners, one per trust web UI that this install runs (FLIP#2549), as a JSON list of
+{name, port, upstream}. The port is the listener's own in the image (trust/xnat/nginx/40-web-proxy-listeners.sh).
+Orthanc's only when the chart runs it: an external PACS's UI is the site's.
+*/}}
+{{- define "flip-trust.webProxyListeners" -}}
+{{- $listeners := list }}
+{{- if and .Values.xnat.enabled .Values.xnat.web.enabled }}
+{{- $listeners = append $listeners (dict "name" "xnat" "port" 8443 "upstream" (printf "xnat-web:%v" .Values.xnat.web.service.port)) }}
+{{- end }}
+{{- if .Values.orthanc.enabled }}
+{{- $listeners = append $listeners (dict "name" "orthanc" "port" 8444 "upstream" (printf "orthanc:%v" .Values.orthanc.service.port)) }}
+{{- end }}
+{{- if .Values.monailabel.enabled }}
+{{- $listeners = append $listeners (dict "name" "monailabel" "port" 8445 "upstream" (printf "monailabel:%v" .Values.monailabel.port)) }}
+{{- end }}
+{{- toJson $listeners }}
+{{- end }}
+
+{{/*
+A browser reaches the trust web UIs only through web-proxy, and only from the ranges the site lists
+(FLIP#2549). Included from web-proxy.yaml, so it fires whether or not the proxy renders.
+*/}}
+{{- define "flip-trust.validateWebExposure" -}}
+{{- if hasKey .Values.xnat "nginx" }}
+{{- fail "xnat.nginx is now webProxy (FLIP#2549): the proxy serves XNAT, Orthanc's UI and MONAI Label over HTTPS, a Service per UI. Move xnat.nginx.image to webProxy.image, and expose XNAT with webProxy.listeners.xnat.service and its allowedCIDRs." }}
+{{- end }}
+{{- range $key := list "allowedIngressCIDRs" }}
+{{- if hasKey $.Values.monailabel $key }}
+{{- fail (printf "monailabel.%s is now webProxy.listeners.monailabel.allowedCIDRs (FLIP#2549): browsers reach MONAI Label only through web-proxy, over HTTPS." $key) }}
+{{- end }}
+{{- end }}
+{{- range $key := list "nodePort" "allowExternalIngress" }}
+{{- if hasKey $.Values.monailabel.service $key }}
+{{- fail (printf "monailabel.service.%s is gone (FLIP#2549): browsers reach MONAI Label only through web-proxy, over HTTPS. Expose it with webProxy.listeners.monailabel.service (type, nodePort) and its allowedCIDRs." $key) }}
+{{- end }}
+{{- end }}
+{{- range $value, $listener := dict "xnat.web.service.type" (list .Values.xnat.web.service.type "xnat") "orthanc.service.type" (list .Values.orthanc.service.type "orthanc") "monailabel.service.type" (list .Values.monailabel.service.type "monailabel") }}
+{{- if ne (index $listener 0) "ClusterIP" }}
+{{- fail (printf "%s is %s, but it must stay ClusterIP: that port is the app's plain HTTP (MONAI Label's is also unauthenticated), so exposing it bypasses TLS and the site's allowed ranges. Browsers reach it through web-proxy (FLIP#2549): set webProxy.listeners.%s.service (type, nodePort) and webProxy.listeners.%s.allowedCIDRs instead. Operators can still use `kubectl port-forward`." $value (index $listener 0) (index $listener 1) (index $listener 1)) }}
+{{- end }}
+{{- end }}
+{{- range include "flip-trust.webProxyListeners" . | fromJsonArray }}
+{{- $name := .name }}
+{{- $listener := index $.Values.webProxy.listeners $name }}
+{{- if ne $listener.service.type "ClusterIP" }}
+{{- if not $listener.allowedCIDRs }}
+{{- fail (printf "webProxy.listeners.%s.service.type is %s but webProxy.listeners.%s.allowedCIDRs is empty: list the ranges clinicians browse from. The listener's NetworkPolicy admits only those." .name $listener.service.type .name) }}
+{{- end }}
+{{- if not $.Values.networkPolicies.enabled }}
+{{- fail (printf "webProxy.listeners.%s.service.type is %s but networkPolicies.enabled is false: the listener's allowedCIDRs are enforced only by its NetworkPolicy, so it would be open to every source. Keep network policies on, or set the listener back to ClusterIP while they are off." .name $listener.service.type) }}
+{{- end }}
+{{- range $listener.allowedCIDRs }}
+{{- if eq (trim .) "0.0.0.0/0" }}
+{{- fail (printf "webProxy.listeners.%s.allowedCIDRs contains 0.0.0.0/0, which opens the UI to every source rather than the site's clinicians. Scope it to their ranges. (This matches the literal 0.0.0.0/0 only: Helm cannot evaluate a CIDR, so 0.0.0.0/1 and ::/0 pass this check and are forbidden by the same rule.)" $name) }}
+{{- end }}
+{{- end }}
+{{- if and (eq $listener.service.type "NodePort") (not $listener.service.nodePort) }}
+{{- fail (printf "webProxy.listeners.%s.service.type is NodePort but webProxy.listeners.%s.service.nodePort is unset, so Kubernetes would pick a port at random: the address clinicians bookmark, the firewall rule and MONAI Label's publicUrl all need a fixed one." .name .name) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- /* Orthanc answers C-FIND and C-MOVE to XNAT's AE title from any caller, so its DICOM port opens
+only to the senders' addresses listed for 4242. */}}
+{{- if and .Values.orthanc.enabled (ne .Values.orthanc.dicomService.type "ClusterIP") }}
+{{- if not .Values.networkPolicies.enabled }}
+{{- fail (printf "orthanc.dicomService.type is %s but networkPolicies.enabled is false: the ranges on port 4242 are enforced only by NetworkPolicy, so Orthanc's DICOM port would be open to every source. Keep network policies on, or set orthanc.dicomService.type back to ClusterIP while they are off." .Values.orthanc.dicomService.type) }}
+{{- end }}
+{{- $ranges := list }}
+{{- range .Values.networkPolicies.allowedIngressCIDRsWithPorts }}
+{{- if eq (int .port) 4242 }}
+{{- $ranges = concat $ranges (.cidrs | default list) }}
+{{- end }}
+{{- end }}
+{{- if not $ranges }}
+{{- fail (printf "orthanc.dicomService.type is %s but networkPolicies.allowedIngressCIDRsWithPorts has no entry on port 4242: list the addresses of the systems that send it studies there. Orthanc answers queries for XNAT's AE title from any caller." .Values.orthanc.dicomService.type) }}
+{{- end }}
+{{- range $ranges }}
+{{- if eq (trim .) "0.0.0.0/0" }}
+{{- fail "networkPolicies.allowedIngressCIDRsWithPorts contains 0.0.0.0/0 on port 4242, which opens Orthanc's DICOM port to every source. Scope it to the senders' addresses. (This matches the literal 0.0.0.0/0 only.)" }}
+{{- end }}
+{{- end }}
+{{- if and (eq .Values.orthanc.dicomService.type "NodePort") (not .Values.orthanc.dicomService.nodePort) }}
+{{- fail "orthanc.dicomService.type is NodePort but orthanc.dicomService.nodePort is unset, so Kubernetes would pick a port at random, and the senders need a fixed one to dial." }}
+{{- end }}
+{{- end }}
+{{- if and .Values.monailabel.enabled .Values.monailabel.publicUrl (not (hasPrefix "https://" .Values.monailabel.publicUrl)) }}
+{{- fail (printf "monailabel.publicUrl is %s, but it must be web-proxy's https address (https://<node>:<webProxy.listeners.monailabel.service.nodePort>): the viewer is served over https and blocks an http MONAI Label as mixed content (FLIP#2549)." .Values.monailabel.publicUrl) }}
+{{- end }}
 {{- end }}

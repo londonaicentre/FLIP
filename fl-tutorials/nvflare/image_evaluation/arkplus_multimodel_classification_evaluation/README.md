@@ -75,7 +75,7 @@ make -C fl-tutorials run-tutorial TUTORIAL=arkplus_multimodel_classification_eva
 ```
 
 `download-arkplus-eval-data` pulls the `site1_holdoff`/`site2_holdoff` hold-out splits of
-[`aicentreflip/tutorials-arkplus-cxr-classification`](https://huggingface.co/datasets/aicentreflip/tutorials-arkplus-cxr-classification)
+[`londonaicentre/tutorials-arkplus-cxr-classification`](https://huggingface.co/datasets/londonaicentre/tutorials-arkplus-cxr-classification)
 and normalises them into `fl-tutorials/data/arkplus/site{1,2}_holdoff/` (gitignored), matching
 this tutorial's `.env.app` defaults (the same hold-out splits the baseline tutorial evaluates).
 
@@ -110,10 +110,10 @@ PROJECTS=arkplus_project`; see [`datasets/arkplus/README.md`](../../../datasets/
 
 ## Checkpoint setup
 
-The app evaluates two models, so it needs two clean `.pt` checkpoints in `app_files/`: the foundation
-model `arkplus_pretrained_weights.pt` and the fine-tuned model `arkplus_finetuned_weights.pt`. Both are
-loaded **server-side** by `EvaluationModelLocator` and broadcast as weights; no client ever opens a
-`.pt` (see *Scope* above). `make run`/`make export` prepare both automatically (they run
+The app evaluates two models, so it needs two checkpoints in `app_files/`: the foundation model
+`arkplus_pretrained_weights.pt` and the fine-tuned model `arkplus_finetuned_weights.safetensors`. Both
+are loaded **server-side** by `EvaluationModelLocator` and broadcast as weights; no client ever opens a
+checkpoint file (see *Scope* above). `make run`/`make export` prepare both automatically (they run
 `prepare-checkpoint` first).
 
 ### Foundation model (arkplus_pretrained)
@@ -146,9 +146,11 @@ The zero-shot Ark+ checkpoint is produced from the raw Ark6 training output
 ### Fine-tuned model (arkplus_finetuned)
 
 The fine-tuned checkpoint is downloaded automatically from
-[`aicentreflip/tutorials-arkplus-cxr-finetuned`](https://huggingface.co/aicentreflip/tutorials-arkplus-cxr-finetuned)
+[`londonaicentre/tutorials-arkplus-cxr-finetuned`](https://huggingface.co/londonaicentre/tutorials-arkplus-cxr-finetuned)
 on Hugging Face by `make run`/`make export` if not already present — no manual steps required. To use
-your own, set `FINETUNED_CHECKPOINT` in `.env.app` to a URL or a local (absolute) path.
+your own, set `FINETUNED_CHECKPOINT` in `.env.app` to a URL or a local (absolute) path. A `.safetensors`
+file is used as it is; anything else, such as a fine-tuning run's `FL_global_model.pt`, is loaded
+weights-only and converted to `arkplus_finetuned_weights.safetensors`.
 
 ## App configuration
 
@@ -156,7 +158,7 @@ Default local development settings are in `.env.app`:
 
 - `JOB_TYPE=evaluation`
 - `RAW_CHECKPOINT=../../../data/weights/Ark6_swinLarge768_ep50-8b06c9c9.pth`
-- `FINETUNED_CHECKPOINT=` (empty → download the default fine-tuned model from `aicentreflip/tutorials-arkplus-cxr-finetuned`)
+- `FINETUNED_CHECKPOINT=` (empty → download the default fine-tuned model from `londonaicentre/tutorials-arkplus-cxr-finetuned`)
 - `DEV_IMAGES_DIR` / `DEV_DATAFRAME` and the per-site `SITE{1,2}_*` paths
 
 Each model is defined in `app_files/arkplus_flat_models.py`, built by `app_files/models.py`

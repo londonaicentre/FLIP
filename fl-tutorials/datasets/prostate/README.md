@@ -168,7 +168,7 @@ The Flower app doesn't use them, in the simulator or on the platform.
 
 The simulator reads `data/prostate/images/` and `dataframe.csv`, which `prepare-prostate-local-data` writes in the same layout as an XNAT export.
 
-The **platform** gets the same studies from each trust's OMOP database and PACS. The seed pipeline (`make -C trust seed`, FLIP#1100) loads them from the public `aicentreflip/trust-data` dataset. The scripts here produce `prostate_project`'s share of that dataset. From a fold download, the chain is:
+The **platform** gets the same studies from each trust's OMOP database and PACS. The seed pipeline (`make -C trust seed`, FLIP#1100) loads them from the public `londonaicentre/trust-data` dataset. The scripts here produce `prostate_project`'s share of that dataset. From a fold download, the chain is:
 
 ```bash
 make -C fl-tutorials download-prostate-data FOLDS="0"        # 300 studies, 5 GB

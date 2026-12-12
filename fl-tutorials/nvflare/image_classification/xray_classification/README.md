@@ -105,7 +105,7 @@ uv run --project ../../../../flip-utils --extra nvflare --extra full python job.
 Runs the job under the FLARE simulator with a local GPU. First download the reference dataset:
 
 ```bash
-make -C fl-tutorials download-xray-data   # from the repo root; pulls aicentreflip/flip-fl-base-test-data
+make -C fl-tutorials download-xray-data   # from the repo root; pulls londonaicentre/tutorials-xray-classification
 make sim                                  # from this tutorial directory
 ```
 

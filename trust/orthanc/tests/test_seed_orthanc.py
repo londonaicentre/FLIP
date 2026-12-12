@@ -44,7 +44,7 @@ class TestRevisionAndUrls:
     def test_url_is_revision_then_unversioned_path(self, seed):
         """The data version is the revision the URL resolves at, never a directory or a suffix."""
         assert seed.hf_url("20260729", "dicom/cxr_project.tar.gz") == (
-            "https://huggingface.co/datasets/aicentreflip/trust-data/resolve/20260729/dicom/cxr_project.tar.gz"
+            "https://huggingface.co/datasets/londonaicentre/trust-data/resolve/20260729/dicom/cxr_project.tar.gz"
         )
 
     def test_explicit_revision_wins_over_env_and_pin(self, seed, monkeypatch):
@@ -93,6 +93,14 @@ class TestSelectAccessions:
 
     def test_an_empty_table_is_not_a_column_error(self, seed):
         assert seed.select_accessions([], 1) == []
+
+
+class TestDefaultOrthancUrl:
+    def test_is_orthancs_loopback_port(self, seed, monkeypatch):
+        """PACS_UI_PORT is web-proxy's HTTPS listener; Orthanc's own HTTP is on PACS_LOOPBACK_PORT (FLIP#2549)."""
+        monkeypatch.setenv("PACS_UI_PORT", "8042")
+        monkeypatch.setenv("PACS_LOOPBACK_PORT", "18042")
+        assert seed.default_orthanc_url() == "http://127.0.0.1:18042"
 
 
 class TestRequireEnv:

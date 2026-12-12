@@ -34,11 +34,7 @@ SHAPES = {
     "nvflare": (),
     "nvflare-job-pods": ("flClient.nvflare.jobPods.enabled=true",),
     "flower": ("flBackend=flower",),
-    "monailabel": (
-        "monailabel.enabled=true",
-        "monailabel.publicUrl=http://node:30030",
-        "monailabel.allowedIngressCIDRs={10.0.0.0/8}",
-    ),
+    "monailabel": ("monailabel.enabled=true", "monailabel.publicUrl=https://node:30445"),
 }
 
 

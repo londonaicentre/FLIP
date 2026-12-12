@@ -170,22 +170,121 @@ def test_base_stack_publishes_only_the_web_ui():
     """The DICOM receiver accepts C-STORE from anyone who reaches it, so the base stack keeps it unpublished.
 
     The mocked Orthanc reaches xnat-web over the container network; only a real PACS needs the host
-    port (FLIP#1142). The web UI is xnat-nginx's, over TLS; xnat-web's own plain-HTTP port is bound
-    to the host's loopback, for the Container Service's jobs alone (FLIP#2524).
+    port (FLIP#1142). The web UIs are web-proxy's, over TLS: XNAT's, and Orthanc's on the host's loopback
+    unless the kit sets PACS_UI_BIND_HOST (FLIP#2549). xnat-web's own plain-HTTP port is bound to the
+    host's loopback, for the Container Service's jobs alone (FLIP#2524).
     """
-    assert published_ports() == ["127.0.0.1:${XNAT_LOOPBACK_PORT}:8080", "${XNAT_WEB_PORT}:8443"]
+    assert published_ports() == [
+        "127.0.0.1:${XNAT_LOOPBACK_PORT}:8080",
+        "${XNAT_WEB_PORT}:8443",
+        "${PACS_UI_BIND_HOST:-127.0.0.1}:${PACS_UI_PORT}:8444",
+    ]
 
 
-def test_web_ui_is_https_only_and_its_cookies_are_secure():
-    """xnat-nginx serves only TLS, turns plain HTTP on its port into a redirect, and marks Tomcat's cookies Secure.
+def service_block(name: str, compose: Path = COMPOSE) -> str:
+    """One service's YAML in a compose file, as text."""
+    match = re.search(rf"^  {name}:\n((?:    .*\n|\n)*)", compose.read_text(), re.M)
+    assert match, f"{compose.name} has no service {name}"
+    return match.group(1)
 
-    Tomcat sees plain HTTP behind the proxy, so it sets no Secure flag itself; without one, a browser
-    sends the session cookie in the clear with a plain-http request, before the redirect (FLIP#2524).
+
+def service_ports(name: str, compose: Path) -> list[str]:
+    """One service's ``ports:`` entries in a compose file."""
+    block = service_block(name, compose)
+    ports = re.search(r"^    ports:\n((?:      .*\n)+)", block, re.M)
+    if not ports:
+        return []
+    lines = [line.strip() for line in ports.group(1).splitlines() if line.strip().startswith("-")]
+    return [re.sub(r'^-\s*"?(.*?)"?$', r"\1", line) for line in lines]
+
+
+@pytest.mark.parametrize("compose", TRUST_COMPOSES, ids=lambda path: path.name)
+def test_orthanc_http_is_loopback_only(compose):
+    """Orthanc's own HTTP is for seeding and the host's tools; browsers get its UI from web-proxy (FLIP#2549).
+
+    Never TRUST_BIND_ADDRESS: that also puts Grafana, OMOP and the trust APIs on the network.
+    """
+    assert service_ports("orthanc", compose) == ["127.0.0.1:${PACS_LOOPBACK_PORT}:8042"]
+
+
+@pytest.mark.parametrize("env", ["development", "prod"])
+def test_monailabel_publishes_nothing_itself(env):
+    """Its browser port is web-proxy's (docker-compose-stack.monailabel.yml), over https (FLIP#2549)."""
+    overlay = TRUST_DIR / "deploy" / "compose" / f"compose_trust.{env}.monailabel.yml"
+    assert service_ports("monailabel", overlay) == []
+    url = re.search(r"- MONAI_LABEL_PUBLIC_URL=(\S+)", service_block("monailabel", overlay))
+    assert url, overlay.name
+    if env == "development":
+        assert url.group(1) == "${MONAI_LABEL_PUBLIC_URL:-https://localhost:${MONAI_LABEL_PORT:-8030}}"
+
+
+def test_web_proxy_fronts_xnat_and_orthanc():
+    """web-proxy reaches the apps over the trust network by name, looked up per request (FLIP#2549).
+
+    Orthanc is the trust project's, started separately, so Docker's resolver is named: nginx then starts
+    while Orthanc is down and answers 502 for it, rather than refusing to start.
+    """
+    block = service_block("web-proxy")
+    assert "image: ${DOCKER_REGISTRY}web-proxy:${XNAT_TAG}" in block
+    for entry in (
+        "WEB_PROXY_RESOLVER=127.0.0.11",
+        "WEB_PROXY_XNAT_UPSTREAM=xnat-web:8080",
+        "WEB_PROXY_ORTHANC_UPSTREAM=orthanc:8042",
+        "WEB_TLS_HOSTNAMES=${WEB_TLS_HOSTNAMES:-}",
+    ):
+        assert f"- {entry}\n" in block, entry
+
+
+def test_monailabel_overlay_adds_its_listener():
+    """MONAI Label's browser port is web-proxy's 8445, on the host's loopback unless MONAI_LABEL_BIND_HOST says."""
+    overlay = XNAT_DIR / "docker-compose-stack.monailabel.yml"
+    assert published_ports(overlay) == ["${MONAI_LABEL_BIND_HOST:-127.0.0.1}:${MONAI_LABEL_PORT:-8030}:8445"]
+    upstream = "- WEB_PROXY_MONAILABEL_UPSTREAM=monailabel:${MONAI_LABEL_PORT:-8030}\n"
+    assert upstream in service_block("web-proxy", overlay)
+
+
+@pytest.mark.parametrize(("monai", "applied"), [("true", True), ("false", False), ("", False)])
+def test_monailabel_listener_only_when_monailabel_is_on(tmp_path, monai, applied):
+    kit_file = tmp_path / "kit.env"
+    kit_file.write_text(f"MONAI_LABEL={monai}\n")
+    stack_files = make_vars("STACK_FILES", KIT_FILE=str(kit_file))["STACK_FILES"]
+    assert ("docker-compose-stack.monailabel.yml" in stack_files) is applied, stack_files
+
+
+def test_xnat_stack_up_removes_orphans():
+    """An upgrade from xnat-nginx would otherwise leave that container holding XNAT_WEB_PORT (FLIP#2549)."""
+    assert " up -d --remove-orphans" in make_vars("XNAT_COMPOSE_UP")["XNAT_COMPOSE_UP"]
+
+
+@pytest.mark.parametrize("key", ["XNAT_TLS_CERT_FILE", "XNAT_TLS_KEY_FILE", "XNAT_TLS_HOSTNAMES"])
+def test_the_old_tls_kit_keys_are_refused(tmp_path, key):
+    """Ignored, a renamed XNAT_TLS_HOSTNAMES would change the certificate's names and so its CA (FLIP#2549)."""
+    kit_file = tmp_path / "kit.env"
+    kit_file.write_text(f"{key}=x\n")
+    result = subprocess.run(
+        ["make", "-n", "xnat-check-ports", f"KIT_FILE={kit_file}", "KIT=X"],
+        cwd=XNAT_DIR,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode != 0
+    assert key.replace("XNAT_", "WEB_") in result.stdout + result.stderr
+
+
+def test_web_uis_are_https_only_and_their_cookies_are_secure():
+    """web-proxy's listeners serve only TLS, redirect plain HTTP on their port, and mark the apps' cookies Secure.
+
+    The apps see plain HTTP behind the proxy, so they set no Secure flag themselves; without one, a browser
+    sends the session cookie in the clear with a plain-http request, before the redirect (FLIP#2524). The
+    listeners are generated (FLIP#2549); test_web_proxy_image.py runs them.
     """
     conf = re.sub(r"#.*", "", (XNAT_DIR / "nginx" / "custom-nginx.conf").read_text())
-    assert re.findall(r"^\s*listen\s+([^;]+);", conf, re.MULTILINE) == ["8443 ssl"]
-    assert re.search(r"error_page\s+497\s+=301\s+https://", conf)
-    assert re.search(r"proxy_cookie_flags\s+~\s+secure\s*;", conf)
+    listeners = (XNAT_DIR / "nginx" / "40-web-proxy-listeners.sh").read_text()
+    assert not re.search(r"^\s*listen\s", conf, re.MULTILINE), "nginx.conf listens outside the generated listeners"
+    assert re.findall(r"^\s*listen\s+([^;]+);", listeners, re.MULTILINE) == ["$2 ssl"]
+    assert re.search(r"error_page\s+497\s+=301\s+https://", listeners)
+    assert re.search(r"proxy_cookie_flags\s+~\s+secure\s*;", listeners)
 
 
 def test_real_pacs_overlay_publishes_the_receiver_on_the_port_xnat_binds():
@@ -544,13 +643,13 @@ def test_every_xnat_service_restarts_with_docker():
     """XNAT's services come back after a reboot or a Docker restart without anyone (FLIP#2356).
 
     They are Compose services now, so the swarm restart policy they had is gone: ``restart:
-    unless-stopped`` is what brings them back, and what keeps retrying xnat-nginx while xnat-web,
+    unless-stopped`` is what brings them back, and what kept retrying the proxy while xnat-web,
     its upstream, is not yet resolvable (FLIP#1204). Nothing may keep a swarm-only ``deploy`` key,
     which Compose ignores.
     """
     text = COMPOSE.read_text()
     services = re.findall(r"^  ([a-z-]+):\n((?:    .*\n|\n)*)", text.split("\nnetworks:", 1)[0], re.M)
-    assert {name for name, _ in services} == {"xnat-web", "xnat-db", "xnat-nginx", "xnat-socket-proxy"}
+    assert {name for name, _ in services} == {"xnat-web", "xnat-db", "web-proxy", "xnat-socket-proxy"}
     for name, body in services:
         assert re.search(r"^    restart: unless-stopped$", body, re.M), f"{name} has no restart policy"
         assert not re.search(r"^      (replicas|restart_policy|placement|update_config):", body, re.M), name

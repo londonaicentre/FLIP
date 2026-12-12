@@ -380,9 +380,11 @@ class TrustKit:
             that sets only XNAT_PORT still publishes the web UI there.
         xnat_loopback_port (str | None): xnat-web's plain-HTTP port on the host's loopback:
             XNAT_LOOPBACK_PORT, else the web port + 10000, as trust/xnat/Makefile derives it.
-        xnat_ca_file (Path | None): The CA of the trust's self-signed XNAT certificate, when
-            xnat-nginx made one; None when the site gave its own (verified with the system's CAs).
-        pacs_ui_port (str | None): Host port for the trust's Orthanc PACS UI.
+        xnat_ca_file (Path | None): The CA of the trust's self-signed web certificate, when
+            web-proxy made one; None when the site gave its own (verified with the system's CAs).
+        pacs_ui_port (str | None): Host port for the trust's Orthanc PACS UI, web-proxy's HTTPS (FLIP#2549).
+        pacs_loopback_port (str | None): Orthanc's own plain HTTP on the host's loopback:
+            PACS_LOOPBACK_PORT, else PACS_UI_PORT + 10000, as trust/Makefile derives it.
         trust_api_port (str | None): Host port for trust-api (slot-1 trust only).
         imaging_api_port (str | None): Host port for imaging-api (slot-1 trust only).
         data_access_api_port (str | None): Host port for data-access-api (slot-1 trust only).
@@ -395,17 +397,18 @@ class TrustKit:
     xnat_loopback_port: str | None
     xnat_ca_file: Path | None
     pacs_ui_port: str | None
+    pacs_loopback_port: str | None
     trust_api_port: str | None
     imaging_api_port: str | None
     data_access_api_port: str | None
 
 
 def xnat_ca_file(trust_dir: Path, env_vars: dict[str, str], slot_number: int | None) -> Path | None:
-    """The CA of a trust's self-signed XNAT certificate, or None when it has none here (FLIP#2524).
+    """The CA of a trust's self-signed web certificate, or None when it has none here (FLIP#2524).
 
     The XNAT tree is found as trust/xnat/Makefile finds it in development: the kit's XNAT_DATA_DIR
     (relative to trust/xnat/), else xnat/ under FLIP_DATA_ROOT, else trust/xnat/xnat-data-trust<slot>.
-    xnat-nginx keeps the CA in its tls/ folder only when it made the certificate itself.
+    web-proxy keeps the CA in the tree's tls/ folder only when it made the certificate itself.
 
     Args:
         trust_dir (Path): The trust/ directory holding the kit files.
@@ -413,7 +416,7 @@ def xnat_ca_file(trust_dir: Path, env_vars: dict[str, str], slot_number: int | N
         slot_number (int | None): The kit's FL_KIT_SLOT_NUMBER.
 
     Returns:
-        Path | None: tls/ca.crt of the trust's XNAT tree, if xnat-nginx made one there.
+        Path | None: tls/ca.crt of the trust's XNAT tree, if web-proxy made one there.
     """
     if env_vars.get("XNAT_DATA_DIR"):
         root = trust_dir / "xnat" / env_vars["XNAT_DATA_DIR"]
@@ -465,6 +468,7 @@ def discover_trust_kits(trust_dir: Path, env: str) -> list[TrustKit]:
             slot_number = None
 
         web_port = env_vars.get("XNAT_WEB_PORT") or env_vars.get("XNAT_PORT")
+        pacs_ui_port = env_vars.get("PACS_UI_PORT")
         kits.append(
             TrustKit(
                 code=code,
@@ -474,7 +478,9 @@ def discover_trust_kits(trust_dir: Path, env: str) -> list[TrustKit]:
                 xnat_loopback_port=env_vars.get("XNAT_LOOPBACK_PORT")
                 or (str(int(web_port) + 10000) if web_port and web_port.isdigit() else None),
                 xnat_ca_file=xnat_ca_file(trust_dir, env_vars, slot_number),
-                pacs_ui_port=env_vars.get("PACS_UI_PORT"),
+                pacs_ui_port=pacs_ui_port,
+                pacs_loopback_port=env_vars.get("PACS_LOOPBACK_PORT")
+                or (str(int(pacs_ui_port) + 10000) if pacs_ui_port and pacs_ui_port.isdigit() else None),
                 trust_api_port=env_vars.get("TRUST_API_PORT"),
                 imaging_api_port=env_vars.get("IMAGING_API_PORT"),
                 data_access_api_port=env_vars.get("DATA_ACCESS_API_PORT"),
@@ -848,17 +854,20 @@ def main(
             slot = f" slot {kit.slot_number}" if kit.slot_number else ""
             # 127.0.0.1 (not localhost) avoids IPv6 routing issues with Docker Swarm.
             if kit.xnat_web_port:
-                # HTTPS (FLIP#2524), verified with the trust's own CA when xnat-nginx made the certificate.
+                # HTTPS (FLIP#2524), verified with the trust's own CA when web-proxy made the certificate.
                 xnat_url = f"https://127.0.0.1:{kit.xnat_web_port}"
                 check_http_endpoint(xnat_url, f"XNAT {kit.name}{slot} Web UI", [200, 302], cafile=kit.xnat_ca_file)
             if kit.xnat_loopback_port:
                 xnat_url = f"http://127.0.0.1:{kit.xnat_loopback_port}"
                 check_http_endpoint(xnat_url, f"XNAT {kit.name}{slot} xnat-web (loopback)", [200, 302])
+            # Auth is always enforced (FLIP-PT-091): a 200 without credentials means an unauthenticated
+            # PACS — fail. Its UI through web-proxy over HTTPS, and its own port on the loopback (FLIP#2549).
             if kit.pacs_ui_port:
-                pacs_url = f"http://localhost:{kit.pacs_ui_port}"
-                # Auth is always enforced (FLIP-PT-091): a 200 without
-                # credentials means an unauthenticated PACS — fail.
-                check_http_endpoint(pacs_url, f"Orthanc PACS {kit.name}{slot}", [401])
+                pacs_url = f"https://127.0.0.1:{kit.pacs_ui_port}"
+                check_http_endpoint(pacs_url, f"Orthanc PACS {kit.name}{slot} UI", [401], cafile=kit.xnat_ca_file)
+            if kit.pacs_loopback_port:
+                pacs_url = f"http://127.0.0.1:{kit.pacs_loopback_port}"
+                check_http_endpoint(pacs_url, f"Orthanc PACS {kit.name}{slot} (loopback)", [401])
 
     # Database connectivity check
     print_section("Database Connectivity")

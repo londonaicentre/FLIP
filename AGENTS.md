@@ -344,6 +344,10 @@ GitHub Actions. Every workflow, the PR path gate, Terraform in CI and the image 
   `COHORT_QUERY_THRESHOLD` distinct subjects:
   [`trust/data-access-api/AGENTS.md`](trust/data-access-api/AGENTS.md#cohort-security-rules).
 - Do not hardcode env values in Dockerfiles or compose files.
+- CI writes to Hugging Face by trusted publishing (an OIDC exchange per run), never a stored `HF_TOKEN`; people use
+  their own fine-grained tokens. FLIP's repos are in the `londonaicentre` organisation, and the `aicentreflip`
+  account is kept only so its old URLs keep redirecting:
+  [`docs/developer/hugging-face.md`](docs/developer/hugging-face.md).
 - A trust node pulls every image from `ghcr.io/londonaicentre`, third-party ones as digest-pinned mirrors, and never
   from `docker.io`: [`trust/deploy/AGENTS.md`](trust/deploy/AGENTS.md#a-trust-node-pulls-from-one-registry-1721).
 - 72-hour supply-chain cooldown on Python/npm package installs — enforced by uv `exclude-newer` (`[tool.uv]` in every

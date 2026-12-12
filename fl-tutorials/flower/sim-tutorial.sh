@@ -275,8 +275,8 @@ if [ "$TUTORIAL" = 3d_spleen_segmentation_evaluation ]; then
   # checkpoint; the simulator has neither, so point both at the checkpoint the spleen download
   # fetches (download-spleen-checkpoint) — the app code stays identical.
   CHECKPOINT_DIR="$DATA_ROOT/model_checkpoints"
-  RUN_CONFIG="flip-job-dir=\"$CHECKPOINT_DIR\" checkpoint=\"model.pt\""
-  REQUIRED+=("$CHECKPOINT_DIR/model.pt")
+  RUN_CONFIG="flip-job-dir=\"$CHECKPOINT_DIR\" checkpoint=\"model.safetensors\""
+  REQUIRED+=("$CHECKPOINT_DIR/model.safetensors")
 fi
 for p in "${REQUIRED[@]}"; do
   if [ ! -e "$p" ]; then

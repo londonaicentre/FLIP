@@ -18,7 +18,7 @@ Two halves of one pipeline (merged from the retired private `flip-omop-db` repo,
    `volumes/Trust_<N>/db_data` (which `trust/deploy/compose/compose_trust.<env>.yml` mounts) and
    `omop_db_tools.import_tables` then loads this trust's `source_trust` slice of the published
    per-project tables (`omop-csv/<project>/`, fetched anonymously from the public HF dataset
-   `aicentreflip/trust-data` at the tag pinned by `trust/.data_version`). Bring-up downloads no
+   `londonaicentre/trust-data` at the tag pinned by `trust/.data_version`). Bring-up downloads no
    pgdata snapshot — `make -C trust up-trust` runs the seed.
 
 `compose.yml` here is the **standalone build/populate stack** (one empty DB per trust + opt-in pgadmin
@@ -50,7 +50,7 @@ indexes intact, and the table is locked against readers until it commits:
 ## Load-bearing facts
 
 - **`trust/.data_version` is THE pin and must not move**: one value for the OMOP and Orthanc mock
-  data together, a git tag on `aicentreflip/trust-data` (the dataset holds one copy of every artefact
+  data together, a git tag on `londonaicentre/trust-data` (the dataset holds one copy of every artefact
   at an unversioned path; consumers fetch `resolve/<tag>/<path>`). `trust/.data_manifest.json` beside it
   holds the tag's commit and each file's sha256: a fetch at the pin resolves at that commit and refuses
   other bytes. The pin's path is hardcoded in
@@ -127,9 +127,11 @@ indexes intact, and the table is locked against readers until it commits:
   GSTT dev template's credentials): the populate
   side of the EHR risk-prediction tutorial. The shipped mock OMOP has NO `condition_occurrence`
   rows, so that tutorial's `query.sql` returns nothing until this loads the synthetic 29,028-person
-  Synthea cohort (`omop-csv/synthea_ehr_project` on `aicentreflip/trust-data` at the pinned data
+  Synthea cohort (`omop-csv/synthea_ehr_project` on `londonaicentre/trust-data` at the pinned data
   version, anonymous HTTPS, ~120 MB, downloaded at run time, never committed; six tables: persons,
-  conditions, visits, observations, measurements, deaths) into a running DB. Synthea ids are
+  conditions, visits, observations, measurements, deaths) into a running DB, each file checked
+  against the manifest's sha256 like the seeders' (`SYNTHEA_EHR_BASE_URL=` loads from elsewhere,
+  unchecked). Synthea ids are
   shifted by `PERSON_ID_OFFSET` so they never collide
   with the imaging cohorts' keys at INSERT time (the per-trust split is taken on the raw id before
   the shift, and the raw id is kept in `person_source_value` — never re-derive a trust from a

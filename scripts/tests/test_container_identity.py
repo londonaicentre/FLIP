@@ -111,7 +111,7 @@ FLIP_UID_COMPOSE_GLOBS = {
 # omop-db's is root: its entrypoint re-owns the data dir, then drops to postgres. xnat-db is absent on
 # purpose: every existing site's database is uid 70's, so it keeps the root entrypoint, which re-owns
 # it, under FLIP_UID too.
-# xnat-nginx writes the certificate it makes into the XNAT tree's tls/ (FLIP#2524), so it takes the
+# web-proxy writes the certificate it makes into the XNAT tree's tls/ (FLIP#2524), so it takes the
 # tree's owner, xnat-web's 1001, rather than its image's nginx (101), which could not write it.
 BIND_MOUNT_WRITERS = {
     ("compose_trust.prod.yml", "omop-db"): "0:0",
@@ -125,7 +125,7 @@ BIND_MOUNT_WRITERS = {
     ("compose_trust.development.yml", "omop-db"): "0:0",
     ("compose_trust.development.yml", "orthanc"): "999:999",
     ("docker-compose-stack.yml", "xnat-web"): "1001:1001",
-    ("docker-compose-stack.yml", "xnat-nginx"): "1001:1001",
+    ("docker-compose-stack.yml", "web-proxy"): "1001:1001",
 }
 # What each image changes so a uid it does not know can run it (FLIP#1731): the line that does it.
 FOREIGN_UID_IMAGE_FIXES = {

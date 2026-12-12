@@ -130,4 +130,4 @@ initiate training → live metrics → download); an `evaluation` tutorial needs
 video either: a recording would show derived values. Output lands in the gitignored
 `flip-api/demo-video/flip-demo-<app>.mp4`; it is not committed. Where it is published
 (and how the README links it) is decided per the repo's video policy — ask if none is set yet; the
-docs GIFs precedent is a versioned HF dataset (`aicentreflip/docs-gifs`, #1236).
+docs GIFs precedent is a versioned HF dataset (`londonaicentre/docs-gifs`, #1236).

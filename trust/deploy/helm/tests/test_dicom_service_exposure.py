@@ -145,10 +145,8 @@ def test_validate_pacs_reachable_uses_dicom_service_type() -> None:
     fail this check for no reason, and the inverse misconfiguration (DICOM stuck on ClusterIP)
     would pass it.
 
-    The partial does also read ``service.type``, in a separate check that refuses an externally
-    exposed web console (see ``test_real_pacs_refuses_an_externally_exposed_web_console``). So
-    this asserts the *reachability* refusals specifically — the ClusterIP one and the NodePort
-    one — rather than the field's absence from the whole partial, which would forbid that check.
+    The refusal of an externally exposed web console is ``flip-trust.validateWebExposure``'s
+    (see ``test_an_externally_exposed_web_console_is_refused``), whatever ``pacs.host`` is.
     """
     text = HELPERS_TEMPLATE.read_text()
     define_start = text.index('{{- define "flip-trust.validatePacsReachable" -}}')
@@ -225,24 +223,19 @@ def test_validate_pacs_reachable_rejects_wide_open_ingress_cidr() -> None:
     )
 
 
-def test_real_pacs_refuses_an_externally_exposed_web_console() -> None:
-    """A real PACS plus a non-ClusterIP ``xnat.web.service.type`` must fail the render.
+def test_an_externally_exposed_web_console_is_refused() -> None:
+    """A non-ClusterIP ``xnat.web.service.type`` fails the render, whatever ``pacs.host`` is.
 
-    Before the Service split that one field carried both ports, so ``NodePort`` on it was how an
-    operator exposed DICOM. The value survives a `helm upgrade`, where it now exposes the Tomcat
-    console — admin login and archive metadata on a node address — and does nothing for retrieval.
-    Documenting the console as "always ClusterIP" did not make it so; this is the check that does.
-    The rendered proof is in ``tests/templates/test_dicom_service_render.py``.
+    Before the DICOM Service split that one field carried both ports, so ``NodePort`` on it was how
+    an operator exposed DICOM. The value survives a `helm upgrade`, where it would expose Tomcat's
+    plain-HTTP console. Browsers reach XNAT through web-proxy (FLIP#2549). The rendered proof is in
+    ``tests/templates/test_web_exposure_guards_render.py``.
     """
     text = HELPERS_TEMPLATE.read_text()
-    define_start = text.index('{{- define "flip-trust.validatePacsReachable" -}}')
-    body = text[define_start:]
+    body = text[text.index('{{- define "flip-trust.validateWebExposure" -}}') :]
 
-    assert 'if ne .Values.xnat.web.service.type "ClusterIP"' in body, (
-        "validatePacsReachable does not refuse an externally-typed xnat.web.service.type for a "
-        "real PACS — an upgrade of an install that set it to reach DICOM silently moves that "
-        "exposure onto the web console"
-    )
+    assert '"xnat.web.service.type" (list .Values.xnat.web.service.type "xnat")' in body
+    assert 'if ne (index $listener 0) "ClusterIP"' in body
 
 
 def test_network_policy_failure_message_names_dicom_service_type() -> None:
