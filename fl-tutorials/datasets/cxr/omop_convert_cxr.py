@@ -68,7 +68,7 @@ def get_concepts_from_pathologies(pathologies_str: str, conditioning: str) -> li
     """
 
     output_pathology_entries = []
-    pathologies = pathologies_str.split(",")
+    pathologies = [pathology.strip() for pathology in pathologies_str.split(",")]
     conditioning = conditioning.lower()
     for pathology in pathologies:
         # Since the description is basic, we know that right lesions have 'right-sided' or 'right sided', 'left-sided'
@@ -83,9 +83,12 @@ def get_concepts_from_pathologies(pathologies_str: str, conditioning: str) -> li
         else:
             location = "both lungs"
 
+        # "no_" prefixes a negated finding, except in no_finding: that is the healthy label, a present
+        # "normal lungs" finding.
         if pathology == "no_finding":
-            pathology_description = "normal lungs"
+            pathology_description, negative = "normal lungs", 0
         else:
+            negative = int(pathology.startswith("no_"))
             pathology_description = pathology.replace("no_", "").replace("_", " ")
             if "edema" in pathology_description:
                 pathology_description = "pulmonary edema"
@@ -94,7 +97,7 @@ def get_concepts_from_pathologies(pathologies_str: str, conditioning: str) -> li
             pathology_entry = {
                 "concept": MAPPING_FINDING[pathology_description],
                 "location": MAPPING_ANATOMIC_SITE[location],
-                "negative": 1 if "no_" in pathology and pathology != "no_finding" else 0,
+                "negative": negative,
             }
         except KeyError as e:
             # Upstream this caught Exception, printed it and appended {}. Nothing downstream guarded
