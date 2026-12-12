@@ -18,6 +18,10 @@ adapted from Flower's MONAI quickstart. It trains the same MONAI 3D UNet on CT v
 [Medical Segmentation Decathlon](http://medicaldecathlon.com/); [Data Location](#data-location) says where
 the local data lives, and [data enrichment](#running-on-a-real-flip-project-data-enrichment) covers a real FLIP project.
 
+![One CT slice, the same slice with its reference spleen mask, and with the mask the trained model predicts](docs/ct_reference_and_prediction.png)
+
+*The task: outline the spleen on a CT scan. One slice, its reference mask, and the mask a trained model predicts.*
+
 ## At a glance
 
 | Item | Value |
@@ -44,6 +48,8 @@ the local data lives, and [data enrichment](#running-on-a-real-flip-project-data
 │   ├── config.toml     # run-config overrides fl-api applies on a platform submit
 │   ├── server_app.py   # copy of fl-apps/flower/standard/app/server_app.py
 │   └── strategy.py     # copy of fl-apps/flower/standard/app/strategy.py
+├── docs                # the figure above, and the script that draws it
+├── Makefile            # make prediction-figure: redraw the figure from a run's weights
 ├── pyproject.toml      # flwr app definition + run-config defaults (local simulator only)
 ├── query.sql           # Cohort SQL — verbatim from the FLARE tutorial
 └── README.md
@@ -173,6 +179,35 @@ the compose file and re-running `make up`.
 - `make up` runs the stack `--insecure` (the SuperLink's mode is set by
   `command:`); `make up-secure` runs it with TLS and SuperNode auth after
   `make provision`.
+
+## Expected performance
+
+The figure and the numbers here are from one run on a two-trust development stack with the settings in
+`app/config.toml`: 30 rounds of 5 local epochs, 8 training scans at each trust, 11 labelled scans kept back
+as the two test splits. On one 24 GB GPU shared by both trusts it took between one hour and an hour and a
+half.
+
+- Validation Dice, as the weighted mean of the two trusts, went from 0.03 after round 1 to 0.78 after
+  round 30 and was still rising; it had not plateaued.
+- After three rounds it was 0.07. The simulator's default of 3 rounds of 1 epoch (`pyproject.toml`) shows
+  the loop working, not a trained model.
+- The final-round model scores a mean Dice of 0.75 on the 11 test scans, which is the `test_dice` the run
+  reports. The best-round weights (`best_FL_global_model.pt`) score 0.64 to 0.90, median 0.83, mean 0.81.
+  The run picks its best round by `test_dice`, so the second set of numbers is helped by the test scans.
+- The figure shows the test scan with the median Dice, not the best one.
+
+To redraw the figure and print the Dice of each test scan, download all 41 cases
+(`make -C fl-tutorials download-spleen-data NUM_CASES=41`) and run, in this folder:
+
+```bash
+make prediction-figure WEIGHTS=<path to that run's best_FL_global_model.pt>
+```
+
+The Makefile names the scans of that run's test split. Weights from another run need that run's own test
+scans (`TEST_ACCESSIONS`, `FIGURE_ACCESSION`): a scan one run tested on, another trained on. CT and reference
+masks are from the Medical Segmentation Decathlon (CC BY-SA 4.0).
+
+There is no reference training curve yet.
 
 ## Best-model selection
 
