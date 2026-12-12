@@ -20,8 +20,8 @@ class DatabaseError(Exception):
 
 
 class FLServerDownError(ValueError):
-    """Raised when a net's FL API reports no FL server status: the server is down or cannot be reached."""
+    """Raised when a net's FL API gives no FL server status: it could not be reached, timed out or answered an error."""
 
 
 class JobAbortedError(Exception):
-    """Raised when a queued FL job was aborted (DELETED) before submission to the fl-server."""
+    """Raised when an FL job being prepared or submitted is no longer IN_PROGRESS: a Stop or the watchdog ended it."""

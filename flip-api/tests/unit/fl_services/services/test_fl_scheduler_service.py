@@ -297,9 +297,8 @@ def test_prepare_and_start_training_aborted_mid_prepare_returns_false(fake_sessi
 def test_prepare_and_start_training_aborted_before_prepare_returns_false(fake_session, model_id, fl_job_id):
     """An abort landed between the pickup commit and this tick takes the clean aborted branch.
 
-    Before the gate, the abort's net release made the first ``get_net_by_job_id`` raise
-    ``NotFoundError`` into the generic failure handler: a "Failed to start training: Net not
-    found" false-alarm log for what was a normal abort.
+    Without the gate the unpinned net would surface as a "Failed to start training: Net not
+    found" false alarm for what was a normal abort.
     """
     with (
         patch(
@@ -526,10 +525,10 @@ def test_release_scheduler_for_model_lookup_db_error(fake_session, model_id):
     mock_revert.assert_not_called()
 
 
-def test_get_net_by_job_id(fake_session, model_id):
+def test_get_net_by_job_id(fake_session, fl_job_id):
     fake_session.exec.return_value.first.return_value = ("endpoint", "name", FLBackend.NVFLARE)
 
-    result = fl_scheduler_service.get_net_by_job_id(model_id, fake_session)
+    result = fl_scheduler_service.get_net_by_job_id(fl_job_id, fake_session)
 
     assert isinstance(result, INetDetails)
     assert result.endpoint == "endpoint"
@@ -537,10 +536,10 @@ def test_get_net_by_job_id(fake_session, model_id):
     assert result.fl_backend == FLBackend.NVFLARE
 
 
-def test_get_net_by_job_id_not_found(fake_session, model_id, caplog):
+def test_get_net_by_job_id_not_found(fake_session, fl_job_id, caplog):
     fake_session.exec.return_value.first.return_value = None
-    with pytest.raises(NotFoundError, match=f"Net not found for job ID: {model_id}"):
-        fl_scheduler_service.get_net_by_job_id(model_id, fake_session)
+    with pytest.raises(NotFoundError, match=f"Net not found for job ID: {fl_job_id}"):
+        fl_scheduler_service.get_net_by_job_id(fl_job_id, fake_session)
     # The caller decides whether a missing net is an error; an abort expects it.
     assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
 

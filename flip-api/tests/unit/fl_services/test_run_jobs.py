@@ -84,7 +84,7 @@ def test_run_jobs_not_submitted(mock_db, mock_check_for_serving_net, mock_check_
 
         assert response is None
         assert "Training started successfully!" not in caplog.text
-        assert "Job not submitted this pass; net released." in caplog.text
+        assert "Job not started this pass; net released." in caplog.text
 
 
 def test_run_jobs_no_available_net(mock_db, mock_check_for_serving_net, caplog):

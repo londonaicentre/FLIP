@@ -824,11 +824,12 @@ def prepare_and_start_training(model_id: UUID, fl_job_id: UUID, trust_ids: list[
         session (Session): The database session.
 
     Returns:
-        bool: True when the job was submitted to the fl-server. False when it was not, and the net
-            is released: a concurrent abort (#787) deleted the job before or during prepare (an
-            abort gate at the top of the function catches aborts landed since the pickup commit),
-            or a request to the FL API could not connect (#1962) — it never reached the FL API, so
-            nothing started, and the job goes back in the queue for the next pass.
+        bool: True when the job was submitted to the fl-server and left running. False when it was
+            not, and the net is released: a concurrent abort (#787) deleted the job before or during
+            prepare (an abort gate at the top of the function catches aborts landed since the pickup
+            commit) or during the submit, whose run is then aborted (#2553); or a request to the FL
+            API could not connect (#1962) — it never reached the FL API, so nothing started, and the
+            job goes back in the queue for the next pass.
 
     Raises:
         Exception: If the FL backend is unsupported, the net endpoint cannot be resolved, or
@@ -910,10 +911,10 @@ def prepare_and_start_training(model_id: UUID, fl_job_id: UUID, trust_ids: list[
         return True
 
     except JobAbortedError:
-        # A user abort deleted the job while it was being prepared (#787): not a scheduler
-        # error. The job is already DELETED and the model STOPPED — just make sure the net is
-        # free (the abort usually released it already; this is an idempotent belt-and-braces).
-        logger.info(f"Job {fl_job_id} for model {model_id} was aborted mid-prepare; skipping submission.")
+        # The job stopped being IN_PROGRESS while it was prepared or submitted (a Stop, #787, or
+        # the watchdog): not a scheduler error. start_training has aborted any run it created —
+        # just make sure the net is free (usually released already; this is idempotent).
+        logger.info(f"Job {fl_job_id} for model {model_id} ended while it was prepared or submitted; not started.")
         release_scheduler_for_model(model_id, session)
         return False
 

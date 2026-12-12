@@ -10,13 +10,15 @@
 # limitations under the License.
 #
 
-"""Integration coverage of the pre-running abort → net release flow (#787).
+"""Integration coverage of the abort → net release flow against the throwaway Postgres (#787, #2553).
 
-Exercises ``abort_model_training`` and ``release_scheduler_for_model`` against the throwaway
-Postgres. Two things here are SQL-shaped and silently passable under mocked sessions: the
-FLScheduler→FLJob join in ``release_scheduler_for_model``, and the assumption that
-``FLScheduler.job_id`` survives the job's flip to DELETED (so the scheduler is still findable
-after ``remove_job_from_queue``).
+Covers the pre-running abort, an abort of a finished or already-removed job, a Stop that lands
+during the submit request, and which net a re-started model's abort asks. The SQL-shaped parts
+that pass silently under mocked sessions are the FLScheduler→FLJob join in
+``release_scheduler_for_model``, the newest-job lookups (``get_submitted_job``,
+``get_net_by_job_id``, ``_run_may_be_live``), and the assumption that ``FLScheduler.job_id``
+survives the job's flip to DELETED (so the scheduler is still findable after
+``remove_job_from_queue``).
 """
 
 from datetime import datetime, timedelta
@@ -75,8 +77,7 @@ def scheduled_pre_running_job(session, user_factory, project_factory, model_fact
 def test_abort_pre_running_job_deletes_job_and_frees_net(session, scheduled_pre_running_job):
     """Aborting a scheduled-but-never-submitted job DELETEs it and returns the net to AVAILABLE.
 
-    This is the #787 core: before the fix the abort early-returned after the dequeue and the
-    scheduler stayed BUSY until the stale-BUSY watchdog's next tick.
+    This is the #787 core: the net is freed at once, not left BUSY for the stale-BUSY watchdog.
     """
     ctx = scheduled_pre_running_job
 
@@ -141,9 +142,8 @@ def test_abort_re_queued_model_with_job_history_frees_net(session, scheduled_pre
     """A second pre-running abort works after a re-queue (abort → STOPPED → INITIATED → abort).
 
     The re-queue keeps the first attempt's DELETED job row, so the model holds two FLJob rows.
-    The backend-job-id lookup must read only the newest one — with ``one_or_none`` it raised
-    ``MultipleResultsFound``, which the narrowed except no longer swallows: the abort 500'd and
-    the BUSY net leaked.
+    The lookup must read only the newest row: anything but ValueError or NotFoundError from it
+    would fail the abort and leak the BUSY net.
     """
     ctx = scheduled_pre_running_job
 
@@ -169,7 +169,7 @@ def test_abort_re_queued_model_with_job_history_frees_net(session, scheduled_pre
 
 
 def test_backend_job_id_lookup_returns_newest_job(session, scheduled_pre_running_job):
-    """With a stale DELETED row carrying an old backend id, the lookup returns the newest job's id."""
+    """With a stale DELETED row carrying an old backend id, the lookup returns the newest job and its backend id."""
     ctx = scheduled_pre_running_job
 
     earlier_attempt = FLJob(
@@ -251,8 +251,8 @@ def test_abort_needs_the_fl_server_while_the_run_may_be_live(
 ):
     """With the FL server down the abort fails, and frees nothing, whenever the run may still be going.
 
-    A run can outlive a job completed with its model in ERROR, and a DELETED job still pinned to
-    its net is one whose abort request failed.
+    A run can outlive a job completed with its model in ERROR, and a DELETED job whose net is
+    still BUSY with it is one whose abort request failed.
     """
     ctx = scheduled_pre_running_job
     job = session.get(FLJob, ctx["job"].id)
@@ -386,7 +386,73 @@ def test_abort_deleted_job_on_a_free_net_does_not_need_the_fl_server(session, sc
         abort_model_training(ctx["model"].id, session)
 
     session.expire_all()
+    job = session.get(FLJob, ctx["job"].id)
+    assert job is not None
+    assert job.status == JobStatus.DELETED
+    assert not session.exec(select(FLLogs).where(FLLogs.model_id == ctx["model"].id)).all()
+
+
+def test_abort_needs_the_fl_server_for_a_removed_job_whose_run_may_outlive_it(session, scheduled_pre_running_job):
+    """A job completed with its model in ERROR, then removed by a Stop whose abort failed, may still be running.
+
+    Its net is free, so nothing but the grace rule says the run may be live; a retry with the
+    FL server down must fail as it does while the job is still COMPLETED.
+    """
+    ctx = scheduled_pre_running_job
+    job = session.get(FLJob, ctx["job"].id)
     scheduler = session.get(FLScheduler, ctx["scheduler"].id)
+    model = session.get(Model, ctx["model"].id)
+    assert job is not None
+    assert scheduler is not None
+    assert model is not None
+    job.status = JobStatus.DELETED
+    job.completed = datetime.utcnow()
+    job.fl_backend_job_id = "backend-job-id"
+    scheduler.status = NetStatus.AVAILABLE
+    model.status = ModelStatus.ERROR
+    session.commit()
+
+    with (
+        patch("flip_api.fl_services.services.fl_service.fetch_server_status", return_value=None),
+        pytest.raises(ValueError, match="FL Server not running"),
+    ):
+        abort_model_training(ctx["model"].id, session)
+
+
+def test_stop_aborts_a_job_submitted_between_its_lookup_and_its_dequeue(session, scheduled_pre_running_job):
+    """The submit can return just after a Stop found no backend job id; the Stop then aborts the run (#2553).
+
+    The scheduler's gate may already have passed by then, so the Stop must not dequeue the job
+    as if nothing ran. It re-reads the job under a lock and takes the submitted-job path.
+    """
+    ctx = scheduled_pre_running_job
+    svc = "flip_api.fl_services.services.fl_service"
+    real_lookup = get_submitted_job
+    calls = []
+
+    def lookup_then_submit_returns(model_id, db):
+        calls.append(model_id)
+        if len(calls) > 1:
+            return real_lookup(model_id, db)
+        job = db.get(FLJob, ctx["job"].id)
+        job.fl_backend_job_id = "late-backend-job-id"
+        db.commit()
+        raise ValueError("No backend job ID found")
+
+    with (
+        patch(f"{svc}.get_submitted_job", side_effect=lookup_then_submit_returns),
+        patch(f"{svc}.fetch_server_status", return_value={"status": "started"}),
+        patch(f"{svc}.extract_current_job_data", return_value=object()),
+        patch(f"{svc}.abort_job") as abort,
+    ):
+        abort_model_training(ctx["model"].id, session)
+
+    abort.assert_called_once_with(ctx["net"].endpoint, "late-backend-job-id", study=str(ctx["project"].id))
+    session.expire_all()
+    job = session.get(FLJob, ctx["job"].id)
+    scheduler = session.get(FLScheduler, ctx["scheduler"].id)
+    assert job is not None
+    assert job.status == JobStatus.DELETED
     assert scheduler is not None
     assert scheduler.status == NetStatus.AVAILABLE
 

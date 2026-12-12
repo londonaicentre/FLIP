@@ -138,11 +138,16 @@ def http_post(
             raise
 
 
-def http_delete(url: str, params: Sequence[tuple[str, str]] | None = None) -> Any:
+def http_delete(
+    url: str,
+    timeout: float | None = None,
+    params: Sequence[tuple[str, str]] | None = None,
+) -> Any:
     """Perform an HTTP DELETE request to the specified URL.
 
     Args:
         url (str): The URL to DELETE.
+        timeout (float | None): Optional request timeout in seconds. If None, httpx's default is used.
         params (Sequence[tuple[str, str]] | None): Optional query parameters; a key may repeat.
 
     Returns:
@@ -155,7 +160,7 @@ def http_delete(url: str, params: Sequence[tuple[str, str]] | None = None) -> An
     headers = _headers()
     with httpx.Client() as client:
         try:
-            response = client.delete(url, headers=headers, **_optional(params=params))
+            response = client.delete(url, headers=headers, **_optional(timeout=timeout, params=params))
             response.raise_for_status()
             try:
                 return response.json()

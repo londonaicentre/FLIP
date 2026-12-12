@@ -49,9 +49,23 @@ def hash_job_credential(credential: str) -> str:
     return hashlib.sha256(credential.encode()).hexdigest()
 
 
-def _completed_recently(job: FLJob) -> bool:
-    """Whether the job was completed within the grace period. ``FLJob.completed`` is a naive UTC time."""
-    return job.completed is not None and datetime.utcnow() - job.completed < _REPORTING_GRACE
+def run_may_outlive_job(model_id: UUID, completed: datetime | None, session: Session) -> bool:
+    """Whether a run may still be going after its job was completed.
+
+    Flower keeps training after one client's error has set the model to ERROR and completed the job.
+
+    Args:
+        model_id (UUID): The job's model.
+        completed (datetime | None): When the job was completed (``FLJob.completed``, a naive UTC time).
+        session (Session): The database session.
+
+    Returns:
+        bool: True when the job was completed within the grace period and its model is in ERROR.
+    """
+    if completed is None or datetime.utcnow() - completed >= _REPORTING_GRACE:
+        return False
+    model = session.get(Model, model_id)
+    return model is not None and model.status == ModelStatus.ERROR
 
 
 def reporting_jobs(model_id: UUID, session: Session) -> list[FLJob]:
@@ -73,12 +87,9 @@ def reporting_jobs(model_id: UUID, session: Session) -> list[FLJob]:
     in_progress = [job for job in jobs if job.status == JobStatus.IN_PROGRESS]
     if in_progress:
         return in_progress
-    # A run can outlive its job: Flower keeps training after one client's error has set the model to ERROR and
-    # completed the job, then reports the other clients' errors, the later rounds and the uploaded results.
-    if jobs and jobs[0].status == JobStatus.COMPLETED and _completed_recently(jobs[0]):
-        model = session.get(Model, model_id)
-        if model is not None and model.status == ModelStatus.ERROR:
-            return [jobs[0]]
+    # A run can outlive its job, and then reports the other clients' errors, the later rounds and the uploaded results.
+    if jobs and jobs[0].status == JobStatus.COMPLETED and run_may_outlive_job(model_id, jobs[0].completed, session):
+        return [jobs[0]]
     return []
 
 
