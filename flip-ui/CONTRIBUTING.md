@@ -49,15 +49,19 @@ This compiles the application and starts a local dev server with hot-reload. A `
 environment variables currently in scope (docker-compose populates these from `.env.development`).
 `public/js/window.js` is gitignored; `public/js/window.js.example` documents the expected shape.
 
-Configure the backend URL via `.env.development`:
+Run outside Docker against the dev stack, it needs in its environment the values the dev compose passes the UI container
+(`deploy/compose/compose.development.yml`): the dev hub signs in with Keycloak, and flip-api is on `API_PORT`.
 
 ```dotenv
-AWS_COGNITO_USER_POOL_ID="<A_VALID_COGNITO_USER_POOL>"
-AWS_COGNITO_APP_CLIENT_ID="<A_VALID_COGNITO_CLIENT_ID>"
-CENTRAL_HUB_API_URL="http://localhost:8000/api"
+AUTH_BACKEND=keycloak
+KEYCLOAK_PUBLIC_URL=http://localhost:8180
+KEYCLOAK_REALM=flip
+KEYCLOAK_CLIENT_ID=flip-ui
+CENTRAL_HUB_API_URL=http://localhost:8080/api
 ```
 
-These are the same names the backend services read — no `VITE_AWS_*` duplication.
+These are the same names the backend services read — no `VITE_AWS_*` duplication. A Cognito hub takes
+`AUTH_BACKEND=cognito` with `AWS_COGNITO_USER_POOL_ID` and `AWS_COGNITO_APP_CLIENT_ID` instead (see the README).
 
 To work on the UI without a running backend, use the public demo (`npm run demo`, see the README): an offline,
 read-only copy of the app on a mocked API.

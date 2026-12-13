@@ -112,7 +112,7 @@ It **removes**:
 
 - the database (once you have lifted its deletion protection), after a final snapshot on production-grade estates,
   with its parameter and subnet groups;
-- the bastion, the security groups, the EC2 IAM role and the key pairs;
+- the bastion, the security groups and the EC2 IAM role and instance profile;
 - the SES email templates;
 - any resources Terraform finds depend on these.
 

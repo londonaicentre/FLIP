@@ -45,8 +45,9 @@ After signing in you land on the Projects page. It lists every project you can a
 ones you were added to. Users with the ``admin`` role see all projects.
 
 You can filter the list, for example by owner or by a keyword in the name or description. Each project carries a type
-chip, **Imaging + OMOP** or **OMOP only**, and the type filter (**All types**, **Imaging + OMOP**, **OMOP only**)
-narrows the list to one kind.
+chip, **Imaging + OMOP** or **OMOP only** (its icons, named by the tooltip); on a wide screen the list view's Type column
+names it in one word instead, **Imaging** or **Tabular**. The type filter (**All types**, **Imaging + OMOP**, **OMOP
+only**) narrows the list to one kind.
 
 .. figure:: ../assets/generated/gifs/flip/filter-project.gif
    :width: 600
