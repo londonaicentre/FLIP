@@ -113,6 +113,9 @@ The ``flip`` package is organized into logical modules:
 ``flip.flower``
    Flower-specific helpers:
 
+   - ``identity.py`` — ``client_identity`` (the site's name: ``SUPERNODE_NAME``, else the simulator's
+     ``partition-id``), ``partition_cohort`` (a site's slice of a shared ``LOCAL_DEV`` cohort) and
+     ``cohort_splits`` (each accession's train / val / test split, by patient, made before any study is fetched)
    - ``strategy.py`` — ``FlipFedAvg`` (FedAvg with FLIP hub telemetry and optional best-model
      selection) and ``min_clients_from_run_config``
    - ``model_state.py`` — ``exchange_arrays`` / ``load_exchange_arrays``, the floating-point model state a

@@ -204,7 +204,7 @@ nothing else. No server or `pyproject.toml` change is needed.
 
 ### Run-config values and environment variables
 
-- `flip-job-dir` (run-config value in `config.toml`, not an env var): injected by the FL API at submission time; points at the app directory (`/app/src/<model_id>/app` on the shared volume) where the evaluation ServerApp reads the pre-trained model `.pt` file
+- `flip-job-dir` (run-config value in `config.toml`, not an env var): injected by the FL API at submission time; points at the app directory (`/app/src/<model_id>/app` on the shared volume) where the evaluation ServerApp reads the pre-trained model checkpoint (`model.safetensors` in this tutorial)
 - `WORKING_DIR`: Output directory for evaluation results (default: `/app/runs`)
 - `LOCAL_DEV`: Set to `"true"` to skip S3 uploads during local development
 - `DEV_DATAFRAME`: Path to CSV file with test data metadata
