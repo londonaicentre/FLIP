@@ -557,4 +557,5 @@ it, which is why only a real-PACS trust publishes the receiver on the host (see 
 
    The mocked PACS is for development and testing only. In a trust deployment the imaging comes from the trust's own
    PACS, and Orthanc is either absent or confined to the FLIP node: its DICOM port is not published to the wider
-   network.
+   network, unless a Kubernetes site keeps it as a drop-off point for another system's studies and exposes it with
+   ``orthanc.dicomService`` (:doc:`/deploy-flip/deploy-trust-node`).
