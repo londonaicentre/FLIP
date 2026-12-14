@@ -84,5 +84,5 @@ command below on the host where the stack runs.
    - **A raw email in the header**, or a "demo … user not provisioned" caption: precondition 4.
    - "Your password must contain a number" flashing while the password is typed is normal.
 5. **Hand over.** Give the user each mp4's path and duration (`ffmpeg -i <f> 2>&1 | grep Duration`), and say which
-   segments you checked by frame and what you saw. The output is 3840×2400 (16:10). Offer a 16:9 pad or crop if
-   the videos are going to YouTube.
+   segments you checked by frame and what you saw. The output is 3024×1700 (16:9), which fills YouTube's
+   player as it is.

@@ -330,7 +330,7 @@ def test_workspace_reset_is_on_by_default_and_can_be_kept() -> None:
 def test_the_encode_is_capped_and_writes_the_take(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[list[str]] = []
     monkeypatch.setattr(demo_recorder.subprocess, "run", lambda cmd, **kwargs: calls.append(cmd))
-    rec = demo_recorder.Take(page=None, frames_dir=tmp_path, scale=3)  # type: ignore[arg-type]
+    rec = demo_recorder.Take(page=None, frames_dir=tmp_path, scale=2)  # type: ignore[arg-type]
     rec.sink.frames.append({"file": "000000.jpg", "ts": 0.0, "arrival": 0.0})
 
     out = rec.encode(tmp_path / "segments" / "01-create-project.mp4")
@@ -339,8 +339,27 @@ def test_the_encode_is_capped_and_writes_the_take(tmp_path: Path, monkeypatch: p
     # Uncapped, x264 at 4K reached 5.5 GB on the 32-core dev box.
     assert cmd[cmd.index("-threads") + 1] == str(demo_recorder.ENCODE_THREADS)
     assert cmd[cmd.index("-rc-lookahead") + 1] == "20"
-    assert "scale=3840:2400" in cmd[cmd.index("-vf") + 1]
+    assert "scale=3024:1700" in cmd[cmd.index("-vf") + 1]
     assert cmd[-1] == str(out.resolve())
+
+
+def test_the_take_is_recorded_at_the_macbook_window_by_default() -> None:
+    args = demo_video.parse_args([])
+
+    assert (args.viewport, args.video_scale) == ((1512, 850), 2)
+
+
+def test_a_viewport_can_be_chosen_and_is_encoded_at_its_size(tmp_path: Path) -> None:
+    args = demo_video.parse_args(["--viewport", "1280x800", "--video-scale", "3"])
+    rec = demo_recorder.Take(page=None, frames_dir=tmp_path, scale=args.video_scale, viewport=args.viewport)  # type: ignore[arg-type]
+
+    assert (rec.width, rec.height) == (3840, 2400)
+
+
+@pytest.mark.parametrize("value", ["1512", "1512x", "x850", "1511x850", "1512x851", "wide"])
+def test_a_viewport_h264_cannot_encode_is_refused(value: str) -> None:
+    with pytest.raises(SystemExit):
+        demo_video.parse_args(["--viewport", value])
 
 
 def test_a_take_with_no_frames_is_refused(tmp_path: Path) -> None:
