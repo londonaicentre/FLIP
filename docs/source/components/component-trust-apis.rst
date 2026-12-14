@@ -321,9 +321,14 @@ Disclosure threshold
 
 - Aggregate statistics are suppressed when the cohort has fewer distinct patients than the threshold, and
   smaller categories are folded into *Other*.
-- Patients are counted from the query's ``person_id`` or ``accession_id`` column. A query whose SELECT list names
-  neither is refused as invalid before it runs, with a reason naming the column to add; one that selects ``*``
-  from a table with neither is suppressed like a small cohort.
+- Patients are counted from the query's ``person_id`` column, which every query returns. A query whose SELECT list
+  leaves it out is refused as invalid before it runs, with a reason naming the column to add; one that selects
+  ``*`` is counted from ``person_id`` or, failing that, ``accession_id``, and suppressed like a small cohort when it
+  has neither.
+- One row is one unit: one study for a cohort with ``accession_id``, one patient for any other. A cohort that clears
+  the threshold but repeats an ``accession_id`` (or, without one, a ``person_id``) is refused as invalid, with a
+  reason saying which, so the record count is a study or a patient count. The check reads the rows, so it runs only
+  past the threshold, where a refusal cannot reveal anything about a small cohort.
 - Both row-level endpoints refuse a cohort with fewer distinct patients than the threshold. They use one fixed
   message, so a below-threshold cohort looks the same as an empty one.
 - The FL client is given the same value, so an app that releases site-level statistics instead of model weights
