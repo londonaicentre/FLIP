@@ -57,7 +57,8 @@ A FastAPI application serving everything under ``/api``. Its route groups map on
    * - ``/fl``
      - Training start and stop, net status, and the deployment-mode quiesce report.
    * - ``/users``, ``/roles``, ``/site``
-     - Users, access requests, MFA status and roles; site banner and deployment mode.
+     - Users, the projects each is in (and removing one from a project), access requests, MFA status and roles;
+       site banner and deployment mode.
    * - ``/trust``, ``/trusts``, ``/admin/trusts``
      - Trust roster, connection health and registration; a Trust's project decisions, for its Trust Admin; its
        automatic-upgrade settings (``/trust/{trust_id}/auto-upgrade``), for its Trust Admin and hub admins who

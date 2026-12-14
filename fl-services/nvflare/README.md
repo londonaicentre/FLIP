@@ -196,7 +196,7 @@ server kit and every client kit; nothing in a kit is signed. In development, res
 clients. On a deployed hub the workspace must hold every kit in S3 under the hub's `FLARE_KIT_DATE`, then:
 
 1. `make -C fl-services/nvflare upload-kits-to-s3 HUB=<env>` (a dry run until `DRY_RUN=0`). It syncs with
-   `--delete`, so a kit missing from the workspace is deleted from S3: read the dry run's `delete:` lines first.
+   `--delete`, and refuses to upload anything when that would delete an object in S3, listing those objects.
 2. The FL server: re-sync its kit to EFS (`deploy/aws/scripts/reset-fl-server-local.sh`) and restart it.
 3. Each trust: its normal kit update (`install-kit` with an update kit, the EC2 root's `stage-kit`, or the
    Helm `stage-kit` / `kit-secret`), then a client restart. Until then that trust keeps the policy it had.
@@ -306,6 +306,8 @@ aws s3 cp provision/workspace-<env>/net-<N>/state/cert.json \
 > `aws s3 sync --delete` over the **whole** `net-<N>/` prefix, so unless your local
 > workspace is a complete, byte-identical copy of everything in S3 (a fresh checkout
 > is not), it will **delete or overwrite the live kits of already-onboarded trusts**.
+> It refuses a sync that would delete an object in S3 unless given `ALLOW_S3_DELETE=1`,
+> but it still overwrites any kit the workspace holds a different copy of.
 > Reserve it for full (re-)provisions in a maintenance window.
 
 > ⚠️ Do **not** add a client by appending it to the project YAML and re-running

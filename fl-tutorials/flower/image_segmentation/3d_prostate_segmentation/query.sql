@@ -14,6 +14,8 @@
 -- cohort can be narrowed on them (e.g. add `AND c.cspca = 'Yes'` or `AND c.isup_grade_group >= 2`).
 -- The segmentation labels themselves are not in OMOP: they arrive through XNAT data enrichment
 -- (fl-tutorials/datasets/prostate/upload_prostate_labels_to_xnat.py).
+-- person_id is what gives the project page its age and sex charts: a trust draws them only for a
+-- cohort that returns it.
 WITH clinical AS (
     SELECT
         o.visit_occurrence_id,
@@ -25,6 +27,7 @@ WITH clinical AS (
     GROUP BY o.visit_occurrence_id
 )
 SELECT
+    io.person_id,
     io.accession_id,
     io.image_series_uid,
     io.image_occurrence_date AS "Image date",

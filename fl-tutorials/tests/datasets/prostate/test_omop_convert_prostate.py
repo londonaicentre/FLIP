@@ -16,6 +16,7 @@ from __future__ import annotations
 import csv
 import importlib.util
 import sys
+from datetime import date
 from pathlib import Path
 from types import ModuleType
 
@@ -49,8 +50,10 @@ MODALITIES = ("t2w", "adc", "hbv")
 
 @pytest.fixture(scope="module")
 def converter() -> ModuleType:
-    """Import the converter with datasets/ on sys.path so `utils` resolves."""
-    sys.path.insert(0, str(DATASETS_DIR))
+    """Import the converter with datasets/ and datasets/prostate/ on sys.path, as its make target runs it."""
+    for path in (DATASETS_DIR, DATASETS_DIR / "prostate"):
+        if str(path) not in sys.path:
+            sys.path.insert(0, str(path))
     spec = importlib.util.spec_from_file_location("fl_tutorials_under_test.omop_convert_prostate", SCRIPT_PATH)
     assert spec is not None
     assert spec.loader is not None
@@ -124,6 +127,18 @@ def tables(converter, tmp_path) -> dict[str, pd.DataFrame]:
     return converter.transform_metadata_to_omop_tables(str(metadata), str(marksheet), str(tmp_path))
 
 
+class TestPersonBirthDate:
+    STUDY = {"patient_id": "10000", "StudyDate": "20190702", "PatientAge": "073Y", "patient_age": "70"}
+
+    def test_the_dicom_age_wins_over_the_marksheet(self, converter):
+        dob = converter.person_birth_date(pd.Series(self.STUDY))
+        assert dob == converter.birth_date(date(2019, 7, 2), 73, "10000")
+
+    def test_a_header_without_an_age_in_years_falls_back_to_the_marksheet(self, converter):
+        dob = converter.person_birth_date(pd.Series({**self.STUDY, "PatientAge": ""}))
+        assert dob == converter.birth_date(date(2019, 7, 2), 70, "10000")
+
+
 class TestMaxPirads:
     def test_highest_lesion_wins_and_na_is_no_score(self, converter):
         assert converter.max_pirads("5,2") == 5.0
@@ -134,11 +149,16 @@ class TestMaxPirads:
 
 
 class TestTables:
-    def test_one_person_per_patient_with_year_of_birth_from_age(self, tables):
+    def test_one_person_per_patient_born_on_the_dicom_birth_date(self, tables, converter):
         person = tables["person"].set_index("person_id")
         assert sorted(person.index) == [10000, 10540]
-        assert person.loc[10000, "year_of_birth"] == 2019 - 73  # from the patient's first study
-        assert person.loc[10540, "year_of_birth"] == 2018 - 65
+        # The PatientBirthDate test_convert_mha_to_dicom pins for patient 10000's first study, from the
+        # same StudyDate and PatientAge: OMOP and PACS give the person one birth date.
+        for person_id, study_date, age in ((10000, date(2019, 7, 2), 73), (10540, date(2018, 3, 1), 65)):
+            dob = converter.birth_date(study_date, age, str(person_id))
+            row = person.loc[person_id]
+            assert row["birth_datetime"] == pd.Timestamp(dob)
+            assert (row["year_of_birth"], row["month_of_birth"], row["day_of_birth"]) == (dob.year, dob.month, dob.day)
         assert set(person["gender_concept_id"]) == {8507}
         assert list(person["trust"]) == ["trust_1", "trust_2"]
 

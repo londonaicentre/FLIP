@@ -31,7 +31,7 @@ describe("Ai Snackbar", () => {
         const wrapper = mount(AiSnackbar);
 
         // Check basic structure exists
-        expect(wrapper.find(".fixed.inset-0.z-10")).toBeTruthy();
+        expect(wrapper.find(".fixed.inset-0.z-50")).toBeTruthy();
         expect(wrapper.find(".w-full.max-w-md")).toBeTruthy();
     });
 
