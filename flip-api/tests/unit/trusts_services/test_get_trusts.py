@@ -270,14 +270,14 @@ def test_get_trusts_drops_null_trust_ids_from_count_aggregation(granted):
     assert result[0].project_count == 5
 
 
-def test_get_trusts_lists_trusts_by_name():
-    """Without an ORDER BY, the order changes whenever a heartbeat updates a trust row (#2569)."""
+def test_get_trusts_lists_trusts_by_their_label():
+    """By code, else name, the label the UI shows; without an ORDER BY the order changes with each heartbeat (#2569)."""
     db = _db_with_trusts_and_counts(trusts=[], count_rows=[])
 
     get_trusts(db=db, user_id=uuid.uuid4())
 
     statement = db.exec.call_args_list[0].args[0]
-    assert str(statement).endswith("ORDER BY trust.name")
+    assert str(statement).endswith("ORDER BY coalesce(trust.code, trust.name), trust.name")
 
 
 def test_get_trusts_returns_empty_list_when_no_trusts():

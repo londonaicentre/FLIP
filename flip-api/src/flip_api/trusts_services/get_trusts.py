@@ -111,7 +111,7 @@ def get_trusts(
         user_id (UUID): ID of the authenticated user making the request.
 
     Returns:
-        list[ITrustStatus]: Every trust, ordered by name, with name, code, region, last_heartbeat; for a
+        list[ITrustStatus]: Every trust, ordered by code (else name), with name, code, region, last_heartbeat; for a
         caller with ``CAN_MANAGE_PROJECTS`` its project_count (count of rows in
         ``project_trust_intersect``), and for a hub admin its queued and in-progress
         FL job counts. Each is None for any other caller.
@@ -120,9 +120,10 @@ def get_trusts(
         HTTPException: 500 on database error.
     """
     try:
-        # By name, so every caller (the Connection Status page, the trust pickers) gets one order: without
-        # ORDER BY, Postgres returns rows as they lie on disk, which each heartbeat update can change.
-        trusts = db.exec(select(Trust).order_by(col(Trust.name))).all()
+        # By the label the UI shows (the code, else the name), so every view lists trusts in one order without
+        # sorting them itself: without ORDER BY, Postgres returns rows as they lie on disk, which each
+        # heartbeat update can change.
+        trusts = db.exec(select(Trust).order_by(func.coalesce(Trust.code, Trust.name), col(Trust.name))).all()
 
         # One round-trip for each trust's project count, for callers who can manage projects only: the count
         # spans every project, so anyone else would learn of projects staged on a trust that they cannot see.
