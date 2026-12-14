@@ -42,6 +42,8 @@ command below on the host where the stack runs.
    Every take's workspace catalogue queries the x-ray and spleen cohorts, so both trusts need them: `cxr_project` is
    seeded at bring-up, and `spleen_project`, whose DICOM is regenerated rather than published, with
    `make -C fl-tutorials seed-spleen KIT=<CODE>` per trust; without it the catalogue's spleen project cannot be staged.
+   Its x-ray query walks `omop.concept_ancestor`, so each trust also needs the OMOP core vocabulary
+   (`make -C trust/omop-db load-omop-vocab`, trust/omop-db/AGENTS.md); without it every x-ray cohort comes back empty.
    Spleen also needs its labels (`make -C fl-tutorials download-spleen-data`). Prostate needs its labels
    (`make -C fl-tutorials download-prostate-data FOLDS=0`), the PI-CAI cohort seeded on the trusts
    (`make -C trust seed-trusts PROJECTS="cxr_project prostate_project"`), `XNAT_USER` / `XNAT_PASS` exported, and a
