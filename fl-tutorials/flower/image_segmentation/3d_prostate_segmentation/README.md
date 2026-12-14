@@ -133,10 +133,11 @@ train. `app/config.toml` carries the platform's round budget. The UI steps are i
 
 ## Data on the platform
 
-`query.sql` selects every PI-CAI MRI series in OMOP — **one row per series, three per study**, all
-sharing an `accession_id` — together with the marksheet's ISUP grade group, clinically significant
-cancer flag and highest lesion PI-RADS, so a cohort can be narrowed on them. The app pulls each study
-**once** and then has to pick the T2W series out of the three files it gets back. `select_series` in
+`query.sql` selects every PI-CAI MRI study in OMOP — **one row per study**, with its `person_id` and
+`accession_id` — together with the marksheet's ISUP grade group, clinically significant cancer flag
+and highest lesion PI-RADS, so a cohort can be narrowed on them. OMOP holds three `image_occurrence`
+rows per study, one per series, and the query keeps one of them. The pull brings all three series
+of a study, so the app has to pick the T2W series out of the three files it gets back. `select_series` in
 `app/data_loading.py` tries, in order:
 
 1. the scan folder: XNAT exports `…/scans/<scan id>-<description>/resources/NIFTI/files/`, and the
