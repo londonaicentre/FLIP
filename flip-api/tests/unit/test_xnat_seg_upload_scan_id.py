@@ -9,8 +9,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-"""Unit tests for xnat_seg_upload's --series-description: a prostate session's three scans all carry the
-same label, which is on the T2W grid, so only the T2W scan may be converted."""
+"""Unit tests for xnat_seg_upload's --scan-id: a prostate session's three scans all carry the same label,
+which is on the T2W grid, so only the T2W scan (XNAT scan 1, its SeriesNumber) may be converted."""
 
 from pathlib import Path
 from typing import Any
@@ -20,11 +20,12 @@ import requests
 
 from tests import xnat_seg_upload
 
-# A PI-CAI session as XNAT lists it. The ADC map comes first, as it can: the scan order is not the grid's.
+# A pulled PI-CAI session as XNAT lists it: no type or description, only the SeriesNumber as the id. The
+# ADC map comes first, as it can: the listing order is not the grid's.
 SCANS = [
-    {"ID": "2", "URI": "/data/experiments/E1/scans/2", "type": "ADC Map", "series_description": "ADC Map"},
-    {"ID": "1", "URI": "/data/experiments/E1/scans/1", "type": "T2 Weighted", "series_description": "T2 Weighted"},
-    {"ID": "3", "URI": "/data/experiments/E1/scans/3", "type": "High B-Value DWI", "series_description": ""},
+    {"ID": "2", "URI": "/data/experiments/E1/scans/2", "type": "unknown", "series_description": ""},
+    {"ID": "1", "URI": "/data/experiments/E1/scans/1", "type": "unknown", "series_description": ""},
+    {"ID": "3", "URI": "/data/experiments/E1/scans/3", "type": "unknown", "series_description": ""},
 ]
 
 
@@ -64,23 +65,18 @@ def converted(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return downloaded
 
 
-def _process(series_description: str | None) -> bool:
+def _process(scan_id: str | None) -> bool:
     argv = ["--flip-project-id", "p"]
-    if series_description:
-        argv += ["--series-description", series_description]
+    if scan_id:
+        argv += ["--scan-id", scan_id]
     args = xnat_seg_upload.parse_args(argv)
     experiment = {"ID": "E1", "label": "10000_1000000"}
     return xnat_seg_upload.process_experiment(FakeXnat(), "http://xnat", "P1", experiment, args)
 
 
-def test_the_seg_is_built_from_the_named_series(converted: list[str]) -> None:
-    assert _process("T2 Weighted") is True
+def test_the_seg_is_built_from_the_named_scan(converted: list[str]) -> None:
+    assert _process("1") is True
     assert converted == ["/data/experiments/E1/scans/1"]
-
-
-def test_the_scan_type_matches_when_the_series_description_column_is_empty(converted: list[str]) -> None:
-    assert _process("High B-Value DWI") is True
-    assert converted == ["/data/experiments/E1/scans/3"]
 
 
 def test_without_a_filter_the_first_labelled_scan_is_used(converted: list[str]) -> None:
@@ -88,7 +84,7 @@ def test_without_a_filter_the_first_labelled_scan_is_used(converted: list[str]) 
     assert converted == ["/data/experiments/E1/scans/2"]
 
 
-def test_a_session_without_the_series_is_skipped(converted: list[str], capsys: pytest.CaptureFixture[str]) -> None:
-    assert _process("Sagittal T2") is False
+def test_a_session_without_the_scan_is_skipped(converted: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+    assert _process("4") is False
     assert converted == []
-    assert "no label_*.nii.gz in any 'Sagittal T2' scan" in capsys.readouterr().out
+    assert "no label_*.nii.gz in any scan 4" in capsys.readouterr().out

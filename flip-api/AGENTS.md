@@ -366,9 +366,9 @@ lacks is refused before the take starts), `--publish-segmentations` (republish t
 `flip-api/tests/xnat_seg_upload.py` so segment 3 shows the segmentation overlaid in OHIF — dcmqi in Docker for the
 conversion, the viewer's own `PUT /xapi/roi/…?type=SEG` for the upload, signed by the kit's service account, which owns the
 project; `--seg-limit` caps how many sessions per trust
-are converted; the label, collection name and source series come from the app's profile, so the prostate SEG is built
-from the axial T2W series its masks are drawn on; `--seg-segment-label`, `--seg-collection-name` and
-`--seg-series-description` override them; on a stack with offset ports, name each trust's XNAT loopback URL with a
+are converted; the label, collection name and source scan come from the app's profile, so the prostate SEG is built
+from the T2W its masks are drawn on, XNAT scan 1 (scans are numbered by SeriesNumber, and a pulled study's scans carry
+no type or description); `--seg-segment-label`, `--seg-collection-name` and `--seg-scan-id` override them; on a stack with offset ports, name each trust's XNAT loopback URL with a
 repeatable `--seg-xnat-url`, or the upload goes to the default stack's ports), `--skip-xnat`, `--project-id <uuid> --from-segment <n>` (iterate on later segments without re-running
 the pull; `--model-id` for 5–6), `--keep-workspace` (a fresh run otherwise first deletes every project the demo
 researcher owns outside the demo catalogue, then seeds that catalogue (`make seed-demo-projects`) as the researcher, so

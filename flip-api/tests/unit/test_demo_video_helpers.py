@@ -518,28 +518,28 @@ def test_every_backend_of_any_app_is_a_choice() -> None:
 
 
 @pytest.mark.parametrize(
-    ("app", "label", "collection", "series"),
+    ("app", "label", "collection", "scan_id"),
     [
         ("spleen", "Spleen", "Spleen segmentation", None),
-        ("prostate", "Prostate", "Prostate segmentation", "T2 Weighted"),
+        ("prostate", "Prostate", "Prostate segmentation", "1"),
     ],
 )
 def test_the_published_segmentation_follows_the_app_profile(
-    app: str, label: str, collection: str, series: str | None
+    app: str, label: str, collection: str, scan_id: str | None
 ) -> None:
     args = demo_video.parse_args(["--app", app, "--fl-backend", "flower", "--publish-segmentations"])
-    assert (args.seg_segment_label, args.seg_collection_name, args.seg_series_description) == (
+    assert (args.seg_segment_label, args.seg_collection_name, args.seg_scan_id) == (
         label,
         collection,
-        series,
+        scan_id,
     )
 
 
 def test_the_seg_flags_override_the_profile() -> None:
     args = demo_video.parse_args(
-        ["--app", "prostate", "--fl-backend", "flower", "--seg-segment-label", "Gland", "--seg-series-description", "X"]
+        ["--app", "prostate", "--fl-backend", "flower", "--seg-segment-label", "Gland", "--seg-scan-id", "X"]
     )
-    assert (args.seg_segment_label, args.seg_collection_name, args.seg_series_description) == (
+    assert (args.seg_segment_label, args.seg_collection_name, args.seg_scan_id) == (
         "Gland",
         "Prostate segmentation",
         "X",
@@ -552,7 +552,7 @@ def test_publishing_segmentations_for_a_classification_app_is_refused(capsys: py
     assert "--publish-segmentations needs a segmentation app" in capsys.readouterr().err
 
 
-def test_the_seg_upload_gets_the_profile_series_and_every_xnat_url() -> None:
+def test_the_seg_upload_gets_the_profile_scan_and_every_xnat_url() -> None:
     """On a stack with offset ports the uploader's default XNATs are other services, so the URLs ride through."""
     args = demo_video.parse_args(
         [
@@ -576,8 +576,8 @@ def test_the_seg_upload_gets_the_profile_series_and_every_xnat_url() -> None:
         "Prostate segmentation",
         "--limit",
         "4",
-        "--series-description",
-        "T2 Weighted",
+        "--scan-id",
+        "1",
         "--xnat-url",
         "http://127.0.0.1:28105",
         "--xnat-url",
@@ -589,7 +589,7 @@ def test_without_seg_urls_the_uploader_keeps_its_defaults() -> None:
     args = demo_video.parse_args(["--app", "spleen", "--fl-backend", "flower", "--publish-segmentations"])
     argv = demo_video.seg_upload_argv(args, "proj-1")
     assert "--xnat-url" not in argv
-    assert "--series-description" not in argv
+    assert "--scan-id" not in argv
 
 
 def test_ffmpeg_comes_with_the_dev_group(monkeypatch: pytest.MonkeyPatch) -> None:

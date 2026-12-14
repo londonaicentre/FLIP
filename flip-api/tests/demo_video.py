@@ -152,12 +152,13 @@ APPS: dict[str, dict[str, Any]] = {
             "peripheral and transition zones on trust-held T2-weighted MRI."
         ),
         # Every scan of a study (T2W, ADC, HBV) carries the same masks, which are on the T2W grid, so
-        # the SEG is built from the axial T2W series only. The whole-gland mask (label_) is the one
-        # published; the zonal one (zonal_) stays training-only.
+        # the SEG is built from the T2W only: XNAT scan 1, its SeriesNumber, the same rule the app's
+        # select_series trains with. The whole-gland mask (label_) is the one published; the zonal one
+        # (zonal_) stays training-only.
         "segmentation": {
             "segment_label": "Prostate",
             "collection_name": "Prostate segmentation",
-            "series_description": "T2 Weighted",
+            "scan_id": "1",
         },
         # The tutorial exists for Flower only.
         "backends": {
@@ -275,9 +276,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--seg-series-description",
+        "--seg-scan-id",
         default=None,
-        help="Build the DICOM-SEG only from scans with this series description (default: the app profile's)",
+        help="Build the DICOM-SEG only from the scan with this XNAT scan id (default: the app profile's)",
     )
     parser.add_argument("--xnat-username", default=os.environ.get("XNAT_ADMIN_USER", "flipAdmin"))
     parser.add_argument(
@@ -319,7 +320,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error(f"--publish-segmentations needs a segmentation app; --app {args.app} is not one")
     args.seg_segment_label = args.seg_segment_label or segmentation.get("segment_label")
     args.seg_collection_name = args.seg_collection_name or segmentation.get("collection_name")
-    args.seg_series_description = args.seg_series_description or segmentation.get("series_description")
+    args.seg_scan_id = args.seg_scan_id or segmentation.get("scan_id")
 
     return args
 
@@ -736,8 +737,8 @@ def seg_upload_argv(args: argparse.Namespace, project_id: str) -> list[str]:
         "--limit",
         str(args.seg_limit),
     ]
-    if args.seg_series_description:
-        argv += ["--series-description", args.seg_series_description]
+    if args.seg_scan_id:
+        argv += ["--scan-id", args.seg_scan_id]
     for url in args.seg_xnat_url or []:
         argv += ["--xnat-url", url]
     return argv
