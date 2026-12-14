@@ -245,7 +245,9 @@ def build_canonical(trust_dirs: list[Path], dest_dir: Path, projects: list[str] 
                 if not csv_path.is_file():
                     missing_from.append(str(trust_dir))
                     continue
-                frame = pd.read_csv(csv_path, dtype=TEXT_COLUMNS)
+                # round_trip: the default parser is not exact, and "2.9999999763973397" would be
+                # written back as "2.99999997639734", a value the converter never produced.
+                frame = pd.read_csv(csv_path, dtype=TEXT_COLUMNS, float_precision="round_trip")
                 frame[SOURCE_TRUST_COLUMN] = trust_number
                 frames.append(frame)
             if frames and missing_from:
