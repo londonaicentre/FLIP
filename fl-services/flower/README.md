@@ -347,7 +347,8 @@ out at the next registration. Keep the public key: it is what keeps the number f
 (a key provisioned with the kit is only in the minted-names record once an `add-fl-kits` run has seen
 it), and flip-api then logs the slot as not claimable at every registration, which is expected. `upload-creds-to-s3` is for a **new** kit date only, since its
 `--delete` removes every key added under a live one; like FLARE's `upload-kits-to-s3` it is a dry run unless
-given `DRY_RUN=0` (the older `DRYRUN=` still uploads, with a notice).
+given `DRY_RUN=0` (the older `DRYRUN=` still uploads, with a notice), and refuses to upload anything when the sync
+would delete an object in S3 unless given `ALLOW_S3_DELETE=1`.
 
 **Registrations are per lifetime.** The SuperLink runs without `--database`, so its registrations are
 in memory. Its supervisor starts it idle, with every key on EFS registered, and fl-api resets it: to every
