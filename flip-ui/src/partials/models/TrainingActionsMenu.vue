@@ -59,6 +59,7 @@ import { useRoute } from "vue-router";
 import AiButton from "@/components/AiButton/AiButton.vue";
 import AiConfirmModal from "@/components/AiModal/AiConfirmModal.vue";
 import { getDownloadUrlForResults, ModelStatusEnum, stopTraining } from "@/services/model-service";
+import { safeExternalUrl } from "@/utils/helpers";
 import { Snackbar } from "@/utils/snackbar";
 
 interface ITrainingActionsProps {
@@ -112,17 +113,6 @@ const stopTrainingAction = async () => {
 
 const RESULT_DOWNLOAD_GAP_MS = 1_000;
 
-// The results are presigned object-store URLs. Anything else (javascript:, data:) is not followed.
-const isWebUrl = (url: string): boolean => {
-    try {
-        const { protocol } = new URL(url);
-
-        return protocol === "https:" || protocol === "http:";
-    } catch {
-        return false;
-    }
-};
-
 const startDownload = (url: string) => {
     const a = document.createElement("a");
     a.href = url;
@@ -146,7 +136,8 @@ const downloadTrainingResults = async () => {
 
             return;
         }
-        const downloads = urls.filter(isWebUrl);
+        // The results are presigned object-store URLs. Anything else (javascript:, data:) is not followed.
+        const downloads = urls.filter(url => safeExternalUrl(url) !== undefined);
         if (downloads.length < urls.length) {
             console.error(`[results] Ignored ${urls.length - downloads.length} result URL(s) that are not http(s)`);
         }

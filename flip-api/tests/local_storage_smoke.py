@@ -164,9 +164,9 @@ def _fetch(url: str, origin: str) -> tuple[int, bytes, str | None]:
 
 def _file_status(api: str, bearer: dict[str, str], model_id: str) -> str | None:
     """The file's scan status, or None while the hub has no row for it yet; any non-200 is a failure, not a wait."""
-    status, step = _json_request("POST", f"{api}/step/model/{model_id}", bearer=bearer, body={})
+    status, step = _json_request("GET", f"{api}/model/{model_id}", bearer=bearer)
     if status != 200:
-        raise SmokeFailure(f"POST /step/model/{{id}} while waiting for the scan: HTTP {status}: {step}")
+        raise SmokeFailure(f"GET /model/{{id}} while waiting for the scan: HTTP {status}: {step}")
     return {f["name"]: f.get("status") for f in step.get("files", [])}.get(FILE_NAME)
 
 
@@ -323,7 +323,7 @@ def main(argv: list[str] | None = None) -> int:
     phase.add_argument("--project-id", help="an APPROVED project to run the file round trip on")
     parser.add_argument(
         "--ui-origin",
-        default="http://localhost:443",
+        default="http://localhost:44350",
         help="the UI's browser origin (http://localhost:<UI_PORT>): the store must answer CORS for it, and only it",
     )
     parser.add_argument(

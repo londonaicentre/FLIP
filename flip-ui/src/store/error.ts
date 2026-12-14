@@ -24,11 +24,6 @@ export const useErrorStore = defineStore("error", {
     state: (): ErrorState => {
         return { hasError: false };
     },
-    getters: {
-        getError: (state) => {
-            return state;
-        }
-    },
     actions: {
         setError() {
             this.hasError = true;

@@ -151,7 +151,7 @@ parity test refuses any difference.
 | `app/config.json` | `"job_type"` + the tutorial's own hyperparameters — the only per-tutorial knob that rides through the upload. Required. |
 | `app/config.toml` | Run-config overrides fl-api feeds to `flwr run --run-config` on a platform submit: top-level keys the template pyproject already declares (`num-server-rounds`, `best-model-metric`, `dp-*`, `checkpoint`). |
 | `query.sql` | Same rules as NVFLARE; evaluation tutorials reuse the training tutorial's (none of their own). |
-| `.gitignore` | `.flwr/ .venv/ uv.lock .ruff_cache/`, plus `*.pt` when a checkpoint is downloaded into `app/`. |
+| `.gitignore` | `.flwr/ .venv/ uv.lock .ruff_cache/`. A checkpoint downloaded into `app/` (`model.safetensors`) needs no entry: the root `.gitignore` covers `*.pt`, `*.pth` and `*.safetensors`. |
 | `.env.app` + `Makefile` | Evaluation tutorials only: `MODEL_CHECKPOINT_URL=…` and a `download-checkpoints` target. Not a discovery marker on Flower. |
 
 `[tool.flwr.app.config]` must hold: `num-server-rounds`; the five `dp-*` keys with `dp-enabled =
@@ -160,7 +160,7 @@ true` (`flip.flower.privacy.LocalDpConfig`; a statistics app sets `false`, §5);
 as a TOML int ≥ 2 at line start (`sim-tutorial.sh` seds it for the site count, the min_clients guard
 asserts it, fl-api overrides it — it is a quorum, never a partition count); `best-model-metric` /
 `best-model-metric-minimize`, a key the evaluate reply reports. Evaluation apps drop the `dp-*` and
-best-model keys, set `num-server-rounds = 1` and add `checkpoint = "model.pt"`.
+best-model keys, set `num-server-rounds = 1` and add `checkpoint = "model.safetensors"`.
 
 `client_app.py` contract: identity from `client_identity(context)` (`flip.flower.identity`) —
 **never `os.getenv("SUPERNODE_NAME")`**, which the simulator does not set, so every simulated site
@@ -211,7 +211,8 @@ template, required files present, template files byte-identical), `test_flower_m
   clip-and-noise cannot be made one, so switch it off in both `pyproject.toml` and `config.toml`
   (the exception to §4's `dp-enabled = true`), refuse a run config that turns it back on, and say
   why. Say in the README which checks are app code and which the trust enforces. The README shows
-  the loop as a Mermaid block and an agreement table in place of a curve.
+  the loop as a figure (a FLIP-themed SVG, `docs/AGENTS.md` "Figures") and an agreement table in place of a
+  curve.
 - **Access-controlled dataset.** The dataset target is a converter from the licence holder's own
   download (`convert-adni-cohort ADNI_DIR=`) into the gitignored data root, refusing any output path
   git tracks; no rows, no synthetic stand-in, tests on invented tables of the same shape, and when the

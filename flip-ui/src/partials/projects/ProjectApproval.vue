@@ -136,7 +136,7 @@ import AiButton from "@/components/AiButton/AiButton.vue";
 import AiCard from "@/components/AiCard/AiCard.vue";
 import type { IProjectTrust, ITrustDecisions, TrustApprovalStatus } from "@/services/project-service";
 import { useAuthStore } from "@/store/auth";
-import { closedWithoutDecision } from "@/utils/trust-decisions";
+import { closedWithoutDecision, shortDate } from "@/utils/trust-decisions";
 
 type Decision = Exclude<TrustApprovalStatus, "PENDING">;
 
@@ -268,14 +268,8 @@ const save = () => {
     });
 };
 
-const shortDate = (iso: string): string =>
-    new Date(iso).toLocaleDateString(undefined, {
-        day: "numeric",
-        month: "short"
-    });
-
-// "Approved by Ada · 26 May", "Approved by Tia (UCH's Trust Admin) · 26 May". An approval recorded before
-// decisions were attributed has a date but no decider.
+// "Approved by Ada · 26 May 2026", "Approved by Tia (UCH's Trust Admin) · 26 May 2026". An approval recorded
+// before decisions were attributed has a date but no decider.
 const decisionLine = (trust: IProjectTrust): string => {
     if (trust.status === "PENDING") {
         return trust.hasTrustAdmin && !rowCanDecide(trust) ? `Awaiting ${label(trust)}'s Trust Admin` : "Awaiting decision";

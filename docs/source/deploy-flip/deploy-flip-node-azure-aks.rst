@@ -104,8 +104,15 @@ Build the cluster
 Join a hub
 **********
 
-The hub admin registers the trust and packages its kit as for the VM (:ref:`deploy-flip-node-azure-join`). With
-the tarball in hand:
+The hub admin registers the trust and packages its kit as for the VM (:ref:`deploy-flip-node-azure-join`).
+
+.. important::
+
+   ``join`` deploys straight away, and the chart loads FLIP's synthetic patients into the OMOP database unless the kit
+   says ``TRUST_DATA_SEED=false``. For a trust that will hold real patient data, ask the hub admin to add that line to
+   the kit file before packaging the tarball: a kit downloaded from the UI is deployed as it comes.
+
+With the tarball in hand:
 
 .. code-block:: bash
 

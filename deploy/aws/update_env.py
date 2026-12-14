@@ -70,8 +70,6 @@ def main() -> None:
         sys.exit(1)
 
     # Define updates based on infrastructure outputs
-    # NOTE Ports are assumed based on standard project configuration
-    # TODO Set variable ports in Terraform and output them if they differ from defaults
     updates = {
         # NOTE: DB_HOST is intentionally not written. ecs_tasks.tf sets it for the hub, and from
         # anywhere else only the bastion can reach the instance (FLIP#566).

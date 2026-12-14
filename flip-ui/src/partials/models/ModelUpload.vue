@@ -357,9 +357,11 @@ const rowMeta = (row: IFileRow): string => {
 // "Download all" is offered only when every visible file finished uploading
 // + scanning. Any in-flight or errored file would either be missing from S3
 // or unsafe to bundle, so we hide the button rather than partial-zip. The
-// public demo is browse-only (FLIP#1746): nothing is downloadable there.
+// public demo is browse-only (FLIP#1746): nothing is downloadable there. A
+// Viewer may not download model files, as for the per-file button.
 const canDownloadAll = computed(() =>
-    !IS_DEMO && allFiles.value.length > 0 && allFiles.value.every(f => f.status === FileUploadStatus.COMPLETED));
+    !IS_DEMO && !isViewer.value && allFiles.value.length > 0
+    && allFiles.value.every(f => f.status === FileUploadStatus.COMPLETED));
 
 watch(props, () => {
     handleFiles();

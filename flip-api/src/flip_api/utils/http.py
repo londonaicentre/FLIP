@@ -31,12 +31,10 @@ from flip_api.config import get_settings
 from flip_api.utils.logger import logger
 
 
-def _headers(request_id: str | None, json_body: bool = False) -> dict[str, str]:
-    """The FL API key, plus the tracing id and content type when the call carries them."""
+def _headers(json_body: bool = False) -> dict[str, str]:
+    """The FL API key, plus the content type when the call carries a JSON body."""
     settings = get_settings()
     headers = {settings.FL_API_KEY_HEADER: settings.FL_API_KEY}
-    if request_id:
-        headers["x-request-id"] = request_id
     if json_body:
         headers["Content-Type"] = "application/json"
     return headers
@@ -70,16 +68,13 @@ def _optional(**kwargs: Any) -> dict[str, Any]:
 
 def http_get(
     url: str,
-    request_id: str | None = None,
     timeout: float | None = None,
     params: Sequence[tuple[str, str]] | None = None,
 ) -> Any:
-    """Perform an HTTP GET request to the specified URL with optional request ID for tracing.
+    """Perform an HTTP GET request to the specified URL.
 
     Args:
         url (str): The URL to GET.
-        request_id (str | None): Optional value for the ``x-request-id`` header used for
-            distributed tracing.
         timeout (float | None): Optional request timeout in seconds. When None, httpx defaults
             are used (5s) — too tight for slower Flower FL API endpoints, so pass an explicit
             value for those (see ``check_client_status``).
@@ -92,7 +87,7 @@ def http_get(
         httpx.RequestError: If the request cannot be sent (connection, timeout, etc.).
         httpx.HTTPStatusError: If the response status is 4xx/5xx (via ``raise_for_status``).
     """
-    headers = _headers(request_id)
+    headers = _headers()
     with httpx.Client() as client:
         try:
             response = client.get(url, headers=headers, **_optional(timeout=timeout, params=params))
@@ -108,17 +103,14 @@ def http_get(
 
 def http_post(
     url: str,
-    request_id: str | None = None,
     data: dict | None = None,
     timeout: float | None = None,
     params: Sequence[tuple[str, str]] | None = None,
 ) -> Any:
-    """Perform an HTTP POST request to the specified URL with optional request ID for tracing.
+    """Perform an HTTP POST request to the specified URL.
 
     Args:
         url (str): The URL to POST to.
-        request_id (str | None): Optional value for the ``x-request-id`` header used for
-            distributed tracing.
         data (dict | None): JSON-serialisable body to send.
         timeout (float | None): Optional request timeout in seconds. When None, httpx defaults
             are used.
@@ -131,7 +123,7 @@ def http_post(
         httpx.RequestError: If the request cannot be sent (connection, timeout, etc.).
         httpx.HTTPStatusError: If the response status is 4xx/5xx (via ``raise_for_status``).
     """
-    headers = _headers(request_id, json_body=True)
+    headers = _headers(json_body=True)
     with httpx.Client() as client:
         try:
             response = client.post(url, headers=headers, json=data, **_optional(timeout=timeout, params=params))
@@ -146,13 +138,11 @@ def http_post(
             raise
 
 
-def http_delete(url: str, request_id: str | None = None, params: Sequence[tuple[str, str]] | None = None) -> Any:
-    """Perform an HTTP DELETE request to the specified URL with optional request ID for tracing.
+def http_delete(url: str, params: Sequence[tuple[str, str]] | None = None) -> Any:
+    """Perform an HTTP DELETE request to the specified URL.
 
     Args:
         url (str): The URL to DELETE.
-        request_id (str | None): Optional value for the ``x-request-id`` header used for
-            distributed tracing.
         params (Sequence[tuple[str, str]] | None): Optional query parameters; a key may repeat.
 
     Returns:
@@ -162,7 +152,7 @@ def http_delete(url: str, request_id: str | None = None, params: Sequence[tuple[
         httpx.RequestError: If the request cannot be sent (connection, timeout, etc.).
         httpx.HTTPStatusError: If the response status is 4xx/5xx (via ``raise_for_status``).
     """
-    headers = _headers(request_id)
+    headers = _headers()
     with httpx.Client() as client:
         try:
             response = client.delete(url, headers=headers, **_optional(params=params))

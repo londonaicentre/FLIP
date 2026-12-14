@@ -224,7 +224,12 @@ if [ "$CLUSTER_OK" = "true" ]; then
             || MISSING_KINDS="${MISSING_KINDS:+$MISSING_KINDS, }${kind}"
     done
     if [ -z "${CHART_KINDS:-}" ]; then
-        fail "The chart does not render with these values — run 'make template' to see why"
+        fail "The chart does not render with these values"
+        # CHART_RENDER_ERROR is helm's stderr from the Makefile's render: the error, never the rendered manifests.
+        [ -z "${CHART_RENDER_ERROR:-}" ] || printf '%s\n' "$CHART_RENDER_ERROR" | sed '/^$/d; s/^/      /'
+        # A deploy that names a kit renders with its override file, which a plain `make template` leaves out.
+        hint "Render it again: make -C trust/deploy/helm template${KIT:+ KIT=$KIT}${HUB:+ HUB=$HUB}${OVERRIDES_FILE:+ OVERRIDES_FILE=$OVERRIDES_FILE}"
+        hint "(with any VALUES_FILE, PLATFORM_VALUES or TAG this run was given)"
     elif [ -z "$MISSING_KINDS" ]; then
         pass "RBAC: can create every kind the chart renders in '${NAMESPACE}'"
     else
@@ -270,7 +275,8 @@ fi
 SECRETS_HINT=(
     "Generate it before deploying (never hand-write it — it is gitignored):"
     "  python3 ${CHART_DIR}/scripts/generate_values.py \\"
-    "    --env-file ${KIT_FILE:-${REPO_ROOT}/trust/.env.<KIT>.${ENV_SUFFIX}} --output-dir ${CHART_DIR}"
+    "    --env-file ${KIT_FILE:-${REPO_ROOT}/trust/.env.<KIT>.${ENV_SUFFIX}} \\"
+    "    --output-dir ${REPO_ROOT}/build --secrets-file ${CHART_DIR}/values-secrets.yaml"
     "Then hand-fill any slot it reports unfilled"
 )
 if [ -f "${CHART_DIR}/values-secrets.yaml" ]; then

@@ -24,7 +24,6 @@ from flip_api.domain.schemas.private import (
     AggregatedCohortStats,
     AggregatedFieldResult,
     AggregatedTrustFieldResult,
-    FetchedAggregationData,
     OmopCohortResults,
     TrustSpecificData,
 )
@@ -254,46 +253,23 @@ def _aggregate_and_save_results(db: Session, query_id: UUID) -> None:
         rows = db.exec(statement).all()
         logger.debug(f"Response: {rows} for query_id: {query_id}")
 
-        if not rows or not rows[0]:  # Check if any data was returned by json_agg
-            logger.warning(
-                f"No results found in database for query_id {query_id} during aggregation. Aggregation skipped."
-            )
-            # Depending on requirements, this might be an error or just a state where no aggregation is done.
-            # The original TS code threw an error if response.length was 0.
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,  # Or 404
-                detail=f"No results found in database for query_id {query_id} to aggregate.",
-            )
-
-        # Manually "aggregate" like json_agg
-        trust_names = [row[0] for row in rows]
-        trust_ids = [str(row[1]) for row in rows]
-        data_json_strs = [row[2] for row in rows]
-
-        fetched_data = FetchedAggregationData(
-            trust_name=trust_names,
-            trust_id=trust_ids,
-            data=data_json_strs,
-        )
-
         # 2. Parse and prepare data
         # QueryResult.data is stored as a JSON string, so we need to parse it as TrustSpecificData objects
-        parsed_trust_data_list: list[TrustSpecificData] = []
-        for json_str_data in fetched_data.data:
-            parsed_trust_data_list.append(TrustSpecificData(**json.loads(json_str_data)))
+        trust_results = [
+            (trust_name, str(trust_id), TrustSpecificData(**json.loads(data))) for trust_name, trust_id, data in rows
+        ]
 
         # 3. Aggregate
         # Errored trusts don't contribute to record_count or field aggregates —
         # they only populate trust_errors so the UI can show a red chip.
-        total_record_count = sum(ptd.record_count for ptd in parsed_trust_data_list if not ptd.error)
+        total_record_count = sum(ptd.record_count for _, _, ptd in trust_results if not ptd.error)
 
         trust_record_counts: dict[str, int] = {}
         trust_errors: dict[str, str] = {}
         trust_suppressed: list[str] = []
         # error and suppressed are mutually exclusive by construction — data-access-api
         # never sets both — so the suppressed flag is only read in the non-errored branch.
-        for i, ptd in enumerate(parsed_trust_data_list):
-            trust_id_str = fetched_data.trust_id[i]
+        for _, trust_id_str, ptd in trust_results:
             if ptd.error:
                 # S-8: redact to a safe category before storing. Raw psycopg
                 # text could otherwise reach project members via the UI. Applied again
@@ -311,7 +287,7 @@ def _aggregate_and_save_results(db: Session, query_id: UUID) -> None:
 
         # Intersected with the fixed list so a row stored before the list existed adds nothing else.
         all_field_names = COHORT_SERIES_NAMES & {
-            d.name for ptd in parsed_trust_data_list if not ptd.error for d in ptd.data or []
+            d.name for _, _, ptd in trust_results if not ptd.error for d in ptd.data or []
         }
 
         logger.debug(f"Found field names for aggregation: {all_field_names} for query_id: {query_id}")
@@ -321,7 +297,7 @@ def _aggregate_and_save_results(db: Session, query_id: UUID) -> None:
         if total_record_count > 0:  # Only aggregate if there's data
             for field_name in sorted(all_field_names):  # Sort for consistent output
                 current_field_trust_results: list[AggregatedTrustFieldResult] = []
-                for i, trust_specific_data_item in enumerate(parsed_trust_data_list):
+                for trust_name, trust_id_str, trust_specific_data_item in trust_results:
                     if trust_specific_data_item.error:
                         continue
                     # Only include trusts that contributed to the record count for this field
@@ -334,13 +310,13 @@ def _aggregate_and_save_results(db: Session, query_id: UUID) -> None:
                             current_field_trust_results.append(
                                 AggregatedTrustFieldResult(
                                     data=matching_omop_datum.results,
-                                    trust_name=fetched_data.trust_name[i],
-                                    trust_id=fetched_data.trust_id[i],
+                                    trust_name=trust_name,
+                                    trust_id=trust_id_str,
                                 )
                             )
                         else:
                             logger.debug(
-                                f"Trust {fetched_data.trust_name[i]} (ID: {fetched_data.trust_id[i]}) did not provide "
+                                f"Trust {trust_name} (ID: {trust_id_str}) did not provide "
                                 "data for field '{field_name}' for query_id {query_id}."
                             )
 

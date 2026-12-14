@@ -13,7 +13,7 @@
 """The one place identity-provider errors become HTTP status codes (FLIP#919).
 
 Routers depend on the codes: ``set_user_roles`` tells 404 from 503 so the
-registration step function can decide between rolling back and retrying,
+registration workflow can decide between rolling back and retrying,
 ``delete_user`` treats 404 as already-gone, the boot seed skips a 404. Keeping
 the translation in a wrapper rather than in each provider means every backend
 is held to the same table, and a provider can be used outside FastAPI (the

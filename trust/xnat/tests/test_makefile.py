@@ -483,11 +483,11 @@ class XnatImageRegistry(unittest.TestCase):
     def test_a_deployed_trust_pulls_xnat_from_ghcr_whatever_the_kit_says(self):
         """An older kit and the admin's exported hub env can both still name an LZA hub's ECR cache."""
         for image in self._images(DOCKER_REGISTRY=self.ECR):
-            assert image.startswith("ghcr.io/londonaicentre/xnat-"), image
+            assert image.startswith(("ghcr.io/londonaicentre/xnat-", "ghcr.io/londonaicentre/web-proxy")), image
 
     def test_development_with_an_empty_registry_runs_local_images(self):
         for image in self._images("HUB=", HUB="", DOCKER_REGISTRY=""):
-            assert image.startswith("xnat-"), image
+            assert image.startswith(("xnat-", "web-proxy")), image
 
 
 class UpXnatBuild(unittest.TestCase):
@@ -499,7 +499,7 @@ class UpXnatBuild(unittest.TestCase):
 
     def test_build_true_builds_then_deploys_the_local_tag(self):
         out = dry_run("up-xnat", "BUILD=true", subdir="trust/xnat")
-        for image in ("xnat-web", "xnat-db", "xnat-nginx"):
+        for image in ("xnat-web", "xnat-db", "web-proxy"):
             assert f"{image}:dev " in out, f"{image} is not built at :dev:\n{out}"
         assert "XNAT_TAG=dev" in out, out
         # Built before the running stack is torn down, so a failed build leaves it up.
@@ -513,7 +513,7 @@ class UpXnatBuild(unittest.TestCase):
     def test_a_command_line_xnat_tag_names_the_build(self):
         """Tags are daemon-wide: a second stack on the host (a release check) keeps off the shared :dev."""
         out = dry_run("up-xnat", "BUILD=true", "XNAT_TAG=rel0130", subdir="trust/xnat")
-        for image in ("xnat-web", "xnat-db", "xnat-nginx"):
+        for image in ("xnat-web", "xnat-db", "web-proxy"):
             assert f"{image}:rel0130 " in out, f"{image} is not built at :rel0130:\n{out}"
         assert "XNAT_TAG=rel0130" in out, out
         assert ":dev" not in out, out

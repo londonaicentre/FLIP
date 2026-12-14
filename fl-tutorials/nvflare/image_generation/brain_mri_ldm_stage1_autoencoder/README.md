@@ -8,7 +8,7 @@ frozen. The [index](../README.md) lists the other image-generation tutorials.
 
 > **Only want to generate brain MRI? You can skip this tutorial.** We trained an autoencoder with it
 > and published it on Hugging Face (`autoencoder/v3.1`), in
-> [`aicentreflip/tutorials-brain-mri-latent-diffusion`](https://huggingface.co/aicentreflip/tutorials-brain-mri-latent-diffusion),
+> [`londonaicentre/tutorials-brain-mri-latent-diffusion`](https://huggingface.co/londonaicentre/tutorials-brain-mri-latent-diffusion),
 > whose model card says how it was trained and how it scores on held-out patients. The latent
 > diffusion tutorial fetches and checks it for you: go straight to its
 > [Getting the autoencoder](../brain_mri_ldm_stage2_diffusion/README.md#getting-the-autoencoder-do-this-first). Train your own
@@ -170,7 +170,7 @@ How the file reaches the trusts:
 The shipped `config.json` runs 2 rounds of 3 epochs (`GLOBAL_ROUNDS`, `LOCAL_ROUNDS`), like the
 other tutorials: enough to run the whole job end to end in minutes, far too little to learn to
 reconstruct a brain. The published autoencoder (`autoencoder/v3.1` in
-[`aicentreflip/tutorials-brain-mri-latent-diffusion`](https://huggingface.co/aicentreflip/tutorials-brain-mri-latent-diffusion),
+[`londonaicentre/tutorials-brain-mri-latent-diffusion`](https://huggingface.co/londonaicentre/tutorials-brain-mri-latent-diffusion),
 whose model card gives the full recipe and held-out scores) was trained with this tutorial for 10
 rounds of 25 epochs, at the shipped constant learning rate, on 321 brain MR studies (1,284 volumes) split between
 two simulated sites; the run took 12 h 28 min on one RTX 5090. To train your own, raise the two

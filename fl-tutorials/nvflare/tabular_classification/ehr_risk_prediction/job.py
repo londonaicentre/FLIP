@@ -79,6 +79,22 @@ def stage_app_files(job: FedJob) -> None:
             job.add_file_to_clients(str(src))
 
 
+def print_test_metrics(result_dir: str | None) -> None:
+    """Print each site's held-out test metrics for the final model, from the run's ``cross_val_results.json``.
+
+    Args:
+        result_dir: The simulator's result directory (``run.get_result()``); None prints nothing.
+    """
+    if not result_dir:
+        return
+    for results in sorted(Path(result_dir).rglob("cross_val_results.json")):
+        print("Test metrics (held-out split):")
+        for site, models in sorted(json.loads(results.read_text()).items()):
+            for model, metrics in models.items():
+                values = ", ".join(f"{name} {value:.3f}" for name, value in metrics.items())
+                print(f"  {site} ({model}): {values}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="FLIP EHR Risk Prediction Client API FedAvg Job")
     parser.add_argument("--n_clients", type=int, default=2, help="Number of clients")
@@ -135,6 +151,7 @@ def main() -> None:
     print()
     print(f"Job status:  {run.get_status()}")
     print(f"Job results: {run.get_result()}")
+    print_test_metrics(run.get_result())
     print()
 
 

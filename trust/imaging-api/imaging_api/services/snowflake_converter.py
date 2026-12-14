@@ -70,7 +70,10 @@ SCAN_IDENTIFIER = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 NIFTI_SUFFIXES = (".nii.gz", ".nii", ".json", ".bval", ".bvec")
 
 #: Conversion states, as this module reports them.
-PENDING, RUNNING, DONE, FAILED = "PENDING", "RUNNING", "DONE", "FAILED"
+PENDING = "PENDING"
+RUNNING = "RUNNING"
+DONE = "DONE"
+FAILED = "FAILED"
 
 
 class ConversionError(Exception):

@@ -208,39 +208,6 @@ describe("PerTrustResponse", () => {
         expect(t1.find("[title^='Invalid query']").exists()).toBe(true);
     });
 
-    it("falls back to per-field aggregation when trustRecordCounts is absent (back-compat)", async () => {
-        // Pre-upgrade QueryStats rows lack trustRecordCounts; the component
-        // must still mark trust-1 as responded based on the field results.
-        const data = {
-            recordCount: 7,
-            trustsResults: [
-                {
-                    name: "age",
-                    results: [
-                        {
-                            trustId: "trust-1",
-                            trustName: "Trust One",
-                            data: [{
-                                value: "<50",
-                                count: 7
-                            }]
-                        }
-                    ]
-                }
-            ]
-        };
-        const wrapper = mountPerTrustResponse({ data });
-        await nextTick();
-        await flushPromises();
-
-        const t1 = rowFor(wrapper, "T1")!;
-        const t2 = rowFor(wrapper, "T2")!;
-
-        expect(t1.text()).toContain("7");
-        expect(t1.text()).not.toContain("running");
-        expect(t2.text()).toContain("running");
-    });
-
     it("shows every trust as queued while submitting, regardless of cached results", async () => {
         // Mid-submit the hub hasn't queued the TrustTasks yet — showing a
         // pink "running" pulse would lie. "queued" is the right state until

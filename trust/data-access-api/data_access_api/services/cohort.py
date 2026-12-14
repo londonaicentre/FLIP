@@ -100,9 +100,7 @@ def _warn_if_vocabulary_missing() -> None:
         "(omop.concept_ancestor is empty). Cohort queries resolve concept sets through the "
         "vocabulary, so every query on this trust will match nothing until it is loaded. "
         "The licensed core vocabulary is loaded separately from the trust-data seed — run: "
-        "make -C trust/omop-db load-omop-vocab OMOP_DB_PORT=<this trust's port>. "
-        "Restart this service afterwards: query results are cached, so the 0-row answer would "
-        "otherwise be replayed."
+        "make -C trust/omop-db load-omop-vocab OMOP_DB_PORT=<this trust's port>."
     )
 
 
@@ -548,7 +546,7 @@ def _validate_query_ast(query: str) -> str:
 
                 # ``db`` is usually an Identifier, but not always: sqlglot hands back a bare
                 # ``str`` for degenerate shapes such as the empty schema slot above, so reading
-                # ``.name`` unguarded used to escape as an AttributeError. Reject anything that
+                # ``.name`` unguarded would escape as an AttributeError. Reject anything that
                 # is not a plain Identifier outright.
                 if not isinstance(schema_node, exp.Identifier):
                     raise _invalid_query("Malformed table reference.")
@@ -1288,37 +1286,6 @@ def get_modality_distribution(df: pd.DataFrame) -> dict:
     }
 
 
-def verify_cardinality(df: pd.DataFrame, threshold: float = 0.05) -> bool:
-    """
-    Verifies that the number of unique values in each column of the DataFrame is not smaller than the threshold.
-
-    This is to prevent leaking information about individuals in the cohort.
-
-    Args:
-        df (pd.DataFrame): The cohort DataFrame to check.
-        threshold (float): Minimum acceptable proportion of unique values per column. Defaults to
-            ``0.05``.
-
-    Returns:
-        bool: ``True`` if every column has enough unique values (either above
-        ``COHORT_QUERY_THRESHOLD`` in absolute terms, or above ``threshold`` in relative terms).
-        ``False`` if any column falls below both thresholds.
-    """
-    for col in df.columns:
-        unique_count = df[col].nunique()
-        percentage_unique = unique_count / len(df) if len(df) > 0 else 0
-        logger.info(f"Column '{col}' has {unique_count} unique values ({percentage_unique:.2%} of total)")
-        if all(
-            [
-                unique_count < get_settings().COHORT_QUERY_THRESHOLD,  # Absolute threshold
-                percentage_unique < threshold,  # Relative threshold
-            ]
-        ):
-            logger.info(f"Column '{col}' has insufficient unique values ({threshold=}, {unique_count=})")
-            return False
-    return True
-
-
 def make_other_category(results: list[dict], min_count: int | None = None) -> list[dict]:
     """
     Groups entries in the results list with counts less than min_count into an "Other" category.
@@ -1421,11 +1388,13 @@ def get_statistics(df: pd.DataFrame, query_input: CohortQueryInput, threshold: i
         # zero and a small (1..threshold-1) count return identically (record_count=0,
         # suppressed=True) so the response can't reveal that >=1 patient matched.
         # Distinguishing them would leak membership/existence (issue #519, security review).
-        logger.info(
-            f"Query returned {record_count} records covering {subject_count} subject(s) "
-            f"(< {threshold}); returning privacy-suppressed 0-count response"
-        )
-        if record_count == 0:
+        if record_count:
+            logger.info(
+                f"Query returned {record_count} records covering {subject_count} subject(s) "
+                f"(< {threshold}); returning privacy-suppressed 0-count response"
+            )
+        else:
+            logger.info("Query returned no records; returning the 0-count response")
             # Trust-side only, and deliberately AFTER the response has been decided — this
             # cannot and must not change what goes on the wire (see above). It exists because
             # the honest refusal is, by design, indistinguishable and therefore undiagnosable:

@@ -169,30 +169,39 @@ Imaging API
 ***********
 
 The ``imaging-api`` is the only FLIP service that reads or changes anything in XNAT; ``trust-api`` only checks
-that XNAT is up. Every route except ``/health`` requires the Trust-internal service key.
+that XNAT is up. Every route except ``/health`` needs a key, and each router takes exactly one of the two: the
+Trust-internal service key, or the FL client's key (``TRUST_FL_CLIENT_KEY``, derived from it). The FL client runs
+researcher code, so it holds only its own key, which opens ``/download`` and ``/upload`` and nothing else.
 
 .. list-table::
    :header-rows: 1
-   :widths: 18 82
+   :widths: 16 16 68
 
    * - Router
+     - Key
      - Purpose
    * - ``/projects``
-     - Create, list, inspect and delete XNAT projects; the hub-driven create is
-       ``POST /projects/create-project-from-central-hub-project``.
+     - Trust-internal
+     - Create a hub project's XNAT project (``POST /projects/create-project-from-central-hub-project``) and delete
+       it (``DELETE /projects/{id}``).
    * - ``/retrieval``
+     - Trust-internal
      - Import status counts and study re-import for a project. Counts come from XNAT's REST API;
        ``imaging-api`` has no access to XNAT's database.
    * - ``/imaging``
-     - Ping the PACS, query it by accession number, queue an import.
+     - Trust-internal
+     - Ping the PACS.
    * - ``/download``
+     - FL client
      - Fetch a study's resources out of XNAT for FL training (``POST /download/images/{net_id}``).
        ``GET /download/project/{hub project id}`` tells the NVFLARE job launcher which XNAT project this trust
        holds for a hub project, and whether a session is archived in it.
    * - ``/upload``
+     - FL client
      - Write result files back into an XNAT experiment (``PUT /upload/images/{net_id}``).
    * - ``/users``
-     - Create and update XNAT users and add them to projects.
+     - Trust-internal
+     - Update a hub user's XNAT profile (``PUT /users``). Creating a project creates its users and adds them to it.
 
 Creating a project from the hub
 ===============================
@@ -258,21 +267,25 @@ Nothing is removed while ``data-access-api`` cannot say what the list is. Both t
 Data Access API
 ***************
 
-The ``data-access-api`` runs the project's cohort query against the Trust's OMOP database in three ways:
+The ``data-access-api`` runs the project's cohort query against the Trust's OMOP database in three ways. As in
+``imaging-api``, each route takes one key: the FL client's key opens only ``/cohort/dataframe``.
 
 .. list-table::
    :header-rows: 1
-   :widths: 32 68
+   :widths: 30 16 54
 
    * - Endpoint
+     - Key
      - Returns
    * - ``POST /cohort``
+     - Trust-internal
      - Aggregate statistics the researcher sees while refining the query: the record count and the age, sex and
-       modality breakdowns. Only ``trust-api`` may call it: it needs the same second proof as the routes that
-       record a frozen cohort, which the FL client does not hold.
+       modality breakdowns. Called by ``trust-api``; researcher code cannot run live queries against OMOP.
    * - ``POST /cohort/dataframe``
+     - FL client
      - The row-level table an FL client trains on (``flip.get_dataframe``).
    * - ``POST /cohort/accession-ids``
+     - Trust-internal
      - The accession numbers whose imaging is pulled into XNAT.
 
 Query validation
@@ -327,9 +340,9 @@ Approved cohort membership
 
 The row-level endpoints serve only the cohort **as it stood at project approval**. At approval, each Trust runs the
 approved query once (the ``persist_cohort`` task) and records which patients and studies it returned; it stores
-identifiers only, not their data. Recording or deleting a cohort needs proof that the caller holds ``AES_KEY_BASE64``
-(the key shared with the hub) as well as the Trust-internal key. FL training code does not hold the AES key, so it
-cannot change the recorded cohort. After that:
+identifiers only, not their data. Recording or deleting a cohort (``/cohort/snapshot`` and
+``/cohort/snapshot/delete``) takes the Trust-internal key, which the FL client never holds, so training code cannot
+change the recorded cohort. After that:
 
 - ``/cohort/dataframe`` re-runs the approved query and keeps only the approved patients and studies.
 - ``/cohort/accession-ids`` serves the approved studies that are still in OMOP.

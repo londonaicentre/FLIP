@@ -220,6 +220,12 @@ number:
    The deployment checks neither system. A gap only shows up when the first project's imaging pull runs, so confirm
    both with the data and PACS teams first.
 
+**Sample data or your own: decide before the first start.** A node loads FLIP's synthetic patients into its OMOP
+database (and its PACS, on Docker Compose or with Kubernetes' mock-PACS overlay) at first start, unless its kit says
+``TRUST_DATA_SEED=false``. Those patients would then sit beside your own data and answer every project's cohort
+queries. A trust that will hold real data adds ``TRUST_DATA_SEED=false`` to its kit file before the first start; a
+test or pilot trust leaves it unset.
+
 Central Hub
 ===========
 
@@ -264,8 +270,12 @@ Network requirements
 ====================
 
 **No inbound port forwarding from the internet is needed.** trust-api polls the hub, and the FL client connects out
-to the FL server. The one exception is retrieval from the trust's own PACS, which needs a rule inside the trust's
-network (see :doc:`../components/component-pacs`).
+to the FL server. Inside the trust's network the node needs rules to and from its PACS, and, if clinicians are to
+use its web pages, from their machines: see `Rules inside the trust's network`_.
+
+On a Docker Compose host, XNAT's Container Service needs a swarm, whose ports stay on loopback when it is initialised
+as in :ref:`onprem-swarm-loopback`. The one port no flag moves is 4789/udp (VXLAN), which the kernel binds on every
+interface whenever it is open: **the host firewall must not admit 4789/udp from the network.**
 
 The node must reach two **separate** hub endpoints, the API and the FL server. They have different hostnames behind
 different load balancers, so allow both. This is everything a node connects out to:
@@ -296,7 +306,8 @@ different load balancers, so allow both. This is everything a node connects out 
      - Task polling, heartbeats and results (HTTPS, API key)
      - Yes, Oct 2026
    * - The hub's FL endpoint, for example ``fl.app.flip.aicentre.co.uk``
-     - Your kit's FL port: 443 on production (8002 stays open for trusts set up before), 8003 on staging
+     - Your kit's FL port: 8002 on production, or 443 for a site whose firewall passes TLS only on 443 (below);
+       8003 on staging
      - Always
      - Federated training, over TLS. **Exempt it from TLS inspection**: a proxy that re-signs the traffic
        breaks the client's certificate check. It has a fixed IP, so a firewall that filters by name only in HTTP
@@ -339,7 +350,7 @@ Some hosts are not in the table, because no running node calls them. The host a 
 from needs ``github.com`` to clone the repository, and ``astral.sh`` with ``releases.astral.sh`` where ``uv`` is
 installed with its installer; where ``uv`` downloads its own Python, that comes from ``github.com`` too, redirected to
 ``release-assets.githubusercontent.com``. The pilot's Synthea loader (:doc:`onboarding-a-trust`) fetches from
-``synthea-omop.s3.amazonaws.com``. All are port 443.
+``huggingface.co`` and the hosts it redirects downloads to, as the seed does. All are port 443.
 
 *Measured* means a node ran behind a firewall that denied everything not listed: an Azure node in October 2026,
 and an EC2 node in the hub's own Landing Zone Accelerator account in November 2026, which installed from scratch and
@@ -366,13 +377,14 @@ Check it from the node, with the FL endpoint and port from the kit:
    openssl s_client -connect <FL endpoint>:<FL port> -servername <FL endpoint> </dev/null
 
 - A server certificate chain comes back: the path is open. On production
-  (``fl.app.flip.aicentre.co.uk:443``) it is ``CN = fl.app.flip.aicentre.co.uk``, issued by ``CN = net-1``. The
+  (``fl.app.flip.aicentre.co.uk``) it is ``CN = fl.app.flip.aicentre.co.uk``, issued by ``CN = net-1``. The
   handshake then fails for want of a client certificate, which is expected outside the kit.
 - ``Connection timed out`` or ``Connection refused``: a blocked port, no route, or an address the hub's FL edge has
   not admitted yet.
 - The connection is reset with nothing read back after the TLS hello: an application-aware firewall rejecting TLS
-  on a non-default port. Dial 443, the production default. A trust that must dial another port needs the network
-  team to allow the ``ssl`` application on it. The :ref:`pre-onboarding check <readiness-fl-port-check>` shows
+  on a non-default port. Production also listens on 443 for such a site: the FLIP team admits its address there,
+  and its kit file sets ``FL_EDGE_PORT_OVERRIDE=443``. Otherwise the network team must allow the ``ssl``
+  application on the kit's FL port. The :ref:`pre-onboarding check <readiness-fl-port-check>` shows
   whether a site's firewall does this, before its address is admitted.
 
 The deploy commands always pull, so the registries are needed in a TRE too (see :doc:`deploy-flip-node-in-tre`). Some
@@ -383,3 +395,54 @@ first boot (:doc:`deploy-flip-node-azure`), AKS (:doc:`deploy-flip-node-azure-ak
 A trust whose OMOP lives in Snowflake rather than on the node needs one further outbound destination, HTTPS 443
 to ``<account>.snowflakecomputing.com``, and its egress proxy configured for the connector if it has one. Still
 no inbound rule. See :ref:`omop-backends`.
+
+.. _deploy-trust-node-internal-rules:
+
+Rules inside the trust's network
+================================
+
+The table above is everything the node reaches outside the trust. Inside it, the node also talks to the PACS, and
+clinicians may open its web pages. None of these rules opens anything to the internet. On Kubernetes, the chart's
+NetworkPolicies are a second lock: each rule also needs its entry in the site's values, given below.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 24 24 14 38
+
+   * - Connection
+     - Port
+     - When needed
+     - Detail
+   * - Node → the PACS's query/retrieve port
+     - The PACS's DICOM port
+     - Imaging
+     - C-ECHO, C-FIND and C-MOVE by accession number. Kubernetes: ``networkPolicies.allowedEgressCIDRsWithPorts``.
+   * - PACS → the node's DICOM receiver (XNAT)
+     - ``XNAT_PORT`` on Compose (8104 by default); ``xnat.web.dicomNodePort`` on Kubernetes
+     - Imaging
+     - The PACS sends the retrieved studies back on a connection of its own. Without this rule queries succeed and
+       retrievals time out. A clustered PACS sends from whichever node is active, so the rule lists every node's
+       address. Kubernetes: ``networkPolicies.allowedIngressCIDRsWithPorts``, on the pod's port. A
+       vendor-managed PACS may also need its supplier to open its own firewall. The request to hand to the network
+       team is under :ref:`pacs-network-request`.
+   * - Clinicians' machines → the node's web pages
+     - XNAT: ``XNAT_WEB_PORT`` on Compose, ``webProxy.listeners.xnat.service.nodePort`` on Kubernetes (its
+       ``service.port`` for a ``LoadBalancer``). Orthanc's
+       UI: ``PACS_UI_PORT``, or the ``orthanc`` listener's. MONAI Label: ``MONAI_LABEL_PORT``, or the
+       ``monailabel`` listener's
+     - Optional
+     - Only for clinicians to use XNAT and its viewer (including the links in XNAT's emails), Orthanc's UI or
+       MONAI Label from their own machines. HTTPS through ``web-proxy``. Scope the rule to the ranges they browse
+       from; on Kubernetes list the same ranges in the listener's ``allowedCIDRs``. On Compose, XNAT's port is
+       published on every interface of the host, Orthanc's and MONAI Label's only on ``PACS_UI_BIND_HOST`` and
+       ``MONAI_LABEL_BIND_HOST``.
+   * - A system sending studies → the node's Orthanc
+     - 4242, or ``orthanc.dicomService.nodePort``
+     - Optional, Kubernetes
+     - The node's Orthanc is itself optional: it is the stand-in PACS that holds the sample data, and a site with
+       a real PACS can turn it off (``orthanc.enabled``). This rule is only for a site that keeps it as a drop-off
+       point, where another system sends it studies for XNAT to retrieve, instead of XNAT querying the PACS
+       itself. Expose it with ``orthanc.dicomService`` and list the senders'
+       addresses on port 4242 in ``networkPolicies.allowedIngressCIDRsWithPorts``.
+
+On a Compose host the host's own firewall must also keep 4789/udp closed to the network (see above).

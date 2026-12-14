@@ -93,6 +93,7 @@ STUB
 cat >"${BIN}/terraform" <<'STUB'
 #!/usr/bin/env bash
 echo "terraform $*" >>"${CALLS}"
+if [ -n "${STUB_TF_ERROR:-}" ]; then echo "${STUB_TF_ERROR}"; exit 1; fi
 echo "Destroy complete! Resources: 0 destroyed."
 STUB
 
@@ -247,6 +248,14 @@ if [ "${RC}" -eq 0 ] && [ -z "$(delete_call)" ] && [ "$(terraform_calls)" -eq 2 
     ok "no delete, both terraform destroys"
 else
     no "no delete, both terraform destroys" "rc=${RC}" "$(cat "${CALLS}")"
+fi
+
+section "a failed destroy of the database's resources stops it"
+run_script TF_VAR_environment=stag STUB_DB_ID="" STUB_TF_ERROR="Error: deleting RDS DB Parameter Group: InvalidDBParameterGroupState"
+if [ "${RC}" -ne 0 ] && [ "$(terraform_calls)" -eq 1 ] && ! printf '%s' "${OUT}" | grep -q 'Infrastructure destroyed'; then
+    ok "stops after the first terraform destroy, claims no success"
+else
+    no "stops after the first terraform destroy, claims no success" "rc=${RC}" "${OUT}"
 fi
 
 echo ""

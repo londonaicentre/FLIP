@@ -13,7 +13,7 @@
 """The OMOP backend seam (FLIP#13).
 
 One ``OmopBackend`` per place a trust's OMOP can live. The backend owns every fact about
-the target that the rest of the service used to hardcode for PostgreSQL:
+the target that the rest of the service would otherwise hardcode for PostgreSQL:
 
 - how to build the SQLAlchemy engine (and with which pooling behaviour),
 - which **sqlglot dialect** the validated cohort AST is emitted in,
@@ -41,7 +41,7 @@ from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.exc import DisconnectionError
 from sqlglot import exp
 
-from data_access_api.config import OMOP_BACKEND_SNOWFLAKE, Settings, get_settings
+from data_access_api.config import Settings, get_settings
 from data_access_api.utils.logger import logger
 from data_access_api.utils.sql_parsers import extract_missing_identifier
 
@@ -636,12 +636,3 @@ def reset_backend() -> None:
     """Forget the cached backend, so the next call re-reads ``OMOP_BACKEND``."""
     global _backend
     _backend = None
-
-
-def is_snowflake() -> bool:
-    """Whether the configured backend is Snowflake.
-
-    Returns:
-        bool: True on the Snowflake backend.
-    """
-    return get_settings().OMOP_BACKEND == OMOP_BACKEND_SNOWFLAKE

@@ -145,13 +145,14 @@ elsewhere, and such a client streams them.
 ### Imaging
 
 Interfaces with XNAT's DICOM Query-Retrieve (DQR) plugin. Full DQR API docs available at
-`http://127.0.0.1:<XNAT_WEB_PORT>/xapi/swagger-ui.html#/dicom-query-retrieve-api` — `XNAT_WEB_PORT`
-is the per-trust host port for XNAT's web UI in the kit file (`trust/.env.<CODE>.<env>`), e.g. `8105`
+`https://127.0.0.1:<XNAT_WEB_PORT>/xapi/swagger-ui.html#/dicom-query-retrieve-api` — `XNAT_WEB_PORT`
+is the per-trust host port for XNAT's HTTPS web UI in the kit file (`trust/.env.<CODE>.<env>`), e.g. `8105`
 for the GSTT dev trust and `8107` for KCH. Not `XNAT_PORT`, which since FLIP#993 is the DICOM SCP
 receiver port (`8104`/`8106`) and serves no HTTP.
 
-- Query PACS with an accession number
-- Queue image retrieval from PACS to an XNAT project
+- Query PACS with an accession number and queue image retrieval from PACS to an XNAT project, for a project's
+  retrieval (see [Retrieval](#retrieval))
+- Ping the PACS (`GET /imaging/ping_pacs`)
 
 DQR responses may omit `studyDescription` and `referringPhysicianName`, as anonymised studies often do.
 Missing values default to empty strings; no placeholder tags need to be added to the source DICOMs.
@@ -324,7 +325,7 @@ for the upload and removed afterwards; a path that would leave its request's fol
 
 ### Users
 
-Create users, update user details, or add a user to an XNAT project.
+Update a hub user's XNAT profile (`PUT /users`). Creating a project creates its users and adds them to it.
 
 #### Imaging follows the approved cohort
 

@@ -85,8 +85,8 @@ def test_health_endpoint_does_not_require_auth():
 @pytest.mark.parametrize(
     ("method", "path"),
     [
-        ("GET", "/projects/"),
-        ("GET", "/users"),
+        ("DELETE", "/projects/abc"),
+        ("PUT", "/users"),
         ("GET", "/imaging/ping_pacs/1"),
         ("GET", "/retrieval/import_status_count/abc?encoded_query=eA=="),
     ],
@@ -102,8 +102,8 @@ def test_protected_endpoints_reject_missing_header(method, path):
 @pytest.mark.parametrize(
     ("method", "path"),
     [
-        ("GET", "/projects/"),
-        ("GET", "/users"),
+        ("DELETE", "/projects/abc"),
+        ("PUT", "/users"),
     ],
 )
 def test_protected_endpoints_reject_wrong_key(method, path):
@@ -146,10 +146,10 @@ def test_fl_check_fails_closed_when_unconfigured():
 @pytest.mark.parametrize(
     ("method", "path"),
     [
-        ("GET", "/projects/"),
+        ("POST", "/projects/create-project-from-central-hub-project"),
         ("DELETE", "/projects/abc"),
-        ("GET", "/users"),
-        ("POST", "/users"),
+        ("PUT", "/users"),
+        ("GET", "/retrieval/import_status_count/abc"),
         ("GET", "/imaging/ping_pacs"),
         ("PUT", "/retrieval/reimport_imaging_project_studies/abc"),
     ],

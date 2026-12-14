@@ -219,9 +219,8 @@ def test_register_user_creates_a_keycloak_user_and_writes_audit(client: TestClie
             "roles": [str(RoleRef.RESEARCHER.value)],
         },
     )
-    assert response.status_code == 200, response.text
-    body = response.json()
-    new_user_id = UUID(body.get("userId") or body["user_id"])
+    assert response.status_code == 201, response.text
+    new_user_id = UUID(response.json()["user_id"])
 
     created = build_identity_provider().get_user(email=email)
     assert created.id == new_user_id
@@ -253,7 +252,7 @@ def test_a_registered_user_signs_in_once_their_password_is_set(client: TestClien
             "roles": [str(RoleRef.RESEARCHER.value)],
         },
     )
-    assert response.status_code == 200, response.text
+    assert response.status_code == 201, response.text
 
     # The account-console step: the user replaces the temporary password with their own, which also
     # clears the UPDATE_PASSWORD action registration left.

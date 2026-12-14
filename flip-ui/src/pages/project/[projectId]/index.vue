@@ -159,7 +159,7 @@
                     />
                 </div>
 
-                <!-- No absolute-position or sticky variant either way now: the grid is the
+                <!-- No absolute-position or sticky variant either way: the grid is the
                      page's single flex-1 row, so the cell's height comes from the viewport
                      rather than from whatever sibling card happens to define the row. That
                      holds with the imaging status card present and, on a tabular-only
@@ -216,12 +216,6 @@ import { useAuthStore, UserPermissions } from "@/store/auth";
 import { useErrorStore } from "@/store/error";
 import { useProjectStore } from "@/store/project";
 import { Snackbar } from "@/utils/snackbar";
-
-export interface ITrustToStage {
-    id: string;
-    name: string;
-    staged: boolean;
-}
 
 const route = useRoute();
 // The router guard admits only a UUID here; the page is reused across projects, so read it per call.
@@ -380,7 +374,7 @@ const approveProjectEvent = async (decisions: ITrustDecisions) => {
         && staged.every(t => t.status === "DECLINED" || declinedNow.has(t.id));
 
     try {
-        const response = await approveProject(apiPath`/step/project/${projectId.value}/approve`, decisions);
+        const response = await approveProject(apiPath`/projects/${projectId.value}/approve`, decisions);
 
         if (response.projectStatus === "APPROVED" && !decisions.approved.length) {
             Snackbar.success({

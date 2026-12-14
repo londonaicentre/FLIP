@@ -20,7 +20,6 @@ import { clearAutoUpgradeFailure,
     getHubHealth,
     getTrustDecisions,
     getTrustKitStatus,
-    getTrusts,
     getTrustStatuses,
     type IAutoUpgrade,
     isImageTag,
@@ -41,50 +40,6 @@ describe("trust-service", () => {
         vi.mocked(_http.get).mockReset();
         vi.mocked(_http.post).mockReset();
         vi.mocked(_http.put).mockReset();
-    });
-
-    describe("getTrusts", () => {
-        it("GETs /trust and returns the trust array on success", async () => {
-            const trusts = [
-                {
-                    id: "t-1",
-                    name: "Trust_1"
-                },
-                {
-                    id: "t-2",
-                    name: "Trust_2"
-                }
-            ];
-            vi.mocked(_http.get).mockResolvedValue({ data: trusts } as never);
-
-            const result = await getTrusts();
-
-            expect(_http.get).toHaveBeenCalledWith("/trust");
-            expect(result).toEqual(trusts);
-        });
-
-        it("returns [] when the backend body is not an array", async () => {
-            // Defensive: the consuming pages drive a v-for off this list,
-            // so a non-array body (e.g. an error object the backend
-            // returned with 200) would crash the trust selector.
-            vi.mocked(_http.get).mockResolvedValue({ data: { error: "oops" } } as never);
-
-            const result = await getTrusts();
-
-            expect(result).toEqual([]);
-        });
-
-        it("returns [] silently on network failure", async () => {
-            // Trust list failure is not actionable for the user — the
-            // surrounding form already handles "no trusts available" by
-            // disabling the submit button. Throwing would bubble up to a
-            // generic SWRV error overlay with no recovery path.
-            vi.mocked(_http.get).mockRejectedValue(new Error("Network Error"));
-
-            const result = await getTrusts();
-
-            expect(result).toEqual([]);
-        });
     });
 
     describe("getTrustStatuses", () => {
@@ -229,6 +184,7 @@ describe("trust-service", () => {
     describe("auto-upgrade", () => {
         const policy: IAutoUpgrade = {
             enabled: true,
+            agentSeen: true,
             targetRelease: "v0.11.0",
             currentRelease: "v0.10.0",
             windowStart: "22:00",

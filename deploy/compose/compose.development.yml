@@ -387,11 +387,10 @@ services:
       # DB_PORT is the host port; the container side is fixed at 5432 by the postgres
       # image, exactly as uvicorn is fixed at 8000 behind ${API_PORT}.
       #
-      # This was previously ${DB_PORT}:${DB_PORT}, one variable meaning two different
-      # things, which made a second stack impossible: raising it to free the host port
-      # pointed flip-api at a port nothing was listening on, and leaving it pinned
-      # failed outright with "Bind for 0.0.0.0:5432 failed: port is already allocated"
-      # (FLIP#957).
+      # ${DB_PORT}:${DB_PORT} would make one variable mean two different things, and a
+      # second stack impossible: raising it to free the host port points flip-api at a
+      # port nothing is listening on, and leaving it pinned fails outright with "Bind
+      # for 0.0.0.0:5432 failed: port is already allocated" (FLIP#957).
       - "${HUB_BIND_ADDRESS:-127.0.0.1}:${DB_PORT}:5432"
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
@@ -442,29 +441,22 @@ volumes:
 # XNAT's as well (FLIP#2356). They are therefore `external: true` and compose only looks
 # them up by name.
 #
-# These blocks used to also carry `driver: bridge` and `driver_opts` pinning a
-# per-network bridge name plus a distinct host_binding_ipv4 (127.0.0.1, .10.0.1,
-# .20.0.1, .30.0.1, .40.0.1, .50.0.1). None of it has ever applied: compose ignores
-# driver options for external networks, and `create-networks` passes no `-o`, so
-# every network reports `opts=map[]` and published ports bind to 0.0.0.0.
-# Removed rather than left standing as a description of behaviour that does not
-# happen. If loopback-only binding is wanted, it belongs on the `docker network
-# create` calls in `create-networks` as `-o`, not here (FLIP#959).
+# So these blocks carry no `driver` or `driver_opts`: compose ignores driver options for
+# external networks, and `create-networks` passes no `-o`. If loopback-only binding is
+# wanted, it belongs on the `docker network create` calls in `create-networks` as `-o`, not
+# here (FLIP#959).
 #
 # All six real names follow one rule: `${FLIP_INSTANCE:+$FLIP_INSTANCE-}deploy_<name>`. The
 # `deploy_` names the hub compose project that owns the network — which is also exactly what
-# compose would generate (`<project>_<key>`) if it still created them. It stopped generating
-# anything once they became `external: true` ("the name field is used as is and is not scoped
-# with the project name"), so the prefix has to be spelled out here; `central-hub-network` and
-# `central-hub-trust-apis-network` were the two left bare when the rest were written out, and
-# now match (FLIP#957).
+# compose would generate (`<project>_<key>`) if it created them. An `external: true` name is
+# not generated ("the name field is used as is and is not scoped with the project name"), so
+# the prefix has to be spelled out here (FLIP#957).
 #
 # The two numbering axes are NOT parallel, which is the trap the `fl-net-<N>` name exists to
 # defuse: `fl-net-<N>` is numbered by **FL net** (`net-1`/`net-2` — the `fl_nets` table,
 # NET_NUMBER, `fl-server-net-<N>`), while `trust-network-<N>` is numbered by **trust slot**.
 # One trust can sit on `trust-network-2` and `fl-net-1` at the same time, and does today. The
-# earlier name for these, `shared-net-<N>`, described who was attached rather than what the
-# network is for — and stopped being true once flip-api came off them (see below).
+# name says what the network is for, not who is attached (see below).
 networks:
   default:
     external: true

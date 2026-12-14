@@ -18,7 +18,6 @@ rows on save and the soft-delete + audit write are SQL-shaped and silently passa
 mocked sessions; these tests catch column-rename / FK / default drift.
 """
 
-from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
@@ -131,7 +130,6 @@ def test_save_model_persists_model_and_fans_out_to_approved_trusts_only(session,
     payload = ISaveModel(name="my-model", description="desc", projectId=ctx["project"].id)
 
     created = save_model(
-        request=MagicMock(),
         payload=payload,
         db=session,
         user_id=ctx["user"].id,
@@ -161,7 +159,7 @@ def test_declined_and_pending_trusts_cannot_be_trained(session, approved_project
     """
     ctx = approved_project_with_trusts
     payload = ISaveModel(name="my-model", description="desc", projectId=ctx["project"].id)
-    model = save_model(request=MagicMock(), payload=payload, db=session, user_id=ctx["user"].id)
+    model = save_model(payload=payload, db=session, user_id=ctx["user"].id)
 
     assert validate_trust_ids(model.id, [t.id for t in ctx["approved_trusts"]], session) is True
     assert validate_trust_ids(model.id, [ctx[excluded].id], session) is False
@@ -183,7 +181,7 @@ def test_save_model_403_when_user_is_not_project_owner(session, approved_project
     payload = ISaveModel(name="x", description="d", projectId=approved_project_with_trusts["project"].id)
 
     with pytest.raises(HTTPException) as exc:
-        save_model(request=MagicMock(), payload=payload, db=session, user_id=other_user.id)
+        save_model(payload=payload, db=session, user_id=other_user.id)
 
     assert exc.value.status_code == 403
 
@@ -206,7 +204,7 @@ def test_save_model_400_when_project_not_approved(
 
     payload = ISaveModel(name="x", description="d", projectId=project.id)
     with pytest.raises(HTTPException) as exc:
-        save_model(request=MagicMock(), payload=payload, db=session, user_id=user.id)
+        save_model(payload=payload, db=session, user_id=user.id)
 
     assert exc.value.status_code == 400
     assert "not approved" in exc.value.detail
@@ -230,7 +228,7 @@ def test_save_model_400_when_no_approved_trusts(
 
     payload = ISaveModel(name="x", description="d", projectId=project.id)
     with pytest.raises(HTTPException) as exc:
-        save_model(request=MagicMock(), payload=payload, db=session, user_id=user.id)
+        save_model(payload=payload, db=session, user_id=user.id)
 
     assert exc.value.status_code == 400
     assert "No approved trusts" in exc.value.detail

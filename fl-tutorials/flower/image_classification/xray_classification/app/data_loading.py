@@ -37,10 +37,6 @@ class Lesion(BaseModel):
 class LesionDict(BaseModel):
     items: Sequence[Lesion]
 
-    def contains(self, element_value: str) -> bool:
-        """Return True if any lesion has this name."""
-        return any(item.lesion == element_value for item in self.items)
-
     def get_lesion_list(self) -> list[str]:
         """Return all lesion names in declaration order."""
         return [item.lesion for item in self.items]

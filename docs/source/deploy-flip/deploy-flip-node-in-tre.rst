@@ -123,10 +123,17 @@ Two communication pathways connect the FLIP node to the Central Hub (hosted on A
 
 Both pathways use **outbound-only** connections; the next section explains how.
 
-.. figure:: ../assets/tre/TRE_FLIP_diagram_steps.png
+.. figure:: ../assets/tre/flip-tre-deployment.svg
    :align: center
+   :width: 100%
+   :alt: Five workflow steps beside three zones. The Trust's data team sends a DAC-approved, anonymised extract of
+         its EHR and PACS through the TRE's ingress process into an OMOP project subset and a PACS project subset
+         inside the TRE. Inside the TRE, the FLIP node's data-access-api reads the OMOP subset and XNAT retrieves
+         studies from the PACS subset. trust-api polls the hub's flip-api over HTTPS 443, and the FL client connects
+         out to the FL server over TLS. Nothing connects in to the TRE.
 
-   FLIP TRE deployment: outbound-only connections from the FLIP node to the Central Hub.
+   A FLIP node in a TRE. Data comes in only through the TRE's own ingress; the node opens every connection to the
+   hub.
 
 Communication: outbound-only design
 -----------------------------------
@@ -261,8 +268,8 @@ The host must meet the prerequisites of a Docker Compose host
 (:doc:`deploy-flip-node-on-prem`). In a TRE you typically install these yourself rather than
 with the Ansible playbook:
 
-- Docker Engine (>= 24.0) in swarm mode (XNAT's Container Service runs its jobs as swarm services), and Docker
-  Compose (>= 2.40)
+- Docker Engine (>= 24.0) in swarm mode (XNAT's Container Service runs its jobs as swarm services), initialised on
+  loopback (:ref:`onprem-swarm-loopback`), and Docker Compose (>= 2.40)
 - NVIDIA driver (>= 580) and the NVIDIA Container Toolkit, for GPU work
 - Python 3.13
 - PostgreSQL client libraries (``postgresql-client``)
@@ -286,15 +293,24 @@ on a host without ``uv``. There, upgrade by hand: check out the release tag, set
 compose files and project name the bring-up used. XNAT's in-place upgrade (``make -C trust/xnat
 upgrade-xnat``) needs only ``make`` and Docker.
 
+Sample data
+-----------
+
+Set ``TRUST_DATA_SEED=false`` in the kit file before the node's first start. Otherwise the node fetches FLIP's
+synthetic patients from outside the TRE when it first starts, and loads them into its OMOP database and PACS, where
+they answer cohort queries beside the project's extract.
+
 Networking
 ----------
 
 Settle the questions on :ref:`readiness-network` first. Then allow the outbound connections
 in :ref:`deploy-trust-node-network`. No inbound connections are needed.
 
-The FL connection goes direct, not through an inspecting proxy (see below). If the TRE's firewall can
-allow it direct on 8002 but not on 443, the production default, set ``FL_EDGE_PORT_OVERRIDE=8002`` in the
-kit file; hub tooling never overwrites that key.
+The FL connection goes direct, not through an inspecting proxy (see below). Production kits dial 8002. If
+the TRE's firewall passes TLS only on 443, the FLIP team admits the node's address on production's 443
+listener and the kit file sets ``FL_EDGE_PORT_OVERRIDE=443``. If it opens 8002 and not 443, set
+``FL_EDGE_PORT_OVERRIDE=8002``, so the node stays on 8002 if the hub's default moves. Hub tooling never
+overwrites that key.
 
 The hub's HTTPS can go through a proxy that inspects it. Such a proxy re-signs each response with a
 certificate from the institution's own CA, which the TRE host trusts and a container does not. On a Docker
@@ -345,8 +361,8 @@ reading AzureTRE v0.29.1 (September 2026) and cover what differs from the requir
   Docker from cloud-init on Ubuntu 22.04; a workspace service of its own is the longer-lived option. FLIP's Azure
   VM Terraform (:doc:`deploy-flip-node-azure`) does not drop in, because it creates its own network and kit drop.
 - **Open the FL port at both layers.** A workspace's network security group allows outbound internet traffic on
-  443 only. That covers the production FL port (443); any other (8003 on staging, or an ``FL_EDGE_PORT_OVERRIDE``)
-  needs an outbound NSG rule. Either way the FL endpoint needs a firewall rule. The firewall runs no DNS proxy, so
+  443 only. The FL port (8002 on production, 8003 on staging) needs an outbound NSG rule, unless the node dials
+  production's 443 listener. Either way the FL endpoint needs a firewall rule. The firewall runs no DNS proxy, so
   that rule names the FL endpoint's fixed IP addresses, not its hostname.
 - **Allow the HTTPS hosts in the firewall.** Add the 443 hosts from :ref:`deploy-trust-node-network` as rules in
   the template's ``pipeline`` section (AzureTRE's
@@ -477,8 +493,9 @@ and one of them does nothing until you turn it on.
    * - Model updates, FLARE backend
      - Every round
      - Each update is reduced before it leaves the node: a share of the values is discarded
-       rather than transmitted. FLIP applies this itself, and the researcher's uploaded code
-       cannot switch it off or weaken it.
+       rather than transmitted. FLIP applies this itself, and a job's settings cannot switch it
+       off or weaken it. The job's own code runs beside the filter, though, so reviewing that
+       code before approval remains the control on what the code does.
      - FLIP, on every training job
    * - Model updates, Flower backend
      - Every round
@@ -490,8 +507,9 @@ and one of them does nothing until you turn it on.
      - Every round
      - **The control you own.** On the FLARE backend a trust can apply its own reduction to
        every update leaving its node. It is set in the configuration file the trust holds
-       locally, no submitted job can override or weaken it, and a node whose setting is
-       invalid refuses to start rather than sending updates unprotected.
+       locally, a job's settings cannot override or weaken it (the job's code is a matter for
+       review, as above), and a node whose setting is invalid refuses to start rather than
+       sending updates unprotected.
      - You -- **inactive until enabled**
    * - Cohort results
      - On each query
@@ -500,8 +518,10 @@ and one of them does nothing until you turn it on.
      - You, in your node's configuration
    * - All of the above
      - Continuously
-     - The channel is mutually authenticated and outbound-only. FLIP nodes deliberately hold
-       no Central Hub credentials, so a compromised node yields no access to the platform.
+     - The channel is mutually authenticated and outbound-only. The FL client, which runs the
+       researcher's code, holds no Central Hub credentials. The node's trust service holds one
+       key that works for this trust alone, and a new key can be issued at any time, which
+       cuts off the old one.
      - FLIP
 
 .. admonition:: If you permit training, enable your own site control

@@ -178,21 +178,6 @@ def _get_superlink_health_url() -> str:
     return f"{scheme}://{address}/health"
 
 
-def _get_healthcheck_timeout_seconds() -> float:
-    raw_value = os.getenv("FLOWER_HEALTHCHECK_TIMEOUT_SECONDS", "1.0").strip()
-    try:
-        timeout = float(raw_value)
-        if timeout <= 0:
-            raise ValueError("timeout must be positive")
-        return timeout
-    except ValueError:
-        logger.warning(
-            "Invalid FLOWER_HEALTHCHECK_TIMEOUT_SECONDS='%s'. Falling back to 1.0 seconds.",
-            raw_value,
-        )
-        return 1.0
-
-
 def _get_seconds(name: str, default: float) -> float:
     """A positive number of seconds from the environment, or ``default`` (with a warning) when it is not one."""
     raw_value = os.getenv(name, "").strip()
@@ -945,7 +930,7 @@ def health() -> HealthResponse:
 )
 def check_server_status() -> ServerInfoModel:
     superlink_health_url = _get_superlink_health_url()
-    timeout_seconds = _get_healthcheck_timeout_seconds()
+    timeout_seconds = _get_seconds("FLOWER_HEALTHCHECK_TIMEOUT_SECONDS", 1.0)
 
     if not superlink_health_url:
         logger.warning("SUPERLINK_ADDRESS is not configured.")

@@ -96,7 +96,7 @@ def get_projects_paginated_orm(
             func.lower(Projects.name).like(f"%{search_str.lower()}%"),
             func.lower(Projects.description).like(f"%{search_str.lower()}%"),
         )
-        base_conditions.append(search_condition)  # type: ignore
+        base_conditions.append(search_condition)
 
     # Owner filter condition
     if filter_owner_id:
@@ -119,7 +119,7 @@ def get_projects_paginated_orm(
     # pulls the owner's display name in the same round-trip — same pattern
     # used in _load_latest_query_per_project for Queries.created_by.
     projects_query = (
-        select(Projects, profile_display_name())  # type: ignore[call-overload]
+        select(Projects, profile_display_name())
         .outerjoin(
             ProjectUserAccess,
             and_(ProjectUserAccess.project_id == Projects.id, ProjectUserAccess.user_id == user_id),

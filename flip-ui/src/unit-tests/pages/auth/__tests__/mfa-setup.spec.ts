@@ -208,7 +208,8 @@ describe("mfa-setup page", () => {
             expect(auth.confirmTotpSetup).toHaveBeenCalledWith("123456");
             expect(auth.verifyTotpSetup).not.toHaveBeenCalled();
             const store = useAuthStore();
-            expect(store.confirmedUser).toBe(true);
+            expect(store.signInStep).toBe(SignInStep.DONE);
+            expect(store.user).not.toBeNull();
             // The spent secret is not kept around to be re-rendered.
             expect(store.totpSetup).toBeNull();
             expect(mockViewProjects).toHaveBeenCalledTimes(1);

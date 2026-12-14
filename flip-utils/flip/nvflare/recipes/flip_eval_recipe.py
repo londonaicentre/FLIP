@@ -11,12 +11,9 @@
 
 """Recipe describing a FLIP evaluation job that drives the evaluator via the FLARE Client API.
 
-This replaced the retired legacy ``evaluation`` job type. Where the legacy app paired the
-``RUN_EVALUATOR`` executor with a bespoke ``ModelEval`` + ``EvaluationPTModelLocator`` server flow
-(broadcasting *all* uploaded checkpoints to clients as one ``DataKind.COLLECTION`` DXO — all four
-classes deleted with the Executor syntax), this recipe broadcasts each uploaded model as its own
-single-model ``validate`` task and reuses the same cross-site validation path the
-:class:`~flip.nvflare.recipes.FlipFedAvgRecipe` already drives for its ``validate`` phase:
+This recipe broadcasts each uploaded model as its own single-model ``validate`` task and reuses the
+cross-site validation path the :class:`~flip.nvflare.recipes.FlipFedAvgRecipe` drives for its
+``validate`` phase:
 
 * server: FLARE's stock ``GlobalModelEval`` (which never requests client models)
   loads each checkpoint named in ``config.json['models']`` via
@@ -27,13 +24,12 @@ single-model ``validate`` task and reuses the same cross-site validation path th
   the run dir to S3.
 * client: the stock ``ClientAPIExecutor`` (in-process mode) runs the evaluator script, which is the
   canonical Client-API ``is_evaluate()`` loop — receive the global model, score it on local data, send
-  back an aggregate-only metrics ``FLModel``. No ``Executor``/``Shareable`` plumbing, no ``COLLECTION``
-  unwrap.
+  back an aggregate-only metrics ``FLModel``. No ``Executor``/``Shareable`` plumbing.
 
 The recipe runs identically across SimEnv/PocEnv/ProdEnv and exports the standard FLARE FedJob layout
 for the FLIP-API, exactly like :class:`FlipFedAvgRecipe`. ``model_id`` is resolved lazily by the FLIP
-components from ``meta.json['custom_props']['model_id']`` (written here for SimEnv/PocEnv; overwritten by
-the FLIP-API in production).
+components: from the app's ``config.json`` ``FLIP_MODEL_ID``, which the FLIP-API writes in production, else
+from ``meta.json['custom_props']['model_id']``, which this recipe writes for SimEnv/PocEnv.
 """
 
 from __future__ import annotations
@@ -63,7 +59,7 @@ from flip.nvflare.recipes.base import FlipRecipe
 from flip.nvflare.runtime import FLIP_CUSTOM_PROPS_KEY, FLIP_MODEL_ID_KEY
 
 # Default UUID used by SimEnv/PocEnv runs when the caller doesn't pass one. Pinned so dev runs are
-# reproducible. Production runs override this via meta.json['custom_props']['model_id'].
+# reproducible. Production runs override this via the app's config.json (FLIP_MODEL_ID).
 _DEV_MODEL_ID = "00000000-0000-0000-0000-000000000001"
 
 
@@ -183,9 +179,9 @@ class FlipEvalRecipe(FlipRecipe):
         """Export the job using FLARE's standard FedJob layout.
 
         Produces ``<job_dir>/<job_name>/{meta.json, app/config/, app/custom/}`` — the same structure
-        FLARE's admin client uploads to the cluster. The FLIP-API consumes this directory, optionally
-        rewrites ``meta.json['custom_props']`` with the real model_id at submit time, and forwards the
-        job to the fl-server stack.
+        FLARE's admin client uploads to the cluster. The FLIP-API consumes this directory, writes the
+        real model_id into the app's ``config.json`` at submit time, and forwards the job to the
+        fl-server stack.
         """
         self.job.export_job(str(job_dir))
         self._write_client_config_params(Path(job_dir))

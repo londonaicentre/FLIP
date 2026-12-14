@@ -41,6 +41,7 @@ describe("docs: automatic upgrades on My Trust", () => {
 
         let policy: Record<string, unknown> = {
             enabled: true,
+            agentSeen: true,
             targetRelease: "v1.3.0",
             currentRelease: "v1.2.0",
             windowStart: "01:00",

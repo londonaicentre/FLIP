@@ -23,7 +23,7 @@ include ../env_mode.mk
 # deploy env files can run them. Any other goal, alone or beside these, keeps every guard (FLIP#1440).
 # `override`, and trusting MAKECMDGOALS only when make set it, keep the switch out of reach of the
 # command line, MAKEFLAGS and the environment: one variable must not turn off the account guard.
-override STATIC_GOALS := lint fmt-check tflint-lint checkov-lint help trigger-builds
+override STATIC_GOALS := lint fmt-check tflint-lint checkov-lint test help trigger-builds
 _GOALS_FROM_OUTSIDE := $(or $(findstring environment,$(origin MAKECMDGOALS)),$(findstring command,$(origin MAKECMDGOALS)),$(findstring override,$(origin MAKECMDGOALS)))
 override STATIC_ONLY := $(if $(_GOALS_FROM_OUTSIDE),,$(if $(MAKECMDGOALS),$(if $(filter-out $(STATIC_GOALS),$(MAKECMDGOALS)),,yes)))
 # Goals that hand TF_VAR inputs to Terraform. An input only Terraform reads is checked for these alone, so
@@ -35,10 +35,9 @@ ifeq ($(STATIC_ONLY),)
 $(if $(IS_DEPLOYED),,$(error HUB=stag or HUB=prod is required: these targets act on a deployed hub, and an unset HUB means development))
 endif
 
-# The trust node's two deployment shapes live beside the trust compose files, not in
-# this provider (#1213). Spelled once; every recipe that reaches them goes through these.
+# The on-prem trust's Ansible lives beside the trust compose files, not in this
+# provider (#1213). Spelled once; every recipe that reaches it goes through this.
 REPO_ROOT := $(abspath $(dir $(firstword $(MAKEFILE_LIST)))../..)
-HELM_CHART_DIR := $(REPO_ROOT)/trust/deploy/helm
 ONPREM_ANSIBLE_DIR := $(REPO_ROOT)/trust/deploy/ansible
 
 ifneq ($(IS_DEPLOYED),)
@@ -246,7 +245,7 @@ export TF_VAR_FLIP_DEMO_BUCKET_NAME=${FLIP_DEMO_BUCKET_NAME}
 # flip-api / fl-* env vars consumed by the ECS task definitions (locals.tf) —
 # the canonical definition of production container config (#936). The prod
 # compose files mirror a subset as the local prod-image harness only; the hub
-# no longer deploys on EC2+compose.
+# does not deploy on EC2+compose.
 export TF_VAR_TRUST_API_KEY_HEADER=${TRUST_API_KEY_HEADER}
 export TF_VAR_FL_ADMIN_DIRECTORY=${FL_ADMIN_DIRECTORY}
 export TF_VAR_ENFORCE_MFA=${ENFORCE_MFA}
@@ -297,6 +296,13 @@ fmt-check: ## terraform fmt -check over this tree (CI's fmt step)
 tflint-lint: ## Static tflint lint (terraform recommended preset + AWS ruleset, .tflint.hcl) — no credentials needed
 	bash scripts/tflint_lint.sh
 
+# The packages are named here, not synced from pyproject.toml: its dev group pulls ansible-core and
+# pyqt5, which the suite does not use. diagrams is imported when test_architecture_diagram.py is collected.
+PYTEST_ARGS ?= -q
+.PHONY: test
+test: ## The pytest suite under tests/ (static checks on templates, scripts and Terraform source) — no env file or credentials needed
+	uv run --no-project --with pytest --with jinja2 --with click --with diagrams --with pyyaml pytest tests/ $(PYTEST_ARGS)
+
 .PHONY: checkov-lint
 checkov-lint: ## Static checkov security lint (IAM policy content + promoted posture checks) over this Terraform tree — no credentials or init needed (FLIP#1052, FLIP#1058)
 	bash scripts/checkov_lint.sh
@@ -331,8 +337,8 @@ init: ## Initialize Terraform configuration
 # Hand the resolved TF_VAR_* environment to a caller that runs terraform directly.
 #
 # The Terraform-input mapping lives in this Makefile and nowhere else: it derives
-# TF_VAR_environment from HUB, hard-codes the VPC/subnet CIDRs, resolves the FL
-# image names through deploy/fl_backend.mk and picks the kit date for FL_BACKEND.
+# TF_VAR_environment from HUB, resolves the FL image names through
+# deploy/fl_backend.mk and picks the kit date for FL_BACKEND.
 # CI runs `op5dev/tf-via-pr`, which invokes terraform directly rather than through
 # make, so it needs those values in its own environment — this target hands them
 # over instead of CI re-deriving the mapping and drifting from a laptop plan:
@@ -538,7 +544,7 @@ HELP_TERRAFORM := init plan apply refresh force-unlock print-tf-env update-env p
 	destroy full-deploy
 HELP_DEPLOY := trigger-builds deploy-centralhub rollback-centralhub deploy-ui deploy-demo status
 HELP_TRUSTS := register-trusts rotate-trust-keys delete-trust package-onprem-trust-kit add-fl-kits provision-local-trust
-HELP_CHECKS := lint fmt-check tflint-lint checkov-lint prettier help
+HELP_CHECKS := lint fmt-check tflint-lint checkov-lint test prettier help
 HELP_CHANGES := apply refresh force-unlock apply-cert destroy-cert destroy full-deploy deploy-centralhub \
 	rollback-centralhub deploy-ui deploy-demo register-trusts rotate-trust-keys delete-trust add-fl-kits
 
@@ -555,7 +561,7 @@ help: ## Show this help message
 	$(call help_group,Terraform:,$(HELP_TERRAFORM))
 	$(call help_group,Images and services:,$(HELP_DEPLOY))
 	$(call help_group,Trusts and FL kits:,$(HELP_TRUSTS))
-	$(call help_group,Checks (lint and its parts need no credentials):,$(HELP_CHECKS))
+	$(call help_group,Checks (lint, its parts and test need no credentials):,$(HELP_CHECKS))
 
 REGISTER_KIT_FILES = $(if $(KIT),$(KIT_FILE),$(sort $(wildcard $(REPO_ROOT)/trust/.env.*.$(ENV))))
 

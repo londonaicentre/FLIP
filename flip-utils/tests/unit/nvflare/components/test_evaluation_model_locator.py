@@ -14,9 +14,13 @@ import os
 import tempfile
 from unittest.mock import MagicMock, patch
 
+import numpy as np
+import pytest
+import torch
 from nvflare.apis.dxo import DataKind
 
 from flip.constants import FlipMetaKey
+from flip.export.checkpoint import save_safetensors
 from flip.nvflare.components.pt_model_locator import EvaluationModelLocator
 
 
@@ -47,10 +51,11 @@ class TestEvaluationModelLocator:
         assert locator.models is None
 
     @patch("flip.nvflare.components.pt_model_locator.torch")
-    def test_get_model_names_reads_config(self, mock_torch):
+    @patch("flip.nvflare.components.pt_model_locator.load_checkpoint")
+    def test_get_model_names_reads_config(self, mock_load, mock_torch):
         config = {"models": {"monai_spleen_unet": {"checkpoint": "model.pt", "path": "unet"}}}
         mock_torch.cuda.is_available.return_value = False
-        mock_torch.load.return_value = {"state_dict": "data"}
+        mock_load.return_value = {"state_dict": "data"}
 
         with tempfile.TemporaryDirectory() as tmpdir:
             custom_dir = _write_config(tmpdir, config)
@@ -65,10 +70,11 @@ class TestEvaluationModelLocator:
     @patch("flip.nvflare.components.pt_model_locator.torch")
     @patch("flip.nvflare.components.pt_model_locator.PTModelPersistenceFormatManager")
     @patch("flip.nvflare.components.pt_model_locator.model_learnable_to_dxo")
-    def test_locate_model_returns_weights_dxo(self, mock_to_dxo, mock_persistence_cls, mock_torch):
+    @patch("flip.nvflare.components.pt_model_locator.load_checkpoint")
+    def test_locate_model_returns_weights_dxo(self, mock_load, mock_to_dxo, mock_persistence_cls, mock_torch):
         config = {"models": {"monai_spleen_unet": {"checkpoint": "model.pt", "path": "unet"}}}
         mock_torch.cuda.is_available.return_value = False
-        mock_torch.load.return_value = {"layer.weight": "data"}
+        mock_load.return_value = {"layer.weight": "data"}
         mock_persistence_cls.return_value.to_model_learnable.return_value = MagicMock()
         weights_dxo = MagicMock()
         weights_dxo.data_kind = DataKind.WEIGHTS
@@ -95,10 +101,11 @@ class TestEvaluationModelLocator:
         assert type(meta_key) is str
 
     @patch("flip.nvflare.components.pt_model_locator.torch")
-    def test_locate_unknown_model_returns_none(self, mock_torch):
+    @patch("flip.nvflare.components.pt_model_locator.load_checkpoint")
+    def test_locate_unknown_model_returns_none(self, mock_load, mock_torch):
         config = {"models": {"monai_spleen_unet": {"checkpoint": "model.pt", "path": "unet"}}}
         mock_torch.cuda.is_available.return_value = False
-        mock_torch.load.return_value = {"state_dict": "data"}
+        mock_load.return_value = {"state_dict": "data"}
 
         with tempfile.TemporaryDirectory() as tmpdir:
             custom_dir = _write_config(tmpdir, config)
@@ -154,7 +161,8 @@ class TestEvaluationModelLocator:
 
     @patch("flip.nvflare.components.pt_model_locator.FlipConstants")
     @patch("flip.nvflare.components.pt_model_locator.torch")
-    def test_falls_back_to_staged_server_checkpoint(self, mock_torch, mock_constants):
+    @patch("flip.nvflare.components.pt_model_locator.load_checkpoint")
+    def test_falls_back_to_staged_server_checkpoint(self, mock_load, mock_torch, mock_constants):
         """Checkpoint absent from custom/ is loaded from <SERVER_CHECKPOINT_ROOT>/<model_id>/
         (the FL API's de-bundled staging volume), with model_id resolved lazily from meta.json
         custom_props — the production path where the checkpoint never reaches the clients."""
@@ -163,7 +171,7 @@ class TestEvaluationModelLocator:
         model_id = "0a1b2c3d-1111-2222-3333-444455556666"
         config = {"models": {"arkplus": {"checkpoint": "model.pt", "path": "swin"}}}
         mock_torch.cuda.is_available.return_value = False
-        mock_torch.load.return_value = {"state_dict": "data"}
+        mock_load.return_value = {"state_dict": "data"}
         mock_constants.LOCAL_DEV = False
 
         with tempfile.TemporaryDirectory() as tmpdir, tempfile.TemporaryDirectory() as shared_root:
@@ -185,11 +193,12 @@ class TestEvaluationModelLocator:
             names = locator.get_model_names(fl_ctx)
 
         assert names == ["arkplus"]
-        mock_torch.load.assert_called_once_with(staged_path, weights_only=True, map_location="cpu")
+        mock_load.assert_called_once_with(staged_path, device="cpu")
 
     @patch("flip.nvflare.components.pt_model_locator.FlipConstants")
     @patch("flip.nvflare.components.pt_model_locator.torch")
-    def test_staged_fallback_missing_everywhere_logs_error_and_skips(self, mock_torch, mock_constants):
+    @patch("flip.nvflare.components.pt_model_locator.load_checkpoint")
+    def test_staged_fallback_missing_everywhere_logs_error_and_skips(self, mock_load, mock_torch, mock_constants):
         """model_id resolves but the checkpoint is neither bundled nor staged → the error names both
         candidate paths and the model is skipped (no crash)."""
         from nvflare.apis.fl_constant import FLContextKey
@@ -214,7 +223,7 @@ class TestEvaluationModelLocator:
             names = locator.get_model_names(fl_ctx)
 
         assert names == []
-        mock_torch.load.assert_not_called()
+        mock_load.assert_not_called()
         locator.log_error.assert_called_once()
         assert "Tried bundled path" in str(locator.log_error.call_args)
 
@@ -239,3 +248,32 @@ class TestEvaluationModelLocator:
         assert names == []
         locator.log_error.assert_called_once()
         assert "model_id" in str(locator.log_error.call_args)
+
+
+class TestEvaluationModelLocatorReadsBothFormats:
+    """Unmocked: a .safetensors checkpoint reaches the clients as the same weights as its .pt twin (FLIP#2547)."""
+
+    WEIGHTS = {"layer.weight": torch.arange(4.0).reshape(2, 2), "bn.num_batches_tracked": torch.tensor(3)}
+
+    @pytest.mark.parametrize(
+        "checkpoint",
+        [dict(WEIGHTS), {"model": dict(WEIGHTS), "train_conf": {"train": {"model": "Net"}}}],
+        ids=["bare", "persistence"],
+    )
+    def test_safetensors_and_pt_broadcast_the_same_weights(self, checkpoint):
+        broadcasts = {}
+        for file_name in ("model.pt", "model.safetensors"):
+            with tempfile.TemporaryDirectory() as tmpdir:
+                custom_dir = _write_config(tmpdir, {"models": {"m": {"checkpoint": file_name}}})
+                path = os.path.join(custom_dir, file_name)
+                if file_name.endswith(".pt"):
+                    torch.save(checkpoint, path)
+                else:
+                    save_safetensors(checkpoint, path)
+                dxo = EvaluationModelLocator().locate_model("m", _fl_ctx_for(tmpdir))
+            broadcasts[file_name] = dxo.data
+
+        pt, st = broadcasts["model.pt"], broadcasts["model.safetensors"]
+        assert pt.keys() == st.keys() == self.WEIGHTS.keys()
+        for key in pt:
+            np.testing.assert_array_equal(pt[key], st[key])

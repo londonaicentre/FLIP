@@ -23,7 +23,7 @@ describe("docs: delete model", () => {
 
         cy.login();
         cy.intercept("GET", "/projects/*", { fixture: "project/getApprovedProject" });
-        cy.intercept("POST", `/step/model/${modelId}`, { fixture: "model/getModel" }).as("getModel");
+        cy.intercept("GET", `/model/${modelId}`, { fixture: "model/getModel" }).as("getModel");
         cy.intercept("GET", `/model/${modelId}/logs`, []);
         cy.intercept("GET", "/projects/*/models?pageSize=5", { fixture: "model/getLatestModels" });
         cy.intercept("DELETE", `/model/${modelId}`, {

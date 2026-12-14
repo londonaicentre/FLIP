@@ -13,7 +13,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlmodel import Session
 
 from flip_api.auth.auth_utils import has_permissions
@@ -40,7 +40,6 @@ router = APIRouter(prefix="/users", tags=["user_services"])
 def update_user_endpoint(
     user_id: UUID,
     user_update: UpdateUser,
-    request: Request,
     db: Session = Depends(get_session),
     token_id: UUID = Depends(verify_token),
     idp: IdentityProvider = Depends(get_identity_provider),
@@ -53,7 +52,6 @@ def update_user_endpoint(
     Args:
         user_id (UUID): The ID of the user to update
         user_update (UpdateUser): The user fields to update
-        request (Request): The FastAPI request object
         db (Session): The database session
         token_id (UUID): The ID of the token used for authentication
         idp (IdentityProvider): The configured identity provider

@@ -609,7 +609,7 @@ class EnsureSeeded(unittest.TestCase):
         own = "ps -q -f label=com.docker.compose.project=flip-trust -f label=com.docker.compose.service=omop-db"
         assert own in asked
         assert "exec cid psql -U site_user -d site_db -tAc SELECT 1 FROM omop.image_occurrence LIMIT 1" in asked
-        assert "-u o:p http://127.0.0.1:8099/statistics" in asked, asked
+        assert "-u o:p http://127.0.0.1:18099/statistics" in asked, asked  # Orthanc's loopback port (FLIP#2549)
         assert self.OMOP_SEED in out, out
         assert self.PACS_SEED in out, out
         assert "CLEAR=" not in _command(out, self.PACS_SEED), "an empty PACS has nothing to clear"
@@ -740,6 +740,21 @@ class MonaiLabelArchive(unittest.TestCase):
 
     def test_a_trust_without_monai_label_recreates_nothing(self):
         assert "--force-recreate" not in dry_run("up-trust")
+
+
+class MonaiLabelPublicUrl(unittest.TestCase):
+    """web-proxy serves MONAI Label over https, and the https viewer blocks an http one (FLIP#2549)."""
+
+    def test_an_http_public_url_is_refused_before_anything_starts_or_upgrades(self):
+        kit = MONAI_KIT + "MONAI_LABEL=true\nMONAI_LABEL_PUBLIC_URL=http://10.0.0.5:8030\n"
+        for target in ("up-trust", "_upgrade-trust-apply"):
+            result = run_target(target, kit=kit, dry=True)
+            assert result.returncode != 0, f"{target} accepted it:\n{result.stdout}"
+            assert "https://10.0.0.5:8030" in result.stderr, result.stderr
+
+    def test_an_https_public_url_and_a_trust_without_monai_label_pass(self):
+        dry_run("up-trust", kit=MONAI_KIT + "MONAI_LABEL=true\nMONAI_LABEL_PUBLIC_URL=https://10.0.0.5:8030\n")
+        dry_run("up-trust", kit=KIT + "MONAI_LABEL=false\nMONAI_LABEL_PUBLIC_URL=http://10.0.0.5:8030\n")
 
 
 SITE_CA_KIT = KIT + "SITE_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt\n"
@@ -1236,6 +1251,30 @@ class DownUnregisteredKitTests(unittest.TestCase):
         out = dry_run("down-trust")
         assert "-p flip-trust down --remove-orphans" in out, out
         assert "down-xnat" in out, out
+
+
+class OrthancLoopbackPort(unittest.TestCase):
+    """Orthanc's plain HTTP sits on the host's loopback at PACS_LOOPBACK_PORT, PACS_UI_PORT + 10000 unless the
+    kit sets it: PACS_UI_PORT is web-proxy's HTTPS listener, which is not up before the XNAT stack (FLIP#2549)."""
+
+    def test_wait_pacs_asks_the_loopback_port(self):
+        out = dry_run("wait-pacs")
+        assert "http://127.0.0.1:18099/system" in out, out
+
+    def test_the_kit_can_name_the_loopback_port(self):
+        out = dry_run("wait-pacs", kit=KIT + "PACS_LOOPBACK_PORT=28099\n")
+        assert "http://127.0.0.1:28099/system" in out, out
+
+    def test_seeding_is_given_the_loopback_port(self):
+        out = dry_run("seed-orthanc", "PROJECTS=p")
+        assert "PACS_LOOPBACK_PORT=18099" in out, out
+
+    def test_a_port_that_gives_no_loopback_port_is_refused(self):
+        """Not a number, or past 65535 once 10000 is added: Compose would publish Orthanc on a random port."""
+        for line in ("PACS_UI_PORT=pacs\n", "PACS_UI_PORT=60000\n", "PACS_LOOPBACK_PORT=70000\n"):
+            result = run_target("wait-pacs", kit=KIT + line, dry=True)
+            assert result.returncode != 0, f"{line.strip()} accepted:\n{result.stdout}"
+            assert "PACS_LOOPBACK_PORT" in result.stderr, result.stderr
 
 
 if __name__ == "__main__":

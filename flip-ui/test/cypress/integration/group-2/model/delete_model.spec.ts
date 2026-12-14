@@ -28,7 +28,7 @@ describe.skip("Delete Model: Researcher & Owner", () => {
             .as("getPermissions");
         cy.intercept("GET", "/projects/*", { fixture: "project/getApprovedProject" })
             .as("getProject");
-        cy.intercept("POST", `/step/model/${validModel.id}`, { fixture: "model/getModel" })
+        cy.intercept("GET", `/model/${validModel.id}`, { fixture: "model/getModel" })
             .as("getModel");
         cy.intercept("GET", `/model/${validModel.id}/logs`, [])
             .as("getLogs");
@@ -101,7 +101,7 @@ describe("Delete Model: With Permissions", () => {
             .as("getPermissions");
         cy.intercept("GET", "/projects/*", { fixture: "project/getApprovedProject" })
             .as("getProject");
-        cy.intercept("POST", `/step/model/${validModel.id}`, { fixture: "model/getModel" })
+        cy.intercept("GET", `/model/${validModel.id}`, { fixture: "model/getModel" })
             .as("getModel");
         cy.intercept("GET", `/model/${validModel.id}/logs`, [])
             .as("getLogs");
@@ -178,7 +178,7 @@ describe.skip("Delete Model: User", () => {
             .as("getPermissions");
         cy.intercept("GET", "/projects/*", { fixture: "project/getApprovedProjectUser" })
             .as("getProject");
-        cy.intercept("POST", `/step/model/${validModel.id}`, { fixture: "model/getModel" })
+        cy.intercept("GET", `/model/${validModel.id}`, { fixture: "model/getModel" })
             .as("getModel");
         cy.intercept("GET", `/model/${validModel.id}/logs`, [])
             .as("getLogs");

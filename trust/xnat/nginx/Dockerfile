@@ -13,17 +13,21 @@
 ARG NGINX_VERSION
 FROM nginx:${NGINX_VERSION}
 
-# Copy your custom nginx.conf into the correct location
-# This will overwrite the nginx.conf included in the base image
+# The trust's web proxy (FLIP#2549). openssl: 30-web-tls.sh makes the certificate when the site gives none.
+RUN apk add --no-cache openssl
+
 COPY custom-nginx.conf /etc/nginx/nginx.conf
+# Run by the base image's entrypoint, in this order, before nginx starts.
+COPY --chmod=755 30-web-tls.sh 40-web-proxy-listeners.sh /docker-entrypoint.d/
 
 # Fix permissions while still root: cache dirs and the pid file are created
 # by the base image owned by root; the nginx user needs write access to them.
+# Compose runs the image as the kit's FLIP_UID instead; either way it writes only under /tmp
+# (custom-nginx.conf) and its certificate folder, /etc/nginx/tls (30-web-tls.sh).
 RUN chmod 644 /etc/nginx/nginx.conf \
     && chown -R nginx:nginx /var/cache/nginx /var/log/nginx \
     && touch /run/nginx.pid \
     && chown nginx:nginx /run/nginx.pid
 
 # Drop root privileges: the nginx user exists in the base image.
-# NET_BIND_SERVICE is granted in compose to allow binding to port 80 as non-root.
 USER nginx

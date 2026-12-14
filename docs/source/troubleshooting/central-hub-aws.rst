@@ -147,9 +147,17 @@ kit fails if a copy mixes files from two provisioning runs (certificates beside 
 
 .. _ts-hub-fl-clients-lost:
 
-Trusts lose their FL connection after a hub deployment
-======================================================
+Training stopped, or trusts lost their FL connection, after a hub deployment
+============================================================================
 
-**Cause.** Deploying the hub restarts the FL server. NVIDIA FLARE clients reconnect on their own.
+**Cause.** Deploying the hub replaces the FL server. Any training run under way is lost with it: its model stays at
+*Running* and its FL net stays busy, so no queued job can use that net. The trusts' FL clients reconnect on
+their own.
 
-**Fix.** Usually none. If a trust does not come back, see :ref:`ts-fl-target-unreachable`.
+**Prevention.** Turn on :ref:`deployment-mode` before a hub deploy and wait for the running job, if any, to finish.
+
+**Fix.**
+
+- For a model stuck at *Running*, click **Stop Training** on its page (:ref:`user-training`). The new FL
+  server knows no such run, so this frees the net. Then start training again.
+- If a trust does not reconnect, see :ref:`ts-fl-target-unreachable`.

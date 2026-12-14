@@ -48,7 +48,7 @@
             </div>
             <div class="sm:grid sm:grid-cols-3 sm:gap-4 sm:items-center sm:pt-5">
                 <label for="enriched" class="block text-sm font-medium text-gray-700 dark:text-gray-300 sm:col-span-2 sm:mt-px sm:pt-2">
-                    Dataset enriched
+                    {{ hasImaging ? "Dataset enriched" : "Data ready" }}
                     <div class="mr-2 text-sm text-gray-500 dark:text-gray-300">
                         {{ hasImaging
                             ? "Confirm your dataset has been enriched as required before training"
@@ -61,7 +61,9 @@
                         value="true"
                         data-test="data-enrichment-btn"
                         :disabled="disabled"
-                        :label="{ enabled: 'Dataset Enriched', disabled: 'Dataset Not Enriched' }"
+                        :label="hasImaging
+                            ? { enabled: 'Dataset Enriched', disabled: 'Dataset Not Enriched' }
+                            : { enabled: 'Data Ready', disabled: 'Data Not Ready' }"
                     />
                 </div>
             </div>

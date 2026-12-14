@@ -15,53 +15,6 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class CohortResultsAge(BaseModel):
-    """Model for age statistics in cohort results."""
-
-    mean: float
-
-
-class CohortResultsGender(BaseModel):
-    """Model for gender statistics in cohort results."""
-
-    male: int
-    female: int
-    MissingData: int
-
-
-class CohortResultsClientVisit(BaseModel):
-    """Model for client visit statistics in cohort results."""
-
-    Inpatient: int
-    Emergency: int
-    MissingData: int
-
-
-class ResultsStats(BaseModel):
-    """Model for results statistics in cohort results."""
-
-    TotalCount: int
-    Age: CohortResultsAge
-    Gender: CohortResultsGender
-    ClientVisit: CohortResultsClientVisit
-
-
-class ReceivedCohortResults(BaseModel):
-    """Model for received cohort results."""
-
-    project_id: str
-    query_id: str
-    trust_id: str
-    QueryName: str
-    Result: ResultsStats
-
-
-class CohortResultDataResponse(BaseModel):
-    """Response model for cohort result data."""
-
-    data: str
-
-
 class Results(BaseModel):
     """Model for individual results in OMOP trust results."""
 
@@ -109,23 +62,6 @@ class OmopCohortResultsResponse(BaseModel):
     )
 
 
-class OMOPDbResult(BaseModel):
-    """Model for OMOP database results."""
-
-    stats: str
-
-
-# Additional models from the first part of the file
-class SubmitCohortQuery(BaseModel):
-    """Model for submitting a cohort query."""
-
-    authenticationToken: str = Field(..., description="This is passed across to the trusts for authentication")
-    query: str
-    name: str
-    project_id: UUID
-    query_id: UUID
-
-
 class SubmitCohortQueryBody(BaseModel):
     """Model for the body of a cohort query submission."""
 
@@ -165,10 +101,3 @@ class CohortQueryInput(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-
-
-class SubmitCohortQueryInput(CohortQueryInput):
-    """Input model for submitting a cohort query with authentication token."""
-
-    authenticationToken: str
-    query_id: UUID

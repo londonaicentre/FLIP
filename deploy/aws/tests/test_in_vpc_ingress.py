@@ -112,12 +112,6 @@ def test_the_callback_rule_is_replaced_without_a_gap() -> None:
     source = _sources()["ecs_sg.tf"]
     rule = hcl_block(source, 'resource "aws_security_group_rule" "ecs_flip_api_ingress_fl_server_http"')
     assert re.search(r"create_before_destroy\s*=\s*true", rule), rule
-    # The FLIP#2168 rename; drop this assertion with the moved block.
-    assert re.search(
-        r"moved\s*\{\s*from\s*=\s*aws_security_group_rule\.ecs_flip_api_ingress_vpc_http\s*"
-        r"to\s*=\s*aws_security_group_rule\.ecs_flip_api_ingress_fl_server_http\s*\}",
-        source,
-    )
 
 
 def test_internal_nlb_cidr_rules_are_the_edge_path_only() -> None:

@@ -96,9 +96,6 @@ describe("Register User Modal", () => {
             }
         });
         // The role chooser is a single-select Listbox, tagged data-test="role-select".
-        // (It was a multi-select AiChipSelect until 84a2004f; that component was
-        // deleted as dead code in FLIP#1063, so the old negative assertion against
-        // data-test="chip-select" could no longer fail and has been dropped.)
         expect(component.find("[data-test=\"role-select\"]").exists()).toBe(true);
         component.unmount();
     });
@@ -346,9 +343,9 @@ describe("Register User Modal", () => {
             });
         });
 
-        // FLIP#1854: clearing the role on close used to write an empty role
-        // after the form reset; that write validated the field, so Role turned
-        // red while the dialog faded out.
+        // FLIP#1854: clearing the role on close must not write an empty role
+        // after the form reset; that write would validate the field, so Role
+        // would turn red while the dialog fades out.
         describe("closing the dialog", () => {
             // vee-validate runs schema validation on a short timer, so the late
             // error only lands a few ms after close(); wait past it.

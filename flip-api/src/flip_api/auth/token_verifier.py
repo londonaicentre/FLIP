@@ -140,9 +140,8 @@ def _jwks_client(jwks_url: str) -> PyJWKClient:
     """One JWKS client per URL for the life of the process.
 
     ``PyJWKClient`` caches the fetched key set and refetches on an unknown
-    ``kid``, so building it once (rather than per request, as the original
-    verifier did) removes a network round-trip from every authenticated call
-    while still following key rotation.
+    ``kid``, so building it once rather than per request removes a network
+    round-trip from every authenticated call while still following key rotation.
     """
     return PyJWKClient(jwks_url, cache_keys=True, max_cached_keys=16, lifespan=300)
 

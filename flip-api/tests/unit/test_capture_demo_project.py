@@ -60,7 +60,7 @@ class FakeSession:
             counts = {"t-1": 1, "t-2": 1, "t-cohort-only": 4}
             return FakeResponse(200, {"recordCount": 6, "trustsResults": [], "trustRecordCounts": counts})
         for model in MODELS:
-            if f"/step/model/{model}" in path:
+            if path.endswith(f"/model/{model}"):
                 return FakeResponse(200, {"modelId": model, "trusts": TRUSTS})
             if path.endswith(f"/files/model/{model}/config.json"):
                 # The hub answers with a presigned URL; the file body lives behind it.
@@ -81,19 +81,16 @@ class FakeSession:
             assert not kwargs.get("headers"), "hub headers sent to the object store"
         return self._answer(url)
 
-    def post(self, url: str, **_: Any) -> FakeResponse:
-        return self._answer(url)
-
 
 def test_capture_writes_one_file_per_endpoint_and_per_model(tmp_path: Path) -> None:
     written = capture(FakeSession(), {}, PROJECT_ID, tmp_path)  # type: ignore[arg-type]
 
     names = sorted(p.name for p in written)
-    per_model = ["step", "config", "metrics", "logs", "files"]
+    per_model = ["model", "config", "metrics", "logs", "files"]
     expected = ["project.json", "models.json", "cohort.json", "cohort_snapshots.json", "image_status.json"]
     expected += [f"m{n}_{kind}.json" for n in (1, 2) for kind in per_model]
     assert names == sorted(expected)
-    assert json.loads((tmp_path / "m2_step.json").read_text())["modelId"] == MODELS[1]
+    assert json.loads((tmp_path / "m2_model.json").read_text())["modelId"] == MODELS[1]
     assert json.loads((tmp_path / "m1_config.json").read_text()) == {"job_type": "standard"}
 
 

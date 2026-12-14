@@ -105,9 +105,7 @@ async def handle_persist_cohort(payload: dict[str, Any]) -> dict[str, Any]:
             # query's timeout rather than the default request timeout.
             timeout_seconds=get_settings().COHORT_QUERY_TIMEOUT_SECONDS,
         )
-        logger.info(
-            f"Cohort snapshot persisted for project {request.project_id}: {response.get('row_count')} rows"  # type: ignore[union-attr]
-        )
+        logger.info(f"Cohort snapshot persisted for project {request.project_id}: {response.get('row_count')} rows")
         return {"success": True, "result": json.dumps(response)}
     except HTTPException as e:
         # data-access-api's refusal (403 below threshold, 400 uncountable, 413 oversize, 503 no store):
@@ -149,8 +147,8 @@ async def handle_cohort_query(payload: dict[str, Any]) -> dict[str, Any]:
         )
 
         # Convert all 'value' fields to strings before sending
-        for group in response.get("data", []):  # type: ignore[union-attr]
-            for result in group.get("results", []):  # type: ignore[union-attr, attr-defined]
+        for group in response.get("data", []):
+            for result in group.get("results", []):
                 if "value" in result:
                     result["value"] = str(result["value"])
 
@@ -260,9 +258,8 @@ async def handle_delete_imaging(payload: dict[str, Any]) -> dict[str, Any]:
     try:
         validated = DeleteImagingInput(**payload)
         imaging_project_id = validated.imaging_project_id
-        # imaging-api exposes DELETE /projects/{project_id} as a PATH parameter. Passing it as a
-        # query parameter against /projects/ matched no route and returned 405, so the deletion
-        # silently never happened while the hub recorded it as done. See FLIP#963.
+        # imaging-api takes the project id as a PATH parameter (DELETE /projects/{project_id}). As a
+        # query parameter against /projects/ it matches no route, and nothing is deleted. See FLIP#963.
         await make_request(
             method="DELETE",
             url=f"{IMAGING_API_URL}/projects/{imaging_project_id}",

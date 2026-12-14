@@ -14,17 +14,7 @@
 
 
 
-import { Statistics, TrustsResults } from "@/interfaces/cohort-query/types";
-
 import { _http } from "./api";
-
-export interface ICohortStats {
-    Status: string;
-    AggregatedStats: {
-        Stats: Statistics;
-    }
-    TrustsResults: TrustsResults[];
-}
 
 interface ITrustDetails {
     name: string;
@@ -66,13 +56,25 @@ export interface IResults {
 }
 
 /**
+ * A cohort query's results as the hub serves them (its OmopCohortResultsResponse)
+ */
+export interface IOmopCohortResults {
+    recordCount: number;
+    trustsResults: IResults[];
+    trustRecordCounts: Record<string, number>;
+    trustErrors: Record<string, string>;
+    trustFailed: string[];
+    trustSuppressed: string[];
+}
+
+/**
  * Get Cohort Query Results
  * @param {string} url - The URL of the OMOP API endpoint.
  * @returns The data returned from the OMOP API, or `null` while the hub is still waiting
  *          for trusts to post their results (HTTP 202).
  */
-export async function getOMOPResults(url: string): Promise<IResults | null> {
-    const response = await _http.get<IResults>(url, {
+export async function getOMOPResults(url: string): Promise<IOmopCohortResults | null> {
+    const response = await _http.get<IOmopCohortResults>(url, {
         // Accept 202 (pending) as a non-error response so SWRV keeps polling
         // on its refresh interval instead of logging an axios error in the console.
         validateStatus: (status) => (status >= 200 && status < 300) || status === 202

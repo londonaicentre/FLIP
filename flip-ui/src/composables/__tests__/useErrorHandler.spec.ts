@@ -26,7 +26,7 @@ describe("useErrorHandler", () => {
     it("raises the error state at once for a source that already holds an error", () => {
         useErrorHandler(ref(new Error("boom")));
 
-        expect(useErrorStore().getError.hasError).toBe(true);
+        expect(useErrorStore().hasError).toBe(true);
     });
 
     it("follows the source: set when an error arrives, cleared when it goes", async () => {

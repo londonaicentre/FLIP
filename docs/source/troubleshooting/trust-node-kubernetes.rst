@@ -23,6 +23,12 @@ Problems on a trust node deployed with the ``flip-trust`` Helm chart
 them. ``make -C …`` commands run from the repo root on the deployment host; ``<admin-pass>`` is the password of
 FLIP's XNAT administrator, ``flipAdmin`` (``xnat-admin-password`` in the chart's secrets).
 
+**Helm's release record.** A trust deployed with automatic upgrades
+(:doc:`../sys-admin/admin-trust-auto-upgrade`) keeps its release in ConfigMaps, not Secrets. A plain ``helm list``,
+``helm status`` or ``helm history`` then reports no release, although it is there. The ``make -C
+trust/deploy/helm`` verbs find it either way; where this page runs ``helm`` itself, put ``HELM_DRIVER=configmap``
+in front on such a trust.
+
 .. contents:: On this page
    :local:
    :depth: 2
@@ -37,7 +43,7 @@ Quick checks, in order
 
    # 1. Pods and the release
    kubectl get pods -n flip-trust
-   helm list -n flip-trust
+   make -C trust/deploy/helm list
 
    # 2. The chart's own checks: release status, XNAT plugins, smoke tests
    make -C trust/deploy/helm status
@@ -82,9 +88,10 @@ preflight now refuses that install before Helm runs.
 
 .. code-block:: shell
 
-   helm status trust-release -n flip-trust          # STATUS: pending-install
+   make -C trust/deploy/helm status                 # STATUS: pending-install
    make -C trust/deploy/helm undeploy               # remove the half-made release (asks first)
-   python3 trust/deploy/helm/scripts/generate_values.py --env-file trust/.env.<CODE>.<hub> --output-dir trust/deploy/helm
+   python3 trust/deploy/helm/scripts/generate_values.py --env-file trust/.env.<CODE>.<hub> \
+     --output-dir build --secrets-file trust/deploy/helm/values-secrets.yaml
    make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env>
 
 Removing a release whose pods never started (``kubectl get pods`` shows only ``CreateContainerConfigError``) loses
@@ -231,6 +238,7 @@ than its kit file names stops before it changes anything and prints the line to 
 
 .. code-block:: shell
 
+   # On a trust with automatic upgrades, put HELM_DRIVER=configmap in front of each helm command
    helm history trust-release -n flip-trust | tail -3
    helm get values trust-release -n flip-trust --revision <previous> | grep kitHostPath
    helm get values trust-release -n flip-trust | grep kitHostPath
@@ -955,15 +963,17 @@ Each message names its fix:
    * - ``xnat.web.dicomService.type is ClusterIP``
      - Expose the DICOM receiver: ``NodePort`` with ``xnat.web.dicomNodePort`` (equal to ``xnat.web.dicomPort``), or
        ``LoadBalancer``.
-   * - ``xnat.web.service.type is NodePort`` (or ``LoadBalancer``)
-     - That Service is now the web console only. Move the value to ``xnat.web.dicomService.type`` and set
-       ``xnat.web.service.type`` back to ``ClusterIP``. Reach the console with ``kubectl port-forward``.
    * - ``xnat.web.dicomNodePort is unset``
      - Set it, equal to ``xnat.web.dicomPort``, widening the API server's node-port range if needed.
    * - ``allowedIngressCIDRsWithPorts contains 0.0.0.0/0``
      - Scope the rule to the PACS's own address. Never open the DICOM port to every address.
    * - ``no egress rule reaches its query/retrieve port``
      - Add the PACS to ``networkPolicies.allowedEgressCIDRsWithPorts``.
+
+On any install, mocked PACS or real, ``helm`` also stops with ``xnat.web.service.type is NodePort, but it must stay
+ClusterIP`` (or ``LoadBalancer``). That Service is now the web console only: move the value to
+``xnat.web.dicomService.type`` for the DICOM receiver, set ``xnat.web.service.type`` back to ``ClusterIP``, and
+expose ``webProxy.listeners.xnat`` for clinicians (the chart README, "Opening the trust web UIs").
 
 A trust that worked around the old single Service with its own hand-made Service and NetworkPolicy must delete them
 once the chart manages DICOM exposure. Helm does not own them, so it neither adopts nor removes them:
@@ -1138,10 +1148,10 @@ nothing read back once the TLS handshake starts.
 cluster changes it. Confirm with the ``openssl`` check on :ref:`deploy-trust-node-network`, from a pod or the admin
 host.
 
-**Fix.** Dial 443, the production default: the kit's hub-shared block must carry ``FL_EDGE_PORT=443`` (ask the FLIP
-team to refresh an older kit) and no ``FL_EDGE_PORT_OVERRIDE``. Then redeploy with
-``make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env>``. A trust that must dial another port needs the
-network team to allow the ``ssl`` application to the FL endpoint on it.
+**Fix.** Use production's 443 listener: ask the FLIP team to admit the trust's address on it, set
+``FL_EDGE_PORT_OVERRIDE=443`` in the kit file, then redeploy with
+``make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env>``. Otherwise the network team must allow the
+``ssl`` application to the FL endpoint on the kit's FL port.
 
 **********
 Governance
@@ -1196,7 +1206,8 @@ The file in the pod is the policy actually enforced.
    * - ``[governance]`` line says ``no policy configured``
      - The release has no document. One set with ``--set-file`` is dropped by the next ``deploy-trust-k8s`` or
        ``upgrade-trust-k8s``: set ``ACCESS_POLICY_FILE`` in the kit and deploy through those targets.
-       ``helm get values trust-release -n flip-trust`` shows what the release holds.
+       ``helm get values trust-release -n flip-trust`` shows what the release holds (with ``HELM_DRIVER=configmap``
+       in front on a trust with automatic upgrades).
    * - No ``[governance]`` line at all
      - The image predates governance support and ignores the document. Move the trust to a release that has it.
    * - The line's ``sha256=`` differs from the ConfigMap's
