@@ -172,8 +172,7 @@ watch([trustStore, () => props.stageableTrustIds], () => {
     const trusts = trustStore.trusts;
     trustsLoadedCount.value = trusts.length;
 
-    trustsToStage.value = [...filterByQueriedTrustIds(trusts, props.stageableTrustIds)]
-        .sort((a, b) => (a.code || a.name).localeCompare(b.code || b.name));
+    trustsToStage.value = filterByQueriedTrustIds(trusts, props.stageableTrustIds);
 }, { immediate: true });
 
 const schema = object().shape({
