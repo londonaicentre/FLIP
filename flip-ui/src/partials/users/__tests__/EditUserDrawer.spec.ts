@@ -179,6 +179,12 @@ const modal = (wrapper: Drawer, find: (props: Record<string, unknown>) => unknow
     wrapper.findAllComponents({ name: "AiConfirmModal" }).find(c => find(c.props()))!;
 const textModal = (wrapper: Drawer, text: string) =>
     modal(wrapper, props => (props.confirmationText as string | undefined)?.includes(text));
+const trustAdminModal = (wrapper: Drawer) =>
+    modal(wrapper, props => (props.title as string | undefined)?.includes("a Trust Admin of"));
+const confirmTrustAdmin = async (wrapper: Drawer) => {
+    await trustAdminModal(wrapper).props("continueAction")();
+    await flushPromises();
+};
 const deleteModal = (wrapper: Drawer) => modal(wrapper, props => props.typingConfirmation !== undefined);
 const removeModal = (wrapper: Drawer) => modal(wrapper, props => (props.title as string | undefined)?.startsWith("Remove"));
 
@@ -319,8 +325,54 @@ describe("EditUserDrawer", () => {
             expect(wrapper.find("[data-test='trust-admin-trust-missing']").exists()).toBe(false);
             expect(wrapper.find("[data-test='role-description']").text()).toBe(TRUST_ADMIN_ROLE.roledescription);
             await save(wrapper);
+            await confirmTrustAdmin(wrapper);
 
             expect(service.updateUserRoles).toHaveBeenCalledWith("u1", ["r-trust-admin"], "trust-a");
+        });
+
+        it("asks first, showing the user's organisation and email beside the trust, and saves nothing on Cancel", async () => {
+            const wrapper = mountDrawer();
+            await pickRole(wrapper, "r-trust-admin");
+            await wrapper.find("[data-test='trust-admin-trust-select']").setValue("trust-a");
+            expect(trustAdminModal(wrapper).props("dialog")).toBe(false);
+
+            await save(wrapper);
+
+            expect(trustAdminModal(wrapper).props("dialog")).toBe(true);
+            expect(trustAdminModal(wrapper).props("title")).toBe("Make Alice a Trust Admin of Decision Trust A (DTA)?");
+            const text = wrapper.find("[data-test='trust-admin-confirmation']").text().replace(/\s+/g, " ");
+            expect(text).toContain("Alice (Org A, alice@example.com) will approve or decline projects for Decision Trust A (DTA).");
+            expect(text).toContain("FLIP does not check that their organisation matches the trust.");
+            expect(service.updateUserRoles).not.toHaveBeenCalled();
+
+            await trustAdminModal(wrapper).vm.$emit("close-modal");
+
+            expect(trustAdminModal(wrapper).props("dialog")).toBe(false);
+            expect(service.updateUserRoles).not.toHaveBeenCalled();
+            expect(wrapper.emitted("close")).toBeUndefined();
+        });
+
+        it("shows the organisation as edited in the drawer, and says when there is none", async () => {
+            const wrapper = mountDrawer();
+            await wrapper.find("[data-test='selected-user-organisation-field']").setValue("");
+            await pickRole(wrapper, "r-trust-admin");
+            await wrapper.find("[data-test='trust-admin-trust-select']").setValue("trust-b");
+
+            await save(wrapper);
+
+            expect(wrapper.find("[data-test='trust-admin-confirmation']").text().replace(/\s+/g, " "))
+                .toContain("Alice (no organisation, alice@example.com) will approve or decline projects for Decision Trust B.");
+        });
+
+        it("does not ask when a Trust Admin's name alone changes", async () => {
+            service.updateUserProfile.mockResolvedValue({});
+            const wrapper = mountDrawer(CAROL);
+            await wrapper.find("[data-test='selected-user-name-field']").setValue("Carol B");
+
+            await save(wrapper);
+
+            expect(trustAdminModal(wrapper).props("dialog")).toBe(false);
+            expect(service.updateUserProfile).toHaveBeenCalled();
         });
 
         it("opens an existing Trust Admin with their trust already chosen", () => {
@@ -336,6 +388,7 @@ describe("EditUserDrawer", () => {
             await wrapper.find("[data-test='trust-admin-trust-select']").setValue("trust-a");
 
             await save(wrapper);
+            await confirmTrustAdmin(wrapper);
 
             expect(service.updateUserRoles).toHaveBeenCalledWith("u3", ["r-trust-admin"], "trust-a");
         });

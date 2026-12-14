@@ -294,6 +294,29 @@
                 @close-modal="dialogResetMfa = false;"
             />
             <AiConfirmModal
+                :dialog="dialogTrustAdmin"
+                :submitting="saving"
+                :title="`Make ${draft.name || user.email} a Trust Admin of ${trustToConfirm}?`"
+                close-button-text="Cancel"
+                continue-button-text="Make Trust Admin"
+                :continue-action="applySave"
+                @close-modal="dialogTrustAdmin = false"
+            >
+                <template #confirmation>
+                    <div class="my-4 space-y-2" data-test="trust-admin-confirmation">
+                        <p>
+                            <strong>{{ draft.name || "No name" }}</strong>
+                            ({{ draft.organisation || "no organisation" }}, {{ user.email }})
+                            will approve or decline projects for <strong>{{ trustToConfirm }}</strong>.
+                        </p>
+                        <p>
+                            FLIP does not check that their organisation matches the trust. Check they act for
+                            this trust before continuing.
+                        </p>
+                    </div>
+                </template>
+            </AiConfirmModal>
+            <AiConfirmModal
                 :dialog="!!projectToLeave"
                 :submitting="removingFromProject"
                 :title="`Remove ${user.name || user.email} from this project?`"
@@ -401,6 +424,12 @@ const trustAdminSelected = computed(() => selectedRole.value?.rolename === TRUST
 // Only a Trust Admin carries a trust; any other role is saved with none.
 const trustToSave = computed(() => (trustAdminSelected.value ? draft.trustId : null));
 
+const trustToConfirm = computed(() => {
+    const trust = props.trusts.find(candidate => candidate.id === trustToSave.value);
+
+    return trust?.code ? `${trust.name} (${trust.code})` : trust?.name ?? "";
+});
+
 const profileDirty = computed(() =>
     draft.name !== props.user.name || draft.organisation !== props.user.organisation);
 const rolesDirty = computed(() =>
@@ -409,6 +438,7 @@ const canSave = computed(() =>
     (profileDirty.value || rolesDirty.value) && !(trustAdminSelected.value && !draft.trustId));
 
 const saving = ref(false);
+const dialogTrustAdmin = ref(false);
 const dialogDisable = ref(false);
 const dialogEnable = ref(false);
 const dialogDelete = ref(false);
@@ -422,7 +452,19 @@ const closeDrawer = () => {
     emit("close");
 };
 
+// Giving someone a trust's decisions is confirmed first, with their organisation and email
+// beside the trust: organisation is free text, so nothing else ties the two together.
 const saveUser = async () => {
+    if (!canSave.value || saving.value) return;
+    if (rolesDirty.value && trustToSave.value) {
+        dialogTrustAdmin.value = true;
+
+        return;
+    }
+    await applySave();
+};
+
+const applySave = async () => {
     if (!canSave.value || saving.value) return;
     saving.value = true;
 
@@ -449,6 +491,7 @@ const saveUser = async () => {
         });
     } finally {
         saving.value = false;
+        dialogTrustAdmin.value = false;
     }
 };
 

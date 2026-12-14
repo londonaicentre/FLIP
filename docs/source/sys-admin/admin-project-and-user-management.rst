@@ -220,6 +220,9 @@ pass its decisions to the hub.
 2. In the **Role** dropdown, choose ``trust admin``.
 3. In the dropdown that appears beside it, after **administers**, choose the trust.
 4. Click **Update User**. The button stays disabled until a trust is chosen.
+5. Check the confirmation, which shows the user's organisation and email beside the trust, and click **Make Trust
+   Admin**. FLIP does not check that a user's organisation matches the trust: organisation is free text, so this
+   check is yours.
 
 From then on, only that trust's Trust Admins decide its projects, including any not decided yet; the hub no longer
 can. To hand the trust's decisions back to the hub, move its last Trust Admin to another role.

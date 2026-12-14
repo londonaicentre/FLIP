@@ -59,6 +59,10 @@ describe("docs: assign a Trust Admin", () => {
         });
 
         cy.getBySel("save-user-btn").demoClick();
+        // The confirmation puts the user's organisation and email beside the trust.
+        cy.getBySel("trust-admin-confirmation").should("contain", "UCLH");
+        cy.demoPause();
+        cy.getBySel("confirm-modal-btn").demoClick();
         cy.wait("@postRoles").its("request.body.trustId").should("eq", "53ca8126-5551-41a8-bd0a-587956c859d5");
         cy.contains("The user has been updated").should("be.visible");
         cy.demoPause(1200);
