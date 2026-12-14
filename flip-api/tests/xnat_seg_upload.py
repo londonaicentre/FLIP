@@ -71,7 +71,8 @@ def kit_values(xnat_url: str, trust_dir: Path = TRUST_DIR) -> dict[str, str] | N
         trust_dir (Path): Directory holding the ``.env.<CODE>.development`` kit files.
 
     Returns:
-        dict[str, str] | None: The kit's settings, or None when no kit publishes that port.
+        dict[str, str] | None: The kit's settings, with its trust code under ``_KIT_CODE`` (the ``<CODE>``
+        of its file name), or None when no kit publishes that port.
     """
     port = str(urlparse(xnat_url).port)
     for kit in sorted(trust_dir.glob(".env.*.development")):
@@ -81,6 +82,7 @@ def kit_values(xnat_url: str, trust_dir: Path = TRUST_DIR) -> dict[str, str] | N
         web = values.get("XNAT_WEB_PORT") or values.get("XNAT_PORT")
         loopback = values.get("XNAT_LOOPBACK_PORT") or (str(int(web) + 10000) if web and web.isdigit() else None)
         if port in (web, loopback):
+            values["_KIT_CODE"] = kit.name.split(".")[2]
             return values
     return None
 

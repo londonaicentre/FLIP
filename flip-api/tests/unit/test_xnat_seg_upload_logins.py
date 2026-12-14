@@ -121,3 +121,9 @@ def test_no_kit_and_no_login_is_an_error(monkeypatch: pytest.MonkeyPatch) -> Non
     args = argparse.Namespace(xnat_username=None, xnat_password=None, flip_project_id="flip-1", limit=0)
     with pytest.raises(xnat_seg_upload.SegUploadError, match="no XNAT login"):
         xnat_seg_upload.process_xnat("http://127.0.0.1:9999", args)
+
+
+def test_the_kit_names_its_trust(trust_dir: Path) -> None:
+    values = xnat_seg_upload.kit_values("http://127.0.0.1:28105", trust_dir)
+    assert values is not None
+    assert values["_KIT_CODE"] == "GSTT"

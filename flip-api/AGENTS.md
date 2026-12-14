@@ -370,7 +370,8 @@ are converted; the label, collection name and source scan come from the app's pr
 from the T2W its masks are drawn on, XNAT scan 1 (scans are numbered by SeriesNumber, and a pulled study's scans carry
 no type or description); `--seg-segment-label`, `--seg-collection-name` and `--seg-scan-id` override them; on a stack with offset ports, name each trust's XNAT loopback URL with a
 repeatable `--seg-xnat-url`, or the upload goes to the default stack's ports), `--skip-xnat`, `--project-id <uuid> --from-segment <n>` (iterate on later segments without re-running
-the pull; `--model-id` for 5–6), `--keep-workspace` (a fresh run otherwise first deletes every project the demo
+the pull; `--model-id` for 5–6; `--to-segment <n>` stops after segment n, so `--from-segment 3 --to-segment 3` re-records one segment and
+leaves the cut unassembled), `--keep-workspace` (a fresh run otherwise first deletes every project the demo
 researcher owns outside the demo catalogue, then seeds that catalogue (`make seed-demo-projects`) as the researcher, so
 each take opens on the same workspace of its own projects; never for the fallback admin. A catalogue seeded earlier
 under another owner is only reported: `make seed-demo-projects EXTRA_ARGS=--cleanup` once to re-seed it; the catalogue
@@ -381,7 +382,8 @@ the default 3 records the 1280x800 viewport at 3840x2400). Segment mp4s, `state.
 `flip-api/demo-video/` (gitignored); the final mp4 is named for the recorded app (`flip-demo-xray.mp4` /
 `flip-demo-spleen.mp4`), and a failed segment leaves a `*.failure.png` of the page beside its mp4. Segment 3 signs in to XNAT as the kit's
 `XNAT_ADMIN_USER`, which holds no data access (FLIP#1569), so the recorder first adds it to the demo project's
-Members through the kit's service account, as imaging-api adds a person. The spleen take:
+Members through the kit's service account, as imaging-api adds a person. Segment 2 approves at that same trust,
+the one whose kit publishes `--xnat-url`; the other trusts follow by code. The spleen take:
 
 ```bash
 make -C flip-api demo_video DEMO_ARGS="--app spleen --publish-segmentations \

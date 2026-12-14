@@ -603,3 +603,34 @@ def test_ffmpeg_comes_with_the_dev_group(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_ffmpeg_env_overrides_the_bundled_one(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FFMPEG", "/opt/ffmpeg/bin/ffmpeg")
     assert demo_recorder.ffmpeg_exe() == "/opt/ffmpeg/bin/ffmpeg"
+
+
+TRUSTS = [{"code": "KCH", "name": "King's College Hospital"}, {"code": "GSTT", "name": "Guy's and St Thomas' Trust"}]
+
+
+@pytest.mark.parametrize(
+    ("kit", "first"),
+    [
+        ({"_KIT_CODE": "KCH"}, "KCH"),  # segment 3's XNAT is KCH's, so segment 2 approves there
+        ({"_KIT_CODE": "GSTT"}, "GSTT"),
+        (None, "GSTT"),  # no kit publishes the port: by code, the same every run
+    ],
+)
+def test_segment_2_approves_at_the_trust_segment_3_shows(
+    monkeypatch: pytest.MonkeyPatch, kit: dict[str, str] | None, first: str
+) -> None:
+    monkeypatch.setattr(demo_video.xnat_seg_upload, "kit_values", lambda url: kit)
+    ordered = demo_video.site_first(list(TRUSTS), "http://127.0.0.1:18107")
+    assert [t["code"] for t in ordered][0] == first
+    assert len(ordered) == 2
+
+
+def test_to_segment_before_from_segment_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        demo_video.parse_args(["--app", "spleen", "--from-segment", "4", "--to-segment", "3"])
+    assert "--to-segment 3 is before --from-segment 4" in capsys.readouterr().err
+
+
+def test_one_segment_can_be_re_recorded() -> None:
+    args = demo_video.parse_args(["--app", "spleen", "--from-segment", "3", "--to-segment", "3"])
+    assert (args.from_segment, args.to_segment) == (3, 3)
