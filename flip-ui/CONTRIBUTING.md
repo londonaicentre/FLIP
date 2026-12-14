@@ -63,6 +63,9 @@ CENTRAL_HUB_API_URL=http://localhost:8080/api
 These are the same names the backend services read — no `VITE_AWS_*` duplication. A Cognito hub takes
 `AUTH_BACKEND=cognito` with `AWS_COGNITO_USER_POOL_ID` and `AWS_COGNITO_APP_CLIENT_ID` instead (see the README).
 
+Stop the UI container first (`make ui-off`): the dev server must listen on `UI_PORT`, the one port besides
+44350–44359 that the realm registers as a browser origin (`npm run dev -- --port $UI_PORT` if you changed it).
+
 To work on the UI without a running backend, use the public demo (`npm run demo`, see the README): an offline,
 read-only copy of the app on a mocked API.
 
