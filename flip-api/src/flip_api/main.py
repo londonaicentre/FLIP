@@ -94,6 +94,7 @@ from flip_api.user_services import (
     retrieve_user_permissions,
     set_user_roles,
     update_user,
+    user_projects,
 )
 from flip_api.utils.rate_limiter import limiter
 from flip_api.utils.security_headers import SecurityHeadersMiddleware
@@ -242,6 +243,7 @@ ROUTERS: tuple[APIRouter, ...] = (
     retrieve_user_permissions.router,
     set_user_roles.router,
     update_user.router,
+    user_projects.router,
 )
 
 
