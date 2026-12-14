@@ -31,9 +31,9 @@ The checkpoints stay **server-side**:
    server's `EvaluationJsonGenerator` keeps each task's reply in `evaluation_results.json` (see
    [Output metrics](#output-metrics)).
 
-> **Scope.** The same code path runs in two modes. In neither does anything client-side open a `.pt` file:
+> **Scope.** The same code path runs in two modes. In neither does anything client-side open a checkpoint file:
 >
-> - **Local FLARE simulator / `uv` workflow** (`make run`): `job.py` bundles the `.pt` files for the server-side locator.
+> - **Local FLARE simulator / `uv` workflow** (`make run`): `job.py` bundles the checkpoint files for the server-side locator.
 > - **Production FL platform**: the FL API de-bundles the uploaded checkpoints onto the hub staging volume.
 >
 > The FL server must run a `flip` package recent enough to name its evaluation broadcasts (`EvaluationModelLocator` stamping `flip_eval_model_name`). If that meta is absent, the evaluator fails and names this remedy.

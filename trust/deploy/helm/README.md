@@ -527,8 +527,7 @@ Chart-specific notes (the full operational guide, including the stock-viewer qui
   that turns saved DICOM-SEG assessors into the NIfTI that FL training consumes
   (`trust/xnat/xnat/config/configure-export-mask.sh`, run from `xnat-configure`); the chart's
   `xnat-init-job` has no equivalent. So on Kubernetes the annotation UI works but masks are
-  not auto-converted — the inverse of the compose trust, which has the converter and excludes
-  the viewer.
+  not auto-converted, unlike the compose trust, which has both the viewer and the converter.
 
 ### External Service Override
 
@@ -1509,13 +1508,17 @@ with the fix resets it.
 
 - **NetworkPolicies**: Default-deny-ingress, allow-intra-namespace, and egress limited to the rules in
   [Network Policies](#network-policies) (audit and threat model: [NETWORK-POLICY.md](NETWORK-POLICY.md))
-- **No LoadBalancer or NodePort** for application services (all ClusterIP), with one opt-in
-  exception: the DICOM SCP has its own Service (`xnat-web-dicom`, separate from the web console's
-  `xnat-web`), which `xnat.web.dicomService.type: NodePort` (with `xnat.web.dicomNodePort`) or
-  `LoadBalancer` exposes so a trust PACS can complete the C-STORE leg of a retrieval — never the web
-  console, which stays on `xnat.web.service.type` (ClusterIP; with a real `pacs.host` the chart
-  refuses to render any other value, so an upgrade cannot silently carry an old NodePort setting
-  onto the console). Off (`ClusterIP`) by default.
+- **No LoadBalancer or NodePort** for application services (all ClusterIP), with opt-in
+  exceptions, each its own Service and off (`ClusterIP`) by default: the DICOM SCP
+  (`xnat-web-dicom`, separate from the web console's `xnat-web`), which `xnat.web.dicomService.type:
+  NodePort` (with `xnat.web.dicomNodePort`) or `LoadBalancer` exposes so a trust PACS can complete the
+  C-STORE leg of a retrieval; Orthanc's DICOM port (`orthanc.dicomService`, an `orthanc-dicom` Service rendered
+  only when exposed); and web-proxy's HTTPS
+  listeners (`webProxy.listeners.<xnat|orthanc|monailabel>.service`, admitted from their
+  `allowedCIDRs` only), the one way a browser reaches XNAT, Orthanc's UI and MONAI Label (see
+  [Opening the trust web UIs](#opening-the-trust-web-uis)). The apps' own Services
+  (`xnat.web.service.type`, `orthanc.service.type`, `monailabel.service.type`) carry plain HTTP and
+  stay ClusterIP: the chart refuses to render any other value on every install (FLIP#2549).
 - **Secrets**: Separate from ConfigMaps; recommend External Secrets Operator
 - **FL clients**: No Central Hub credentials; connect outbound to FL server only
 - **ServiceAccounts**: each stateless service runs under its own ServiceAccount

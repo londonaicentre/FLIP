@@ -124,7 +124,7 @@ SECRET_MAP: dict[str, dict[str, str]] = {
 #: of its own and no stage to fetch anything from.
 SCRIPTS_DIR = Path(__file__).resolve().parent / "scripts"
 
-#: Health endpoint of the FLIP APIs. XNAT, Orthanc, nginx and the converter have no
+#: Health endpoint of the FLIP APIs. XNAT, Orthanc and the converter have no
 #: ``/health`` route, so they carry no probe (see README, "Assumptions pending spikes").
 HEALTH_PATH = "/health"
 

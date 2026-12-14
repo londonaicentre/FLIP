@@ -19,7 +19,7 @@ path broadcasts one model per ``validate`` task, so it can't supply both models 
 Design: the server's ``EvaluationModelLocator`` loads every checkpoint in ``config.json['models']``
 (from the app's ``custom/`` in the simulator, from the FL API's staging volume in production) and
 ``GlobalModelEval`` broadcasts each one as its own ``validate`` task. This evaluator scores the
-**broadcast** weights (``input_model.params``) — clients never read the ``.pt`` files, so the same code
+**broadcast** weights (``input_model.params``) — clients never read the checkpoint files, so the same code
 path runs on the local simulator (``make run``) and the production FL platform, where the FL API
 de-bundles the checkpoints and they never reach the clients.
 

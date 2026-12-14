@@ -733,7 +733,8 @@ API shape and change only what the script returns:
   differs. Upload the same three files.
 - ``evaluation`` — no training. Upload ``evaluator.py``, ``models.py`` and ``config.json``, and list the checkpoints
   to evaluate under ``models`` in ``config.json`` (each entry names a ``checkpoint`` file you upload with the app).
-  The script handles ``flare.is_evaluate()`` only and returns aggregate metrics with
+  Prefer ``.safetensors`` for those files, which loading cannot run code from; a PyTorch file (``.pt``) is loaded
+  weights-only. The script handles ``flare.is_evaluate()`` only and returns aggregate metrics with
   ``flare.send(flare.FLModel(metrics={...}))`` — never per-patient values. Reference:
   ``fl-tutorials/nvflare/image_evaluation/3d_spleen_segmentation_evaluation/``.
 - ``inference`` — no training and no labels. Upload ``inference.py`` and ``config.json``; there is no

@@ -33,6 +33,7 @@ from pathlib import Path
 import nibabel as nib
 import numpy as np
 import nvflare.client as flare
+import pandas as pd
 from flip import FLIP
 from flip.constants import FlipConstants, ResourceType
 from flip.studies import StudyFetcher
@@ -56,7 +57,7 @@ def load_query() -> str:
     return ""
 
 
-def find_images(flip: FLIP, dataframe, project_id: str, config: dict) -> tuple[list[dict], int]:
+def find_images(flip: FLIP, dataframe: pd.DataFrame, project_id: str, config: dict) -> tuple[list[dict], int]:
     """Every converted image in the cohort, as ``{accession_id, image}``, and how many studies have none.
 
     Each study is fetched once, however many cohort rows name it (one per series, say), and a row with no

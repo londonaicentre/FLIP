@@ -21,6 +21,7 @@ Usage: python figures.py <repo root>
 from __future__ import annotations
 
 import sys
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from xml.sax.saxutils import escape
@@ -122,19 +123,41 @@ class Svg:
         )
 
     # --- primitives -------------------------------------------------------------------------------------------
-    def text(self, x, y, s, size=13, fill=TEXT, weight=400, anchor="start", italic=False) -> None:
+    def text(
+        self,
+        x: float,
+        y: float,
+        s: str,
+        size: float = 13,
+        fill: str = TEXT,
+        weight: int = 400,
+        anchor: str = "start",
+        italic: bool = False,
+    ) -> None:
         style = ' font-style="italic"' if italic else ""
         self.add(
             f'<text x="{x:g}" y="{y:g}" font-size="{size}" font-weight="{weight}" fill="{fill}" '
             f'text-anchor="{anchor}"{style}>{escape(s)}</text>'
         )
 
-    def lines(self, x, y, rows, size=13, fill=TEXT, weight=400, anchor="start", lh=None) -> None:
+    def lines(
+        self,
+        x: float,
+        y: float,
+        rows: list[str],
+        size: float = 13,
+        fill: str = TEXT,
+        weight: int = 400,
+        anchor: str = "start",
+        lh: float | None = None,
+    ) -> None:
         lh = lh or round(size * 1.4)
         for i, r in enumerate(rows):
             self.text(x, y + i * lh, r, size, fill, weight, anchor)
 
-    def msg_text(self, x, y, rows, anchor="middle", size=13, lh=16) -> None:
+    def msg_text(
+        self, x: float, y: float, rows: list[str], anchor: str = "middle", size: float = 13, lh: float = 16
+    ) -> None:
         """Message text on a white backing, so lifelines and zone edges never run through it."""
         w = max(tw(r, size) for r in rows) + 8
         x0 = {"middle": x - w / 2, "start": x - 4, "end": x - w + 4}[anchor]
@@ -146,7 +169,20 @@ class Svg:
         for i, r in enumerate(rows):
             self.text(x, top + size - 1 + i * lh, r, size, TEXT, 400, anchor)
 
-    def zone(self, x, y, w, h, stroke, label, fill="none", dash="8 4", label_fill=None, sub=None, size=15) -> None:
+    def zone(
+        self,
+        x: float,
+        y: float,
+        w: float,
+        h: float,
+        stroke: str,
+        label: str,
+        fill: str = "none",
+        dash: str = "8 4",
+        label_fill: str | None = None,
+        sub: str | None = None,
+        size: float = 15,
+    ) -> None:
         self.add(
             f'<rect x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" rx="14" fill="{fill}" stroke="{stroke}" '
             f'stroke-width="1.6" stroke-dasharray="{dash}"/>'
@@ -155,7 +191,18 @@ class Svg:
         if sub:
             self.text(x + 18, y + 44, sub, 12, MUTED)
 
-    def box(self, x, y, w, h, label, fill, sub=None, color="#FFFFFF", stroke=None) -> None:
+    def box(
+        self,
+        x: float,
+        y: float,
+        w: float,
+        h: float,
+        label: str | list[str],
+        fill: str,
+        sub: str | None = None,
+        color: str = "#FFFFFF",
+        stroke: str | None = None,
+    ) -> None:
         st = f' stroke="{stroke}" stroke-width="1.2"' if stroke else ""
         self.add(f'<rect x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" rx="6" fill="{fill}"{st}/>')
         rows = [label] if isinstance(label, str) else label
@@ -165,7 +212,17 @@ class Svg:
         if sub:
             self.text(x + w / 2, y + h + 16, sub, 11.5, MUTED, 400, "middle")
 
-    def store(self, x, y, w, h, label, fill=STEEL, color="#FFFFFF", sub=None) -> None:
+    def store(
+        self,
+        x: float,
+        y: float,
+        w: float,
+        h: float,
+        label: str | list[str],
+        fill: str = STEEL,
+        color: str = "#FFFFFF",
+        sub: str | None = None,
+    ) -> None:
         """A database: a box with a cylinder cap."""
         e = 7
         self.add(
@@ -180,7 +237,15 @@ class Svg:
         if sub:
             self.text(x + w / 2, y + h + 16, sub, 11.5, MUTED, 400, "middle")
 
-    def path(self, pts, color=LINE, dash=False, arrow=True, start_dot=True, width=1.8) -> None:
+    def path(
+        self,
+        pts: Sequence[tuple[float, float]],
+        color: str = LINE,
+        dash: bool = False,
+        arrow: bool = True,
+        start_dot: bool = True,
+        width: float = 1.8,
+    ) -> None:
         d = "M" + " L".join(f"{px:g} {py:g}" for px, py in pts)
         da = ' stroke-dasharray="6 4"' if dash else ""
         mk = ""
@@ -191,7 +256,7 @@ class Svg:
         if start_dot:
             self.add(f'<circle cx="{pts[0][0]:g}" cy="{pts[0][1]:g}" r="4" fill="{color}"/>')
 
-    def pill(self, cx, cy, s, color, size=12) -> None:
+    def pill(self, cx: float, cy: float, s: str, color: str, size: float = 12) -> None:
         w = tw(s, size, 600) + 18
         self.add(
             f'<rect x="{cx - w / 2:g}" y="{cy - 11:g}" width="{w:g}" height="22" rx="11" fill="#FFFFFF" '
@@ -199,15 +264,15 @@ class Svg:
         )
         self.text(cx, cy + 4.5, s, size, color, 600, "middle")
 
-    def num(self, cx, cy, n) -> None:
+    def num(self, cx: float, cy: float, n: int) -> None:
         self.add(f'<circle cx="{cx:g}" cy="{cy:g}" r="11" fill="{MAGENTA}"/>')
         self.text(cx, cy + 4.5, str(n), 12 if n > 9 else 12.5, "#FFFFFF", 700, "middle")
 
-    def person(self, x, y, s=40) -> None:
+    def person(self, x: float, y: float, s: float = 40) -> None:
         self.add(f'<rect x="{x:g}" y="{y:g}" width="{s}" height="{s}" rx="8" fill="{PURPLE}"/>')
         self.add(f'<use href="#g-person" x="{x + 4:g}" y="{y + 4:g}" width="{s - 8}" height="{s - 8}"/>')
 
-    def legend_line(self, x, y, color, label, dash=False) -> float:
+    def legend_line(self, x: float, y: float, color: str, label: str, dash: bool = False) -> float:
         """One legend entry; returns where the next one starts."""
         da = ' stroke-dasharray="6 4"' if dash else ""
         self.colors.add(color)
@@ -219,7 +284,7 @@ class Svg:
         self.text(x + 46, y + 4.5, label, 12.5, TEXT)
         return x + 46 + tw(label, 12.5) + 30
 
-    def legend(self, x0, y, items, max_x) -> float:
+    def legend(self, x0: float, y: float, items: Iterable[tuple[str, str, bool]], max_x: float) -> float:
         """Legend entries (color, label, dash) left to right, wrapping at ``max_x``. Returns the last row's y."""
         x = x0
         for color, label, dash in items:
@@ -305,7 +370,7 @@ def sequence(spec: Seq) -> Svg:
         right_extra = max(right_extra, tw(spec.groups[last_group], 14, 700) + 40 - span)
     width = xs[-1] + max(widths[-1] / 2 + (16 if last_group else 0), right_extra) + 30
 
-    def fit(st) -> list[str]:
+    def fit(st: tuple) -> list[str]:
         """One line when the label fits its arrow (or, for a self-message, the room to its right), else two."""
         a, b = idx[st[0]], idx[st[1]]
         room = (xs[a + 1] - xs[a] - 56 if a < n - 1 else width - xs[a] - 90) if a == b else abs(xs[b] - xs[a]) - 52
@@ -316,8 +381,8 @@ def sequence(spec: Seq) -> Svg:
     head_y = top + 40
     head_h = 46
     y = head_y + head_h + 40
-    rows = []
-    loops = []
+    rows: list[tuple] = []
+    loops: list[list] = []
     for st in spec.steps:
         if st[0] == "loop":
             loops.append([st[1], y - 8, None, set()])
@@ -467,7 +532,18 @@ class Flow:
         self.s = svg
         self.n: dict[str, N] = {}
 
-    def node(self, key, cx, cy, label, tone="step", shape="box", w=None, h=None, size=13.5) -> None:
+    def node(
+        self,
+        key: str,
+        cx: float,
+        cy: float,
+        label: str | list[str],
+        tone: str = "step",
+        shape: str = "box",
+        w: float | None = None,
+        h: float | None = None,
+        size: float = 13.5,
+    ) -> None:
         rows = label if isinstance(label, list) else [label]
         lh = round(size * 1.36)
         tmax = max(tw(r, size, 600) for r in rows)
@@ -495,7 +571,7 @@ class Flow:
         for i, r in enumerate(rows):
             self.s.text(cx, first + i * lh, r, size, color, 600, "middle")
 
-    def side(self, key, side, off=0.0):
+    def side(self, key: str, side: str, off: float = 0.0) -> tuple[float, float]:
         n = self.n[key]
         return {
             "t": (n.cx + off, n.cy - n.h / 2),
@@ -505,7 +581,19 @@ class Flow:
         }[side]
 
     def edge(
-        self, a, sa, b, sb, label=None, via=(), color=LINE, dash=False, lpos=None, oa=0.0, ob=0.0, lcolor=None
+        self,
+        a: str,
+        sa: str,
+        b: str,
+        sb: str,
+        label: str | list[str] | None = None,
+        via: Sequence[tuple[float, float]] = (),
+        color: str = LINE,
+        dash: bool = False,
+        lpos: tuple[float, float] | None = None,
+        oa: float = 0.0,
+        ob: float = 0.0,
+        lcolor: str | None = None,
     ) -> None:
         p0, p1 = self.side(a, sa, oa), self.side(b, sb, ob)
         pts = [p0, *via]
@@ -880,7 +968,16 @@ def upgrade_failure_states() -> Svg:
     return s
 
 
-def lanes(s: Svg, x, w, y_server, y_site, h, server="FL server", site="Each site (FL client)") -> None:
+def lanes(
+    s: Svg,
+    x: float,
+    w: float,
+    y_server: float,
+    y_site: float,
+    h: float,
+    server: str = "FL server",
+    site: str = "Each site (FL client)",
+) -> None:
     s.zone(x, y_server, w, h, PURPLE, server, fill="#F7F2FA", dash="none", size=13)
     s.zone(x, y_site, w, h, NAVY, site, fill="#F2F5F9", dash="none", size=13)
 

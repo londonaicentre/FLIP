@@ -29,6 +29,7 @@ from pathlib import Path
 
 import nibabel as nib
 import nvflare.client as flare
+import pandas as pd
 import torch
 from flip import FLIP
 from flip.constants import ResourceType
@@ -74,7 +75,7 @@ def load_config() -> dict:
         return json.load(f)
 
 
-def build_datalist(fetcher: StudyFetcher, dataframe) -> list[dict]:
+def build_datalist(fetcher: StudyFetcher, dataframe: pd.DataFrame) -> list[dict]:
     """Return MONAI-compatible {image, label} items for every matched input/label pair in the cohort.
 
     Evaluation-only: every matched image/label pair in this client's cohort is scored (no held-out split).

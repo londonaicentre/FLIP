@@ -152,7 +152,8 @@ development, where two trusts share a host (the names are in `deploy/instance.mk
   the tree. Any other non-root operator on a deployed host deletes nothing: the reset accepts the
   empty tree `make -C trust prepare-host-dirs` made and refuses one that holds files, naming the
   root `rm -rf` (FLIP#1723). In development any other developer, or a root-created directory, gets
-  the `sudo` prompt. Never use it to move a live site to a release: on a deployed trust whose `XNAT_DATA_DIR` holds
+  the `sudo` prompt; the root `make up` avoids it by writing the operator's ids into each development kit it seeds
+  as `FLIP_UID`/`FLIP_GID`, unless they have passwordless sudo (FLIP#2487). Never use it to move a live site to a release: on a deployed trust whose `XNAT_DATA_DIR` holds
   files, `up-xnat` first runs `xnat-first-install-guard`, which refuses before anything is stopped unless
   `RESET_XNAT=1` (FLIP#2286). `make upgrade-xnat KIT=<CODE> HUB=<env>` (driven
   by `make -C trust upgrade-trust`) keeps the data dir. In order, it:
