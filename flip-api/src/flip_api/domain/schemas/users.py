@@ -14,6 +14,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
+from flip_api.domain.schemas.status import ProjectStatus
+
 
 class ITrustAdminOf(BaseModel):
     """The trust a Trust Admin administers (FLIP#1258)."""
@@ -95,6 +97,17 @@ class ProjectMemberLookup(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
+
+
+class IUserProject(BaseModel):
+    """A project a user owns or is a member of, as the Admin Users page lists it."""
+
+    id: UUID
+    name: str
+    status: ProjectStatus
+    is_owner: bool = Field(alias="isOwner")
+
+    model_config = ConfigDict(populate_by_name=True)
 
 
 class IRole(BaseModel):
