@@ -15,7 +15,7 @@ import { createTestingPinia } from "@pinia/testing";
 import { mount } from "@vue/test-utils";
 import { reactive, ref } from "vue";
 
-import { IImagingProjectStatus } from "@/services/project-service";
+import { ICohortSnapshot, IImagingProjectStatus } from "@/services/project-service";
 import { useSiteDetailsStore } from "@/store/siteDetailsStore";
 
 import ProjectStatus from "../ProjectStatus.vue";
@@ -39,14 +39,62 @@ vi.mock("vue-router", async (importOriginal) => {
 
 const mockSwrvData = ref<IImagingProjectStatus[] | undefined>(undefined);
 const mockSwrvError = ref<Error | null>(null);
+// The card also reads the cohort snapshots (each trust's expected study count), by its own key.
+const mockSnapshotData = ref<ICohortSnapshot[] | undefined>(undefined);
 
 vi.mock("swrv", () => ({
-    default: () => ({
-        data: mockSwrvData,
-        mutate: vi.fn(),
-        error: mockSwrvError
-    })
+    default: (key: string | (() => string)) => {
+        const resolved = typeof key === "function" ? key() : key;
+        if (resolved.includes("cohort-snapshots")) {
+            return {
+                data: mockSnapshotData,
+                mutate: vi.fn(),
+                error: ref(null)
+            };
+        }
+
+        return {
+            data: mockSwrvData,
+            mutate: vi.fn(),
+            error: mockSwrvError
+        };
+    }
 }));
+
+const snapshot = (
+    trustId: string,
+    rowCount: number | null,
+    overrides: Partial<ICohortSnapshot> = {}
+): ICohortSnapshot => ({
+    trustId,
+    trustName: trustId,
+    status: "frozen",
+    error: null,
+    rowCount,
+    approvedRecordCount: rowCount,
+    hasAccessions: true,
+    snapshotAt: "2026-12-14T10:00:00Z",
+    queryId: null,
+    ...overrides
+});
+
+const importedTrust = (
+    trustId: string,
+    successful: number,
+    projectCreationCompleted = true
+): IImagingProjectStatus => ({
+    trustId,
+    trustName: trustId,
+    projectCreationCompleted,
+    importStatus: {
+        successful,
+        failed: 0,
+        processing: 0,
+        queued: 0,
+        queueFailed: 0
+    },
+    reimportCount: 0
+});
 
 vi.mock("@/composables/useErrorHandler", () => ({ default: vi.fn() }));
 
@@ -124,6 +172,7 @@ function mountProjectStatus(canLoad = true, ...overrides: [(number | undefined)?
 beforeEach(() => {
     mockSwrvData.value = undefined;
     mockSwrvError.value = null;
+    mockSnapshotData.value = undefined;
 });
 
 describe("ProjectStatus", () => {
@@ -292,8 +341,70 @@ describe("ProjectStatus", () => {
             // The component formats the cohort size with toLocaleString() and no explicit
             // locale, so derive the expected label the same way instead of hard-coding "1,000".
             expect(wrapper.find(ProjectStatusComponent.overviewRetrievalPercent).text())
-                .toBe(`99% of expected ${(1000).toLocaleString()}`);
+                .toBe(`99% of ${(1000).toLocaleString()} studies`);
             expect(wrapper.find("[data-test=pct-retrieved-trust-floor]").text()).toBe("99%");
+        });
+    });
+
+    // FLIP#2582: the target is the onboarded trusts' frozen cohorts, in studies, not the project's
+    // whole cohort size, which counted series rows and every queried trust.
+    describe("retrieval target", () => {
+        it("reaches 100% when every trust has imported its studies, whatever the old row count said", () => {
+            // The prostate demo: 145 studies over two trusts, recorded as a 435-row cohort size.
+            mockSwrvData.value = [importedTrust("gstt", 76), importedTrust("kch", 69)];
+            mockSnapshotData.value = [snapshot("gstt", 76), snapshot("kch", 69)];
+
+            const wrapper = mountProjectStatus(true, 5, 435);
+
+            expect(wrapper.find(ProjectStatusComponent.overviewRetrievalPercent).text()).toBe("100% of 145 studies");
+        });
+
+        it("counts only the trusts that onboarded", () => {
+            // Alpha onboarded and imported half its studies. Beta has no XNAT project yet, and a third
+            // trust was queried but never approved: only the project's cohort size still includes them.
+            mockSwrvData.value = [importedTrust("alpha", 50), importedTrust("beta", 0, false)];
+            mockSnapshotData.value = [snapshot("alpha", 100), snapshot("beta", 80)];
+
+            const wrapper = mountProjectStatus(true, 5, 300);
+
+            expect(wrapper.find(ProjectStatusComponent.overviewRetrievalPercent).text()).toBe("50% of 100 studies");
+        });
+
+        it("expects no studies from a trust whose cohort has no accessions", () => {
+            mockSwrvData.value = [importedTrust("alpha", 40), importedTrust("tabular", 0)];
+            mockSnapshotData.value = [snapshot("alpha", 40), snapshot("tabular", 25, { hasAccessions: false })];
+
+            const wrapper = mountProjectStatus(true, 5, 65);
+
+            expect(wrapper.find(ProjectStatusComponent.overviewRetrievalPercent).text()).toBe("100% of 40 studies");
+        });
+
+        it("falls back to the approved approval-time count while a freeze is pending", () => {
+            mockSwrvData.value = [importedTrust("alpha", 30)];
+            mockSnapshotData.value = [snapshot("alpha", null, {
+                status: "pending",
+                approvedRecordCount: 60
+            })];
+
+            const wrapper = mountProjectStatus(true, 5, 999);
+
+            expect(wrapper.find(ProjectStatusComponent.overviewRetrievalPercent).text()).toBe("50% of 60 studies");
+        });
+
+        it("uses the project's cohort size until an onboarded trust has reported any count", () => {
+            mockSwrvData.value = [importedTrust("alpha", 30)];
+
+            const wrapper = mountProjectStatus(true, 5, 60);
+
+            expect(wrapper.find(ProjectStatusComponent.overviewRetrievalPercent).text()).toBe("50% of 60 studies");
+        });
+
+        it("says the target is not known when nothing gives one", () => {
+            mockSwrvData.value = [importedTrust("alpha", 30)];
+
+            const wrapper = mountProjectStatus(true, 5);
+
+            expect(wrapper.find(ProjectStatusComponent.overviewRetrievalPercent).text()).toBe("expected total not known yet");
         });
     });
 

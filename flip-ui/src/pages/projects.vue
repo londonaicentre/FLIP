@@ -260,7 +260,7 @@
                                         {{ nextActionFor(project) }}
                                     </span>
                                     <span v-if="cohortSize(project)" class="text-xs text-gray-500 dark:text-gray-300 tabular-nums">
-                                        {{ cohortSize(project)?.toLocaleString() }} patients
+                                        {{ cohortLabel(project) }}
                                     </span>
                                 </div>
                             </div>
@@ -319,7 +319,7 @@
                                 <span class="font-semibold tabular-nums text-gray-800 dark:text-gray-200">
                                     {{ cohortSize(project)?.toLocaleString() }}
                                 </span>
-                                <span class="text-gray-500 dark:text-gray-300">patients in cohort</span>
+                                <span class="text-gray-500 dark:text-gray-300">{{ cohortUnit(project.has_imaging) }} in cohort</span>
                             </template>
                             <span v-else class="text-gray-500 dark:text-gray-300">
                                 No cohort yet
@@ -369,6 +369,7 @@ import TrustChips from "@/partials/projects/TrustChips.vue";
 import { getProjects, IProject, ProjectStatus } from "@/services/project-service";
 import { useAuthStore } from "@/store/auth";
 import { useModalsStore } from "@/store/modals";
+import { cohortUnit, countWithUnit } from "@/utils/cohort-units";
 import { apiTimestampMs, relativeCreatedLabel } from "@/utils/helpers";
 import { segmentClass, SEGMENTED_GROUP_CLASS } from "@/utils/segmented";
 
@@ -565,6 +566,10 @@ const cohortSize = (project: IProject): number | null => {
 
     return typeof total === "number" && total > 0 ? total : null;
 };
+
+// A cohort row is one study for an imaging project and one patient for a tabular one (FLIP#2582).
+const cohortLabel = (project: IProject): string =>
+    countWithUnit(cohortSize(project) ?? 0, cohortUnit(project.has_imaging));
 
 const ownerLabel = (project: IProject): string => {
     // Prefer the proper display name (UserProfile.name surfaced by the

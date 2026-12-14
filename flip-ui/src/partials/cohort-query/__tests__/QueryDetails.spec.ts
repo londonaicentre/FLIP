@@ -43,7 +43,7 @@ const baseQuery = (): IProjectQuery => ({
     totalCohort: 100
 });
 
-function mountQueryDetails(queryDetails?: IProjectQuery) {
+function mountQueryDetails(queryDetails?: IProjectQuery, hasImaging?: boolean) {
     return mount(QueryDetails, {
         global: {
             plugins: [
@@ -54,7 +54,8 @@ function mountQueryDetails(queryDetails?: IProjectQuery) {
                         project: {
                             project: {
                                 id: "p-1",
-                                name: "P"
+                                name: "P",
+                                has_imaging: hasImaging
                             }
                         },
                         auth: {
@@ -121,8 +122,18 @@ describe("QueryDetails summary", () => {
             queriedTrustIds: ["t1", "t2"]
         });
 
-        expect(wrapper.find("[data-test=model-dashboard-cohort-size]").text()).toBe((12345).toLocaleString());
+        // A cohort row is one study for an imaging project (FLIP#2582); a project without the flag is imaging.
+        expect(wrapper.find("[data-test=model-dashboard-cohort-size]").text()).toBe(`${(12345).toLocaleString()} studies`);
         expect(wrapper.find("[data-test=model-dashboard-cohort-trusts-queried]").text()).toBe("2");
+    });
+
+    it("counts a tabular project's cohort in patients", () => {
+        const wrapper = mountQueryDetails({
+            ...baseQuery(),
+            totalCohort: 1
+        }, false);
+
+        expect(wrapper.find("[data-test=model-dashboard-cohort-size]").text()).toBe("1 patient");
     });
 
     it("offers to create a cohort query when the project has none, and navigates to the query page", async () => {

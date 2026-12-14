@@ -38,6 +38,7 @@ import { CHART_SERIES_COLORS, chartChrome, chartToolbox } from "@/components/AiC
 import { IResults } from "@/services/cohort-query-service";
 import { useSiteSettings } from "@/store/siteSettingsStore";
 import { useTrustStore } from "@/store/trusts";
+import { chartUnit } from "@/utils/cohort-units";
 import { capatilizeString } from "@/utils/helpers";
 
 interface IAiCohortChartProps {
@@ -108,7 +109,9 @@ onMounted(() => {
             seriesType.value = (event as { currentType: "bar" | "line" }).currentType;
         });
 
-        const chartTitle = capatilizeString(props.data.name);
+        // Says what one count is: a patient for age and sex, a study for modality (FLIP#2582).
+        const unit = chartUnit(props.data.name);
+        const chartTitle = unit ? `${capatilizeString(props.data.name)} (${unit})` : capatilizeString(props.data.name);
 
         const chartOptions: ComputedRef<ECOption> = computed(() => {
             const darkMode = siteSettings.getSettings.darkMode;

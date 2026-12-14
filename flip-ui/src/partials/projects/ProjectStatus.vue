@@ -60,7 +60,7 @@
                                 {{ formatCount(overview.studyRetrievalTotal) }}
                             </p>
                             <p class="mt-1.5 text-xs leading-tight text-gray-500 dark:text-gray-300" data-test="overview-retrieval-percent">
-                                {{ overviewRetrievalPercent }}% of expected {{ expectedCohortLabel }}
+                                {{ overviewRetrievalLabel }}
                             </p>
                         </div>
                         <div class="min-w-0 p-2.5">
@@ -323,8 +323,9 @@ import AiAlert from "@/components/AiAlert/AiAlert.vue";
 import AiSkeleton from "@/components/AiSkeleton/AiSkeleton.vue";
 import useErrorHandler from "@/composables/useErrorHandler";
 import { apiPath } from "@/services/api-path";
-import { getImagingProjectsStatus, IImagingProjectStatus } from "@/services/project-service";
+import { getCohortSnapshots, getImagingProjectsStatus, IImagingProjectStatus } from "@/services/project-service";
 import { useSiteDetailsStore } from "@/store/siteDetailsStore";
+import { countWithUnit } from "@/utils/cohort-units";
 import { apiTimestampMs, sortByKey } from "@/utils/helpers";
 
 import CohortSnapshotSummary from "./CohortSnapshotSummary.vue";
@@ -364,8 +365,20 @@ const { data, error } = useSWRV(
 
 useErrorHandler(error);
 
+// The same request CohortSnapshotSummary makes (same key, so SWRV shares it); its errors are reported
+// there. Each approved trust's frozen cohort count is that trust's expected study count.
+const { data: snapshots } = useSWRV(
+    () => (props.canLoad ? apiPath`/projects/${String(route.params.projectId)}/cohort-snapshots` : ""),
+    getCohortSnapshots,
+    {
+        refreshInterval: 30000,
+        shouldRetryOnError: false
+    }
+);
+
 watch(() => route.params.projectId, () => {
     data.value = undefined;
+    snapshots.value = undefined;
 }, { flush: "sync" });
 
 const sortedData = computed(() => sortByKey(data.value ?? [], "trustName"));
@@ -398,14 +411,38 @@ const overview = computed<IImagingProjectOverview>(() => {
     };
 });
 
-const overviewRetrievalPercent = computed(() => {
-    if (!props.cohortSize) return 0;
+// The studies the import is aiming for: each onboarded trust's cohort as frozen at approval, summed
+// (FLIP#2582). One cohort row is one study, so a trust's frozen row count is its study count, and
+// the per-trust bars count the same unit. Only onboarded trusts count, so a trust that was queried
+// but never approved, or has no XNAT project yet, does not hold the percent down. A cohort with no
+// accessions has no studies to import. Until every onboarded trust has reported its freeze, the
+// project's approved cohort size stands in.
+const expectedStudies = computed<number | null>(() => {
+    const onboarded = (data.value ?? []).filter(trust => trust.projectCreationCompleted);
+    const byTrust = new Map((snapshots.value ?? []).map(snapshot => [snapshot.trustId, snapshot]));
+    let total = 0;
+    for (const trust of onboarded) {
+        const snapshot = byTrust.get(trust.trustId);
+        if (snapshot?.hasAccessions === false) continue;
+        const count = snapshot?.rowCount ?? snapshot?.approvedRecordCount;
+        if (count === null || count === undefined) return props.cohortSize ?? null;
+        total += count;
+    }
 
-    return floorPercent(overview.value.studyRetrievalTotal / props.cohortSize);
+    return onboarded.length ? total : props.cohortSize ?? null;
 });
 
+const overviewRetrievalPercent = computed(() => {
+    if (!expectedStudies.value) return 0;
+
+    return floorPercent(overview.value.studyRetrievalTotal / expectedStudies.value);
+});
+
+const overviewRetrievalLabel = computed(() => (expectedStudies.value === null
+    ? "expected total not known yet"
+    : `${overviewRetrievalPercent.value}% of ${countWithUnit(expectedStudies.value, "studies")}`));
+
 const formatCount = (value: number): string => value.toLocaleString();
-const expectedCohortLabel = computed(() => props.cohortSize?.toLocaleString() ?? "unknown");
 const floorPercent = (ratio: number): number => Math.floor(ratio * 100);
 
 // Per-trust import totals/ratio for the stacked-bar UI (design ref:
