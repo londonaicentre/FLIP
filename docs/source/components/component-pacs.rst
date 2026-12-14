@@ -573,7 +573,8 @@ Work outwards from the network layer:
    beside the PACS under *Administer > Plugin Settings > DQR Settings*. Only the PACS team can run the echo towards
    XNAT, and it is the only test of rule 2 short of a retrieval.
 3. **Query one accession number**: on XNAT's REST API, ``POST /xapi/dqr/query/studies`` should return the matching
-   study.
+   study. Search by a real accession number: a PACS may answer a wide query, such as a date range alone, with no
+   matches.
 4. **Import one study**, and check it archives into the expected project with anonymisation applied (see below).
 5. **Run a full project import**, watching the import status counts.
 
