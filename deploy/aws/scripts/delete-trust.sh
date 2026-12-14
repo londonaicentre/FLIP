@@ -105,11 +105,17 @@ case "$status" in
         not_updated="$(echo "$result_json" | jq -r '(.fl_servers_not_updated // []) | join(", ")')"
         if [ -n "$not_updated" ]; then
             log_warn "The FL server was not told to refuse '$retired_slot' ($not_updated). The hub tries again before each job on that net; until then the slot's old kit can still connect."
+            log_warn "If the FL server's kit policy does not grant disable_client yet, it refuses this every time: update it as fl-services/nvflare/README.md, \"Site authorization policy\", says."
         fi
         log_success "Deleted trust '$NAME' → retired FL kit slot '$retired_slot' (never handed out again; add-fl-kits makes a new one) + cascaded ($cascade)."
         ;;
     not_found)
         log_warn "Trust '$NAME' not found on the hub — nothing to delete."
+        ;;
+    in_active_job)
+        models="$(echo "$result_json" | jq -r '.model_ids | join(", ")')"
+        log_error "Trust '$NAME' is in a queued or running FL job, so nothing was deleted. Stop the training of these models, or let it finish, then run delete-trust again: $models"
+        exit 1
         ;;
     *)
         log_error "Unexpected status '$status' from delete_trust: $result_json"

@@ -46,21 +46,28 @@ def _make_trust(name: str = "GSTT") -> Trust:
     )
 
 
-def _make_session(*, trust: Trust | None, slot: FLKitSlot | None = None, dependent_rowcount: int = 1) -> MagicMock:
-    """Build a session-shaped mock that drives the script's two `exec` calls
-    (trust lookup, then slot lookup) and reports a consistent rowcount for the
-    bulk dependent-table deletes.
+def _make_session(
+    *,
+    trust: Trust | None,
+    slot: FLKitSlot | None = None,
+    dependent_rowcount: int = 1,
+    active_model_ids: list | None = None,
+) -> MagicMock:
+    """Build a session-shaped mock that drives the script's three `exec` calls
+    (trust lookup, the trust's queued or running jobs, then slot lookup) and
+    reports a consistent rowcount for the bulk dependent-table deletes.
     """
     session = MagicMock()
 
-    # `session.exec(...).first()` is called twice — once for the Trust SELECT,
-    # once for the FLKitSlot SELECT. Return distinct mocks per call so the
-    # tests can vary "trust missing" vs "slot missing" independently.
+    # Return distinct mocks per call so the tests can vary "trust missing",
+    # "trust in a job" and "slot missing" independently.
     trust_exec = MagicMock()
     trust_exec.first.return_value = trust
+    jobs_exec = MagicMock()
+    jobs_exec.all.return_value = active_model_ids or []
     slot_exec = MagicMock()
     slot_exec.first.return_value = slot
-    session.exec.side_effect = [trust_exec, slot_exec]
+    session.exec.side_effect = [trust_exec, jobs_exec, slot_exec]
 
     # session.execute(delete(...)) returns a CursorResult-like object with
     # .rowcount; the script writes one row per dependent table.
@@ -98,6 +105,23 @@ def test_delete_one_trust_strips_whitespace_before_lookup():
     # name as the echoed value.
     result = delete_one_trust("  GSTT  ", session=_make_session(trust=None))
     assert result["name"] == "GSTT"
+
+
+def test_delete_one_trust_refuses_a_trust_in_a_queued_or_running_job(disable_retired_clients):
+    """Deleting it would have the FL server drop its client mid-run, so nothing is changed."""
+    trust = _make_trust("GSTT")
+    slot = FLKitSlot(slot_name="Trust_007", slot_number=7, assigned_to_trust_id=trust.id)
+    model_id = uuid4()
+    session = _make_session(trust=trust, slot=slot, active_model_ids=[model_id])
+
+    result = delete_one_trust("GSTT", session)
+
+    assert result == {"status": "in_active_job", "name": "GSTT", "model_ids": [str(model_id)]}
+    assert slot.retired_at is None
+    session.execute.assert_not_called()
+    session.delete.assert_not_called()
+    session.commit.assert_not_called()
+    disable_retired_clients.assert_not_called()
 
 
 @pytest.mark.parametrize(

@@ -616,6 +616,7 @@ package-onprem-trust-kit: ## Tarball trust/.env.<KIT>.<env> + FL kit slice for a
 # eight tables holding non-cascading trust.id FKs (trust_task, fl_metrics, fl_logs,
 # fl_job_trust, model_trust_intersect, project_trust_intersect, query_result,
 # xnat_project_status). Operator can then UI-add a new trust with the freed name, on a new slot.
+# Refused, changing nothing, while the trust is in a queued or running FL job.
 # Required: NAME=<trust-name> matching trust.name exactly.
 delete-trust: ## Hard-delete a trust on the hub (frees the name, retires its FL kit slot; cascades through dependent tables)
 	@[ -n "$(NAME)" ] || (echo "❌ NAME=<trust-name> is required"; exit 1)

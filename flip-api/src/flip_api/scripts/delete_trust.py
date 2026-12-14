@@ -54,9 +54,12 @@ Contract:
     summarising the cascade.
   - ``status: "not_found"`` — no trust with that name; nothing to do.
     Includes ``name``.
+  - ``status: "in_active_job"`` — the trust is in a queued or running FL job;
+    nothing is deleted. Includes ``name`` and ``model_ids``, the models whose
+    training must be stopped or finish first.
 
 - **stderr** — human-readable logging.
-- Exit code 0 on either status; non-zero only on argument errors or
+- Exit code 0 on every status; non-zero only on argument errors or
   unexpected exceptions (e.g. an FK we haven't accounted for).
 
 Invoked by ``deploy/aws/scripts/delete-trust.sh`` as a one-off
@@ -69,12 +72,13 @@ import json
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlmodel import Session, delete, select
+from sqlmodel import Session, col, delete, select
 
 from flip_api.auth import trust_key_cache
 from flip_api.db.database import get_engine
 from flip_api.db.models.main_models import (
     CohortSnapshotStatus,
+    FLJob,
     FLJobTrust,
     FLKitSlot,
     FLLogs,
@@ -88,6 +92,7 @@ from flip_api.db.models.main_models import (
 )
 from flip_api.db.models.user_models import UserRole
 from flip_api.domain.schemas.actions import TrustAuditAction
+from flip_api.domain.schemas.status import JobStatus
 from flip_api.fl_services.services.fl_service import disable_retired_clients
 from flip_api.trusts_services.utils.audit_helper import audit_trust_action
 from flip_api.utils.logger import logger
@@ -118,7 +123,8 @@ def delete_one_trust(name: str, session: Session) -> dict[str, Any]:
     Returns:
         dict[str, Any]: ``{"status": "deleted", ...}`` on success or
         ``{"status": "not_found", "name": name}`` when there's nothing
-        to delete.
+        to delete, or ``{"status": "in_active_job", ...}`` when the trust is
+        in a queued or running FL job.
     """
     name = name.strip()
     trust = session.exec(select(Trust).where(Trust.name == name)).first()
@@ -128,6 +134,21 @@ def delete_one_trust(name: str, session: Session) -> dict[str, Any]:
 
     trust_id = trust.id
     trust_name = trust.name
+
+    # Retiring the slot has the FL server drop the trust's client, which would pull it out of a running job, and
+    # the job's link to the trust goes with the delete. So the job ends first.
+    active_model_ids = session.exec(
+        select(FLJob.model_id)
+        .join(FLJobTrust, col(FLJobTrust.fl_job_id) == col(FLJob.id))
+        .where(
+            FLJobTrust.trust_id == trust_id,
+            col(FLJob.status).in_((JobStatus.QUEUED, JobStatus.IN_PROGRESS)),
+        )
+        .distinct()
+    ).all()
+    if active_model_ids:
+        logger.info("Trust %r is in a queued or running FL job — nothing deleted.", trust_name)
+        return {"status": "in_active_job", "name": trust_name, "model_ids": [str(m) for m in active_model_ids]}
 
     # Unassign and retire the FL kit slot: registration never claims a retired slot.
     retired_slot: str | None = None
