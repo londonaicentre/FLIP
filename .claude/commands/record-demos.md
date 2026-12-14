@@ -40,8 +40,8 @@ command below on the host where the stack runs.
    admin approving at every trust.
 5. **Tooling.** Playwright's Chromium (`cd flip-api && uv run playwright install chromium`) and `ffmpeg` on `PATH`.
    Spleen also needs its labels (`make -C fl-tutorials download-spleen-data`). Prostate needs its labels
-   (`make -C fl-tutorials download-prostate-data FOLDS=0`), the PI-CAI cohort seeded on the trusts
-   (`make -C trust seed-trusts PROJECTS="cxr_project prostate_project"`), `XNAT_USER` / `XNAT_PASS` exported, and a
+   (`make -C fl-tutorials download-prostate-data FOLDS=0`), the PI-CAI cohort seeded on the trusts beside the backdrop's x-ray and spleen cohorts
+   (`make -C trust seed-trusts PROJECTS="cxr_project spleen_project prostate_project"`), `XNAT_USER` / `XNAT_PASS` exported, and a
    Flower hub: the tutorial exists for Flower only, so record it in the Flower round.
 
 **Steps:**
