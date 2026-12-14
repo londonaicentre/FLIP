@@ -200,6 +200,9 @@ then:
 2. The FL server: re-sync its kit to EFS (`deploy/aws/scripts/reset-fl-server-local.sh`) and restart it.
 3. Each trust: its normal kit update (`install-kit` with an update kit, the EC2 root's `stage-kit`, or the
    Helm `stage-kit` / `kit-secret`), then a client restart. Until then that trust keeps the policy it had.
+
+Only the FL server checks `disable_client`, so for that right steps 1 and 2 are enough. Until the server has it,
+it refuses every retired slot: `delete-trust` warns, and the hub logs an error before each job.
 `fl-api-base/tests/provision/` evaluates the policy with NVFLARE's own authorizer.
 
 ### Onboarding a new client onto an existing network

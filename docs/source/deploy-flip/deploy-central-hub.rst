@@ -315,10 +315,20 @@ handed out; a trust that already holds that slot keeps it. On Flower, delete onl
 keeps the number from being used again, and the hub's log then lists that slot as not claimable.
 
 Deleting a trust (``make -C deploy/aws delete-trust``) retires its slot. The slot's FL kit was issued to that trust,
-which may still hold a copy, so the hub never gives the slot to another trust and each deletion uses one up. On
-NVFLARE the hub also tells the FL server to refuse the retired name, and ``delete-trust`` warns when it could not;
-the hub repeats it before each job. The FL server refuses the name until it is replaced, so after restoring the hub
-database to a point before a deletion, start a new deployment of the FL server.
+which may still hold a copy, so the hub never gives the slot to another trust and each deletion uses one up. A trust
+in a queued or running job is not deleted: stop the training of the models ``delete-trust`` names, or let it finish,
+first. Slots freed before the hub retired them are retired when its database is upgraded: every free slot below the
+highest one a trust holds, and as many of the lowest as there have been registrations, so a few spare kits may be
+retired with them.
+
+On NVFLARE the hub also tells the FL server to refuse the retired name, and ``delete-trust`` warns when it could not;
+the hub repeats it before each job. An FL server whose kit's policy does not grant ``disable_client`` yet refuses
+that command, so every deletion warns until the server kit is updated, as :gh:`fl-services/nvflare/README.md` ("Site
+authorization policy") describes; the trusts' kits do not need it. The FL server refuses the name until it is
+replaced, so after restoring the hub database to a point before a deletion, start a new deployment of the FL server.
+
+On Flower nothing refuses a retired slot: its SuperNode key can still connect to an idle SuperLink. Each run's
+SuperLink admits only the keys of the trusts taking part, so that SuperNode is never sent a run.
 
 .. warning::
 
@@ -431,7 +441,7 @@ Two more things to plan for:
 - **The FL kit does not rotate with it.** The trust keeps its slot, and with it the same NVFLARE client key or Flower
   SuperNode key, which stays valid. If that key was exposed too, the only way to give the trust a new one today is
   to delete the trust and register it again: the deletion retires the slot and the new registration takes one that
-  has never been issued. That also deletes the trust's records on the hub (:ref:`admin-backup-and-restore`), so
+  has never been issued. On Flower the old key can still connect to an idle SuperLink, though it is never sent a run. That also deletes the trust's records on the hub (:ref:`admin-backup-and-restore`), so
   do it only for an FL key known to be exposed.
 
 Rotating a trust that has no FL kit slot fails rather than minting keys the trust could not use: reclaiming a slot
