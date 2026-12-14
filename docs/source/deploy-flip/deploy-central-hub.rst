@@ -318,8 +318,8 @@ Deleting a trust (``make -C deploy/aws delete-trust``) retires its slot. The slo
 which may still hold a copy, so the hub never gives the slot to another trust and each deletion uses one up. A trust
 in a queued or running job is not deleted: stop the training of the models ``delete-trust`` names, or let it finish,
 first. Slots freed before the hub retired them are retired when its database is upgraded: every free slot below the
-highest one a trust holds, and as many of the lowest as there have been registrations, so a few spare kits may be
-retired with them.
+highest one a trust holds, and one more above it for each trust ever deleted, so a few spare kits may be retired
+with them.
 
 On NVFLARE the hub also tells the FL server to refuse the retired name, and ``delete-trust`` warns when it could not;
 the hub repeats it before each job. An FL server whose kit's policy does not grant ``disable_client`` yet refuses

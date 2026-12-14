@@ -487,17 +487,17 @@ def test_trust_admin_revision_downgrades_cleanly(empty_db_engine: Engine) -> Non
 
 
 @pytest.mark.parametrize(
-    ("registrations", "retired"),
-    [(3, ["Trust_1", "Trust_3"]), (5, ["Trust_1", "Trust_3", "Trust_5"])],
-    ids=["below-the-highest-held", "one-per-registration"],
+    ("deletions", "retired"),
+    [(0, ["Trust_1", "Trust_3"]), (1, ["Trust_1", "Trust_3", "Trust_5"])],
+    ids=["below-the-highest-held", "one-above-per-deletion"],
 )
 def test_fl_kit_slot_retired_at_retires_the_free_slots_that_may_have_been_issued(
-    empty_db_engine: Engine, registrations: int, retired: list[str]
+    empty_db_engine: Engine, deletions: int, retired: list[str]
 ) -> None:
     """``f2a7c9d41b63`` retires the free slots a deleted trust may still hold a kit for (FLIP#2550).
 
-    Slots are claimed lowest number first, so a free slot below a held one was issued, and so were at most as
-    many slots as there were registrations. Trust_2 and Trust_4 are held; Trust_6 is beyond both bounds.
+    Slots are claimed lowest number first, so a free slot below a held one was issued, and above the highest held
+    one each deletion can have freed one more. Trust_2 and Trust_4 are held; Trust_6 is beyond both.
     """
     with empty_db_engine.connect() as connection:
         # pragma: allowlist nextline secret
@@ -520,10 +520,9 @@ def test_fl_kit_slot_retired_at_retires_the_free_slots_that_may_have_been_issued
         connection.execute(
             text(
                 "INSERT INTO trusts_audit (id, trust_id, trust_name, action, audit_date) "
-                "SELECT gen_random_uuid(), gen_random_uuid(), 'past', 'REGISTERED', now() "
-                "FROM generate_series(1, :n)"
+                "SELECT gen_random_uuid(), gen_random_uuid(), 'past', 'DELETED', now() FROM generate_series(1, :n)"
             ),
-            {"n": registrations},
+            {"n": deletions},
         )
     with empty_db_engine.connect() as connection:
         command.upgrade(make_alembic_config(connection), "head")

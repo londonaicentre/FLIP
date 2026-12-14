@@ -15,10 +15,10 @@
 When the slot's trust was deleted. A retired slot is never claimed by a later registration (FLIP#2550).
 
 The hub has no record of which free slots a deleted trust once held, so the upgrade retires every free slot that may
-have been issued. A registration always claims the lowest-numbered free slot, so the slots ever issued are the
-lowest-numbered ones: as many as the highest held slot reaches, and at most one per registration ever audited. Each
-free slot within the larger of the two is retired. A slot never issued may be retired with them, which costs a spare
-kit and nothing else.
+have been issued. A registration always claims the lowest-numbered free slot, so a free slot below the highest held one
+was issued, unless its kit was incomplete at the time, and above it a deleted trust can have freed at most one slot per
+audited deletion. So every free slot below the highest held one is retired, and as many of the next ones as there have
+been deletions. A slot never issued may be retired with them, which costs a spare kit and nothing else.
 
 Revision ID: f2a7c9d41b63
 Revises: d4f6b8a1c2e3
@@ -46,10 +46,8 @@ def upgrade() -> None:
             SELECT slot_name, assigned_to_trust_id, row_number() OVER (ORDER BY slot_number) AS rank
             FROM fl_kit_slot
         ), issued AS (
-            SELECT GREATEST(
-                (SELECT count(*) FROM trusts_audit WHERE action = 'REGISTERED'),
-                (SELECT coalesce(max(rank), 0) FROM ranked WHERE assigned_to_trust_id IS NOT NULL)
-            ) AS slots
+            SELECT (SELECT coalesce(max(rank), 0) FROM ranked WHERE assigned_to_trust_id IS NOT NULL)
+                + (SELECT count(*) FROM trusts_audit WHERE action = 'DELETED') AS slots
         )
         UPDATE fl_kit_slot SET retired_at = now() AT TIME ZONE 'utc'
         FROM ranked, issued
