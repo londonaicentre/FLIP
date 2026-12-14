@@ -520,8 +520,8 @@ def test_every_backend_of_any_app_is_a_choice() -> None:
 @pytest.mark.parametrize(
     ("app", "label", "collection", "scan_id"),
     [
-        ("spleen", "Spleen", "Spleen segmentation", None),
-        ("prostate", "Prostate", "Prostate segmentation", "1"),
+        ("spleen", "Spleen", "Reference annotation", None),
+        ("prostate", "Prostate", "Reference annotation", "1"),
     ],
 )
 def test_the_published_segmentation_follows_the_app_profile(
@@ -541,7 +541,7 @@ def test_the_seg_flags_override_the_profile() -> None:
     )
     assert (args.seg_segment_label, args.seg_collection_name, args.seg_scan_id) == (
         "Gland",
-        "Prostate segmentation",
+        "Reference annotation",
         "X",
     )
 
@@ -573,7 +573,7 @@ def test_the_seg_upload_gets_the_profile_scan_and_every_xnat_url() -> None:
         "--segment-label",
         "Prostate",
         "--collection-name",
-        "Prostate segmentation",
+        "Reference annotation",
         "--limit",
         "4",
         "--scan-id",

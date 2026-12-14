@@ -445,7 +445,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--segment-label", default="Spleen", help="Anatomical label encoded in the SEG")
     parser.add_argument(
         "--collection-name",
-        default="Spleen segmentation",
+        default="Reference annotation",
         help="SeriesDescription of the SEG — the name the viewer's Masks > Import dialog lists",
     )
     parser.add_argument("--collection-label", default="SEG", help="XNAT assessor label prefix")

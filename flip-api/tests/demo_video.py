@@ -129,8 +129,10 @@ APPS: dict[str, dict[str, Any]] = {
         "project_name": "Federated 3D Spleen Segmentation",
         "model_name": "Spleen 3D U-Net",
         "model_description": "3D U-Net trained with federated averaging on trust-held abdominal CT volumes.",
-        # What --publish-segmentations encodes in the DICOM-SEG; the --seg-* flags override it.
-        "segmentation": {"segment_label": "Spleen", "collection_name": "Spleen segmentation"},
+        # What --publish-segmentations encodes in the DICOM-SEG; the --seg-* flags override it. The
+        # collection name is what the viewer shows over the scan: the trust's reference label, added at
+        # enrichment, not a model's output. Not "manual": PI-CAI's prostate gland masks are AI-derived.
+        "segmentation": {"segment_label": "Spleen", "collection_name": "Reference annotation"},
         "backends": {
             "nvflare": {
                 "app_dir": "fl-tutorials/nvflare/image_segmentation/3d_spleen_segmentation/app_files",
@@ -157,7 +159,7 @@ APPS: dict[str, dict[str, Any]] = {
         # (zonal_) stays training-only.
         "segmentation": {
             "segment_label": "Prostate",
-            "collection_name": "Prostate segmentation",
+            "collection_name": "Reference annotation",
             "scan_id": "1",
         },
         # The tutorial exists for Flower only.
