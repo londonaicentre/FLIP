@@ -20,10 +20,23 @@ from flip_api.auth.dependencies import verify_token
 from flip_api.db.database import get_session
 from flip_api.db.models.main_models import Projects, ProjectUserAccess
 from flip_api.db.models.user_models import PermissionRef, UsersAudit
+from flip_api.domain.schemas.status import ProjectStatus
 from flip_api.domain.schemas.users import IUserProject
 from flip_api.utils.logger import logger
 
 router = APIRouter(prefix="/users", tags=["user_services"])
+
+
+def _has_trust_imaging(project: Projects) -> bool:
+    """Whether trusts may hold an XNAT project, with the project's members in it, for this project.
+
+    Args:
+        project (Projects): The project.
+
+    Returns:
+        bool: True for an approved project with an imaging stage.
+    """
+    return project.has_imaging and project.status == ProjectStatus.APPROVED
 
 
 def _require_user_manager(token_id: UUID, db: Session) -> None:
@@ -73,7 +86,13 @@ def get_user_projects(
     ).all()
 
     return [
-        IUserProject(id=project.id, name=project.name, status=project.status, isOwner=project.owner_id == user_id)
+        IUserProject(
+            id=project.id,
+            name=project.name,
+            status=project.status,
+            isOwner=project.owner_id == user_id,
+            hasTrustImaging=_has_trust_imaging(project),
+        )
         for project in projects
     ]
 
@@ -90,6 +109,9 @@ def remove_user_from_project(
 
     The project edit can only change members while the project is unstaged, so this is the one way to
     remove someone from a staged or approved project. The owner cannot be removed: a project always has one.
+
+    This revokes hub access only. For an approved imaging project each trust added the members to its XNAT
+    project at approval, and nothing here takes the user out of those: the audit row says so.
 
     Args:
         user_id (UUID): The user to remove.
@@ -122,7 +144,8 @@ def remove_user_from_project(
 
     db.add(
         UsersAudit(
-            action=f"Removed from project {project.name} ({project_id})",
+            action=f"Removed from project {project.name} ({project_id})"
+            + (" on the hub; XNAT access at the trusts not revoked" if _has_trust_imaging(project) else ""),
             user_id=user_id,
             modified_by_user_id=token_id,
         )

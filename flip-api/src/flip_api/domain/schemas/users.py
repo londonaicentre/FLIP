@@ -106,6 +106,9 @@ class IUserProject(BaseModel):
     name: str
     status: ProjectStatus
     is_owner: bool = Field(alias="isOwner")
+    # True once trusts may hold an XNAT project for it (approved, with imaging): leaving the hub
+    # project does not take the user out of those XNAT projects.
+    has_trust_imaging: bool = Field(alias="hasTrustImaging")
 
     model_config = ConfigDict(populate_by_name=True)
 

@@ -51,9 +51,23 @@ def _project(session, project_factory, *, member=None, **fields):
 
 
 def test_lists_owned_and_member_projects_by_name(session, project_factory, admin_id, researcher_id):
-    owned = _project(session, project_factory, name="B owned", owner_id=researcher_id, member=researcher_id)
+    owned = _project(
+        session,
+        project_factory,
+        name="B owned",
+        owner_id=researcher_id,
+        member=researcher_id,
+        status=ProjectStatus.UNSTAGED,
+        has_imaging=True,
+    )
     joined = _project(
-        session, project_factory, name="A joined", owner_id=uuid4(), member=researcher_id, status=ProjectStatus.APPROVED
+        session,
+        project_factory,
+        name="A joined",
+        owner_id=uuid4(),
+        member=researcher_id,
+        status=ProjectStatus.APPROVED,
+        has_imaging=True,
     )
     _project(session, project_factory, name="Someone else's", owner_id=uuid4())
     deleted = _project(session, project_factory, name="Deleted", owner_id=uuid4(), member=researcher_id)
@@ -68,6 +82,7 @@ def test_lists_owned_and_member_projects_by_name(session, project_factory, admin
         (owned.id, "B owned", True),
     ]
     assert projects[0].status == ProjectStatus.APPROVED
+    assert [p.has_trust_imaging for p in projects] == [True, False]
 
 
 def test_listing_needs_can_manage_users(session, researcher_id):
@@ -80,7 +95,13 @@ def test_listing_needs_can_manage_users(session, researcher_id):
 @pytest.mark.parametrize("project_status", list(ProjectStatus))
 def test_removes_a_member_at_any_project_status(session, project_factory, admin_id, researcher_id, project_status):
     project = _project(
-        session, project_factory, name="Spleen study", owner_id=uuid4(), member=researcher_id, status=project_status
+        session,
+        project_factory,
+        name="Spleen study",
+        owner_id=uuid4(),
+        member=researcher_id,
+        status=project_status,
+        has_imaging=False,
     )
     other = _project(session, project_factory, owner_id=uuid4(), member=researcher_id)
 
@@ -125,3 +146,22 @@ def test_not_found_for_a_deleted_project_or_a_non_member(session, project_factor
         assert exc.value.status_code == status.HTTP_404_NOT_FOUND
 
     assert session.exec(select(UsersAudit)).all() == []
+
+
+def test_audit_says_xnat_access_stays_for_an_approved_imaging_project(
+    session, project_factory, admin_id, researcher_id
+):
+    project = _project(
+        session,
+        project_factory,
+        name="Spleen study",
+        owner_id=uuid4(),
+        member=researcher_id,
+        status=ProjectStatus.APPROVED,
+        has_imaging=True,
+    )
+
+    remove_user_from_project(researcher_id, project.id, session, admin_id)
+
+    audit = session.exec(select(UsersAudit).where(UsersAudit.user_id == researcher_id)).one()
+    assert audit.action.endswith("on the hub; XNAT access at the trusts not revoked")
