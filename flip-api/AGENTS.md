@@ -372,7 +372,9 @@ repeatable `--seg-xnat-url`, or the upload goes to the default stack's ports), `
 the pull; `--model-id` for 5–6), `--keep-workspace` (a fresh run otherwise first deletes every project the demo
 researcher owns outside the demo catalogue, then seeds that catalogue (`make seed-demo-projects`) as the researcher, so
 each take opens on the same workspace of its own projects; never for the fallback admin. A catalogue seeded earlier
-under another owner is only reported: `make seed-demo-projects EXTRA_ARGS=--cleanup` once to re-seed it), `--keep-project <uuid>` (repeatable: reset as usual but spare that project, e.g. the spleen project MONAI Label points at), `--trusts GSTT`, `--fl-backend flower`, `--ui-url`, `--video-scale 1` (fast drafts;
+under another owner is only reported: `make seed-demo-projects EXTRA_ARGS=--cleanup` once to re-seed it; the catalogue
+queries the x-ray and spleen cohorts, so both trusts need `cxr_project`, seeded at bring-up, and `spleen_project`,
+whose DICOM is regenerated rather than published: `make -C fl-tutorials seed-spleen KIT=<CODE>` per trust), `--keep-project <uuid>` (repeatable: reset as usual but spare that project, e.g. the spleen project MONAI Label points at), `--trusts GSTT`, `--fl-backend flower`, `--ui-url`, `--video-scale 1` (fast drafts;
 the default 3 records the 1280x800 viewport at 3840x2400). Segment mp4s, `state.json` and the final cut land under
 `flip-api/demo-video/` (gitignored); the final mp4 is named for the recorded app (`flip-demo-xray.mp4` /
 `flip-demo-spleen.mp4`), and a failed segment leaves a `*.failure.png` of the page beside its mp4. The spleen take:
@@ -383,8 +385,8 @@ make -C flip-api demo_video DEMO_ARGS="--app spleen --publish-segmentations \
   --data-enrichment-cmd 'uv run --no-project --with ../../../flip-utils python upload_spleen_labels_to_xnat.py --flip-project-id \"\$\$FLIP_PROJECT_ID\" --labels-dir ../../data/spleen/images'"
 ```
 
-The prostate take needs the PI-CAI cohort seeded on the trusts beside the x-ray and spleen cohorts the workspace
-backdrop queries (`make -C trust seed-trusts PROJECTS="cxr_project spleen_project prostate_project"`), its labels (`make -C fl-tutorials download-prostate-data FOLDS=0`), a Flower hub and
+The prostate take needs the PI-CAI cohort seeded on the trusts (`make -C trust seed-trusts PROJECTS="cxr_project
+prostate_project"`), its labels (`make -C fl-tutorials download-prostate-data FOLDS=0`), a Flower hub and
 `XNAT_USER` / `XNAT_PASS` exported. The enrichment command is `e2e_smoke_prostate`'s:
 
 ```bash

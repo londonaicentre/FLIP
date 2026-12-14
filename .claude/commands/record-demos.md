@@ -39,9 +39,12 @@ command below on the host where the stack runs.
    Without a seeded profile the header shows the raw email. Without the Trust Admin, segment 2 falls back to the
    admin approving at every trust.
 5. **Tooling.** Playwright's Chromium (`cd flip-api && uv run playwright install chromium`) and `ffmpeg` on `PATH`.
+   Every take's workspace catalogue queries the x-ray and spleen cohorts, so both trusts need them: `cxr_project` is
+   seeded at bring-up, and `spleen_project`, whose DICOM is regenerated rather than published, with
+   `make -C fl-tutorials seed-spleen KIT=<CODE>` per trust; without it the catalogue's spleen project cannot be staged.
    Spleen also needs its labels (`make -C fl-tutorials download-spleen-data`). Prostate needs its labels
-   (`make -C fl-tutorials download-prostate-data FOLDS=0`), the PI-CAI cohort seeded on the trusts beside the backdrop's x-ray and spleen cohorts
-   (`make -C trust seed-trusts PROJECTS="cxr_project spleen_project prostate_project"`), `XNAT_USER` / `XNAT_PASS` exported, and a
+   (`make -C fl-tutorials download-prostate-data FOLDS=0`), the PI-CAI cohort seeded on the trusts
+   (`make -C trust seed-trusts PROJECTS="cxr_project prostate_project"`), `XNAT_USER` / `XNAT_PASS` exported, and a
    Flower hub: the tutorial exists for Flower only, so record it in the Flower round.
 
 **Steps:**
