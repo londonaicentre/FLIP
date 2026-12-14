@@ -24,13 +24,13 @@ from pathlib import Path
 from tf_source import hcl_block, strip_comments
 
 AWS_DIR = Path(__file__).resolve().parents[1]
-MASTER_SECRET = "module.flip_db.db_instance_master_user_secret_arn"
+MASTER_USER_ARN = "module.flip_db.db_instance_master_user_secret_arn"
 SOURCES = {path.name: strip_comments(path.read_text(encoding="utf-8")) for path in AWS_DIR.glob("*.tf")}
 EVERYTHING = "\n".join(SOURCES.values())
 
 
 def test_only_the_database_role_task_is_given_the_master_secret() -> None:
-    users = {name for name, source in SOURCES.items() if MASTER_SECRET in source}
+    users = {name for name, source in SOURCES.items() if MASTER_USER_ARN in source}
     # main.tf only outputs the ARN.
     assert users == {"db_app_role.tf", "main.tf"}
 
@@ -44,8 +44,8 @@ def test_in_its_file_the_master_secret_is_named_by_one_policy_and_one_task() -> 
     source = SOURCES["db_app_role.tf"]
     policy = hcl_block(source, 'data "aws_iam_policy_document" "db_app_role_execution_secret"')
     task = hcl_block(source, 'resource "aws_ecs_task_definition" "db_app_role"')
-    assert source.count(MASTER_SECRET) == policy.count(MASTER_SECRET) + task.count(MASTER_SECRET)
-    assert policy.count(MASTER_SECRET) == 1
+    assert source.count(MASTER_USER_ARN) == policy.count(MASTER_USER_ARN) + task.count(MASTER_USER_ARN)
+    assert policy.count(MASTER_USER_ARN) == 1
 
 
 def test_that_policy_is_attached_to_the_tasks_own_execution_role_alone() -> None:
