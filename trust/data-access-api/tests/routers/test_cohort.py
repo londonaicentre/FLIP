@@ -22,7 +22,12 @@ from sqlalchemy.exc import DBAPIError
 from data_access_api.main import app
 from data_access_api.routers.cohort import _NO_SNAPSHOT_DETAIL
 from data_access_api.routers.schema import StatisticsResponse
-from data_access_api.services.cohort import INVALID_QUERY, REFUSAL_HEADER, UNCOUNTABLE_SUBJECTS_DETAIL
+from data_access_api.services.cohort import (
+    DUPLICATE_ACCESSION_ROWS_DETAIL,
+    INVALID_QUERY,
+    REFUSAL_HEADER,
+    UNCOUNTABLE_SUBJECTS_DETAIL,
+)
 from tests.conftest import AUTH_HEADERS, FL_CLIENT_HEADERS, auth_headers_for
 
 client = TestClient(app)
@@ -1018,3 +1023,53 @@ def test_snapshot_never_counts_more_subjects_than_rows(
 
     assert response.status_code == 403
     mock_save_snapshot.assert_not_called()
+
+
+# One row is one study for an imaging cohort and one patient for a tabular one (FLIP#2582). The rows
+# are judged only once the cohort has cleared the threshold, so a small cohort is answered as before.
+
+_SERIES_ROWS = pd.DataFrame(
+    {
+        "person_id": [p for p in range(12) for _ in range(3)],
+        "accession_id": [f"ACC{p}" for p in range(12) for _ in range(3)],
+    }
+)
+
+
+@patch("data_access_api.routers.cohort.get_statistics")
+@patch("data_access_api.routers.cohort.get_records")
+def test_a_releasable_cohort_with_one_row_per_series_is_refused_for_its_shape(mock_get_records, mock_get_statistics):
+    mock_get_records.return_value = _SERIES_ROWS
+    mock_get_statistics.return_value = StatisticsResponse(
+        query_id="1", trust_id="mock_trust", record_count=36, created="2026-12-14", data=[], suppressed=False
+    )
+
+    response = client.post(
+        "/cohort",
+        json={**sample_query_input, "query": "SELECT person_id, accession_id FROM omop.image_occurrence"},
+        headers=AUTH_HEADERS,
+    )
+
+    assert response.status_code == 400
+    assert response.headers[REFUSAL_HEADER] == INVALID_QUERY
+    assert response.json() == {"detail": DUPLICATE_ACCESSION_ROWS_DETAIL}
+
+
+@patch("data_access_api.routers.cohort.get_settings")
+@patch("data_access_api.routers.cohort.get_records")
+def test_a_below_threshold_cohort_with_repeated_rows_is_suppressed_not_refused(mock_get_records, mock_get_settings):
+    """Three patients, three rows each, under a floor of ten: the answer is the ordinary suppression,
+    so the repeated rows of a small cohort cannot be read off the response."""
+    mock_get_settings.return_value.COHORT_QUERY_THRESHOLD = 10
+    mock_get_records.return_value = pd.DataFrame({"person_id": [1, 1, 1, 2, 2, 2, 3, 3, 3]})
+
+    response = client.post(
+        "/cohort",
+        json={**sample_query_input, "query": "SELECT person_id FROM omop.visit_occurrence"},
+        headers=AUTH_HEADERS,
+    )
+
+    assert response.status_code == 200
+    assert REFUSAL_HEADER not in response.headers
+    body = response.json()
+    assert (body["record_count"], body["data"], body["suppressed"]) == (0, [], True)

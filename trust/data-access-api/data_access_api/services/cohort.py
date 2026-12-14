@@ -115,13 +115,25 @@ MAX_QUERY_LENGTH = 10_240  # 10 KiB
 SUBJECT_ID_COLUMN = "person_id"
 ACCESSION_ID_COLUMN = "accession_id"
 
-# The answer to a cohort that exposes neither column. It describes the query's shape and never its
-# contents, so unlike a below-threshold refusal it is safe to be specific: it cannot be used as a
-# membership oracle, and the researcher needs to know which column to add.
+# The answer to a cohort whose SELECT list provably has no person_id. It describes the query's shape
+# and never its contents, so unlike a below-threshold refusal it is safe to be specific: it cannot be
+# used as a membership oracle, and the researcher needs to know which column to add.
 UNCOUNTABLE_SUBJECTS_DETAIL = (
-    "Cohort query must expose the subjects it covers so the disclosure threshold can be applied "
-    "per subject: add a person_id column to the SELECT list, or an accession_id column for an "
-    "imaging cohort."
+    "Cohort query must return person_id: add a person_id column to the SELECT list (and an "
+    "accession_id column for an imaging cohort), so the cohort can be counted per patient."
+)
+# The answers to a cohort with more than one row per unit (FLIP#2582). One row is one study for an
+# imaging cohort and one patient for a tabular one, which is what lets the row count be shown as
+# "N studies" or "N patients". They are given only once the cohort has cleared the disclosure
+# threshold (see require_one_row_per_unit), so they say nothing about a small cohort.
+DUPLICATE_ACCESSION_ROWS_DETAIL = (
+    "Cohort query returns more than one row for an accession_id: an imaging cohort has one row per "
+    "study. Collapse the per-series rows, for example with SELECT DISTINCT or GROUP BY accession_id."
+)
+DUPLICATE_PERSON_ROWS_DETAIL = (
+    "Cohort query returns more than one row for a person_id: a cohort without accession_id has one "
+    "row per patient. Aggregate the per-visit or per-measurement rows, for example with GROUP BY "
+    "person_id."
 )
 
 # Top-level statement shapes that count as SELECT-like for the cohort API. This is an
@@ -964,13 +976,16 @@ def _database_error(backend: OmopBackend, orig: BaseException | None, query: str
 
 
 def require_subject_column(query: str) -> None:
-    """Refuse, as an invalid query, a query whose SELECT list provably exposes no subject column.
+    """Refuse, as an invalid query, a query whose SELECT list provably has no ``person_id``.
 
-    Such a cohort can never be counted per subject, so ``get_statistics`` would suppress it whatever
-    it matched and ``/cohort/snapshot`` would refuse it. Saying so up front tells the researcher what
-    to fix instead of reporting a privacy refusal (FLIP#1219). The decision reads the query text
-    alone, before anything runs, so it cannot depend on the rows; that is what makes it safe to mark
-    as the validator's refusal and relay.
+    Every cohort returns ``person_id`` (FLIP#2582): it is what the threshold counts directly and what
+    the age and sex charts are drawn from, and an imaging cohort returns ``accession_id`` beside it
+    (the hub checks that one, as only it knows whether a project has imaging). A query that returns
+    neither could never be counted, and one that returns only ``accession_id`` was counted through
+    ``omop.image_occurrence`` and drew no age or sex chart. Saying so up front tells the researcher
+    what to fix instead of reporting a privacy refusal (FLIP#1219). The decision reads the query
+    text alone, before anything runs, so it cannot depend on the rows; that is what makes it safe to
+    mark as the validator's refusal and relay.
 
     Only an outermost SELECT list made entirely of aliases and bare column references is judged (a
     set operation takes its names from its left-most SELECT). A star, or an item Postgres names
@@ -982,7 +997,7 @@ def require_subject_column(query: str) -> None:
         query (str): The cohort query, already accepted by ``validate_query``.
 
     Raises:
-        HTTPException: 400 marked ``invalid_query`` when no output column can be a subject column.
+        HTTPException: 400 marked ``invalid_query`` when no output column can be ``person_id``.
     """
     node = sqlglot.parse_one(query, read=SOURCE_DIALECT).unnest()
     while isinstance(node, exp.SetOperation):
@@ -1001,9 +1016,41 @@ def require_subject_column(query: str) -> None:
         if not isinstance(identifier, exp.Identifier):
             return
         name = identifier.name if identifier.quoted else identifier.name.lower()
-        if name in (SUBJECT_ID_COLUMN, ACCESSION_ID_COLUMN):
+        if name == SUBJECT_ID_COLUMN:
             return
     raise _invalid_query(UNCOUNTABLE_SUBJECTS_DETAIL)
+
+
+def require_one_row_per_unit(df: pd.DataFrame) -> None:
+    """Refuse, as an invalid query, a cohort with more than one row per study or per patient.
+
+    One row is one unit the project uses (FLIP#2582): one study for an imaging cohort, which is the
+    one that returns ``accession_id``, and one patient for any other. The row count the trust
+    reports is then the study count or the patient count, so the hub and UI can name its unit. The
+    import is per study already (imaging-api pulls distinct accessions), so a cohort with one row
+    per series was counted three times over for a three-series study.
+
+    Unlike :func:`require_subject_column` this reads the rows, because the text cannot show whether
+    a join fans out. The caller must therefore call it only for a cohort that has already cleared
+    the disclosure threshold: a refusal here then says only that a releasable cohort repeats a
+    unit, which nothing below the threshold can be made to reveal. Rows with no value in the column
+    are not judged; a missing accession is not a repeated one.
+
+    Args:
+        df (pd.DataFrame): The cohort's rows, as the statistics route ran them.
+
+    Raises:
+        HTTPException: 400 marked ``invalid_query`` when an ``accession_id``, or with no such column
+            a ``person_id``, appears on more than one row.
+    """
+    if ACCESSION_ID_COLUMN in df.columns:
+        column, detail = ACCESSION_ID_COLUMN, DUPLICATE_ACCESSION_ROWS_DETAIL
+    elif SUBJECT_ID_COLUMN in df.columns:
+        column, detail = SUBJECT_ID_COLUMN, DUPLICATE_PERSON_ROWS_DETAIL
+    else:
+        return
+    if _first_column(df, column).dropna().duplicated().any():
+        raise _invalid_query(detail)
 
 
 def count_distinct_subjects(df: pd.DataFrame, use_cache: bool = True) -> int | None:
@@ -1237,9 +1284,11 @@ def get_modality_distribution(df: pd.DataFrame) -> dict:
     flag (that is hub state), and it does not need to: a cohort with no accession numbers has no
     studies to describe.
 
-    Counted in **studies**, not people, because modality is a property of an imaging study rather
-    than of a patient: one person contributing a CT and an MR is one row in the age and sex
-    distributions and two here. That is a different unit from its sibling charts on purpose.
+    Counted in **studies** (distinct accessions), not people and not series, because modality is a
+    property of an imaging study rather than of a patient: one person contributing a CT and an MR is
+    one row in the age and sex distributions and two here. That is a different unit from its sibling
+    charts on purpose. A three-series MR study is one MR, not three (FLIP#2582); a study whose series
+    have different modalities (a PET/CT) counts once under each.
 
     The concept join is a LEFT JOIN falling back to the raw ``modality_concept_id``, because a
     trust can be missing its OMOP vocabulary entirely (FLIP#967) and a readable label is worth
@@ -1263,7 +1312,7 @@ def get_modality_distribution(df: pd.DataFrame) -> dict:
     modality_database_query = text("""
     SELECT
     COALESCE(c.concept_name, CAST(io.modality_concept_id AS VARCHAR)) AS modality,
-    COUNT(DISTINCT io.image_occurrence_id) AS count
+    COUNT(DISTINCT io.accession_id) AS count
     FROM omop.image_occurrence io
     LEFT JOIN omop.concept c ON c.concept_id = io.modality_concept_id
     WHERE io.accession_id IN :accession_ids
@@ -1343,9 +1392,9 @@ def get_statistics(df: pd.DataFrame, query_input: CohortQueryInput, threshold: i
     Suppression is intentional rather than an HTTPException: the response shape stays uniform
     whatever the reason a count fell short, so the reason cannot be read off it. A cohort whose
     subjects cannot be established is suppressed the same way. The route refuses beforehand, from
-    the text alone, a query whose SELECT list provably has no subject column
-    (``require_subject_column``, FLIP#1219), so what reaches this backstop is a projection the text
-    could not judge (a star, a cast, a function) or a count that failed.
+    the text alone, a query whose SELECT list provably has no ``person_id``
+    (``require_subject_column``, FLIP#1219, FLIP#2582), so what reaches this backstop is a
+    projection the text could not judge (a star, a cast, a function) or a count that failed.
 
     Args:
         df (pd.DataFrame): Query results dataframe.

@@ -31,6 +31,8 @@ from data_access_api.services.cohort import (
     _ALLOWED_NODES,
     _ALLOWED_SYNTAX_NODES,
     ALLOWED_SCHEMA,
+    DUPLICATE_ACCESSION_ROWS_DETAIL,
+    DUPLICATE_PERSON_ROWS_DETAIL,
     INVALID_QUERY,
     MAX_QUERY_LENGTH,
     REFUSAL_HEADER,
@@ -44,6 +46,7 @@ from data_access_api.services.cohort import (
     get_statistics,
     keep_imaging_accessions,
     make_other_category,
+    require_one_row_per_unit,
     require_subject_column,
     validate_query,
 )
@@ -2182,16 +2185,19 @@ def test_get_modality_distribution_breaks_studies_down_by_modality(mock_read_sql
 
 @patch("pandas.read_sql_query")
 def test_get_modality_distribution_counts_studies_not_people(mock_read_sql):
-    """Modality is a property of a study, so the query counts distinct image occurrences.
+    """Modality is a property of a study, so the query counts distinct accessions.
 
     This is deliberately a different unit from the age and sex charts beside it: one patient with
-    a CT and an MR is one person there and two studies here.
+    a CT and an MR is one person there and two studies here. It is not series either: a
+    three-series MR study is one MR (FLIP#2582), where counting image occurrences made it three.
     """
     mock_read_sql.return_value = pd.DataFrame({"modality": ["CT"], "count": [2]})
 
     get_modality_distribution(pd.DataFrame({"accession_id": ["ACC1", "ACC2"]}))
 
-    assert "COUNT(DISTINCT io.image_occurrence_id)" in str(mock_read_sql.call_args[0][0])
+    sql = str(mock_read_sql.call_args[0][0])
+    assert "COUNT(DISTINCT io.accession_id)" in sql
+    assert "image_occurrence_id" not in sql
 
 
 @patch("pandas.read_sql_query")
@@ -2281,6 +2287,9 @@ def test_keep_imaging_accessions_skips_the_lookup_for_an_empty_cohort(mock_read_
         "WITH c AS (SELECT person_id FROM omop.person) SELECT 1 AS n FROM c",
         # A set operation takes its output names from its left-most SELECT.
         "SELECT year_of_birth FROM omop.person UNION SELECT person_id FROM omop.person",
+        # accession_id alone no longer counts: every cohort returns person_id (FLIP#2582).
+        "SELECT accession_id FROM omop.image_occurrence",
+        "SELECT DISTINCT io.accession_id FROM omop.image_occurrence io",
     ],
 )
 def test_require_subject_column_refuses_an_explicit_projection_without_one(query):
@@ -2299,7 +2308,8 @@ def test_require_subject_column_refuses_an_explicit_projection_without_one(query
     "query",
     [
         "SELECT person_id FROM omop.person",
-        "SELECT accession_id FROM omop.image_occurrence",
+        "SELECT person_id, accession_id FROM omop.image_occurrence",
+        "SELECT DISTINCT io.person_id, io.accession_id FROM omop.image_occurrence io",
         "SELECT p.person_id, year_of_birth FROM omop.person p",
         "SELECT person_source_value AS person_id FROM omop.person",
         # Unquoted identifiers fold to lower case.
@@ -2319,3 +2329,54 @@ def test_require_subject_column_passes_what_it_cannot_prove_uncountable(query):
     validate_query(query)
 
     require_subject_column(query)
+
+
+# ---------------------------------------------------------------------------
+# One row per study (imaging) or per patient (tabular) (FLIP#2582)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("frame", "detail"),
+    [
+        # Three series rows of one study: the shape the prostate tutorial query used to have.
+        (
+            pd.DataFrame({"person_id": [1, 1, 1, 2], "accession_id": ["A", "A", "A", "B"]}),
+            DUPLICATE_ACCESSION_ROWS_DETAIL,
+        ),
+        # No accession_id: a tabular cohort, one row per visit.
+        (pd.DataFrame({"person_id": [1, 1, 2], "visit_date": ["2020", "2021", "2020"]}), DUPLICATE_PERSON_ROWS_DETAIL),
+        # A projection carrying accession_id twice is judged on its first copy, not raised on.
+        (
+            pd.DataFrame([[1, "A", "A"], [2, "A", "A"]], columns=["person_id", "accession_id", "accession_id"]),
+            DUPLICATE_ACCESSION_ROWS_DETAIL,
+        ),
+    ],
+    ids=["series-rows", "visit-rows", "duplicated-column"],
+)
+def test_require_one_row_per_unit_refuses_a_repeated_unit(frame, detail):
+    with pytest.raises(HTTPException) as exc_info:
+        require_one_row_per_unit(frame)
+
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.detail == detail
+    # Marked as the validator's refusal, so trust-api relays the reason to the hub.
+    assert exc_info.value.headers == {REFUSAL_HEADER: INVALID_QUERY}
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        # A patient with two studies is two rows of an imaging cohort; the unit is the study.
+        pd.DataFrame({"person_id": [1, 1, 2], "accession_id": ["A", "B", "C"]}),
+        pd.DataFrame({"person_id": [1, 2, 3], "age": [40, 50, 60]}),
+        # A missing accession is not a repeated one.
+        pd.DataFrame({"person_id": [1, 2, 3], "accession_id": ["A", None, None]}),
+        # Nothing to judge: the threshold backstop answers a frame with neither column.
+        pd.DataFrame({"value": [1, 1, 1]}),
+        pd.DataFrame({"person_id": []}),
+    ],
+    ids=["patient-with-two-studies", "tabular", "null-accessions", "no-unit-column", "empty"],
+)
+def test_require_one_row_per_unit_passes_one_row_per_unit(frame):
+    require_one_row_per_unit(frame)
