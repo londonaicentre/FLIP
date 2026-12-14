@@ -90,7 +90,8 @@ What PI-CAI anonymised away is **synthesised**, as the spleen and cxr sets do: a
 trusts' imaging-api does not import one. Unlike spleen's generators every value is a pure function of
 the PI-CAI ids — the same name, birthday and referrer on every run, on any machine — so the published
 DICOM set stays reproducible, as its UIDs already were. PI-CAI's own `PatientID`, `AccessionNumber`,
-sex, age and acquisition metadata are untouched. None of it belongs to a real person.
+sex, age and acquisition metadata are untouched. The synthesised values belong to no real person and are
+not in the open dataset; the OMOP `person` table carries the same synthetic birth date (below).
 
 `convert_dicom_to_nifti.py` then produces the simulator's
 `<patient_id>/<patient_id>_<study_id>_<modality>.nii.gz` **from those DICOM series**, not from the
@@ -191,8 +192,9 @@ make -C trust publish-trust-data VERSION=<tag> OMOP_CSV=... DICOM=... CARD=...  
 The two dev trusts get the two centers closest in size, so the vendor shift between them comes for free. Every series of a study and every study of a patient lands on one trust, and an unknown center is an error, never a silent extra trust.
 
 **What goes into OMOP** (`omop_convert_prostate.py`, on the shared contract in
-[`../utils/`](../utils/)): one `person` per patient (male; year of birth from the MRI date minus
-the marksheet age), one `visit_occurrence` and `procedure_occurrence` (LOINC *MR Prostate WO
+[`../utils/`](../utils/)): one `person` per patient (male; born on the synthetic `PatientBirthDate` its
+DICOM carries, from the same StudyDate and PatientAge, so OMOP and PACS agree; PI-CAI itself records
+only the age at the MRI), one `visit_occurrence` and `procedure_occurrence` (LOINC *MR Prostate WO
 contrast*) per study, one `image_occurrence` **per series** (three per study, sharing the study's
 accession `<patient>_<study>`), the DICOM-attribute `image_feature`/`measurement` rows spleen
 publishes too, and the marksheet as rows a cohort query can select on — PSA, PSA density and
@@ -212,10 +214,10 @@ the full cohort in place. The full cohort has deliberately not been published.
 The reproducible path, as for spleen and cxr, needs neither the download nor the conversion:
 `make -C fl-tutorials reproduce-prostate-omop` fetches the two published `source/` tables at the
 pinned data-version tag, rebuilds the OMOP tables and diffs them against the published ones
-(`verify-prostate-omop-tables`, the shared gate). The run that backed tag `20260902` passed on all
+(`verify-prostate-omop-tables`, the shared gate). The run that backed tag `20261214` passed on all
 seven tables; its output is in the pull request that published the tag, not in a committed log.
 
-**Seeding.** `prostate_project` is published from data-version tag `20260902` on (`20260903` re-cut the DICOM with the synthetic identities; the tables are unchanged). Every later pin in `trust/.data_version` therefore carries it, and `make -C trust seed-trusts PROJECTS="prostate_project"` loads each dev trust's slice (OMOP rows and DICOMs alike, by `source_trust`) with no override.
+**Seeding.** `prostate_project` is published from data-version tag `20260902` on (`20260903` re-cut the DICOM with the synthetic identities, the tables unchanged; `20261214` gave each `person` that synthetic birth date and copied every float exactly, FLIP#2575). Every later pin in `trust/.data_version` therefore carries it, and `make -C trust seed-trusts PROJECTS="prostate_project"` loads each dev trust's slice (OMOP rows and DICOMs alike, by `source_trust`) with no override.
 
 **Enrichment.** A project's cohort query then pulls the studies into XNAT, and the labels follow as data enrichment. `upload_prostate_labels_to_xnat.py` puts the whole-gland mask (`label_<image>.nii.gz`) and the zonal mask (`zonal_<image>.nii.gz`) into every scan's NIFTI resource. The mapping is the identity, since the DICOM accession *is* the `picai_labels` file stem.
 
