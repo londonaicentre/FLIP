@@ -20,52 +20,61 @@ set -euo pipefail
 [ $# -eq 6 ] || { sed -n 's/^# Usage: /Usage: /p' "$0" >&2; exit 2; }
 CLUSTER=$1 TASK_DEFINITION=$2 CONTAINER=$3 SUBNETS=$4 SECURITY_GROUP=$5 REGION=$6
 
-# A role created in the same apply is not assumable everywhere at once (FLIP#1878):
-# that refusal alone is retried, for up to a minute.
+# A role created in the same apply is not usable everywhere at once (FLIP#1878), and
+# shows in two ways, each retried for up to a minute and nothing else: run-task refuses
+# to assume it, or the task starts and ECS is denied the image or a secret with it.
 RUN_TASK_ERR=$(mktemp)
 trap 'rm -f "$RUN_TASK_ERR"' EXIT
-TASK_ARN=""
-for _ in 1 2 3 4 5 6; do
-  TASK_ARN=$(aws ecs run-task \
-    --cluster "$CLUSTER" \
-    --task-definition "$TASK_DEFINITION" \
-    --launch-type FARGATE \
-    --network-configuration "awsvpcConfiguration={subnets=[$SUBNETS],securityGroups=[$SECURITY_GROUP],assignPublicIp=DISABLED}" \
-    --count 1 \
-    --region "$REGION" \
-    --no-cli-pager \
-    --query 'tasks[0].taskArn' \
-    --output text 2>"$RUN_TASK_ERR") && break
-  cat "$RUN_TASK_ERR" >&2
-  grep -q "unable to assume the role" "$RUN_TASK_ERR" || exit 1
+
+for ATTEMPT in 1 2 3 4 5 6; do
   TASK_ARN=""
-  sleep 10
-done
-# "None": run-task succeeded but started nothing (its `failures` list says why).
-if [ -z "$TASK_ARN" ] || [ "$TASK_ARN" = "None" ]; then
-  echo "ECS started no $CONTAINER task from $TASK_DEFINITION." >&2
-  exit 1
-fi
+  for _ in 1 2 3 4 5 6; do
+    TASK_ARN=$(aws ecs run-task \
+      --cluster "$CLUSTER" \
+      --task-definition "$TASK_DEFINITION" \
+      --launch-type FARGATE \
+      --network-configuration "awsvpcConfiguration={subnets=[$SUBNETS],securityGroups=[$SECURITY_GROUP],assignPublicIp=DISABLED}" \
+      --count 1 \
+      --region "$REGION" \
+      --no-cli-pager \
+      --query 'tasks[0].taskArn' \
+      --output text 2>"$RUN_TASK_ERR") && break
+    cat "$RUN_TASK_ERR" >&2
+    grep -q "unable to assume the role" "$RUN_TASK_ERR" || exit 1
+    TASK_ARN=""
+    sleep 10
+  done
+  # "None": run-task succeeded but started nothing (its `failures` list says why).
+  if [ -z "$TASK_ARN" ] || [ "$TASK_ARN" = "None" ]; then
+    echo "ECS started no $CONTAINER task from $TASK_DEFINITION." >&2
+    exit 1
+  fi
 
-echo "$CONTAINER task: $TASK_ARN"
+  echo "$CONTAINER task: $TASK_ARN"
 
-aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$TASK_ARN" --region "$REGION"
+  aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$TASK_ARN" --region "$REGION"
 
-# The task's own container, by name: describe-tasks also lists the GuardDuty Runtime
-# Monitoring sidecar, often first (FLIP#1447).
-EXIT_CODE=$(aws ecs describe-tasks \
-  --cluster "$CLUSTER" \
-  --tasks "$TASK_ARN" \
-  --region "$REGION" \
-  --query "tasks[0].containers[?name=='$CONTAINER'].exitCode | [0]" \
-  --output text)
+  # The task's own container, by name: describe-tasks also lists the GuardDuty Runtime
+  # Monitoring sidecar, often first (FLIP#1447).
+  EXIT_CODE=$(aws ecs describe-tasks \
+    --cluster "$CLUSTER" \
+    --tasks "$TASK_ARN" \
+    --region "$REGION" \
+    --query "tasks[0].containers[?name=='$CONTAINER'].exitCode | [0]" \
+    --output text)
+  if [ -n "$EXIT_CODE" ] && [ "$EXIT_CODE" != "None" ]; then
+    break
+  fi
 
-if [ -z "$EXIT_CODE" ] || [ "$EXIT_CODE" = "None" ]; then
   REASON=$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$TASK_ARN" --region "$REGION" \
     --query 'tasks[0].stoppedReason' --output text)
   echo "The $CONTAINER task never ran: $REASON" >&2
-  exit 1
-fi
+  if [ "$ATTEMPT" = 6 ] || ! grep -qiE "AccessDenied|not authorized to perform" <<<"$REASON"; then
+    exit 1
+  fi
+  sleep 10
+done
+
 if [ "$EXIT_CODE" != "0" ]; then
   echo "The $CONTAINER task failed with exit code $EXIT_CODE; its output is in the task's CloudWatch log stream." >&2
   exit 1
