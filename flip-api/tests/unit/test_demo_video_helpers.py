@@ -16,6 +16,7 @@
 workspace reset."""
 
 import json
+import os
 from contextlib import nullcontext
 from pathlib import Path
 from urllib.parse import quote
@@ -167,7 +168,9 @@ def _stub_project_has_imaging(monkeypatch: pytest.MonkeyPatch, value: bool) -> N
     monkeypatch.setattr(demo_video.e2e_smoke, "project_has_imaging", lambda client, headers, project_id: value)
 
 
-@pytest.mark.parametrize(("app", "project_imaging"), [("xray", True), ("spleen", True), ("ehr", False)])
+@pytest.mark.parametrize(
+    ("app", "project_imaging"), [("xray", True), ("spleen", True), ("prostate", True), ("ehr", False)]
+)
 def test_reused_project_matching_its_profile_passes(monkeypatch: pytest.MonkeyPatch, app: str, project_imaging: bool):
     _stub_project_has_imaging(monkeypatch, project_imaging)
     check_reused_project_matches_profile(requests.Session(), {}, "proj-1", app, APPS[app])  # no raise
@@ -184,7 +187,8 @@ def test_resuming_an_ehr_project_under_the_default_xray_profile_is_refused(monke
 def test_resuming_an_imaging_project_under_the_ehr_profile_is_refused(monkeypatch: pytest.MonkeyPatch):
     """The inverse would skip the imaging wait and upload the EHR app onto an imaging project."""
     _stub_project_has_imaging(monkeypatch, True)
-    with pytest.raises(SmokeFailure, match=r"has_imaging=true.*tabular-only study.*pass --app spleen / xray"):
+    match = r"has_imaging=true.*tabular-only study.*pass --app prostate / spleen / xray"
+    with pytest.raises(SmokeFailure, match=match):
         check_reused_project_matches_profile(requests.Session(), {}, "proj-1", "ehr", APPS["ehr"])
 
 
@@ -495,3 +499,138 @@ def test_trust_admin_grant_is_revoked_after_the_segment(monkeypatch: pytest.Monk
             if segment_fails:
                 raise RuntimeError("segment failed")
     assert posts[-1] == (f"/users/{RESEARCHER_ID}/roles", {"roles": [str(RoleRef.RESEARCHER.value)]})
+
+
+# ---------------------------------------------------------------------------------------------
+# parse_args resolves the app profile: a backend the app lacks, and the DICOM-SEG settings.
+# ---------------------------------------------------------------------------------------------
+
+
+def test_an_app_without_the_backend_is_refused_before_the_take(capsys: pytest.CaptureFixture[str]) -> None:
+    """Prostate is Flower-only; on the default NVFLARE it would otherwise fail after the ~6 min image pull."""
+    with pytest.raises(SystemExit):
+        demo_video.parse_args(["--app", "prostate", "--fl-backend", "nvflare"])
+    assert "--app prostate has no nvflare app; it records on flower" in capsys.readouterr().err
+
+
+def test_every_backend_of_any_app_is_a_choice() -> None:
+    assert demo_video.parse_args(["--app", "prostate", "--fl-backend", "flower"]).fl_backend == "flower"
+
+
+@pytest.mark.parametrize(
+    ("app", "label", "collection", "scan_id"),
+    [
+        ("spleen", "Spleen", "Reference annotation", None),
+        ("prostate", "Prostate", "Reference annotation", "1"),
+    ],
+)
+def test_the_published_segmentation_follows_the_app_profile(
+    app: str, label: str, collection: str, scan_id: str | None
+) -> None:
+    args = demo_video.parse_args(["--app", app, "--fl-backend", "flower", "--publish-segmentations"])
+    assert (args.seg_segment_label, args.seg_collection_name, args.seg_scan_id) == (
+        label,
+        collection,
+        scan_id,
+    )
+
+
+def test_the_seg_flags_override_the_profile() -> None:
+    args = demo_video.parse_args(
+        ["--app", "prostate", "--fl-backend", "flower", "--seg-segment-label", "Gland", "--seg-scan-id", "X"]
+    )
+    assert (args.seg_segment_label, args.seg_collection_name, args.seg_scan_id) == (
+        "Gland",
+        "Reference annotation",
+        "X",
+    )
+
+
+def test_publishing_segmentations_for_a_classification_app_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        demo_video.parse_args(["--app", "xray", "--publish-segmentations"])
+    assert "--publish-segmentations needs a segmentation app" in capsys.readouterr().err
+
+
+def test_the_seg_upload_gets_the_profile_scan_and_every_xnat_url() -> None:
+    """On a stack with offset ports the uploader's default XNATs are other services, so the URLs ride through."""
+    args = demo_video.parse_args(
+        [
+            "--app",
+            "prostate",
+            "--fl-backend",
+            "flower",
+            "--publish-segmentations",
+            "--seg-xnat-url",
+            "http://127.0.0.1:28105",
+            "--seg-xnat-url",
+            "http://127.0.0.1:28107",
+        ]
+    )
+    assert demo_video.seg_upload_argv(args, "proj-1") == [
+        "--flip-project-id",
+        "proj-1",
+        "--segment-label",
+        "Prostate",
+        "--collection-name",
+        "Reference annotation",
+        "--limit",
+        "4",
+        "--scan-id",
+        "1",
+        "--xnat-url",
+        "http://127.0.0.1:28105",
+        "--xnat-url",
+        "http://127.0.0.1:28107",
+    ]
+
+
+def test_without_seg_urls_the_uploader_keeps_its_defaults() -> None:
+    args = demo_video.parse_args(["--app", "spleen", "--fl-backend", "flower", "--publish-segmentations"])
+    argv = demo_video.seg_upload_argv(args, "proj-1")
+    assert "--xnat-url" not in argv
+    assert "--scan-id" not in argv
+
+
+def test_ffmpeg_comes_with_the_dev_group(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No recording host is guaranteed a system ffmpeg: the bundled one is used unless FFMPEG names another."""
+    monkeypatch.delenv("FFMPEG", raising=False)
+    exe = Path(demo_recorder.ffmpeg_exe())
+    assert exe.is_file()
+    assert os.access(exe, os.X_OK)
+
+
+def test_ffmpeg_env_overrides_the_bundled_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FFMPEG", "/opt/ffmpeg/bin/ffmpeg")
+    assert demo_recorder.ffmpeg_exe() == "/opt/ffmpeg/bin/ffmpeg"
+
+
+TRUSTS = [{"code": "KCH", "name": "King's College Hospital"}, {"code": "GSTT", "name": "Guy's and St Thomas' Trust"}]
+
+
+@pytest.mark.parametrize(
+    ("kit", "first"),
+    [
+        ({"_KIT_CODE": "KCH"}, "KCH"),  # segment 3's XNAT is KCH's, so segment 2 approves there
+        ({"_KIT_CODE": "GSTT"}, "GSTT"),
+        (None, "GSTT"),  # no kit publishes the port: by code, the same every run
+    ],
+)
+def test_segment_2_approves_at_the_trust_segment_3_shows(
+    monkeypatch: pytest.MonkeyPatch, kit: dict[str, str] | None, first: str
+) -> None:
+    monkeypatch.setattr(demo_video.xnat_seg_upload, "kit_values", lambda url: kit)
+    ordered = demo_video.site_first(list(TRUSTS), "http://127.0.0.1:18107")
+    assert [t["code"] for t in ordered][0] == first
+    assert len(ordered) == 2
+
+
+def test_to_segment_before_from_segment_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        demo_video.parse_args(["--app", "spleen", "--from-segment", "4", "--to-segment", "3"])
+    assert "--to-segment 3 is before --from-segment 4" in capsys.readouterr().err
+
+
+def test_one_segment_can_be_re_recorded() -> None:
+    args = demo_video.parse_args(["--app", "spleen", "--from-segment", "3", "--to-segment", "3"])
+    assert (args.from_segment, args.to_segment) == (3, 3)

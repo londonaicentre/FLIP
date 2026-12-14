@@ -23,7 +23,7 @@ real trust round-trips, real presigned uploads to the object store, real federat
 
 Prerequisites:
     - Full dev stack up (`make up`) with trusts registered and Orthanc seeded.
-    - Playwright's Chromium (`uv run playwright install chromium`) and ffmpeg on PATH.
+    - Playwright's Chromium (`uv run playwright install chromium`). ffmpeg comes with the dev group (imageio-ffmpeg).
     - Demo users (optional but recommended): `make demo-users`, then
       restart flip-api so seeding grants their roles. Without them the
       segments fall back to the well-known admin for both parts; without the
@@ -60,7 +60,7 @@ from flip_api.config import get_settings
 from flip_api.db.models.user_models import RoleRef
 from flip_api.utils import constants
 from tests import demo_segments, e2e_smoke, seed_demo_projects, xnat_seg_upload
-from tests.demo_recorder import take
+from tests.demo_recorder import ffmpeg_exe, take
 from tests.demo_segments import Persona
 from tests.e2e_smoke import SmokeFailure, _get, _log, describe_tutorial
 from tests.query_files import read_query_file
@@ -129,6 +129,10 @@ APPS: dict[str, dict[str, Any]] = {
         "project_name": "Federated 3D Spleen Segmentation",
         "model_name": "Spleen 3D U-Net",
         "model_description": "3D U-Net trained with federated averaging on trust-held abdominal CT volumes.",
+        # What --publish-segmentations encodes in the DICOM-SEG; the --seg-* flags override it. The
+        # collection name is what the viewer shows over the scan: the trust's reference label, added at
+        # enrichment, not a model's output. Not "manual": PI-CAI's prostate gland masks are AI-derived.
+        "segmentation": {"segment_label": "Spleen", "collection_name": "Reference annotation"},
         "backends": {
             "nvflare": {
                 "app_dir": "fl-tutorials/nvflare/image_segmentation/3d_spleen_segmentation/app_files",
@@ -142,6 +146,31 @@ APPS: dict[str, dict[str, Any]] = {
             },
         },
     },
+    "prostate": {
+        "project_name": "Federated Prostate MRI Segmentation",
+        "model_name": "Prostate 3D nnU-Net",
+        "model_description": (
+            "3D nnU-Net (its plan, network and training recipe) trained with federated averaging to outline "
+            "the prostate and its peripheral and transition zones on trust-held T2-weighted MRI."
+        ),
+        # Every scan of a study (T2W, ADC, HBV) carries the same masks, which are on the T2W grid, so
+        # the SEG is built from the T2W only: XNAT scan 1, its SeriesNumber, the same rule the app's
+        # select_series trains with. The whole-gland mask (label_) is the one published; the zonal one
+        # (zonal_) stays training-only.
+        "segmentation": {
+            "segment_label": "Prostate",
+            "collection_name": "Reference annotation",
+            "scan_id": "1",
+        },
+        # The tutorial exists for Flower only.
+        "backends": {
+            "flower": {
+                "app_dir": "fl-tutorials/flower/image_segmentation/3d_prostate_segmentation/app",
+                "query_file": "fl-tutorials/flower/image_segmentation/3d_prostate_segmentation/query.sql",
+                "label": "Flower",
+            },
+        },
+    },
 }
 
 
@@ -151,7 +180,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--fl-backend",
         default=os.environ.get("FL_BACKEND", "nvflare"),
-        choices=sorted(APPS["xray"]["backends"]),
+        choices=sorted({backend for profile in APPS.values() for backend in profile["backends"]}),
     )
     parser.add_argument("--trusts", default=None, help="Comma-separated trust codes/names (default: all registered)")
     parser.add_argument("--project-name", default=None, help="Override the app profile's project name")
@@ -182,6 +211,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=1,
         choices=range(1, 7),
         help="First segment to record; earlier segments must already have their mp4s for assembly",
+    )
+    parser.add_argument(
+        "--to-segment",
+        type=int,
+        default=6,
+        choices=range(1, 7),
+        help="Last segment to record (re-record one with --from-segment N --to-segment N); the final cut is "
+        "assembled only when it is 6",
     )
     parser.add_argument("--skip-xnat", action="store_true", help="Skip the XNAT/OHIF segment")
     parser.add_argument(
@@ -218,7 +255,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--seg-segment-label", default="Spleen", help="Anatomical label encoded in the published DICOM-SEG"
+        "--seg-segment-label",
+        default=None,
+        help="Anatomical label encoded in the published DICOM-SEG (default: the app profile's)",
     )
     parser.add_argument(
         "--seg-limit",
@@ -231,11 +270,25 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--seg-collection-name",
-        default="Spleen segmentation",
+        default=None,
         help=(
-            "Name the OHIF Masks > Import dialog lists the DICOM-SEG collection under — must match the "
-            "--collection-name given to tests.xnat_seg_upload during data enrichment"
+            "Name the OHIF Masks > Import dialog lists the DICOM-SEG collection under (default: the app "
+            "profile's) — must match the --collection-name given to tests.xnat_seg_upload during data enrichment"
         ),
+    )
+    parser.add_argument(
+        "--seg-xnat-url",
+        action="append",
+        default=None,
+        help=(
+            "Trust XNAT base URL --publish-segmentations publishes to; repeatable, one per trust (default: "
+            "tests.xnat_seg_upload's, the default dev stack's two trusts). Needed on a stack with offset ports"
+        ),
+    )
+    parser.add_argument(
+        "--seg-scan-id",
+        default=None,
+        help="Build the DICOM-SEG only from the scan with this XNAT scan id (default: the app profile's)",
     )
     parser.add_argument("--xnat-username", default=os.environ.get("XNAT_ADMIN_USER", "flipAdmin"))
     parser.add_argument(
@@ -264,7 +317,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "(4K-class). Use 1 for fast draft runs. All segments in one assembly must share the same scale."
         ),
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.to_segment < args.from_segment:
+        parser.error(f"--to-segment {args.to_segment} is before --from-segment {args.from_segment}")
+
+    profile = APPS[args.app]
+    if args.fl_backend not in profile["backends"]:
+        parser.error(
+            f"--app {args.app} has no {args.fl_backend} app; it records on {', '.join(sorted(profile['backends']))} "
+            "(pass --fl-backend or set FL_BACKEND)"
+        )
+    segmentation = profile.get("segmentation", {})
+    if args.publish_segmentations and not segmentation:
+        parser.error(f"--publish-segmentations needs a segmentation app; --app {args.app} is not one")
+    args.seg_segment_label = args.seg_segment_label or segmentation.get("segment_label")
+    args.seg_collection_name = args.seg_collection_name or segmentation.get("collection_name")
+    args.seg_scan_id = args.seg_scan_id or segmentation.get("scan_id")
+
+    return args
 
 
 def resolve_ui_credentials() -> tuple[tuple[str, str], tuple[str, str], list[str]]:
@@ -450,7 +520,12 @@ def wait_for_xnat_conversions(
 
 
 def resolve_xnat_ids(
-    xnat_url: str, username: str, password: str, flip_project_id: str, timeout_s: int = 600
+    xnat_url: str,
+    username: str,
+    password: str,
+    flip_project_id: str,
+    timeout_s: int = 600,
+    service_login: tuple[str, str] | None = None,
 ) -> dict[str, str]:
     """Find the trust-XNAT project mirroring a FLIP project, plus one session to open in OHIF.
 
@@ -465,6 +540,9 @@ def resolve_xnat_ids(
         password (str): XNAT password.
         flip_project_id (str): FLIP project UUID to match against secondary_ID.
         timeout_s (int): How long to keep polling for the project/experiments.
+        service_login (tuple[str, str] | None): The trust's XNAT service account. When given, ``username``
+            is first added to the project's Members through it: FLIP's XNAT administrator holds no data
+            access (FLIP#1569), so it sees a project only as a member, as a person would.
 
     Returns:
         dict[str, str]: project and experiment ids, and ``has_segmentation`` ("yes" or "").
@@ -475,8 +553,11 @@ def resolve_xnat_ids(
     # per-request basic auth would also mint a fresh JSESSION every poll.
     xnat = requests.Session()
     xnat.auth = (username, password)
+    granted = service_login is None
     while time.monotonic() < deadline:
         try:
+            if not granted and service_login:
+                granted = xnat_seg_upload.grant_member(xnat_url, service_login, flip_project_id, username) is not None
             resp = xnat.get(f"{xnat_url}/data/projects?format=json", timeout=60)
             if resp.status_code < 300:
                 rows = resp.json()["ResultSet"]["Result"]
@@ -648,6 +729,54 @@ def check_reused_project_matches_profile(
         )
 
 
+def site_first(trusts: list[dict[str, Any]], xnat_url: str) -> list[dict[str, Any]]:
+    """Order the trusts so the first, the one segment 2 approves at, is the one segment 3 shows in XNAT.
+
+    The hub lists trusts in no fixed order, and segment 3 opens ``--xnat-url``, so the trust whose dev kit
+    publishes that port goes first; the rest follow by code, so a take is the same every run.
+
+    Args:
+        trusts (list[dict[str, Any]]): The selected trusts, as ``GET /trust`` lists them.
+        xnat_url (str): Segment 3's XNAT.
+
+    Returns:
+        list[dict[str, Any]]: The same trusts, segment 3's first.
+    """
+    site = (xnat_seg_upload.kit_values(xnat_url) or {}).get("_KIT_CODE", "").upper()
+
+    def code(trust: dict[str, Any]) -> str:
+        return str(trust.get("code") or trust["name"]).upper()
+
+    return sorted(trusts, key=lambda trust: (code(trust) != site, code(trust)))
+
+
+def seg_upload_argv(args: argparse.Namespace, project_id: str) -> list[str]:
+    """The tests.xnat_seg_upload command line --publish-segmentations runs for this take.
+
+    Args:
+        args (argparse.Namespace): The recorder's parsed options, with the app profile already applied.
+        project_id (str): The FLIP project whose XNAT sessions get a DICOM-SEG.
+
+    Returns:
+        list[str]: Arguments for ``xnat_seg_upload.main``.
+    """
+    argv = [
+        "--flip-project-id",
+        project_id,
+        "--segment-label",
+        args.seg_segment_label,
+        "--collection-name",
+        args.seg_collection_name,
+        "--limit",
+        str(args.seg_limit),
+    ]
+    if args.seg_scan_id:
+        argv += ["--scan-id", args.seg_scan_id]
+    for url in args.seg_xnat_url or []:
+        argv += ["--xnat-url", url]
+    return argv
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     profile = APPS[args.app]
@@ -681,8 +810,8 @@ def main(argv: list[str] | None = None) -> int:
     client.headers.update({"Content-Type": "application/json"})
     headers = e2e_smoke.authenticate()
 
-    trusts = e2e_smoke._ensure_ok(_get(client, "/trust/", headers), "list trusts").json()
-    trusts = e2e_smoke.select_trusts(trusts, args.trusts)
+    trusts = e2e_smoke._ensure_ok(_get(client, "/trust", headers), "list trusts").json()
+    trusts = site_first(e2e_smoke.select_trusts(trusts, args.trusts), args.xnat_url)
     if not trusts:
         raise SmokeFailure("No trusts registered on the hub")
     _log(f"🏥 Demo trusts: {[t.get('code') or t['name'] for t in trusts]}")
@@ -733,13 +862,16 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             browser.close()
 
-    if args.no_assemble:
-        _log(f"⏭️  --no-assemble: segment mp4s left in {SEGMENTS_DIR}")
+    if args.no_assemble or args.to_segment < 6:
+        _log(f"⏭️  Not assembling: segment mp4s left in {SEGMENTS_DIR}")
         return 0
 
     out_path = Path(args.out).resolve() if args.out else (OUT_DIR / f"flip-demo-{args.app}.mp4").resolve()
     _log("🎞️  Assembling final video …")
-    result = subprocess.run(["bash", str(ASSEMBLE_SCRIPT), str(SEGMENTS_DIR), str(out_path)])
+    result = subprocess.run(
+        ["bash", str(ASSEMBLE_SCRIPT), str(SEGMENTS_DIR), str(out_path)],
+        env={**os.environ, "FFMPEG": ffmpeg_exe()},
+    )
     if result.returncode != 0:
         raise SmokeFailure(f"Video assembly failed — segment mp4s are intact in {SEGMENTS_DIR}")
     _log(f"🎉 Demo video ready: {out_path}")
@@ -788,6 +920,8 @@ def record_segments(
     )
 
     # ── Segment 2: one trust's Trust Admin approves; the rest off camera ──
+    if args.to_segment < 2:
+        return
     if args.from_segment <= 2 and trust_admin:
         site, others = trusts[0], trusts[1:]
         with trust_admin_of(client, headers, trust_admin, site):
@@ -802,6 +936,9 @@ def record_segments(
     elif args.from_segment <= 2:
         with take(browser, segment_video(2, "approve"), args.ui_url, scale) as rec:
             demo_segments.approve(rec, admin, project_id, has_imaging)
+
+    if args.to_segment < 3:
+        return
 
     # ── Off-camera: the imaging import (the ~6 min wait) ──────────────────
     # A non-imaging study dispatches no CREATE_IMAGING, so no import tasks are ever created and the
@@ -826,18 +963,7 @@ def record_segments(
     # trains on are invisible to a viewer, so republish them as DICOM-SEG for the
     # OHIF beat. Runs after the labels are in place, and only when asked for.
     if args.publish_segmentations:
-        if xnat_seg_upload.main(
-            [
-                "--flip-project-id",
-                project_id,
-                "--segment-label",
-                args.seg_segment_label,
-                "--collection-name",
-                args.seg_collection_name,
-                "--limit",
-                str(args.seg_limit),
-            ]
-        ):
+        if xnat_seg_upload.main(seg_upload_argv(args, project_id)):
             raise SmokeFailure("publishing DICOM-SEG collections failed — see the log above")
 
     # ── Segment 3: XNAT + OHIF at one trust ───────────────────────────────
@@ -846,7 +972,13 @@ def record_segments(
         xnat_password = args.xnat_password or xnat_seg_upload.kit_admin_password(args.xnat_url)
         if not xnat_password:
             raise SmokeFailure(f"no XNAT admin password for {args.xnat_url}: pass --xnat-password")
-        xnat_ids = resolve_xnat_ids(args.xnat_url, args.xnat_username, xnat_password, project_id)
+        xnat_ids = resolve_xnat_ids(
+            args.xnat_url,
+            args.xnat_username,
+            xnat_password,
+            project_id,
+            service_login=xnat_seg_upload.kit_service_login(args.xnat_url),
+        )
         with take(browser, segment_video(3, "xnat-ohif"), args.xnat_url, scale) as rec:
             demo_segments.xnat_ohif(
                 rec,
@@ -857,6 +989,9 @@ def record_segments(
                 # Only when the session really has a collection, so classification apps skip the mask beat.
                 args.seg_collection_name if xnat_ids["has_segmentation"] else None,
             )
+
+    if args.to_segment < 4:
+        return
 
     # ── Segment 4: model + app upload + initiate training ────────────────
     if args.from_segment <= 4:
@@ -869,6 +1004,8 @@ def record_segments(
     if not model_id:
         raise SmokeFailure("--from-segment > 4 needs --model-id (or a state.json from segment 4)")
     _log(f"🆔 model_id={model_id}")
+    if args.to_segment < 5:
+        return
 
     # ── Off-camera: training spins up and produces its first metrics ─────
     e2e_smoke.wait_for_model_advanced(client, headers, model_id, timeout_s=args.training_start_timeout)
@@ -878,6 +1015,9 @@ def record_segments(
     if args.from_segment <= 5:
         with take(browser, segment_video(5, "follow-progress"), args.ui_url, scale) as rec:
             demo_segments.follow_progress(rec, researcher, project_id, model_id)
+
+    if args.to_segment < 6:
+        return
 
     # ── Off-camera: training runs to completion + results upload ─────────
     e2e_smoke.wait_for_training_finished(client, headers, model_id, timeout_s=args.training_finish_timeout)

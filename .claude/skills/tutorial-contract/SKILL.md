@@ -27,7 +27,7 @@ containers, and a README. Most of the contract is enforced by the CPU-only guard
 `fl-tutorials/tests/` (`make -C fl-tutorials test`); the rest is a handful of hand-maintained lists
 that silently leave a tutorial out when forgotten. This file is the map of both. Two lookups sit
 beside it: `references/readme-shape.md` (what the README shows: task figure, reference results,
-citations, demo video) and `references/registration-checklist.md` (every list a tutorial must be
+citations, recording the demo video) and `references/registration-checklist.md` (every list a tutorial must be
 added to).
 
 ## 1. What settles a tutorial's shape
