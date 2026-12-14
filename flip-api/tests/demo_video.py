@@ -146,10 +146,10 @@ APPS: dict[str, dict[str, Any]] = {
     },
     "prostate": {
         "project_name": "Federated Prostate MRI Segmentation",
-        "model_name": "Prostate 3D U-Net",
+        "model_name": "Prostate 3D nnU-Net",
         "model_description": (
-            "nnU-Net-planned 3D U-Net trained with federated averaging to outline the prostate and its "
-            "peripheral and transition zones on trust-held T2-weighted MRI."
+            "3D nnU-Net (its plan, network and training recipe) trained with federated averaging to outline "
+            "the prostate and its peripheral and transition zones on trust-held T2-weighted MRI."
         ),
         # Every scan of a study (T2W, ADC, HBV) carries the same masks, which are on the T2W grid, so
         # the SEG is built from the T2W only: XNAT scan 1, its SeriesNumber, the same rule the app's
