@@ -29,6 +29,13 @@
 --
 -- Ownership moves object by object. REASSIGN OWNED would also hand over every other
 -- database the master user owns.
+--
+-- The first run changes owners while flip-api is serving, and each change needs an
+-- exclusive lock on its table. Give up on a lock that does not come, so that a long
+-- transaction fails this run (the apply can be run again) and does not queue every
+-- query on that table behind it.
+SET lock_timeout = '10s';
+
 DO $$
 DECLARE
   owner_role CONSTANT name := 'flip_owner';

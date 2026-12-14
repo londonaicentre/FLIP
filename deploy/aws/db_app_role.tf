@@ -119,8 +119,10 @@ resource "null_resource" "db_app_role" {
     ])
   }
 
+  # The egress rule: the task pulls its image and reads the secret through it.
   depends_on = [
     aws_security_group_rule.rds_ingress_flip_api,
+    aws_security_group_rule.ecs_flip_api_egress_all,
     aws_iam_role_policy.ecs_task_execution_secrets,
   ]
 }
