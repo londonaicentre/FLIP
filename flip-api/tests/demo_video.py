@@ -765,7 +765,7 @@ def main(argv: list[str] | None = None) -> int:
     client.headers.update({"Content-Type": "application/json"})
     headers = e2e_smoke.authenticate()
 
-    trusts = e2e_smoke._ensure_ok(_get(client, "/trust/", headers), "list trusts").json()
+    trusts = e2e_smoke._ensure_ok(_get(client, "/trust", headers), "list trusts").json()
     trusts = e2e_smoke.select_trusts(trusts, args.trusts)
     if not trusts:
         raise SmokeFailure("No trusts registered on the hub")
