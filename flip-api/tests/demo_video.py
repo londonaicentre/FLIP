@@ -23,7 +23,7 @@ real trust round-trips, real presigned uploads to the object store, real federat
 
 Prerequisites:
     - Full dev stack up (`make up`) with trusts registered and Orthanc seeded.
-    - Playwright's Chromium (`uv run playwright install chromium`) and ffmpeg on PATH.
+    - Playwright's Chromium (`uv run playwright install chromium`). ffmpeg comes with the dev group (imageio-ffmpeg).
     - Demo users (optional but recommended): `make demo-users`, then
       restart flip-api so seeding grants their roles. Without them the
       segments fall back to the well-known admin for both parts; without the
@@ -60,7 +60,7 @@ from flip_api.config import get_settings
 from flip_api.db.models.user_models import RoleRef
 from flip_api.utils import constants
 from tests import demo_segments, e2e_smoke, seed_demo_projects, xnat_seg_upload
-from tests.demo_recorder import take
+from tests.demo_recorder import ffmpeg_exe, take
 from tests.demo_segments import Persona
 from tests.e2e_smoke import SmokeFailure, _get, _log, describe_tutorial
 from tests.query_files import read_query_file
@@ -823,7 +823,10 @@ def main(argv: list[str] | None = None) -> int:
 
     out_path = Path(args.out).resolve() if args.out else (OUT_DIR / f"flip-demo-{args.app}.mp4").resolve()
     _log("🎞️  Assembling final video …")
-    result = subprocess.run(["bash", str(ASSEMBLE_SCRIPT), str(SEGMENTS_DIR), str(out_path)])
+    result = subprocess.run(
+        ["bash", str(ASSEMBLE_SCRIPT), str(SEGMENTS_DIR), str(out_path)],
+        env={**os.environ, "FFMPEG": ffmpeg_exe()},
+    )
     if result.returncode != 0:
         raise SmokeFailure(f"Video assembly failed — segment mp4s are intact in {SEGMENTS_DIR}")
     _log(f"🎉 Demo video ready: {out_path}")

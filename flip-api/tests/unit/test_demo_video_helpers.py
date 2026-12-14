@@ -16,6 +16,7 @@
 workspace reset."""
 
 import json
+import os
 from contextlib import nullcontext
 from pathlib import Path
 from urllib.parse import quote
@@ -589,3 +590,16 @@ def test_without_seg_urls_the_uploader_keeps_its_defaults() -> None:
     argv = demo_video.seg_upload_argv(args, "proj-1")
     assert "--xnat-url" not in argv
     assert "--series-description" not in argv
+
+
+def test_ffmpeg_comes_with_the_dev_group(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No recording host is guaranteed a system ffmpeg: the bundled one is used unless FFMPEG names another."""
+    monkeypatch.delenv("FFMPEG", raising=False)
+    exe = Path(demo_recorder.ffmpeg_exe())
+    assert exe.is_file()
+    assert os.access(exe, os.X_OK)
+
+
+def test_ffmpeg_env_overrides_the_bundled_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FFMPEG", "/opt/ffmpeg/bin/ffmpeg")
+    assert demo_recorder.ffmpeg_exe() == "/opt/ffmpeg/bin/ffmpeg"

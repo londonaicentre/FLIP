@@ -38,7 +38,9 @@ command below on the host where the stack runs.
    created with `make demo-users`, then flip-api restarted so boot seeding grants their roles and display names.
    Without a seeded profile the header shows the raw email. Without the Trust Admin, segment 2 falls back to the
    admin approving at every trust.
-5. **Tooling.** Playwright's Chromium (`cd flip-api && uv run playwright install chromium`) and `ffmpeg` on `PATH`.
+5. **Tooling.** Playwright's Chromium (`cd flip-api && uv run playwright install chromium`). ffmpeg needs no install:
+   `uv sync` in flip-api brings imageio-ffmpeg's static build, which the recorder uses unless `FFMPEG` names another;
+   for the frame checks below, `uv run python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())'` prints its path.
    Every take's workspace catalogue queries the x-ray and spleen cohorts, so both trusts need them: `cxr_project` is
    seeded at bring-up, and `spleen_project`, whose DICOM is regenerated rather than published, with
    `make -C fl-tutorials seed-spleen KIT=<CODE>` per trust; without it the catalogue's spleen project cannot be staged.

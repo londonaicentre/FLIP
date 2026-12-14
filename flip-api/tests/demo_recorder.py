@@ -23,6 +23,7 @@ frame is held until the next one arrives, so a still page keeps its real length 
 from __future__ import annotations
 
 import html
+import os
 import shutil
 import subprocess
 import time
@@ -32,6 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import imageio_ffmpeg
 from playwright.sync_api import Browser, Locator, Page
 
 from tests.e2e_smoke import _log
@@ -222,13 +224,22 @@ class Take:
         # At 4K, x264's defaults (a frame per thread at 1.5 threads per core, a 50-frame lookahead on
         # "slow") reached 5.5 GB on a 32-core dev box already short of memory; capped, about 2 GB.
         subprocess.run(
-            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", concat.name,
+            [ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", concat.name,
              "-vf", f"{fit},fps={FPS},format=yuv420p", "-c:v", "libx264", "-preset", "slow", "-crf", "18",
              "-threads", str(ENCODE_THREADS), "-rc-lookahead", "20", "-movflags", "+faststart", str(out.resolve())],
             cwd=self.sink.directory,
             check=True,
         )  # fmt: skip
         return out
+
+
+def ffmpeg_exe() -> str:
+    """The ffmpeg every encode runs: ``$FFMPEG`` when set, else the static build flip-api's dev group installs.
+
+    imageio-ffmpeg ships an ffmpeg with libx264 for Linux and macOS, so ``uv sync`` is all a recording host
+    needs: none of the dev boxes is guaranteed a system ffmpeg, nor the rights to install one.
+    """
+    return os.environ.get("FFMPEG") or imageio_ffmpeg.get_ffmpeg_exe()
 
 
 @contextmanager
