@@ -37,13 +37,13 @@
                     >
                         {{ project.name }}
                     </span>
-                    <RouterLink
+                    <router-link
                         v-else
                         :to="`/project/${project.id}`"
                         class="text-sm font-semibold truncate text-primary-600 grow hover:underline dark:text-primary-200"
                     >
                         {{ project.name }}
-                    </RouterLink>
+                    </router-link>
                     <span
                         v-if="project.isOwner && !removable"
                         class="rounded-full bg-gray-100 px-2 py-px text-xs font-bold text-gray-700 dark:bg-dark-raised dark:text-gray-200"

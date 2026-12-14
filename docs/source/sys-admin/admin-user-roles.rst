@@ -178,7 +178,7 @@ only read. Editing, staging or deleting the project itself stays with the owner 
 Disabling or deleting users
 ***************************
 
-Both are in the user's **Danger Zone** in the Admin Area and need the *Manage users* permission. The hub refuses to
+Both are in the **Danger Zone** of the user's **Edit User** panel in the Admin Area and need the *Manage users* permission. The hub refuses to
 disable, enable or delete your own account. Ask another admin to do it.
 
 .. list-table::

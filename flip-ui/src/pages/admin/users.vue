@@ -160,11 +160,15 @@
                             :size="48"
                         />
                         <div class="min-w-0 grow">
-                            <h2 class="text-xl font-semibold text-gray-900 truncate dark:text-gray-100">
+                            <h2
+                                class="text-xl font-semibold text-gray-900 truncate dark:text-gray-100"
+                                data-test="selected-user-name"
+                            >
                                 {{ selectedUser.name }}
                             </h2>
                             <p class="text-sm text-gray-500 truncate dark:text-gray-300">
-                                {{ selectedUser.organisation }} · {{ selectedUser.email }}
+                                {{ selectedUser.organisation }} ·
+                                <span data-test="selected-user-email">{{ selectedUser.email }}</span>
                             </p>
                             <!-- Mobile: the pill drops under the name so nothing shares a
                                  non-wrapping row with the truncating title. -->

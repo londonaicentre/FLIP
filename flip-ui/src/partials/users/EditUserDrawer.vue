@@ -388,8 +388,9 @@ const resetDraft = () => {
     draft.trustId = props.user.trustAdminOf?.id ?? null;
 };
 
-// A fresh draft each time the drawer opens, and when the page hands over a reloaded user.
-watch(() => [props.show, props.user] as const, ([show]) => {
+// A fresh draft each time the drawer opens. A reload of the same user (after a project
+// removal, say) keeps what is being typed.
+watch([() => props.show, () => props.user.id], ([show]) => {
     if (show) {
         resetDraft();
     }
