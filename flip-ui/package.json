@@ -130,6 +130,7 @@
         "source-map-js": ">=1.2.2",
         "postcss-selector-parser": ">=7.1.6",
         "systeminformation": ">=5.33.16 <6.0.0",
-        "glob": ">=14.0.6 <15.0.0"
+        "glob": ">=14.0.6 <15.0.0",
+        "css-what": ">=8.1.0 <9.0.0"
     }
 }
