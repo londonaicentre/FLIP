@@ -364,7 +364,8 @@ X-ray; pair with `--data-enrichment-cwd/-cmd` for the off-camera label upload, s
 `--app prostate` (the prostate MRI zonal segmentation tutorial: Flower only, so `--fl-backend flower`; a backend an app
 lacks is refused before the take starts), `--publish-segmentations` (republish those NIfTI labels as DICOM-SEG ROI collections via
 `flip-api/tests/xnat_seg_upload.py` so segment 3 shows the segmentation overlaid in OHIF — dcmqi in Docker for the
-conversion, the viewer's own `PUT /xapi/roi/…?type=SEG` for the upload; `--seg-limit` caps how many sessions per trust
+conversion, the viewer's own `PUT /xapi/roi/…?type=SEG` for the upload, signed by the kit's service account, which owns the
+project; `--seg-limit` caps how many sessions per trust
 are converted; the label, collection name and source series come from the app's profile, so the prostate SEG is built
 from the axial T2W series its masks are drawn on; `--seg-segment-label`, `--seg-collection-name` and
 `--seg-series-description` override them; on a stack with offset ports, name each trust's XNAT loopback URL with a
@@ -378,7 +379,9 @@ whose DICOM is regenerated rather than published: `make -C fl-tutorials seed-spl
 query needs the OMOP core vocabulary loaded, unlike the smoke's `query_novocab.sql`), `--keep-project <uuid>` (repeatable: reset as usual but spare that project, e.g. the spleen project MONAI Label points at), `--trusts GSTT`, `--fl-backend flower`, `--ui-url`, `--video-scale 1` (fast drafts;
 the default 3 records the 1280x800 viewport at 3840x2400). Segment mp4s, `state.json` and the final cut land under
 `flip-api/demo-video/` (gitignored); the final mp4 is named for the recorded app (`flip-demo-xray.mp4` /
-`flip-demo-spleen.mp4`), and a failed segment leaves a `*.failure.png` of the page beside its mp4. The spleen take:
+`flip-demo-spleen.mp4`), and a failed segment leaves a `*.failure.png` of the page beside its mp4. Segment 3 signs in to XNAT as the kit's
+`XNAT_ADMIN_USER`, which holds no data access (FLIP#1569), so the recorder first adds it to the demo project's
+Members through the kit's service account, as imaging-api adds a person. The spleen take:
 
 ```bash
 make -C flip-api demo_video DEMO_ARGS="--app spleen --publish-segmentations \

@@ -507,7 +507,12 @@ def wait_for_xnat_conversions(
 
 
 def resolve_xnat_ids(
-    xnat_url: str, username: str, password: str, flip_project_id: str, timeout_s: int = 600
+    xnat_url: str,
+    username: str,
+    password: str,
+    flip_project_id: str,
+    timeout_s: int = 600,
+    service_login: tuple[str, str] | None = None,
 ) -> dict[str, str]:
     """Find the trust-XNAT project mirroring a FLIP project, plus one session to open in OHIF.
 
@@ -522,6 +527,9 @@ def resolve_xnat_ids(
         password (str): XNAT password.
         flip_project_id (str): FLIP project UUID to match against secondary_ID.
         timeout_s (int): How long to keep polling for the project/experiments.
+        service_login (tuple[str, str] | None): The trust's XNAT service account. When given, ``username``
+            is first added to the project's Members through it: FLIP's XNAT administrator holds no data
+            access (FLIP#1569), so it sees a project only as a member, as a person would.
 
     Returns:
         dict[str, str]: project and experiment ids, and ``has_segmentation`` ("yes" or "").
@@ -532,8 +540,11 @@ def resolve_xnat_ids(
     # per-request basic auth would also mint a fresh JSESSION every poll.
     xnat = requests.Session()
     xnat.auth = (username, password)
+    granted = service_login is None
     while time.monotonic() < deadline:
         try:
+            if not granted and service_login:
+                granted = xnat_seg_upload.grant_member(xnat_url, service_login, flip_project_id, username) is not None
             resp = xnat.get(f"{xnat_url}/data/projects?format=json", timeout=60)
             if resp.status_code < 300:
                 rows = resp.json()["ResultSet"]["Result"]
@@ -922,7 +933,13 @@ def record_segments(
         xnat_password = args.xnat_password or xnat_seg_upload.kit_admin_password(args.xnat_url)
         if not xnat_password:
             raise SmokeFailure(f"no XNAT admin password for {args.xnat_url}: pass --xnat-password")
-        xnat_ids = resolve_xnat_ids(args.xnat_url, args.xnat_username, xnat_password, project_id)
+        xnat_ids = resolve_xnat_ids(
+            args.xnat_url,
+            args.xnat_username,
+            xnat_password,
+            project_id,
+            service_login=xnat_seg_upload.kit_service_login(args.xnat_url),
+        )
         with take(browser, segment_video(3, "xnat-ohif"), args.xnat_url, scale) as rec:
             demo_segments.xnat_ohif(
                 rec,
