@@ -34,7 +34,18 @@ class Results(BaseModel):
 # when a result is received, aggregated or read, so a series named after a column of the query's
 # result, from a trust on an older release or a row stored by one, is not shown. Adding a chart
 # means adding its name here and at the trust.
-COHORT_SERIES_NAMES: frozenset[str] = frozenset({"Age Distribution", "Sex Distribution", "Modality Distribution"})
+COHORT_SERIES_NAMES: frozenset[str] = frozenset(
+    {
+        "Age Distribution",
+        "Sex Distribution",
+        "Ethnicity Distribution",
+        "Condition Distribution",
+        "Modality Distribution",
+        "Body Site Distribution",
+        "Study Year Distribution",
+        "Studies Per Patient Distribution",
+    }
+)
 
 
 class OmopData(BaseModel):

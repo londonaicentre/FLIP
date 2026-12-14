@@ -58,6 +58,9 @@ const trustLabel = (trustId: string, trustName: string): string => {
     return trust?.code || trustName;
 };
 
+// A category label longer than this turns the chart's bars horizontal (see ``horizontal`` below).
+const LONG_CATEGORY_LABEL = 14;
+
 // Natural sort: age bands run 10-19, 20-29, …, 100-109 rather than 10-19, 100-109, 20-29.
 const naturalOrder = new Intl.Collator(undefined, { numeric: true });
 const byCategory = (a: unknown, b: unknown): number => naturalOrder.compare(String(a), String(b));
@@ -102,6 +105,11 @@ onMounted(() => {
 
         const xAxisValues = [...new Set(xAxisData)].sort(byCategory);
 
+        // Concept names (conditions, ethnic groups, body sites, modalities) are too long to sit side by side under
+        // vertical bars: echarts then hides every label that would overlap, leaving most bars unnamed. Such a chart
+        // lays its bars out horizontally, one named row per category, read top to bottom in the same order.
+        const horizontal = xAxisValues.some(value => String(value).length > LONG_CATEGORY_LABEL);
+
         const chart = echarts.init(containerRef.value);
 
         chart.on("magictypechanged", (event) => {
@@ -113,6 +121,70 @@ onMounted(() => {
         const chartOptions: ComputedRef<ECOption> = computed(() => {
             const darkMode = siteSettings.getSettings.darkMode;
             const chrome = chartChrome(darkMode);
+
+            const categoryAxis = {
+                type: "category" as const,
+                // Top to bottom when horizontal, so the order still reads first to last.
+                inverse: horizontal,
+                minorTick: {
+                    show: true,
+                    lineStyle: { color: chrome.axisLine }
+                },
+                // No axis name — it repeated the chart title under the plot.
+                data: xAxisValues,
+                axisLabel: {
+                    fontWeight: 700,
+                    fontFamily: "Inter",
+                    color: chrome.axisLabel,
+                    // Every row named; a name too long for the side column is cut short (the tooltip has it whole).
+                    ...(horizontal ? {
+                        interval: 0,
+                        width: 180,
+                        overflow: "truncate" as const
+                    } : {})
+                },
+                axisTick: {
+                    show: true,
+                    inside: true,
+                    lineStyle: { color: chrome.axisLine }
+                },
+                axisLine: { lineStyle: { color: chrome.axisLine } },
+                minorSplitLine: {
+                    show: false,
+                    lineStyle: { color: chrome.gridLine }
+                },
+                splitLine: { lineStyle: { color: chrome.gridLine } }
+            };
+
+            const valueAxis = {
+                type: "value" as const,
+                minorTick: {
+                    show: true,
+                    lineStyle: { color: chrome.axisLine }
+                },
+                axisTick: {
+                    show: true,
+                    inside: true,
+                    lineStyle: { color: chrome.axisLine }
+                },
+                axisLabel: {
+                    show: true,
+                    fontWeight: 900,
+                    fontFamily: "Inter",
+                    color: chrome.axisLabel
+                },
+                axisLine: {
+                    show: false,
+                    lineStyle: {
+                        color: chrome.axisLine,
+                        width: 1,
+                        type: "solid" as const
+                    }
+                },
+                show: true,
+                splitLine: { lineStyle: { color: chrome.gridLine } },
+                minorSplitLine: { show: false }
+            };
 
             return {
                 color: [...CHART_SERIES_COLORS[darkMode ? "dark" : "light"]],
@@ -146,8 +218,8 @@ onMounted(() => {
                     // Full-width plot — the legend and toolbox overlay the grid
                     // instead of reserving header rows or a side column.
                     right: 24,
-                    // Clears only the title band.
-                    top: 32,
+                    // Clears only the title band; a horizontal chart's first row would sit under the title.
+                    top: horizontal ? 44 : 32,
                     // Room for the tick labels only: there is no zoom slider or x-axis
                     // name below the plot.
                     bottom: 24,
@@ -177,60 +249,8 @@ onMounted(() => {
                     borderRadius: 6,
                     textStyle: { color: chrome.ink }
                 },
-                xAxis: {
-                    type: "category",
-                    minorTick: {
-                        show: true,
-                        lineStyle: { color: chrome.axisLine }
-                    },
-                    // No axis name — it repeated the chart title under the plot.
-                    data: xAxisValues,
-                    axisLabel: {
-                        fontWeight: 700,
-                        fontFamily: "Inter",
-                        color: chrome.axisLabel
-                    },
-                    axisTick: {
-                        show: true,
-                        inside: true,
-                        lineStyle: { color: chrome.axisLine }
-                    },
-                    axisLine: { lineStyle: { color: chrome.axisLine } },
-                    minorSplitLine: {
-                        show: false,
-                        lineStyle: { color: chrome.gridLine }
-                    },
-                    splitLine: { lineStyle: { color: chrome.gridLine } }
-                },
-                yAxis: {
-                    type: "value",
-                    minorTick: {
-                        show: true,
-                        lineStyle: { color: chrome.axisLine }
-                    },
-                    axisTick: {
-                        show: true,
-                        inside: true,
-                        lineStyle: { color: chrome.axisLine }
-                    },
-                    axisLabel: {
-                        show: true,
-                        fontWeight: 900,
-                        fontFamily: "Inter",
-                        color: chrome.axisLabel
-                    },
-                    axisLine: {
-                        show: false,
-                        lineStyle: {
-                            color: chrome.axisLine,
-                            width: 1,
-                            type: "solid"
-                        }
-                    },
-                    show: true,
-                    splitLine: { lineStyle: { color: chrome.gridLine } },
-                    minorSplitLine: { show: false }
-                },
+                xAxis: horizontal ? valueAxis : categoryAxis,
+                yAxis: horizontal ? categoryAxis : valueAxis,
                 series:
                     props.data.results.map(element => {
                         return {
@@ -239,10 +259,11 @@ onMounted(() => {
                             data: [...element.data].sort((a, b) => byCategory(a.value, b.value))
                                 .map(data => {
 
-                                    return [data.value, data.count];
+                                    return horizontal ? [data.count, data.value] : [data.value, data.count];
                                 }),
                             showBackground: true,
-                            itemStyle: { borderRadius: [5, 5, 0, 0] }
+                            // Rounded at the bar's free end.
+                            itemStyle: { borderRadius: horizontal ? [0, 5, 5, 0] : [5, 5, 0, 0] }
                         };
                     })
             };

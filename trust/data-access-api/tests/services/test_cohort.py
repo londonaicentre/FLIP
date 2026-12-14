@@ -1782,7 +1782,12 @@ def test_get_statistics_no_person_id_column(mock_read_sql):
     assert result.record_count == 30
     # Modality Distribution alone: the cohort projects accession_id, so it describes imaging even
     # though it exposes no person_id for the age/sex charts. No series is built from its columns.
-    assert [item["name"] for item in result.data] == ["Modality Distribution"]
+    assert [item["name"] for item in result.data] == [
+        "Modality Distribution",
+        "Body Site Distribution",
+        "Study Year Distribution",
+        "Studies Per Patient Distribution",
+    ]
 
     # Check that age and sex distributions are empty
     age_data = next((item for item in result.data if item["name"] == "Age Distribution"), None)
@@ -1860,7 +1865,16 @@ def test_get_statistics_with_person_id_column(mock_read_sql):
     result = get_statistics(mock_df, query_input, threshold=10)
 
     assert result.record_count == 30
-    assert [item["name"] for item in result.data] == ["Age Distribution", "Sex Distribution", "Modality Distribution"]
+    assert [item["name"] for item in result.data] == [
+        "Age Distribution",
+        "Sex Distribution",
+        "Ethnicity Distribution",
+        "Condition Distribution",
+        "Modality Distribution",
+        "Body Site Distribution",
+        "Study Year Distribution",
+        "Studies Per Patient Distribution",
+    ]
 
     # Check that age distribution is present
     age_data = next((item for item in result.data if item["name"] == "Age Distribution"), None)

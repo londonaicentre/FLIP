@@ -21,6 +21,7 @@
 --   visit_occurrence        -> 20 rows  (one per imaging-bearing person 1-20)
 --   procedure_occurrence    -> 20 rows  (one per CT image; 10 CT Spleen + 10 CT Head)
 --   image_occurrence        -> 32 rows  (20 CT, 8 MR, 4 XR)
+--   condition_occurrence    -> 17 rows  (asthma for persons 1-12, hypertension for 1-5)
 -- Persons 1-20 (10 M, 10 F) each appear in image_occurrence (twice for 1-12, once for
 -- 13-20); persons 21-24 have no imaging — useful for joins that must drop those rows. Each
 -- sex clears the stack's COHORT_QUERY_THRESHOLD of 10 on its own, while no decade bucket
@@ -28,6 +29,10 @@
 -- 20 CT image_occurrence rows have a populated procedure_occurrence_id; the MR and XR rows
 -- carry NULL there, which lets a CTE-filtered ``WHERE procedure_concept = 'CT Spleen'``
 -- query on the realistic-shape test return a tight 10-row result.
+-- Ethnic group (race_concept_id): White for persons 1-12, Asian for 13-20, none (0) for
+-- 21-24, so among the imaged persons only White clears the threshold. Conditions roll up
+-- through a three-level SNOMED slice of concept_ancestor to "Disorder of body system"'s
+-- children: 12 persons under the respiratory category, 5 under the cardiovascular one.
 
 CREATE SCHEMA IF NOT EXISTS omop;
 
@@ -47,7 +52,22 @@ CREATE TABLE omop.person (
     year_of_birth       INTEGER NOT NULL,
     birth_datetime      TIMESTAMP,
     gender_source_value VARCHAR(50),
-    person_source_value VARCHAR(50)
+    person_source_value VARCHAR(50),
+    race_concept_id     INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE omop.concept_ancestor (
+    ancestor_concept_id      INTEGER NOT NULL,
+    descendant_concept_id    INTEGER NOT NULL,
+    min_levels_of_separation INTEGER NOT NULL,
+    max_levels_of_separation INTEGER NOT NULL
+);
+
+CREATE TABLE omop.condition_occurrence (
+    condition_occurrence_id BIGINT PRIMARY KEY,
+    person_id               BIGINT NOT NULL REFERENCES omop.person(person_id),
+    condition_concept_id    INTEGER NOT NULL,
+    condition_start_date    DATE NOT NULL
 );
 
 CREATE TABLE omop.visit_occurrence (
@@ -99,7 +119,31 @@ INSERT INTO omop.concept (concept_id, concept_name, domain_id, vocabulary_id, co
     (4002002, 'CT Head',                    'Procedure',  'SNOMED', 'Procedure',       'S', 'P-CT-HEAD'),
     -- Body structures (anatomic site for image_occurrence)
     (4003001, 'Spleen',                     'Spec Anatomic Site', 'SNOMED', 'Body Structure', 'S', 'A-SPL'),
-    (4003002, 'Head',                       'Spec Anatomic Site', 'SNOMED', 'Body Structure', 'S', 'A-HEAD');
+    (4003002, 'Head',                       'Spec Anatomic Site', 'SNOMED', 'Body Structure', 'S', 'A-HEAD'),
+    -- Race (OHDSI ids; the CDM field UK conversions map ethnic group to)
+    (8527,    'White',                      'Race',       'Race',   'Race',            'S', '5'),
+    (8515,    'Asian',                      'Race',       'Race',   'Race',            'S', '2'),
+    -- Conditions: the body-system grouper (by its real SNOMED code, which is what the condition
+    -- chart looks it up by), two of its children and one condition under each.
+    (4004000, 'Disorder of body system',           'Condition', 'SNOMED', 'Clinical Finding', 'S', '362965005'),
+    (4004001, 'Disorder of respiratory system',    'Condition', 'SNOMED', 'Clinical Finding', 'S', '50043002'),
+    (4004002, 'Disorder of cardiovascular system', 'Condition', 'SNOMED', 'Clinical Finding', 'S', '49601007'),
+    (4004011, 'Asthma',                            'Condition', 'SNOMED', 'Clinical Finding', 'S', '195967001'),
+    (4004012, 'Hypertensive disorder',             'Condition', 'SNOMED', 'Clinical Finding', 'S', '38341003');
+
+-- Every concept is its own ancestor at level 0, as in a real concept_ancestor.
+INSERT INTO omop.concept_ancestor (ancestor_concept_id, descendant_concept_id, min_levels_of_separation, max_levels_of_separation) VALUES
+    (4004000, 4004000, 0, 0),
+    (4004001, 4004001, 0, 0),
+    (4004002, 4004002, 0, 0),
+    (4004011, 4004011, 0, 0),
+    (4004012, 4004012, 0, 0),
+    (4004000, 4004001, 1, 1),
+    (4004000, 4004002, 1, 1),
+    (4004000, 4004011, 2, 2),
+    (4004000, 4004012, 2, 2),
+    (4004001, 4004011, 1, 1),
+    (4004002, 4004012, 1, 1);
 
 INSERT INTO omop.person (person_id, gender_concept_id, year_of_birth, birth_datetime, gender_source_value, person_source_value) VALUES
     (1,  8507, 1948, '1948-03-15 00:00:00', 'M', 'P001'),
@@ -213,3 +257,11 @@ INSERT INTO omop.image_occurrence (image_occurrence_id, person_id, procedure_occ
     (1030, 18, 5018, 6018, 4013636, 4003002, 'ACC-1030', '2024-02-01', '1.2.840.113619.2.55.1030'),
     (1031, 19, 5019, 6019, 4013636, 4003002, 'ACC-1031', '2024-02-02', '1.2.840.113619.2.55.1031'),
     (1032, 20, 5020, 6020, 4013636, 4003002, 'ACC-1032', '2024-02-03', '1.2.840.113619.2.55.1032');
+
+UPDATE omop.person SET race_concept_id = 8527 WHERE person_id BETWEEN 1 AND 12;
+UPDATE omop.person SET race_concept_id = 8515 WHERE person_id BETWEEN 13 AND 20;
+
+INSERT INTO omop.condition_occurrence (condition_occurrence_id, person_id, condition_concept_id, condition_start_date)
+SELECT 7000 + person_id, person_id, 4004011, DATE '2023-06-01' FROM omop.person WHERE person_id BETWEEN 1 AND 12;
+INSERT INTO omop.condition_occurrence (condition_occurrence_id, person_id, condition_concept_id, condition_start_date)
+SELECT 7100 + person_id, person_id, 4004012, DATE '2023-06-01' FROM omop.person WHERE person_id BETWEEN 1 AND 5;

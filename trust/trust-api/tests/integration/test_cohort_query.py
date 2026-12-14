@@ -40,7 +40,16 @@ def _payload(query: str, query_id: str = "qid-1", trust_id: str = "trust_test") 
 
 
 # Every series a cohort that projects person_id and accession_id comes back with.
-_FIXED_SERIES = {"Age Distribution", "Sex Distribution", "Modality Distribution"}
+_FIXED_SERIES = {
+    "Age Distribution",
+    "Sex Distribution",
+    "Ethnicity Distribution",
+    "Condition Distribution",
+    "Modality Distribution",
+    "Body Site Distribution",
+    "Study Year Distribution",
+    "Studies Per Patient Distribution",
+}
 
 
 def _aggregate(stats: dict[str, Any], name: str) -> dict[str, int]:
@@ -95,6 +104,21 @@ async def test_happy_path_image_counts_and_age_sex(stub_hub_received):
     # spread so no bucket reaches 10, so every bucket rolls into the single "Other" row.
     age = _aggregate(body, "Age Distribution")
     assert age == {"Other": 20}
+
+    # Ethnicity: 12 White, 8 Asian among the imaged persons. Asian is below 10 and, alone in
+    # "Other", would publish its exact count, so it is dropped.
+    assert _aggregate(body, "Ethnicity Distribution") == {"White": 12}
+
+    # Conditions roll up to the body-system categories: 12 persons with asthma (respiratory);
+    # the 5 with hypertension (cardiovascular) are below the floor and dropped, never summed.
+    assert _aggregate(body, "Condition Distribution") == {"Disorder of respiratory system": 12}
+
+    # Imaging charts count the cohort's studies: 10 CT spleen, 10 CT head, and the 12 MR/XR
+    # studies with no anatomic site recorded; every study is from 2024. Persons 1-12 each have
+    # two studies; the 8 single-study persons 13-20 fall below the floor.
+    assert _aggregate(body, "Body Site Distribution") == {"Spleen": 10, "Head": 10, "Unknown": 12}
+    assert _aggregate(body, "Study Year Distribution") == {"2024": 32}
+    assert _aggregate(body, "Studies Per Patient Distribution") == {"2-4": 12}
 
 
 @pytest.mark.asyncio

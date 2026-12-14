@@ -71,7 +71,24 @@ def test_cohort_endpoint_returns_aggregates_for_image_occurrences(http_client):
     body = response.json()
     assert body["record_count"] == 32
     # The fixed distributions and nothing else: no series per projected column.
-    assert {g["name"] for g in body["data"]} == {"Age Distribution", "Sex Distribution", "Modality Distribution"}
+    series = {g["name"]: {r["value"]: r["count"] for r in g["results"]} for g in body["data"]}
+    assert set(series) == {
+        "Age Distribution",
+        "Sex Distribution",
+        "Ethnicity Distribution",
+        "Condition Distribution",
+        "Modality Distribution",
+        "Body Site Distribution",
+        "Study Year Distribution",
+        "Studies Per Patient Distribution",
+    }
+    # The new charts' SQL against real Postgres (counts from the seed comments). Every bucket
+    # below the threshold of 10 is gone: Asian (8), hypertension (5), single-study patients (8).
+    assert series["Ethnicity Distribution"] == {"White": 12}
+    assert series["Condition Distribution"] == {"Disorder of respiratory system": 12}
+    assert series["Body Site Distribution"] == {"Spleen": 10, "Head": 10, "Unknown": 12}
+    assert series["Study Year Distribution"] == {"2024": 32}
+    assert series["Studies Per Patient Distribution"] == {"2-4": 12}
 
 
 def test_cohort_endpoint_suppresses_below_threshold(http_client):

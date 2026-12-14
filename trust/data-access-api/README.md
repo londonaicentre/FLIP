@@ -575,8 +575,11 @@ approval applies to an already-frozen cohort. `/cohort/snapshot` freezes at the 
 ### Cohort charts
 
 `/cohort` returns its aggregates as **named series** (`{"name": ..., "results": [{"value", "count"}]}`).
-The series are a fixed list, each computed by this service's own SQL over `omop.person` or
-`omop.image_occurrence` for the ids the cohort returned. A trust that omits one is skipped for it,
+The series are a fixed list, each computed by this service's own SQL over `omop.person`,
+`omop.condition_occurrence` or `omop.image_occurrence` (and the vocabulary) for the ids the cohort
+returned. Every label is a standard concept's name, a year or a fixed band, never a `*_source_value`
+(a source value is whatever text a site typed in), with one older exception: the sex chart falls back
+to `gender_source_value` for a person whose gender concept is neither male nor female. A trust that omits one is skipped for it,
 which is how a single roster can mix imaging and tabular trusts. The hub keeps the same list
 (`COHORT_SERIES_NAMES` in `flip_api/domain/schemas/private.py`) and drops any other series a trust
 sends, so adding a chart is a change on both sides.
@@ -584,7 +587,10 @@ sends, so adding a chart is a change on both sides.
 | Chart | Emitted when | Counted in |
 |---|---|---|
 | Age Distribution, Sex Distribution | the cohort projects `person_id` | distinct subjects |
-| Modality Distribution | the cohort projects `accession_id` | distinct studies |
+| Ethnicity Distribution (`person.race_concept_id`) | the cohort projects `person_id` | distinct subjects |
+| Condition Distribution (body-system categories) | the cohort projects `person_id` | distinct subjects per category |
+| Modality Distribution, Body Site Distribution, Study Year Distribution | the cohort projects `accession_id` | distinct studies |
+| Studies Per Patient Distribution (`1`, `2-4`, `5-9`, `10+`) | the cohort projects `accession_id` | distinct subjects |
 
 There is no series per column of the query's result, and no column name of the result appears in
 the response. A result column can be any expression under any alias, so a count per column is a
@@ -599,6 +605,25 @@ through `make_other_category`, so buckets below the threshold group into "Other"
 held to the same floor: it is emitted only when the folded total itself reaches the threshold,
 otherwise dropped, so no sub-threshold count is ever published (a lone small bucket relabelled
 "Other" would be that bucket's exact count).
+
+The condition chart is the exception to "Other". Each standard `condition_concept_id` is rolled up
+through `omop.concept_ancestor` to the SNOMED CT body-system disorders (the direct children of
+"Disorder of body system", SNOMED `362965005`, looked up by code so it holds across vocabulary
+releases), and each category counts the patients with at least one condition under it. One patient
+can be in several categories, so a sum of the small ones counts nobody in particular:
+`drop_small_buckets` drops them instead, and the chart keeps the ten largest. Rolling up is what
+makes the chart safe to show before approval: a single diagnosis can be rare enough to identify
+someone alongside age and sex, a body system cannot. A trust without its vocabulary loaded (FLIP#967),
+or with conditions coded only to concept 0, gets no condition categories.
+
+Ethnicity reads `race_concept_id`, the CDM field UK conversions map ethnic group to
+(`ethnicity_concept_id` holds only the US Hispanic flag). It is special category data under UK GDPR;
+it passes through the same threshold as every other chart, and a trust's governance should cover
+releasing it. Missing values (NULL or concept 0) are `Unknown` in the ethnicity and body-site charts.
+
+Each of the newer charts (everything but age, sex and modality) is computed by
+`_guarded_series`: a failed lookup empties that chart, logging only the exception class, rather than
+failing a response the route has already agreed to give.
 
 ### What each route releases
 

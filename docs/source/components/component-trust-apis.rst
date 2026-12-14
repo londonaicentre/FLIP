@@ -279,8 +279,10 @@ The ``data-access-api`` runs the project's cohort query against the Trust's OMOP
      - Returns
    * - ``POST /cohort``
      - Trust-internal
-     - Aggregate statistics the researcher sees while refining the query: the record count and the age, sex and
-       modality breakdowns. Called by ``trust-api``; researcher code cannot run live queries against OMOP.
+     - Aggregate statistics the researcher sees while refining the query: the record count, the age, sex,
+       ethnicity and condition-category breakdowns of its patients, and the modality, body site, study year and
+       studies-per-patient breakdowns of its imaging. Called by ``trust-api``; researcher code cannot run live
+       queries against OMOP.
    * - ``POST /cohort/dataframe``
      - FL client
      - The row-level table an FL client trains on (``flip.get_dataframe``).
