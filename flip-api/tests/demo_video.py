@@ -60,7 +60,7 @@ from flip_api.config import get_settings
 from flip_api.db.models.user_models import RoleRef
 from flip_api.utils import constants
 from tests import demo_segments, e2e_smoke, seed_demo_projects, xnat_seg_upload
-from tests.demo_recorder import ffmpeg_exe, take
+from tests.demo_recorder import VIEWPORT, ffmpeg_exe, take
 from tests.demo_segments import Persona
 from tests.e2e_smoke import SmokeFailure, _get, _log, describe_tutorial
 from tests.query_files import read_query_file
@@ -172,6 +172,14 @@ APPS: dict[str, dict[str, Any]] = {
         },
     },
 }
+
+
+def parse_viewport(value: str) -> tuple[int, int]:
+    """Read ``--viewport`` as ``WIDTHxHEIGHT``; both even, as the h264 encode needs."""
+    width, sep, height = value.lower().partition("x")
+    if not (sep and width.isdigit() and height.isdigit()) or int(width) % 2 or int(height) % 2:
+        raise argparse.ArgumentTypeError(f"expected an even WIDTHxHEIGHT such as 1512x850, not {value!r}")
+    return int(width), int(height)
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -309,12 +317,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--no-assemble", action="store_true", help="Record segments but skip the ffmpeg assembly")
     parser.add_argument(
+        "--viewport",
+        type=parse_viewport,
+        default=VIEWPORT,
+        metavar="WIDTHxHEIGHT",
+        help="The page size FLIP is laid out at, in CSS pixels (default 1512x850: a 14-inch MacBook Pro's Chrome)",
+    )
+    parser.add_argument(
         "--video-scale",
         type=int,
-        default=3,
+        default=2,
         help=(
-            "Browser device-scale factor for the recording: 3 records the 1280x800 viewport at 3840x2400 "
-            "(4K-class). Use 1 for fast draft runs. All segments in one assembly must share the same scale."
+            "Browser device-scale factor for the recording: 2 records the 1512x850 viewport at 3024x1700, "
+            "as a Retina screen shows it. Use 1 for fast draft runs. All segments in one assembly must share "
+            "the viewport and the scale."
         ),
     )
     args = parser.parse_args(argv)
@@ -899,11 +915,11 @@ def record_segments(
     backend_label: str,
 ) -> None:
     """Record the segments from ``--from-segment`` on, with the platform waits between them off camera."""
-    scale = args.video_scale
+    scale, viewport = args.video_scale, args.viewport
 
     # ── Segment 1: researcher creates project + cohort query ──────────────
     if args.from_segment <= 1:
-        with take(browser, segment_video(1, "create-project"), args.ui_url, scale) as rec:
+        with take(browser, segment_video(1, "create-project"), args.ui_url, scale, viewport) as rec:
             state["projectId"] = demo_segments.create_project(
                 rec, researcher, project_name, project_description, query_sql, has_imaging
             )
@@ -925,7 +941,7 @@ def record_segments(
     if args.from_segment <= 2 and trust_admin:
         site, others = trusts[0], trusts[1:]
         with trust_admin_of(client, headers, trust_admin, site):
-            with take(browser, segment_video(2, "approve"), args.ui_url, scale) as rec:
+            with take(browser, segment_video(2, "approve"), args.ui_url, scale, viewport) as rec:
                 demo_segments.approve_at_trust(rec, trust_admin, project_id, site["name"])
         if others:
             body = {"trusts": [t["id"] for t in others]}
@@ -934,7 +950,7 @@ def record_segments(
             )
             _log(f"✅ Approved off camera at {[t['name'] for t in others]}")
     elif args.from_segment <= 2:
-        with take(browser, segment_video(2, "approve"), args.ui_url, scale) as rec:
+        with take(browser, segment_video(2, "approve"), args.ui_url, scale, viewport) as rec:
             demo_segments.approve(rec, admin, project_id, has_imaging)
 
     if args.to_segment < 3:
@@ -979,7 +995,7 @@ def record_segments(
             project_id,
             service_login=xnat_seg_upload.kit_service_login(args.xnat_url),
         )
-        with take(browser, segment_video(3, "xnat-ohif"), args.xnat_url, scale) as rec:
+        with take(browser, segment_video(3, "xnat-ohif"), args.xnat_url, scale, viewport) as rec:
             demo_segments.xnat_ohif(
                 rec,
                 args.xnat_username,
@@ -995,7 +1011,7 @@ def record_segments(
 
     # ── Segment 4: model + app upload + initiate training ────────────────
     if args.from_segment <= 4:
-        with take(browser, segment_video(4, "create-model-train"), args.ui_url, scale) as rec:
+        with take(browser, segment_video(4, "create-model-train"), args.ui_url, scale, viewport) as rec:
             state["modelId"] = demo_segments.create_model_and_train(
                 rec, researcher, project_id, has_imaging, model_name, model_description, app_files, backend_label
             )
@@ -1013,7 +1029,7 @@ def record_segments(
 
     # ── Segment 5: live progress ──────────────────────────────────────────
     if args.from_segment <= 5:
-        with take(browser, segment_video(5, "follow-progress"), args.ui_url, scale) as rec:
+        with take(browser, segment_video(5, "follow-progress"), args.ui_url, scale, viewport) as rec:
             demo_segments.follow_progress(rec, researcher, project_id, model_id)
 
     if args.to_segment < 6:
@@ -1023,7 +1039,7 @@ def record_segments(
     e2e_smoke.wait_for_training_finished(client, headers, model_id, timeout_s=args.training_finish_timeout)
 
     # ── Segment 6: download the results ──────────────────────────────────
-    with take(browser, segment_video(6, "download-results"), args.ui_url, scale) as rec:
+    with take(browser, segment_video(6, "download-results"), args.ui_url, scale, viewport) as rec:
         demo_segments.download_results(rec, researcher, project_id, model_id)
 
 
