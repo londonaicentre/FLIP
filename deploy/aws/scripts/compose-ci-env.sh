@@ -192,7 +192,7 @@ REQUIRED_KEYS=(
     # Database identifiers — configuration, stored as GitHub environment
     # *variables*. They are rendered in the clear into the public plan comment
     # either way (../variables.tf explains the decision), and production does not
-    # authenticate with them: RDS Proxy mints a per-connection IAM token.
+    # authenticate with them: flip-api signs an IAM token per connection, as its own role.
     POSTGRES_DB
     POSTGRES_USER
 

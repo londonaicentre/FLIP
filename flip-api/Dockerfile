@@ -23,6 +23,10 @@ LABEL org.opencontainers.image.version=${FLIP_RELEASE}
 RUN apt-get update && apt-get install -y --no-install-recommends \
     postgresql-client
 
+# The certificate authorities that sign RDS server certificates, in every region:
+# on AWS flip-api verifies the database it connects to against them (db/database.py).
+ADD --chmod=644 https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem /etc/ssl/certs/rds-global-bundle.pem
+
 # Fixed image identity, defaulted here rather than taken from the building
 # developer's environment (FLIP#1171), so a BUILD=true image and the pulled GHCR
 # image agree on where /home lives — the compose names /home/flip literally. The

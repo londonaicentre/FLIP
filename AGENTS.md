@@ -55,7 +55,7 @@ Detail lives with the code it describes. This file keeps what is true across the
 | ------- | ----------- |
 | Backend APIs | Python 3.13, FastAPI, SQLAlchemy/SQLModel, Pydantic |
 | Frontend | Vue 3, TypeScript, Vite, TailwindCSS, Pinia |
-| Database | PostgreSQL (psycopg2 + SQLModel sync sessions; RDS Proxy + IAM auth in prod) |
+| Database | PostgreSQL (psycopg2 + SQLModel sync sessions; RDS with IAM auth in prod) |
 | Package mgmt (Python) | UV (`uv sync`, `uv add`) |
 | Package mgmt (JS) | npm |
 | Testing | pytest (unit + integration), Vitest (frontend unit), Cypress (frontend e2e) |
