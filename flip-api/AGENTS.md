@@ -392,7 +392,8 @@ make -C flip-api demo_video DEMO_ARGS="--app spleen --publish-segmentations \
 ```
 
 The prostate take needs the PI-CAI cohort seeded on the trusts (`make -C trust seed-trusts PROJECTS="cxr_project
-prostate_project"`), its labels (`make -C fl-tutorials download-prostate-data FOLDS=0`), a Flower hub and
+prostate_project"`), its labels (`make -C fl-tutorials download-prostate-data FOLDS=0`), a Flower hub (`FL_BACKEND=flower`
+in its env file, which `make restart-no-trust` reads) and
 `XNAT_USER` / `XNAT_PASS` exported. The enrichment command is `e2e_smoke_prostate`'s:
 
 ```bash
