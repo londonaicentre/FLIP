@@ -1,10 +1,10 @@
 ---
-description: Record the tutorial demo videos (xray, ehr, spleen) with make demo-video, check every take by frame, and hand over the mp4s
+description: Record the tutorial demo videos (xray, ehr, spleen, prostate) with make demo-video, check every take by frame, and hand over the mp4s
 allowed-tools: Bash(make:*), Bash(docker:*), Bash(git:*), Bash(ffmpeg:*), Read
 ---
 
 Record the walkthrough videos with `make demo-video` (`flip-api/tests/demo_video.py`; flags in
-`flip-api/AGENTS.md`, "Demo Video Recorder"). `$ARGUMENTS` names the apps to record (default `xray ehr spleen`)
+`flip-api/AGENTS.md`, "Demo Video Recorder"). `$ARGUMENTS` names the apps to record (default `xray ehr spleen prostate`)
 and any extra `DEMO_ARGS`.
 
 The recorder drives the **running stack**. What appears on camera is whatever code that stack serves, not the
@@ -39,7 +39,10 @@ command below on the host where the stack runs.
    Without a seeded profile the header shows the raw email. Without the Trust Admin, segment 2 falls back to the
    admin approving at every trust.
 5. **Tooling.** Playwright's Chromium (`cd flip-api && uv run playwright install chromium`) and `ffmpeg` on `PATH`.
-   Spleen also needs its labels (`make -C fl-tutorials download-spleen-data`).
+   Spleen also needs its labels (`make -C fl-tutorials download-spleen-data`). Prostate needs its labels
+   (`make -C fl-tutorials download-prostate-data FOLDS=0`), the PI-CAI cohort seeded on the trusts
+   (`make -C trust seed-trusts PROJECTS="cxr_project prostate_project"`), `XNAT_USER` / `XNAT_PASS` exported, and a
+   Flower hub: the tutorial exists for Flower only, so record it in the Flower round.
 
 **Steps:**
 
@@ -50,8 +53,9 @@ command below on the host where the stack runs.
    make demo-video DEMO_ARGS="--app xray"
    make demo-video DEMO_ARGS="--app ehr"
    make demo-video DEMO_ARGS="--app spleen --publish-segmentations --data-enrichment-cwd <abs>/fl-tutorials/datasets/spleen --data-enrichment-cmd '<label upload>'"
+   make demo-video DEMO_ARGS="--app prostate --fl-backend flower --publish-segmentations --data-enrichment-cwd <abs>/fl-tutorials/datasets/prostate --data-enrichment-cmd '<label upload>'"
    ```
-   The spleen enrichment command is the one in `flip-api/AGENTS.md`. Point it at both trusts' XNATs, using the IPv4
+   The spleen and prostate enrichment commands are the ones in `flip-api/AGENTS.md`. Point it at both trusts' XNATs, using the IPv4
    literal (`127.0.0.1`), not `localhost`. A fresh take deletes every project the demo researcher owns outside the
    demo catalogue, so pass `--keep-project <uuid>` for any such project another tool still points at (e.g. a MONAI
    Label project).

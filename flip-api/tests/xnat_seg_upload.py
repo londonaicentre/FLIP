@@ -292,6 +292,10 @@ def process_experiment(
     scans = xnat.get(f"{xnat_url}/data/experiments/{experiment_id}/scans?format=json", timeout=120)
     scans.raise_for_status()
     for scan in scans.json()["ResultSet"]["Result"]:
+        # XNAT sets a scan's type from its SeriesDescription at import, so either column matches.
+        series = (scan.get("series_description"), scan.get("type"))
+        if args.series_description and args.series_description not in series:
+            continue
         scan_uri = str(scan["URI"])
         label_name = _label_file(xnat, xnat_url, scan_uri, args.label_prefix)
         if not label_name:
@@ -318,7 +322,8 @@ def process_experiment(
             _log(f"    ✅ {experiment_id} ({slices} slices) → {collection_id}")
             return True
 
-    _log(f"    ↷ {experiment_id}: no {args.label_prefix}*.nii.gz in any scan")
+    scope = f"'{args.series_description}' scan" if args.series_description else "scan"
+    _log(f"    ↷ {experiment_id}: no {args.label_prefix}*.nii.gz in any {scope}")
 
     return False
 
@@ -376,6 +381,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Default: each XNAT's own, from the dev kit that publishes its port",
     )
     parser.add_argument("--label-prefix", default="label_", help="Filename prefix of the NIfTI labels")
+    parser.add_argument(
+        "--series-description",
+        default=None,
+        help=(
+            "Only convert scans with this series description, for sessions whose scans all carry the same "
+            "label but only one series matches its grid (prostate: 'T2 Weighted'). Default: every scan"
+        ),
+    )
     parser.add_argument("--segment-label", default="Spleen", help="Anatomical label encoded in the SEG")
     parser.add_argument(
         "--collection-name",

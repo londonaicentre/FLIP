@@ -167,7 +167,9 @@ def _stub_project_has_imaging(monkeypatch: pytest.MonkeyPatch, value: bool) -> N
     monkeypatch.setattr(demo_video.e2e_smoke, "project_has_imaging", lambda client, headers, project_id: value)
 
 
-@pytest.mark.parametrize(("app", "project_imaging"), [("xray", True), ("spleen", True), ("ehr", False)])
+@pytest.mark.parametrize(
+    ("app", "project_imaging"), [("xray", True), ("spleen", True), ("prostate", True), ("ehr", False)]
+)
 def test_reused_project_matching_its_profile_passes(monkeypatch: pytest.MonkeyPatch, app: str, project_imaging: bool):
     _stub_project_has_imaging(monkeypatch, project_imaging)
     check_reused_project_matches_profile(requests.Session(), {}, "proj-1", app, APPS[app])  # no raise
@@ -184,7 +186,8 @@ def test_resuming_an_ehr_project_under_the_default_xray_profile_is_refused(monke
 def test_resuming_an_imaging_project_under_the_ehr_profile_is_refused(monkeypatch: pytest.MonkeyPatch):
     """The inverse would skip the imaging wait and upload the EHR app onto an imaging project."""
     _stub_project_has_imaging(monkeypatch, True)
-    with pytest.raises(SmokeFailure, match=r"has_imaging=true.*tabular-only study.*pass --app spleen / xray"):
+    match = r"has_imaging=true.*tabular-only study.*pass --app prostate / spleen / xray"
+    with pytest.raises(SmokeFailure, match=match):
         check_reused_project_matches_profile(requests.Session(), {}, "proj-1", "ehr", APPS["ehr"])
 
 
@@ -495,3 +498,54 @@ def test_trust_admin_grant_is_revoked_after_the_segment(monkeypatch: pytest.Monk
             if segment_fails:
                 raise RuntimeError("segment failed")
     assert posts[-1] == (f"/users/{RESEARCHER_ID}/roles", {"roles": [str(RoleRef.RESEARCHER.value)]})
+
+
+# ---------------------------------------------------------------------------------------------
+# parse_args resolves the app profile: a backend the app lacks, and the DICOM-SEG settings.
+# ---------------------------------------------------------------------------------------------
+
+
+def test_an_app_without_the_backend_is_refused_before_the_take(capsys: pytest.CaptureFixture[str]) -> None:
+    """Prostate is Flower-only; on the default NVFLARE it would otherwise fail after the ~6 min image pull."""
+    with pytest.raises(SystemExit):
+        demo_video.parse_args(["--app", "prostate", "--fl-backend", "nvflare"])
+    assert "--app prostate has no nvflare app; it records on flower" in capsys.readouterr().err
+
+
+def test_every_backend_of_any_app_is_a_choice() -> None:
+    assert demo_video.parse_args(["--app", "prostate", "--fl-backend", "flower"]).fl_backend == "flower"
+
+
+@pytest.mark.parametrize(
+    ("app", "label", "collection", "series"),
+    [
+        ("spleen", "Spleen", "Spleen segmentation", None),
+        ("prostate", "Prostate", "Prostate segmentation", "T2 Weighted"),
+    ],
+)
+def test_the_published_segmentation_follows_the_app_profile(
+    app: str, label: str, collection: str, series: str | None
+) -> None:
+    args = demo_video.parse_args(["--app", app, "--fl-backend", "flower", "--publish-segmentations"])
+    assert (args.seg_segment_label, args.seg_collection_name, args.seg_series_description) == (
+        label,
+        collection,
+        series,
+    )
+
+
+def test_the_seg_flags_override_the_profile() -> None:
+    args = demo_video.parse_args(
+        ["--app", "prostate", "--fl-backend", "flower", "--seg-segment-label", "Gland", "--seg-series-description", "X"]
+    )
+    assert (args.seg_segment_label, args.seg_collection_name, args.seg_series_description) == (
+        "Gland",
+        "Prostate segmentation",
+        "X",
+    )
+
+
+def test_publishing_segmentations_for_a_classification_app_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        demo_video.parse_args(["--app", "xray", "--publish-segmentations"])
+    assert "--publish-segmentations needs a segmentation app" in capsys.readouterr().err

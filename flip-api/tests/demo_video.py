@@ -129,6 +129,8 @@ APPS: dict[str, dict[str, Any]] = {
         "project_name": "Federated 3D Spleen Segmentation",
         "model_name": "Spleen 3D U-Net",
         "model_description": "3D U-Net trained with federated averaging on trust-held abdominal CT volumes.",
+        # What --publish-segmentations encodes in the DICOM-SEG; the --seg-* flags override it.
+        "segmentation": {"segment_label": "Spleen", "collection_name": "Spleen segmentation"},
         "backends": {
             "nvflare": {
                 "app_dir": "fl-tutorials/nvflare/image_segmentation/3d_spleen_segmentation/app_files",
@@ -142,6 +144,30 @@ APPS: dict[str, dict[str, Any]] = {
             },
         },
     },
+    "prostate": {
+        "project_name": "Federated Prostate MRI Segmentation",
+        "model_name": "Prostate 3D U-Net",
+        "model_description": (
+            "nnU-Net-planned 3D U-Net trained with federated averaging to outline the prostate and its "
+            "peripheral and transition zones on trust-held T2-weighted MRI."
+        ),
+        # Every scan of a study (T2W, ADC, HBV) carries the same masks, which are on the T2W grid, so
+        # the SEG is built from the axial T2W series only. The whole-gland mask (label_) is the one
+        # published; the zonal one (zonal_) stays training-only.
+        "segmentation": {
+            "segment_label": "Prostate",
+            "collection_name": "Prostate segmentation",
+            "series_description": "T2 Weighted",
+        },
+        # The tutorial exists for Flower only.
+        "backends": {
+            "flower": {
+                "app_dir": "fl-tutorials/flower/image_segmentation/3d_prostate_segmentation/app",
+                "query_file": "fl-tutorials/flower/image_segmentation/3d_prostate_segmentation/query.sql",
+                "label": "Flower",
+            },
+        },
+    },
 }
 
 
@@ -151,7 +177,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--fl-backend",
         default=os.environ.get("FL_BACKEND", "nvflare"),
-        choices=sorted(APPS["xray"]["backends"]),
+        choices=sorted({backend for profile in APPS.values() for backend in profile["backends"]}),
     )
     parser.add_argument("--trusts", default=None, help="Comma-separated trust codes/names (default: all registered)")
     parser.add_argument("--project-name", default=None, help="Override the app profile's project name")
@@ -218,7 +244,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--seg-segment-label", default="Spleen", help="Anatomical label encoded in the published DICOM-SEG"
+        "--seg-segment-label",
+        default=None,
+        help="Anatomical label encoded in the published DICOM-SEG (default: the app profile's)",
     )
     parser.add_argument(
         "--seg-limit",
@@ -231,11 +259,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--seg-collection-name",
-        default="Spleen segmentation",
+        default=None,
         help=(
-            "Name the OHIF Masks > Import dialog lists the DICOM-SEG collection under — must match the "
-            "--collection-name given to tests.xnat_seg_upload during data enrichment"
+            "Name the OHIF Masks > Import dialog lists the DICOM-SEG collection under (default: the app "
+            "profile's) — must match the --collection-name given to tests.xnat_seg_upload during data enrichment"
         ),
+    )
+    parser.add_argument(
+        "--seg-series-description",
+        default=None,
+        help="Build the DICOM-SEG only from scans with this series description (default: the app profile's)",
     )
     parser.add_argument("--xnat-username", default=os.environ.get("XNAT_ADMIN_USER", "flipAdmin"))
     parser.add_argument(
@@ -264,7 +297,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "(4K-class). Use 1 for fast draft runs. All segments in one assembly must share the same scale."
         ),
     )
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+
+    profile = APPS[args.app]
+    if args.fl_backend not in profile["backends"]:
+        parser.error(
+            f"--app {args.app} has no {args.fl_backend} app; it records on {', '.join(sorted(profile['backends']))} "
+            "(pass --fl-backend or set FL_BACKEND)"
+        )
+    segmentation = profile.get("segmentation", {})
+    if args.publish_segmentations and not segmentation:
+        parser.error(f"--publish-segmentations needs a segmentation app; --app {args.app} is not one")
+    args.seg_segment_label = args.seg_segment_label or segmentation.get("segment_label")
+    args.seg_collection_name = args.seg_collection_name or segmentation.get("collection_name")
+    args.seg_series_description = args.seg_series_description or segmentation.get("series_description")
+
+    return args
 
 
 def resolve_ui_credentials() -> tuple[tuple[str, str], tuple[str, str], list[str]]:
@@ -836,6 +884,7 @@ def record_segments(
                 args.seg_collection_name,
                 "--limit",
                 str(args.seg_limit),
+                *(["--series-description", args.seg_series_description] if args.seg_series_description else []),
             ]
         ):
             raise SmokeFailure("publishing DICOM-SEG collections failed — see the log above")

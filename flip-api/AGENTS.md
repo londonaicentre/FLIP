@@ -361,10 +361,13 @@ screencast overlays (they survive navigations), the pointer a page-injected arro
 Useful `DEMO_ARGS`: `--app ehr` (record the tabular EHR risk-prediction tutorial: the project is created with imaging
 off and the XNAT segment is skipped), `--app spleen` (record the 3D spleen segmentation tutorial instead of chest
 X-ray; pair with `--data-enrichment-cwd/-cmd` for the off-camera label upload, same contract as `e2e_smoke`),
-`--publish-segmentations` (republish those NIfTI labels as DICOM-SEG ROI collections via
+`--app prostate` (the prostate MRI zonal segmentation tutorial: Flower only, so `--fl-backend flower`; a backend an app
+lacks is refused before the take starts), `--publish-segmentations` (republish those NIfTI labels as DICOM-SEG ROI collections via
 `flip-api/tests/xnat_seg_upload.py` so segment 3 shows the segmentation overlaid in OHIF — dcmqi in Docker for the
 conversion, the viewer's own `PUT /xapi/roi/…?type=SEG` for the upload; `--seg-limit` caps how many sessions per trust
-are converted), `--skip-xnat`, `--project-id <uuid> --from-segment <n>` (iterate on later segments without re-running
+are converted; the label, collection name and source series come from the app's profile, so the prostate SEG is built
+from the axial T2W series its masks are drawn on; `--seg-segment-label`, `--seg-collection-name` and
+`--seg-series-description` override them), `--skip-xnat`, `--project-id <uuid> --from-segment <n>` (iterate on later segments without re-running
 the pull; `--model-id` for 5–6), `--keep-workspace` (a fresh run otherwise first deletes every project the demo
 researcher owns outside the demo catalogue, then seeds that catalogue (`make seed-demo-projects`) as the researcher, so
 each take opens on the same workspace of its own projects; never for the fallback admin. A catalogue seeded earlier
@@ -377,6 +380,16 @@ the default 3 records the 1280x800 viewport at 3840x2400). Segment mp4s, `state.
 make -C flip-api demo_video DEMO_ARGS="--app spleen --publish-segmentations \
   --data-enrichment-cwd ../fl-tutorials/datasets/spleen \
   --data-enrichment-cmd 'uv run --no-project --with ../../../flip-utils python upload_spleen_labels_to_xnat.py --flip-project-id \"\$\$FLIP_PROJECT_ID\" --labels-dir ../../data/spleen/images'"
+```
+
+The prostate take needs the PI-CAI cohort seeded on the trusts (`make -C trust seed-trusts PROJECTS="cxr_project
+prostate_project"`), its labels (`make -C fl-tutorials download-prostate-data FOLDS=0`), a Flower hub and
+`XNAT_USER` / `XNAT_PASS` exported. The enrichment command is `e2e_smoke_prostate`'s:
+
+```bash
+make -C flip-api demo_video DEMO_ARGS="--app prostate --fl-backend flower --publish-segmentations \
+  --data-enrichment-cwd ../fl-tutorials/datasets/prostate \
+  --data-enrichment-cmd 'uv run --no-project --with ../../../flip-utils python upload_prostate_labels_to_xnat.py --flip-project-id \"\$\$FLIP_PROJECT_ID\" --labels-dir ../../data/prostate/labels --zonal-labels-dir ../../data/prostate/zonal_labels --xnat-url http://127.0.0.1:18105 --xnat-url http://127.0.0.1:18107 --require-full-coverage'"
 ```
 
 XNAT is reached from Python by IPv4 literal (`--xnat-url`, default `http://127.0.0.1:18105`). Before segment 3 the recorder waits for the XNAT project's container
