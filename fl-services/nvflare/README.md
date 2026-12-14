@@ -209,8 +209,9 @@ aws s3 cp fl-services/nvflare/provision/authorization.json \
   s3://<AICENTRE_BUCKET_NAME>/fl-flare-participant-kits/<FLARE_KIT_DATE>/net-1/services/fl-server-net-1/local/authorization.json.default
 ```
 
-Until the server has it, it refuses every retired slot: `delete-trust` warns, and the hub logs an error before
-each job.
+The file is the whole policy, so a server still on NVFLARE's permissive default gets FLIP's policy with it. Until
+the server has it, it refuses every retired slot: `delete-trust` warns, and the hub logs an error before each job.
+
 `fl-api-base/tests/provision/` evaluates the policy with NVFLARE's own authorizer.
 
 ### Onboarding a new client onto an existing network
