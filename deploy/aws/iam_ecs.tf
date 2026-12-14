@@ -131,12 +131,6 @@ resource "aws_iam_role_policy" "ecs_task_execution_ecr_pull_through" {
   policy = data.aws_iam_policy_document.ecs_task_execution_ecr_pull_through.json
 }
 
-# FLIP#1479: unconditional now that LZA is the only network; the address loses its index.
-moved {
-  from = aws_iam_role_policy.ecs_task_execution_ecr_pull_through[0]
-  to   = aws_iam_role_policy.ecs_task_execution_ecr_pull_through
-}
-
 ############################
 # flip-api task role
 ############################

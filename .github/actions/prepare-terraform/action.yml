@@ -118,8 +118,8 @@ runs:
     - name: Resolve the image tags to pin
       env:
         GIT_SHA: ${{ github.sha }}
-        # Empty on every path but a release dispatch, which is exactly the
-        # pre-FLIP#1283 sha behaviour — see scripts/resolve-image-tags.sh.
+        # Empty on every path but a release dispatch, so every other path pins
+        # the sha tag — see scripts/resolve-image-tags.sh.
         RELEASE_TAG: ${{ inputs.release_tag }}
         # Staging only (FLIP#1375): before reusing a running image, pin the newest
         # build of an earlier develop commit, so a held apply's images still deploy

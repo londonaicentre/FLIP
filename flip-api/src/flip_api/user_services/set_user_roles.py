@@ -70,7 +70,7 @@ def set_user_roles(
         # Validate user existence against the identity provider (the source
         # of truth — no local users table). 404 = genuinely-not-found; 5xx =
         # provider read failure. Surface them as distinct status codes so
-        # callers (in particular ``register_user_step_function``) can decide
+        # callers (in particular ``register_user``) can decide
         # whether to treat this as a definitive "role assignment failed" (and
         # roll back the registration) or a transient "could not verify; retry
         # later". Non-404 client errors (e.g. a future 400 or 429 from the
@@ -104,8 +104,8 @@ def set_user_roles(
         )
 
         # Single transaction: drop old global grants, insert the new ones, move the Trust Admin grant, write
-        # audit. A failure between the delete and the insert previously left the user with no roles silently;
-        # consolidating into one commit means either everything lands or nothing does.
+        # audit. One commit means either everything lands or nothing does, so a failure between the delete and
+        # the insert cannot leave the user with no roles.
         #
         # Only global grants (trust_id IS NULL) are deleted wholesale. The Trust Admin row is moved by
         # apply_trust_admin_grant, so each trust's audit trail records who gained or lost it.

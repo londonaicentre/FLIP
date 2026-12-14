@@ -52,6 +52,18 @@ failed upgrade, or a Trust behind the hub that will not upgrade itself.
 Deciding on a project
 =====================
 
+.. important::
+
+   **Before you approve**, agree the decision with your Trust's information governance team. Approving a project:
+
+   - lets its training and evaluation jobs run at your Trust, on the cohort its query selects, frozen as it stands at
+     approval;
+   - for an imaging project, gives every project member an account on your Trust's XNAT, where they can view the
+     project's images;
+   - agrees to the trained model's release to the research team.
+
+   What leaves your Trust is listed in :ref:`Governance and compliance <what-leaves-a-trust>`.
+
 1. Review the project's card under **Awaiting your decision**. It shows:
 
    - the project's owner and description, and when it was staged

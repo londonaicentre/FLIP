@@ -12,7 +12,7 @@
 
 [project]
 name = "flip-fl-api"
-version = "0.17.1"
+version = "0.18.0"
 description = "Wrapper API for FLARE FL Admin API."
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
@@ -79,3 +79,4 @@ select = ['I', 'F', 'E', 'W', 'PT', 'UP006', 'UP007', 'UP035', 'UP042', 'UP045']
 
 [tool.mypy]
 exclude = '^transfer_upload/'
+warn_unused_ignores = true

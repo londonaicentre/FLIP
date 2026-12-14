@@ -14,7 +14,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { _http } from "@/services/api";
-import { buildModelSteps, clearJobTypesCache, createModel, deleteModel, editModel, fetchJobTypes, getAllModels, getDownloadUrlForResults, getLogsForModel, getModel, getModelFileStatus, getModelMetrics, getModelProjectOptions, getModels, getPreSignedUrl, getRequiredFilesForJobType, getStatusEnumValue, initialiseTraining, isValidJobType, JobTypesUnavailableError, type ModelStatus, ModelStatusEnum, modelStatusLabelWithQueue, stopTraining, uploadModelFile } from "@/services/model-service";
+import { buildModelSteps, clearJobTypesCache, createModel, deleteModel, editModel, fetchJobTypes, getAllModels, getDownloadUrlForResults, getLogsForModel, getModel, getModelMetrics, getModelProjectOptions, getModels, getPreSignedUrl, getRequiredFilesForJobType, getStatusEnumValue, initialiseTraining, isValidJobType, JobTypesUnavailableError, type ModelStatus, ModelStatusEnum, modelStatusLabelWithQueue, stopTraining, uploadModelFile } from "@/services/model-service";
 
 vi.mock("@/services/api", () => ({
     _http: {
@@ -239,25 +239,13 @@ describe("model-service", () => {
             expect(result).toEqual(body);
         });
 
-        it("getModel POSTs to the URL (cohort query is server-side, not idempotent)", async () => {
-            // Loading a model dashboard re-runs the cohort query against
-            // current trust data, so the backend exposes it as POST even
-            // though the UI semantically just "fetches" the model. Test
-            // pins the verb to prevent an accidental switch to GET.
-            vi.mocked(_http.post).mockResolvedValue({ data: { modelId: "m-1" } } as never);
+        it("getModel GETs the URL", async () => {
+            vi.mocked(_http.get).mockResolvedValue({ data: { modelId: "m-1" } } as never);
 
-            await getModel("/model/m-1/dashboard");
+            await getModel("/model/m-1");
 
-            expect(_http.post).toHaveBeenCalledWith("/model/m-1/dashboard");
-            expect(_http.get).not.toHaveBeenCalled();
-        });
-
-        it("getModelFileStatus GETs the URL", async () => {
-            vi.mocked(_http.get).mockResolvedValue({ data: [] } as never);
-
-            await getModelFileStatus("/model/m-1/files");
-
-            expect(_http.get).toHaveBeenCalledWith("/model/m-1/files");
+            expect(_http.get).toHaveBeenCalledWith("/model/m-1");
+            expect(_http.post).not.toHaveBeenCalled();
         });
 
         it("createModel POSTs the payload and returns the response", async () => {
@@ -467,7 +455,9 @@ describe("model-service", () => {
             ["getLogsForModel", null, () => getLogsForModel("/logs/m-1")],
             ["getLogsForModel", "", () => getLogsForModel("/logs/m-1")],
             ["getModelMetrics", null, () => getModelMetrics("/metrics/m-1")],
-            ["getModelMetrics", "", () => getModelMetrics("/metrics/m-1")]
+            ["getModelMetrics", "", () => getModelMetrics("/metrics/m-1")],
+            ["getModelProjectOptions", null, () => getModelProjectOptions("/models/projects")],
+            ["getModelProjectOptions", "", () => getModelProjectOptions("/models/projects")]
         ])("%s returns [] when the backend body is %j", async (_name, data, call) => {
             vi.mocked(_http.get).mockResolvedValue({ data } as never);
 
@@ -541,8 +531,8 @@ describe("model-service", () => {
         });
 
         it("RESULTS_UPLOAD_FAILED keeps Running completed (the job did finish)", () => {
-            // The bug this fixes: an upload failure must not paint the Running
-            // milestone as failed, because the job itself completed successfully.
+            // An upload failure must not paint the Running milestone as failed,
+            // because the job itself completed successfully.
             const step = stepByName("RESULTS_UPLOAD_FAILED", "Running");
             expect(step.completed).toBe(true);
             expect(step.error).toBeFalsy();

@@ -16,7 +16,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Publish one recording of the documentation GIFs to ``aicentreflip/docs-gifs`` as ONE commit (FLIP#1236).
+"""Publish one recording of the documentation GIFs to ``londonaicentre/docs-gifs`` as ONE commit (FLIP#1236).
 
 The dataset holds one copy of every documentation GIF, at an unversioned path::
 
@@ -68,7 +68,7 @@ from huggingface_hub.errors import RemoteEntryNotFoundError, RevisionNotFoundErr
 
 DOCS_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = DOCS_DIR.parent
-DEFAULT_REPO = os.environ.get("FLIP_DOCS_GIFS_REPO", "aicentreflip/docs-gifs")
+DEFAULT_REPO = os.environ.get("FLIP_DOCS_GIFS_REPO", "londonaicentre/docs-gifs")
 DEFAULT_GIFS_DIR = DOCS_DIR / "source" / "assets" / "generated" / "gifs"
 DEFAULT_SPECS_DIR = REPO_ROOT / "flip-ui" / "test" / "cypress" / "docs"
 DEFAULT_CARD = DOCS_DIR / "scripts" / "docs_gifs_card.md"

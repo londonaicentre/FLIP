@@ -16,15 +16,13 @@ import { getInitials } from "@/utils/helpers";
 /**
  * Role colour-coding for the admin user-management screens.
  *
- * Roles arrive from the API as free-text names (`Admin`, `Researcher`, ...), so
- * tones are keyed by role name rather than by id. `purple` and `navy` are held in
- * reserve for future roles and reached via a deterministic fallback so any new
- * role always renders a stable colour. `gold` — the brand yellow — is Trust
- * Admin's alone (FLIP#1258) and never a fallback.
+ * Roles arrive from the API as names (`Admin`, `Researcher`, `Viewer`, `Trust Admin`),
+ * so tones are keyed by role name rather than by id. `gold`, the brand yellow, is
+ * Trust Admin's alone (FLIP#1258).
  */
 
-/** The five role tones from the design handoff, plus the brand gold for Trust Admin. */
-export type RoleToneName = "magenta" | "purple" | "steel" | "navy" | "gray" | "gold";
+/** Role tones from the design handoff, plus the brand gold for Trust Admin. */
+export type RoleToneName = "magenta" | "steel" | "gray" | "gold";
 
 /** A single role tone: foreground (text + dot), background tint and avatar ring. */
 export interface RoleTone {
@@ -40,20 +38,10 @@ export const ROLE_TONES: Record<RoleToneName, RoleTone> = {
         bg: "#FCE7F1",
         ring: "#F5C5DA"
     },
-    purple: {
-        fg: "#482852",
-        bg: "#F2E7F5",
-        ring: "#DBC4E2"
-    },
     steel: {
         fg: "#34557A",
         bg: "#E7EEF6",
         ring: "#C5D6E8"
-    },
-    navy: {
-        fg: "#1F2F55",
-        bg: "#E5E9F3",
-        ring: "#C2CAE0"
     },
     gray: {
         fg: "#4B5563",
@@ -68,20 +56,13 @@ export const ROLE_TONES: Record<RoleToneName, RoleTone> = {
     }
 };
 
-/** Explicit tone for each known role name (lower-cased keys). */
-const NAMED_ROLE_TONES: Record<string, RoleToneName> = {
-    "admin": "magenta",
-    "administrator": "magenta",
-    "researcher": "steel",
-    "viewer": "gray",
-    "trust admin": "gold",
-    "manager": "purple",
-    "project manager": "purple",
-    "trust liaison": "navy"
-};
-
-/** Tones an unknown role may be assigned, picked deterministically by name hash. */
-const FALLBACK_TONES: RoleToneName[] = ["purple", "navy", "steel", "magenta", "gray"];
+/** The tone of each of the hub's roles (lower-cased keys). */
+const NAMED_ROLE_TONES = new Map<string, RoleToneName>([
+    ["admin", "magenta"],
+    ["researcher", "steel"],
+    ["viewer", "gray"],
+    ["trust admin", "gold"]
+]);
 
 /** Honorifics dropped before deriving a person's initials. */
 const HONORIFICS = new Set([
@@ -95,23 +76,12 @@ const HONORIFICS = new Set([
  *     roleName (string | null | undefined): The role's display name.
  *
  * Returns:
- *     RoleToneName: The matched tone, or a deterministic fallback for unknown roles.
+ *     RoleToneName: The role's tone, or gray for any other name.
  */
 export function roleToneName(roleName: string | null | undefined): RoleToneName {
     const key = (roleName ?? "").trim().toLowerCase();
-    if (!key) {
-        return "gray";
-    }
-    if (key in NAMED_ROLE_TONES) {
-        return NAMED_ROLE_TONES[key];
-    }
-    // Hash the name so a given role always lands on the same fallback tone.
-    let hash = 0;
-    for (let i = 0; i < key.length; i++) {
-        hash = (hash * 31 + key.charCodeAt(i)) | 0;
-    }
 
-    return FALLBACK_TONES[Math.abs(hash) % FALLBACK_TONES.length];
+    return NAMED_ROLE_TONES.get(key) ?? "gray";
 }
 
 /**

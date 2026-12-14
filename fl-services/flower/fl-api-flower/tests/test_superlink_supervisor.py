@@ -829,21 +829,6 @@ def _supervisor_module():
     return superlink_supervisor
 
 
-def test_without_cryptography_the_key_is_checked_by_its_form_alone(tmp_path, monkeypatch):
-    """flwr ships cryptography; were it missing, the label and the type name inside the key are still checked."""
-    s = _supervisor_module()
-    truncated = tmp_path / "supernode_credentials_1.pub"
-    truncated.write_text(_truncated_key())
-    with pytest.raises(ValueError, match="supernode_credentials_1.pub"):
-        s.check_key_file(truncated)
-
-    monkeypatch.setattr(s, "serialization", None)
-    s.check_key_file(truncated)
-    (tmp_path / "supernode_credentials_2.pub").write_text(_mislabelled_key())
-    with pytest.raises(ValueError, match="not the ecdsa-sha2-nistp256 key"):
-        s.check_key_file(tmp_path / "supernode_credentials_2.pub")
-
-
 # --- The SuperLink exiting by itself ends the supervisor, so the container restarts idle ---
 
 
@@ -896,13 +881,3 @@ def test_an_unexpected_failure_of_a_reset_is_a_500(tmp_path):
     finally:
         server.shutdown()
         server.server_close()
-
-
-def test_a_supervisor_without_cryptography_says_so_once_at_start_up(monkeypatch, capsys):
-    s = _supervisor_module()
-    s.warn_if_keys_checked_by_form()
-    assert capsys.readouterr().err == ""
-
-    monkeypatch.setattr(s, "serialization", None)
-    s.warn_if_keys_checked_by_form()
-    assert "cryptography" in capsys.readouterr().err

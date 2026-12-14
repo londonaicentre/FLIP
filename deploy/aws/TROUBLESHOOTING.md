@@ -237,7 +237,7 @@ make bastion-shell HUB=stag
 psql --host=<db-endpoint> --username=<POSTGRES_USER> --dbname=<POSTGRES_DB> --password
 ```
 
-No inbound SSH or PostgreSQL rule is needed on the bastion: SSH travels through SSM, and the existing RDS rule allows port 5432 from the bastion security group.
+No inbound SSH or PostgreSQL rule is needed on the bastion: the shell is a Session Manager session, and the existing RDS rule allows port 5432 from the bastion security group.
 
 ### Check specific pipeline task status
 

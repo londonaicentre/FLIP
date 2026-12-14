@@ -13,11 +13,8 @@
 import uuid
 from unittest.mock import MagicMock
 
-from flip_api.db.models.main_models import XNATImageStatus, XNATProjectStatus
-from flip_api.private_services.project_images_helpers import (
-    insert_status,
-    update_status,
-)
+from flip_api.db.models.main_models import XNATImageStatus
+from flip_api.private_services.project_images_helpers import insert_status
 
 # Common test data
 trust_id = uuid.uuid4()
@@ -25,26 +22,6 @@ xnat_project_id = uuid.uuid4()
 project_id = uuid.uuid4()
 status = XNATImageStatus.RETRIEVE_IN_PROGRESS
 query_id = uuid.uuid4()
-
-
-class TestUpdateStatus:
-    def test_update_status_success(self, mock_db_session: MagicMock):
-        # Arrange
-        new_status = XNATImageStatus.RETRIEVE_COMPLETED
-
-        mock_db_session.exec.return_value.first.return_value = XNATProjectStatus(
-            xnat_project_id=xnat_project_id,
-            project_id=project_id,
-            trust_id=trust_id,
-            retrieve_image_status=status,
-        )
-
-        # Act
-        returned_rowcount = update_status(trust_id, xnat_project_id, project_id, new_status, mock_db_session)
-
-        # Assert
-        assert returned_rowcount == 1
-        mock_db_session.commit.assert_called_once()
 
 
 class TestInsertStatus:

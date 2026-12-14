@@ -48,7 +48,9 @@ a re-run.
   written only on a new registration and never clobbered on an idempotent re-run; metadata
   (`EXPECTED_TRUST_ID` / `FL_KIT_SLOT` / `FL_KIT_SLOT_NUMBER`) and the Hub-shared block are
   upserted unconditionally, the latter under a sentinel header added once on first write. Writes
-  every kit file `0600`.
+  every kit file `0600`. Its `read_kit` is also the one Python kit-file reader: the scripts here, the
+  Helm chart's `sync_k8s_kit.py` and `generate_values.py`, and the Snowflake scripts all read a line as
+  compose does, dropping one matching pair of quotes around the value and keeping any other quote.
 - **`distribute_trust_kits.py`** — writes a trust kit file from `register_trust`'s JSON output. It reads one kit (a JSON object or a one-element array) on stdin and writes it to `--target PATH` (required). Callers:
   - the dev `register-trust` Makefile pipe (`--target trust/.env.<CODE>.<env>`);
   - `deploy/aws/scripts/register-trusts.sh`, for stag/prod.
@@ -74,7 +76,7 @@ a re-run.
   for an on-prem trust host, run as a precheck by `up-onprem-trust`. It also writes the checklist
   as a report under `CHECKS_OUT` (default `build/checks/` at the repo root), which closes with what a
   READY checklist does not show (it starts nothing, and each row that ran states its own limits). Diagnoses what's missing
-  before `make up-onprem-trust` will succeed: public IP, docker swarm state, kit file presence,
+  before `make up-onprem-trust` will succeed: public IP, docker swarm state (a warning when its 2377/7946 listen beyond loopback, FLIP#2506), kit file presence,
   Hub-shared block, kit credentials, `FL_KIT_DIR` contents, OMOP/Orthanc data dirs, the data root
   (`FLIP_DATA_ROOT` would leave a store's data behind, or is shared with another kit — FLIP#2113), GPU
   capacity (`NUM_AVAILABLE_GPUS` vs. what the host actually exposes), and — probed outbound from
@@ -120,7 +122,8 @@ a re-run.
   data, Orthanc requires auth, a C-STORE reaches XNAT, dcm2niix converts a series, the host's NVIDIA
   driver answers (a GPU trust checked on its own host, FLIP#2309), the FL client stays up, the hub heartbeat, and the two egress rows (FLIP#2077): the hub API and FL server answer
   from the containers that use them, and a sample of destinations no trust needs does not (one
-  that answers is a warning for the site's IT team, never a failure). A third row is a failure: the
+  that answers is a warning for the site's IT team, never a failure). Between them, the node's clock is
+  compared with the hub's (FLIP#2466): a Flower hub refuses a trust more than 5 s ahead. A third row is a failure: the
   FL client, which runs the researcher's code, must connect to imaging-api and to none of Orthanc,
   XNAT and the OMOP database (FLIP-SR-102). The last row is drift
   (FLIP#2078): what differs between the running node and what it was deployed from, found by

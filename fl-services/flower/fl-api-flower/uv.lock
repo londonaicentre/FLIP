@@ -268,7 +268,7 @@ wheels = [
 
 [[package]]
 name = "flip-fl-api-flower"
-version = "0.17.1"
+version = "0.18.0"
 source = { virtual = "." }
 dependencies = [
     { name = "boto3" },

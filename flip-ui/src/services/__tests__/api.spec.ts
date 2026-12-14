@@ -71,13 +71,11 @@ const onPage = (pathname: string) => vi.stubGlobal("location", {
  * HTTP calls.
  */
 type RequestFn = (config: Record<string, unknown>) => Promise<Record<string, unknown>>;
-type RequestErrFn = (err: unknown) => unknown;
 type ResponseFn = (response: unknown) => unknown;
 type ResponseErrFn = (err: unknown) => unknown;
 
 const interceptors: {
     requestOnFulfilled?: RequestFn;
-    requestOnRejected?: RequestErrFn;
     responseOnFulfilled?: ResponseFn;
     responseOnRejected?: ResponseErrFn;
 } = {};
@@ -85,9 +83,8 @@ const interceptors: {
 const fakeAxiosInstance = {
     interceptors: {
         request: {
-            use: vi.fn((fulfilled: RequestFn, rejected: RequestErrFn) => {
+            use: vi.fn((fulfilled: RequestFn) => {
                 interceptors.requestOnFulfilled = fulfilled;
-                interceptors.requestOnRejected = rejected;
             })
         },
         response: {
@@ -126,7 +123,6 @@ describe("api.ts Http client", () => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (_http as any).instance = null;
         interceptors.requestOnFulfilled = undefined;
-        interceptors.requestOnRejected = undefined;
         interceptors.responseOnFulfilled = undefined;
         interceptors.responseOnRejected = undefined;
     });
@@ -176,12 +172,6 @@ describe("api.ts Http client", () => {
             const out = await interceptors.requestOnFulfilled!(cfg);
 
             expect((out.headers as Record<string, string>).Authorization).toBeUndefined();
-        });
-
-        it("rejects when request preparation errors", async () => {
-            primeHttp();
-            const err = new Error("cfg failed");
-            await expect(interceptors.requestOnRejected!(err)).rejects.toBe(err);
         });
     });
 

@@ -166,7 +166,6 @@ export default defineConfigWithVueTs(
         files: [
             "src/partials/models/Timeline.vue",
             "src/partials/models/Training.vue",
-            "src/partials/projects/Filter.vue",
         ],
         rules: {
             "vue/multi-word-component-names": "off",

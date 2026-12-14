@@ -25,7 +25,7 @@ preserving the operator's host-local edits:
 - The hub-shared block is upserted under a sentinel header; the header is added
   once on first write.
 
-Also the one Python reader of the kit's TRUST_DATA_SEED (:func:`trust_data_seed`).
+Also the one Python reader of a kit file (:func:`read_kit`) and of its TRUST_DATA_SEED (:func:`trust_data_seed`).
 """
 
 from __future__ import annotations
@@ -76,6 +76,19 @@ CREDENTIAL_KEYS: tuple[str, ...] = ("TRUST_API_KEY", "TRUST_INTERNAL_SERVICE_KEY
 # Metadata — present on both the new-registration and idempotent-skip paths.
 METADATA_KEYS: tuple[str, ...] = ("EXPECTED_TRUST_ID", "FL_KIT_SLOT", "FL_KIT_SLOT_NUMBER")
 
+# Trust-local passwords: new_trust.py mints each per kit, so no site runs the template's mock-stack
+# defaults, and the readiness checklist refuses a stag/prod kit that still carries a template value.
+# Usernames are not here: service-account usernames stay as their template defaults (XNAT depends on
+# `flipServiceAccount` etc.).
+TRUST_LOCAL_PASSWORD_KEYS: tuple[str, ...] = (
+    "ORTHANC_PASSWORD",
+    "OMOP_POSTGRES_PASSWORD",
+    "DATA_ACCESS_POSTGRES_PASSWORD",
+    "XNAT_ADMIN_PASSWORD",
+    "XNAT_SERVICE_PASSWORD",
+    "GRAFANA_ADMIN_PASSWORD",
+)
+
 # Maps each managed env key to the field name in the kit dict it is sourced from.
 _FIELD_BY_ENV_KEY: dict[str, str] = {
     "TRUST_API_KEY": "trust_api_key",  # pragma: allowlist secret
@@ -92,6 +105,35 @@ _UNSAFE_VALUE = re.compile(r"[\r\n$`\\]")
 def unsafe_value(value: object) -> bool:
     """Whether ``value`` could not be written as one line of a kit file that make and compose read as it stands."""
     return not isinstance(value, (str, int)) or bool(_UNSAFE_VALUE.search(str(value)))
+
+
+def read_kit(path: Path | str) -> dict[str, str]:
+    """``KEY=value`` lines of a kit file, each value as docker compose reads it from the same line.
+
+    Blank lines and ``#`` lines are skipped, the first ``=`` splits a line, the key and the value lose their
+    surrounding blanks and the last line for a key wins. One matching pair of quotes around the value is
+    dropped and any other quote kept: ``"x"`` and ``'x'`` read as ``x``, ``pw"`` and ``a"b"`` as they stand.
+    Every Python reader of a kit goes through this, so the Helm values, the Snowflake specs, the onboarding
+    checklist and the upgrade verb all see the value the Compose containers get.
+
+    Compose also drops an ``export`` prefix and a `` #`` comment after an unquoted value. This does neither (an
+    ``export KEY=`` line is not ``KEY``), and nor do the Helm Makefile's ``sed -n 's/^KEY=//p'`` reads, so
+    sync-kit and stage-kit cannot read one line two ways. :func:`write_kit` writes neither.
+
+    Raises:
+        FileNotFoundError: If there is no such file. A caller that reads a missing kit as empty checks first.
+    """
+    kit: dict[str, str] = {}
+    for line in Path(path).read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        value = value.strip()
+        if len(value) > 1 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        kit[key.strip()] = value
+    return kit
 
 
 def trust_data_seed(kit: dict[str, str]) -> bool:

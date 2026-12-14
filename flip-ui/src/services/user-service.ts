@@ -152,7 +152,7 @@ export async function updateUserRoles(
 }
 
 export async function registerUser(user: IRegisterUserDto): Promise<IRegisterUserDto> {
-    const response = await _http.post<IRegisterUserDto>("/step/users", user);
+    const response = await _http.post<IRegisterUserDto>("/users", user);
 
     return response.data;
 }

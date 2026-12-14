@@ -37,33 +37,33 @@ def token_id():
     return str(uuid.uuid4())
 
 
-def test_permission_denied(fake_idp, mock_request, mock_db, user_id, token_id):
+def test_permission_denied(fake_idp, mock_db, user_id, token_id):
     with patch("flip_api.user_services.reset_user_password.has_permissions", return_value=False) as mock_perms:
         with pytest.raises(HTTPException) as exc_info:
-            reset_password_for_user(user_id, mock_request, mock_db, token_id, idp=fake_idp)
+            reset_password_for_user(user_id, mock_db, token_id, idp=fake_idp)
 
     assert exc_info.value.status_code == status.HTTP_403_FORBIDDEN
     mock_perms.assert_called_once_with(token_id, [PermissionRef.CAN_MANAGE_USERS], mock_db)
     fake_idp.reset_password.assert_not_called()
 
 
-def test_user_not_found(fake_idp, mock_request, mock_db, user_id, token_id):
+def test_user_not_found(fake_idp, mock_db, user_id, token_id):
     fake_idp.get_username.side_effect = HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="not registered")
 
     with patch("flip_api.user_services.reset_user_password.has_permissions", return_value=True):
         with pytest.raises(HTTPException) as exc_info:
-            reset_password_for_user(user_id, mock_request, mock_db, token_id, idp=fake_idp)
+            reset_password_for_user(user_id, mock_db, token_id, idp=fake_idp)
 
     assert exc_info.value.status_code == status.HTTP_404_NOT_FOUND
     fake_idp.reset_password.assert_not_called()
     mock_db.add.assert_not_called()
 
 
-def test_password_reset_successfully(fake_idp, mock_request, mock_db, user_id, token_id):
+def test_password_reset_successfully(fake_idp, mock_db, user_id, token_id):
     fake_idp.get_username.return_value = USERNAME
 
     with patch("flip_api.user_services.reset_user_password.has_permissions", return_value=True):
-        result = reset_password_for_user(user_id, mock_request, mock_db, token_id, idp=fake_idp)
+        result = reset_password_for_user(user_id, mock_db, token_id, idp=fake_idp)
 
     assert result == {}
     fake_idp.reset_password.assert_called_once_with(USERNAME)
@@ -75,20 +75,20 @@ def test_password_reset_successfully(fake_idp, mock_request, mock_db, user_id, t
     mock_db.commit.assert_called_once()
 
 
-def test_provider_error_is_500_without_leaking(fake_idp, mock_request, mock_db, user_id, token_id):
+def test_provider_error_is_500_without_leaking(fake_idp, mock_db, user_id, token_id):
     fake_idp.get_username.return_value = USERNAME
     fake_idp.reset_password.side_effect = Exception("boom")
 
     with patch("flip_api.user_services.reset_user_password.has_permissions", return_value=True):
         with pytest.raises(HTTPException) as exc_info:
-            reset_password_for_user(user_id, mock_request, mock_db, token_id, idp=fake_idp)
+            reset_password_for_user(user_id, mock_db, token_id, idp=fake_idp)
 
     assert exc_info.value.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
     assert exc_info.value.detail == "Failed to reset user password"
     mock_db.add.assert_not_called()
 
 
-def test_audit_commit_failure_after_reset_is_partial_success(fake_idp, mock_request, mock_db, user_id, token_id):
+def test_audit_commit_failure_after_reset_is_partial_success(fake_idp, mock_db, user_id, token_id):
     """The email went out and the audit write failed: say so, so the admin does not retry and void it."""
     fake_idp.get_username.return_value = USERNAME
     mock_db.commit.side_effect = Exception("DB unavailable")
@@ -98,7 +98,7 @@ def test_audit_commit_failure_after_reset_is_partial_success(fake_idp, mock_requ
         patch("flip_api.user_services.reset_user_password.logger") as mock_logger,
     ):
         with pytest.raises(HTTPException) as exc_info:
-            reset_password_for_user(user_id, mock_request, mock_db, token_id, idp=fake_idp)
+            reset_password_for_user(user_id, mock_db, token_id, idp=fake_idp)
 
     assert exc_info.value.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
     assert exc_info.value.detail == "Password reset partially succeeded; please verify and contact ops."

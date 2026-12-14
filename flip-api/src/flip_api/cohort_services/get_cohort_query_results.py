@@ -103,7 +103,7 @@ def get_cohort_query_results(
 
         # Step 1: does the query exist at all? Needed so we can distinguish "unknown id"
         # (404) from "known but pending" (202). Without this, a freshly-submitted query
-        # spuriously returns 404 during the window between POST /step/cohort and the first
+        # spuriously returns 404 during the window between POST /cohort and the first
         # trust's POST /cohort/results — which surfaces as a noisy error in the browser
         # console while the UI polls.
         query_exists = db.exec(select(Queries.id).where(Queries.id == query_id)).first()

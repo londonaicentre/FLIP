@@ -17,11 +17,11 @@
  *
  * scripts/check-build-flags.mjs inspects the *environment* — it proves the
  * build was invoked without VITE_DEMO. This script inspects the *artefact*,
- * which is the thing actually published. The two are not equivalent: the demo
- * register once shipped inside the public production entry chunk from a build
- * whose environment was entirely clean, because the branch guarding it was a
- * cross-module const that rolldown could not fold away (FLIP#794 review). Only
- * an output check catches that class of regression. The Mirage sentinels guard
+ * which is the thing actually published. The two are not equivalent: a build
+ * whose environment is entirely clean can still ship the demo register in the
+ * public production entry chunk, when the branch guarding it is a cross-module
+ * const that rolldown cannot fold away. Only an output check catches that
+ * class of leak. The Mirage sentinels guard
  * the same class for the demo mock server itself: the `flip-ui/restricted-imports/*`
  * lint blocks stop a static re-import at source, but only this check would see
  * a folded branch that stops folding.
@@ -132,7 +132,7 @@ export function scan(distDir) {
     const scannable = walk(distDir).filter(f => /\.(js|mjs|cjs|css|html|json|map|txt)$/i.test(f));
     if (scannable.length === 0) {
         // An empty build output must not pass vacuously: nothing scanned is
-        // nothing proven (the Ark+ review's residual, FLIP#1746).
+        // nothing proven (FLIP#1746).
         throw new Error(`no scannable build output under ${distDir}`);
     }
     const hits = [];

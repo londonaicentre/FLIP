@@ -12,49 +12,9 @@
 
 from uuid import UUID
 
-from sqlmodel import Session, select
+from sqlmodel import Session
 
 from flip_api.db.models.main_models import XNATImageStatus, XNATProjectStatus
-
-
-def update_status(
-    trust_id: UUID,
-    xnat_project_id: UUID,
-    project_id: UUID,
-    status: XNATImageStatus,
-    db: Session,
-) -> int:
-    """
-    Update the status of an existing XNAT project
-
-    Args:
-        trust_id (UUID): ID of the trust
-        xnat_project_id (UUID): ID of the XNAT project
-        project_id (UUID): ID of the project
-        status (XNATImageStatus): Status to set
-        db (Session): Database session
-
-    Returns:
-        int: Number of rows updated
-    """
-    stmt = select(XNATProjectStatus).where(
-        XNATProjectStatus.trust_id == trust_id,
-        XNATProjectStatus.xnat_project_id == xnat_project_id,
-        XNATProjectStatus.project_id == project_id,
-    )
-
-    result = db.exec(stmt).first()
-
-    if result:
-        result.retrieve_image_status = status
-        db.add(result)
-        db.commit()
-        # TODO this was left for backwards compatibility, but could be reviewed to return the updated object instead
-        return 1
-
-    # TODO this was left for backwards compatibility, but could be reviewed to return an exception instead
-    # if the record was not found
-    return 0
 
 
 def insert_status(
@@ -91,5 +51,5 @@ def insert_status(
     db.commit()
     db.refresh(new_status)  # This populates fields like defaults, triggers, etc.
 
-    # TODO this was left for backwards compatibility, but could be reviewed to return the new_status object instead
+    # TODO Could return the new_status object instead of a row count
     return 1  # Since we inserted one row

@@ -238,6 +238,7 @@ def view_for_admin(trust: Trust, db: Session, names: dict[UUID, str] | None = No
     )
     return AutoUpgradeView(
         enabled=trust.auto_upgrade_enabled,
+        agent_seen=trust.upgrade_agent_seen_at is not None,
         target_release=target,
         current_release=current,
         window_start=trust.auto_upgrade_window_start,

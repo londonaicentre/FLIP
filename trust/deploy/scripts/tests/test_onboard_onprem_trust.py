@@ -1248,6 +1248,53 @@ def test_68_host_os_row_names_the_release_and_warns_on_22_04() -> None:
     _assert(host(None).status == mod.Status.WARN, "no /etc/os-release warns, not a traceback")
 
 
+def test_69_a_swarm_listening_beyond_loopback_warns() -> None:
+    """The swarm is only this host's Container Service's, so a listener on 2377 or 7946 off loopback warns (#2506).
+
+    The /proc lines are a Docker 29 daemon's, after each form of `docker swarm init`.
+    """
+    print("\n[69] Docker swarm row: listeners beyond loopback")
+    head = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+    tail = " 00000000:00000000 00:00000000 00000000     0        0 731618138 2 ffff8f0b12338980 100 0 0 10 0\n"
+    any4, any6 = "00000000:0000", "0" * 32 + ":0000"
+
+    def listeners(tcp: list[str], tcp6: list[str]) -> list[str]:
+        with tempfile.TemporaryDirectory() as td:
+            for name, rows, remote in (("tcp", tcp, any4), ("tcp6", tcp6, any6)):
+                body = "".join(f"   {i}: {row.replace('REMOTE', remote)}{tail}" for i, row in enumerate(rows))
+                (Path(td) / name).write_text(head + body)
+            return mod.swarm_listeners_off_loopback(Path(td))
+
+    v6_any, v6_loopback, v6_mapped_loopback = "0" * 32, "0" * 24 + "01000000", "0" * 16 + "FFFF0000" + "0100007F"
+    loopback = listeners(
+        ["0100007F:1F0A REMOTE 0A", "0100007F:0949 REMOTE 0A", "0100007F:0949 0100007F:A1B2 01"],
+        [f"{v6_any}:0947 REMOTE 0A", f"{v6_loopback}:0949 REMOTE 0A", f"{v6_mapped_loopback}:1F0A REMOTE 0A"],
+    )
+    _assert(loopback == [], "--listen-addr 127.0.0.1:2377: none (dockerd's 2375 is not a swarm port)", str(loopback))
+    advertise_only = listeners([], [f"{v6_any}:1F0A REMOTE 0A", f"{v6_any}:0949 REMOTE 0A"])
+    _assert(advertise_only == ["[::]:2377", "[::]:7946"], "--advertise-addr 127.0.0.1 alone: both", str(advertise_only))
+    plain = listeners(["0200A8C0:0949 REMOTE 0A", "0200A8C0:0949 0300A8C0:C350 01"], [])
+    _assert(plain == ["192.168.0.2:2377"], "a host address, listeners only", str(plain))
+    _assert(mod.swarm_listeners_off_loopback(Path("/nonexistent/proc/net")) == [], "no /proc (not Linux): nothing")
+
+    with (
+        mock.patch.object(mod, "docker_swarm_state", return_value="active"),
+        mock.patch.object(mod, "swarm_listeners_off_loopback", return_value=["[::]:2377", "[::]:7946"]),
+    ):
+        row = mod.check_swarm()
+    _assert(row.status == mod.Status.WARN and "[::]:2377, [::]:7946" in row.detail, "exposed: WARN, named", str(row))
+    _assert(f"docker swarm leave --force && {mod.SWARM_INIT}" in row.hints[0], "hint re-creates it", row.hints[0])
+    _assert("--listen-addr 127.0.0.1:2377" in mod.SWARM_INIT, "the loopback form")
+    with (
+        mock.patch.object(mod, "docker_swarm_state", return_value="active"),
+        mock.patch.object(mod, "swarm_listeners_off_loopback", return_value=[]),
+    ):
+        _assert(mod.check_swarm().status == mod.Status.PASS, "on loopback: PASS")
+    with mock.patch.object(mod, "docker_swarm_state", return_value="inactive"):
+        row = mod.check_swarm()
+    _assert(row.status == mod.Status.FAIL and mod.SWARM_INIT in row.hints[0], "inactive: the loopback init", str(row))
+
+
 def test_67_dicom_sender_whitelist_row() -> None:
     """Real PACS: unset or not address-bound is a WARN, AE@IP or an address passes; mocked PACS: set is a WARN."""
     print("\n[67] DICOM sender whitelist row")
@@ -1656,6 +1703,7 @@ def main() -> None:
     test_68_a_checklist_that_breaks_is_not_ready_and_exits_2()
     test_68b_a_row_that_raises_is_that_rows_error_and_the_rest_still_report()
     test_68_host_os_row_names_the_release_and_warns_on_22_04()
+    test_69_a_swarm_listening_beyond_loopback_warns()
 
     print("—")
     print(f"PASS={PASS}  FAIL={FAIL}")

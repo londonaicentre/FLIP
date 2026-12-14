@@ -149,7 +149,7 @@ the authoritative list):
 - **xnat-dcm2niix-pin-sync**: Checks that the dcm2niix Container Service image pin (`ARG DCM2NIIX_VERSION` in its Dockerfile) agrees across the three deploy configs that reference it as a literal tag string. Report-only — the sites are hand-written, not generated.
 - **trufflehog**: Scans for high-entropy strings and verified secrets
 - **detect-secrets**: Pattern-based secret detection with baseline support
-- **check-added-large-files**: Prevents committing files larger than 1000 KiB (`--maxkb=1000` — the hook compares against `ceil(size / 1024)`, so the cap is ~1.024 MB)
+- **check-added-large-files**: Prevents committing files larger than 2000 KiB (`--maxkb=2000` — the hook compares against `ceil(size / 1024)`, so the cap is ~2.05 MB), with room for the lock files to grow; `--enforce-all` checks every tracked file, not only new ones
 - **check-merge-conflict**: Detects merge conflict markers
 - **check-yaml**: Validates YAML syntax
 - **prettier**: Formats YAML under `deploy/aws/`

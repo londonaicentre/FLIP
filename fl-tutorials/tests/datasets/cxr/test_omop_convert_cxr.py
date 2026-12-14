@@ -148,6 +148,14 @@ def test_no_finding_maps_to_normal_lungs(converter: ModuleType) -> None:
     (entry,) = converter.get_concepts_from_pathologies("no_finding", "No abnormality.")
 
     assert entry["concept"] == MAPPING_FINDING["normal lungs"]
+    assert entry["negative"] == 0
+
+
+def test_a_negated_finding_after_a_comma_and_space_stays_negated(converter: ModuleType) -> None:
+    """Labels are trimmed, so the "no_" prefix is seen after ", " as well as after ","."""
+    entries = converter.get_concepts_from_pathologies("no_pleural_effusion, no_edema", "No abnormality.")
+
+    assert [entry["negative"] for entry in entries] == [1, 1]
 
 
 def test_an_unmapped_pathology_raises_where_it_is_unmapped(converter: ModuleType) -> None:
@@ -223,19 +231,24 @@ def test_image_feature_and_observation_are_paired_by_a_derived_id(converter: Mod
 
 
 def test_observation_value_records_presence_and_absence(converter: ModuleType, tmp_path: Path) -> None:
-    """A negated finding is published as an explicit "no", not as a missing row."""
-    from utils.omop_mappings import MAPPING_YES_NO
+    """A negated finding is published as an explicit "no", not a missing row; a healthy study as normal lungs: yes."""
+    from utils.omop_mappings import MAPPING_FINDING, MAPPING_YES_NO
 
     csv_path = _write_metadata_csv(
         tmp_path / "cxr_metadata.csv",
-        [("no_pleural_effusion,edema", "Right-sided pulmonary edema.")],
+        [("no_pleural_effusion,edema", "Right-sided pulmonary edema."), ("no_finding", "No abnormality.")],
     )
 
     tables = converter.transform_dicom_metadata_to_omop_tables(str(csv_path), omop_root=".")
     observation = tables["observation"]
 
-    assert list(observation["value_as_concept_id"]) == [MAPPING_YES_NO["no"], MAPPING_YES_NO["yes"]]
-    assert list(observation["value_as_number"]) == [0.0, 1.0]
+    assert list(observation["value_as_concept_id"]) == [
+        MAPPING_YES_NO["no"],
+        MAPPING_YES_NO["yes"],
+        MAPPING_YES_NO["yes"],
+    ]
+    assert list(observation["value_as_number"]) == [0.0, 1.0, 1.0]
+    assert observation["observation_concept_id"].iloc[-1] == MAPPING_FINDING["normal lungs"]
 
 
 def test_split_writes_one_directory_per_trust_without_the_trust_column(converter: ModuleType, tmp_path: Path) -> None:

@@ -11,12 +11,8 @@
 #
 
 from typing import Annotated
-from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, Field, field_validator
-
-from flip_api.domain.schemas.status import FileUploadStatus
-from flip_api.domain.schemas.types import NonEmptyUUIDList
 
 
 def validate_safe_file_name(value: str) -> str:
@@ -109,42 +105,3 @@ class PresignedDownloadResponse(BaseModel):
 
     url: str
     fileName: str
-
-
-class ModelFile(BaseModel):
-    id: str | None = None
-    name: str
-    size: int | None = None
-    type: str | None = None
-    status: FileUploadStatus | None = None
-    model_id: UUID
-    created: str | None = None
-    modified: str | None = None
-
-
-class PreSignedUrlResponse(BaseModel):
-    """Response model for pre-signed URL requests."""
-
-    fileName: str
-    presignedUrl: str
-    status: FileUploadStatus
-    model_id: str
-
-
-class ModelFileDownload(BaseModel):
-    """Model for file download requests."""
-
-    fileName: SafeFileName
-    model_id: UUID
-    user_id: UUID
-
-
-class IdList(BaseModel):
-    """
-    Model for a list of UUIDs.
-
-    Enforces that it's a list with at least 1 element.
-    Ensures each item in the list is a valid UUID.
-    """
-
-    ids: NonEmptyUUIDList

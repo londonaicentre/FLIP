@@ -112,7 +112,7 @@ It **removes**:
 
 - the database (once you have lifted its deletion protection), after a final snapshot on production-grade estates,
   with its parameter and subnet groups;
-- the bastion, the security groups, the EC2 IAM role and the key pairs;
+- the bastion, the security groups and the EC2 IAM role and instance profile;
 - the SES email templates;
 - any resources Terraform finds depend on these.
 
@@ -379,7 +379,9 @@ The Helm chart keeps each store on a PersistentVolumeClaim. Whether it survives
 
 Outside the cluster's volumes, the FL kit stays on the node where ``stage-kit`` put it (``flClient.kitHostPath``) or,
 with ``flClient.kit.source=secret`` (the default on AKS), in a Kubernetes Secret created by ``kit-secret``. The kit
-file stays on your workstation; the chart's Secret is generated from it.
+file stays on your workstation; the chart's Secret is generated from it. On a trust with automatic upgrades the
+trust Secret (``<release>-flip-trust-secrets``: every password of the node and its hub API key) stays too, because
+FLIP applies it outside the release. Both Secrets survive an undeploy.
 
 .. warning::
 

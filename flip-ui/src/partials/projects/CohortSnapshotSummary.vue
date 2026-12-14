@@ -97,6 +97,7 @@ import { useRoute } from "vue-router";
 import useErrorHandler from "@/composables/useErrorHandler";
 import { apiPath } from "@/services/api-path";
 import { getCohortSnapshots, ICohortSnapshot } from "@/services/project-service";
+import { shortDate } from "@/utils/trust-decisions";
 
 interface ICohortSnapshotSummaryProps {
     canLoad: boolean;
@@ -135,12 +136,5 @@ const hasDrifted = (snapshot: ICohortSnapshot): boolean =>
 
 const formatCount = (value: number | null): string => (value === null ? "—" : value.toLocaleString());
 
-const formatSnapshotDate = (value: string | null): string =>
-    value === null
-        ? "—"
-        : new Date(value).toLocaleDateString(undefined, {
-            day: "numeric",
-            month: "short",
-            year: "numeric"
-        });
+const formatSnapshotDate = (value: string | null): string => (value === null ? "—" : shortDate(value));
 </script>

@@ -38,7 +38,7 @@ from release_lib import REPO, ReleaseError, git, parse_tag  # noqa: E402
 PREVIEW_MARKER = "<!-- release-notes-preview -->"  # pr-release-notes-preview.yml
 ORIGIN_WORKFLOW = "Validate PR Source Branch"  # validate_branch_origin.yml
 VERSION_WORKFLOW = "Check version bump for PR to main"  # check-version-bump.yml, only on flip-utils/** changes
-DATA_VERSION = "trust/.data_version"  # the trust-data pin, a tag on aicentreflip/trust-data
+DATA_VERSION = "trust/.data_version"  # the trust-data pin, a tag on londonaicentre/trust-data
 
 
 def title(tag: str) -> str:

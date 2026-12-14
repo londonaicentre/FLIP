@@ -53,49 +53,7 @@ module "ec2_security_group" {
   tags          = { FlipSG = "true" }
 }
 
-# The FlipSG drift-detection tag on the secgroup-module groups used to be set
-# by standalone `aws_ec2_tag` resources while the group itself declared no
-# tags, so every apply stripped what the other had restored (#1392). The tag is
-# now the module's `tags` argument. `destroy = false` forgets the old resources
-# rather than deleting the live tag on the way out. Safe to drop these blocks
-# once every state file (stag, prod, both LZA estates) has been applied.
-removed {
-  from = aws_ec2_tag.ec2_security_group_flip_sg
-  lifecycle {
-    destroy = false
-  }
-}
-
-removed {
-  from = aws_ec2_tag.trust_security_group_flip_sg
-  lifecycle {
-    destroy = false
-  }
-}
-
-removed {
-  from = aws_ec2_tag.rds_security_group_flip_sg
-  lifecycle {
-    destroy = false
-  }
-}
-
-removed {
-  from = aws_ec2_tag.alb_security_group_flip_sg
-  lifecycle {
-    destroy = false
-  }
-}
-
-removed {
-  from = aws_ec2_tag.fl_internal_nlb_security_group_flip_sg
-  lifecycle {
-    destroy = false
-  }
-}
-
 # RDS
-# TODO: In Production we need to activate delete protection to the RDS instances
 module "rds_security_group" {
   source      = "./modules/secgroup"
   name        = "rds-security-group"
@@ -133,8 +91,9 @@ module "flip_db" {
   engine                           = "postgres"
   engine_version                   = var.postgres_version
   auto_minor_version_upgrade       = true
-  instance_class                   = "db.t3.micro"
+  instance_class                   = "db.t4g.micro"
   allocated_storage                = 20
+  storage_type                     = "gp3"
   username                         = var.POSTGRES_USER
   db_name                          = var.POSTGRES_DB
   db_subnet_group_name             = aws_db_subnet_group.flip_db_subnet_group.name
@@ -396,19 +355,6 @@ resource "aws_lb_target_group" "ecs_fl_server_tcp" {
   deregistration_delay = 30
 }
 
-# State migrations (FLIP#749): the LZA states were first applied with their own
-# `_lza` copies of the two target groups, folded into the resources above and
-# below. Safe to remove once every live state file has been migrated.
-moved {
-  from = aws_lb_target_group.ecs_fl_server_tcp_lza[0]
-  to   = aws_lb_target_group.ecs_fl_server_tcp
-}
-
-moved {
-  from = aws_lb_target_group.ecs_flip_api_lza[0]
-  to   = aws_lb_target_group.ecs_flip_api
-}
-
 # Target group for the flip-api ECS Fargate service. Registered by the ECS
 # service itself via the load_balancer block in ecs_services.tf - we never
 # attach instance/IP targets here from terraform. target_type=ip is required
@@ -493,10 +439,6 @@ output "FlServerEndpoint" {
 ############################
 # SES Email Templates
 ############################
-#
-# Resource definitions now live in ./modules/ses. The existing four
-# resources are migrated automatically by the `moved` blocks below on the
-# next plan/apply — no manual `terraform state mv` step is required.
 
 module "ses" {
   source = "./modules/ses"
@@ -504,24 +446,6 @@ module "ses" {
   sender_email  = var.SES_VERIFIED_EMAIL
   sender_domain = var.hub_domain
   templates_dir = "${path.module}/templates/ses"
-  # template_name_prefix left empty so prod keeps its existing SES template
-  # names (flip-access-request etc.) and this refactor is a pure state-mv.
-}
-
-# State migration: SES resources used to live at the root of this stack and now
-# live inside module.ses. See the matching `moved` block in services.tf for the
-# rationale. Safe to remove once every live state file has been migrated.
-moved {
-  from = aws_ses_email_identity.flip_sender
-  to   = module.ses.aws_ses_email_identity.flip_sender
-}
-
-moved {
-  from = aws_ses_template.flip_access_request
-  to   = module.ses.aws_ses_template.flip_access_request
-}
-
-moved {
-  from = aws_ses_template.flip_xnat_added_to_project
-  to   = module.ses.aws_ses_template.flip_xnat_added_to_project
+  # template_name_prefix stays empty: the live templates are named without one
+  # (flip-access-request etc.), and a prefix would replace them.
 }

@@ -325,7 +325,7 @@ import useErrorHandler from "@/composables/useErrorHandler";
 import { apiPath } from "@/services/api-path";
 import { getImagingProjectsStatus, IImagingProjectStatus } from "@/services/project-service";
 import { useSiteDetailsStore } from "@/store/siteDetailsStore";
-import { sortByKey } from "@/utils/helpers";
+import { apiTimestampMs, sortByKey } from "@/utils/helpers";
 
 import CohortSnapshotSummary from "./CohortSnapshotSummary.vue";
 
@@ -494,12 +494,11 @@ const importError = (p: IImagingProjectStatus) => {
 // never reported successfully (nothing to be stale *since*) or the timestamp is unparseable,
 // so the caller can omit the "at …" suffix entirely rather than print "at Invalid Date".
 const lastSeenTime = (p: IImagingProjectStatus): string => {
-    if (!p.lastSeenAt) return "";
-    const parsed = new Date(p.lastSeenAt);
+    const ms = apiTimestampMs(p.lastSeenAt);
 
-    return Number.isNaN(parsed.getTime())
+    return ms === null
         ? ""
-        : parsed.toLocaleTimeString([], {
+        : new Date(ms).toLocaleTimeString([], {
             hour: "2-digit",
             minute: "2-digit",
             hour12: false

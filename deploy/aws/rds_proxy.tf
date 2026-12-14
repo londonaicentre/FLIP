@@ -21,11 +21,11 @@
 # longer connect through here. The proxy is removed in a change of its own, so the
 # apply that moves flip-api does not cut the connections of the task it replaces.
 #
-# Why this exists (FLIP#556): flip-api used to read the RDS master password
-# from Secrets Manager once at boot and bake it into the SQLAlchemy engine URL.
-# The RDS-managed master secret (`rds!db-…`) auto-rotates on AWS's schedule, so
-# every rotation left the long-running ECS task holding a stale password and
-# took prod DB connectivity down until a manual `force-new-deployment`.
+# Why this exists (FLIP#556): the RDS-managed master secret (`rds!db-…`)
+# auto-rotates on AWS's schedule, so a long-running ECS task that read the
+# password once at boot and baked it into the SQLAlchemy engine URL would hold
+# a stale password after every rotation and lose the database until a manual
+# `force-new-deployment`.
 #
 # RDS Proxy removes the static credential from the application entirely:
 #   - flip-api authenticates to the *proxy* with a short-lived IAM auth token

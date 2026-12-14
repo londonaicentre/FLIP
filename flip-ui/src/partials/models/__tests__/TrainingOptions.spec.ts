@@ -208,10 +208,19 @@ describe("TrainingOptions disabled", () => {
     });
 });
 
+/** The on/off text of the enrichment attestation switch. */
+function switchLabel(wrapper: ReturnType<typeof mountTrainingOptions>) {
+    return JSON.parse(wrapper.find("[data-test=data-enrichment-btn]").attributes("data-label") ?? "null");
+}
+
 describe("TrainingOptions enrichment copy", () => {
     it("asks to confirm dataset enrichment for an imaging project", () => {
         const wrapper = mountTrainingOptions([], { hasImaging: true });
         expect(wrapper.text()).toContain("Confirm your dataset has been enriched as required before training");
+        expect(switchLabel(wrapper)).toEqual({
+            enabled: "Dataset Enriched",
+            disabled: "Dataset Not Enriched"
+        });
     });
 
     it("keeps the imaging copy when the hub omits has_imaging (a hub predating the flag)", () => {
@@ -222,6 +231,12 @@ describe("TrainingOptions enrichment copy", () => {
     it("explains there is no imaging to enrich for a tabular-only project", () => {
         const wrapper = mountTrainingOptions([], { hasImaging: false });
         expect(wrapper.text()).toContain("This project has no imaging to enrich");
+        expect(wrapper.text()).toContain("Data ready");
+        expect(wrapper.text()).not.toContain("enriched");
+        expect(switchLabel(wrapper)).toEqual({
+            enabled: "Data Ready",
+            disabled: "Data Not Ready"
+        });
         expect(wrapper.find("[data-test=data-enrichment-btn]").exists()).toBe(true); // the gate itself stays
     });
 });

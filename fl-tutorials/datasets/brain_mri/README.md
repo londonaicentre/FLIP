@@ -17,7 +17,7 @@ Three things are produced from it, all under the gitignored `fl-tutorials/data/`
 ## What is published, and what is not
 
 **Only the OMOP tables and the metadata table they were built from go to Hugging Face**
-(`aicentreflip/trust-data`, `omop-csv/brain_mri_project/`, following the same layout as `pathology_project`). The
+(`londonaicentre/trust-data`, `omop-csv/brain_mri_project/`, following the same layout as `pathology_project`). The
 DICOM set is never re-hosted. It does not need to be: the converter is deterministic, so it regenerates byte-for-byte from the
 MSD tar on any machine. Every UID and identity is a pure function of the MSD case id
 (`../utils/dicom_writer.py`), and `convert-brain-mri-to-dicom METADATA_TABLE=…` converts exactly the

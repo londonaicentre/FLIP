@@ -150,7 +150,7 @@ function rawFiles(): Record<string, Json> {
                 trustName: PROD_B.name
             }
         ],
-        "m1_step.json": {
+        "m1_model.json": {
             modelId: MODEL_ID,
             projectId: PROJECT_ID,
             trusts: [PROD_A, PROD_B],
@@ -240,8 +240,8 @@ describe("scrubFiles", () => {
             expect(text).not.toContain(id);
         }
         expect(out["project.json"].id).toBe(demoId(PROJECT_ID));
-        expect(out["m1_step.json"].modelId).toBe(demoId(MODEL_ID));
-        expect(out["m1_step.json"].projectId).toBe(demoId(PROJECT_ID));
+        expect(out["m1_model.json"].modelId).toBe(demoId(MODEL_ID));
+        expect(out["m1_model.json"].projectId).toBe(demoId(PROJECT_ID));
         expect(out["models.json"].data[0].id).toBe(demoId(MODEL_ID));
         expect(demoId(gstt.id)).toBe(gstt.id);
         expect(demoId(ROSTER.user.id)).toBe(ROSTER.user.id);
@@ -250,7 +250,7 @@ describe("scrubFiles", () => {
 
     it("strips the licence header from every query", () => {
         expect(out["project.json"].query.query).toBe("WITH project_images AS (SELECT 1)");
-        expect(out["m1_step.json"].query.query).toBe("SELECT 1");
+        expect(out["m1_model.json"].query.query).toBe("SELECT 1");
     });
 
     it("leaves captured timestamps alone", () => {
@@ -266,7 +266,7 @@ describe("scrubFiles", () => {
             ...STRAY,
             status: "APPROVED"
         })],
-        ["a model's trust list", (f: Json) => f["m1_step.json"].trusts.push(STRAY)],
+        ["a model's trust list", (f: Json) => f["m1_model.json"].trusts.push(STRAY)],
         ["a scalar trustId", (f: Json) => { f["image_status.json"][0].trustId = STRAY.id; }],
         ["a lone trustName", (f: Json) => { f["image_status.json"][0].trustName = STRAY.name; }],
         ["a suppressed trust", (f: Json) => f["cohort.json"].trustSuppressed.push(STRAY.id)],
@@ -289,8 +289,8 @@ describe("scrubFiles", () => {
             [riverside.id]: null
         };
         const files = rawFiles();
-        files["m1_step.json"].trusts.push(riverside);
-        expect(JSON.stringify(scrubFiles(clone(files), map)["m1_step.json"])).not.toContain("Riverside");
+        files["m1_model.json"].trusts.push(riverside);
+        expect(JSON.stringify(scrubFiles(clone(files), map)["m1_model.json"])).not.toContain("Riverside");
 
         files["m1_logs.json"].push({
             modelId: MODEL_ID,

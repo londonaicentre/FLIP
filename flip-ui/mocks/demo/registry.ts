@@ -29,7 +29,7 @@ import { SPLEEN_SEGMENTATION } from "./projects/spleen-segmentation/register";
 
 /** Results are never captured: the demo is browse-only, so /fl/results answers []. */
 export interface DemoModelFixtures {
-    step: unknown;
+    model: unknown;
     config: unknown;
     metrics: unknown[];
     logs: unknown;

@@ -12,7 +12,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.exc import SQLAlchemyError
 from sqlmodel import Session, select
 
@@ -31,7 +31,6 @@ router = APIRouter(prefix="/model", tags=["model_services"])
 
 @router.post("", status_code=status.HTTP_200_OK, response_model=IId)
 def save_model(
-    request: Request,
     payload: ISaveModel,
     db: Session = Depends(get_session),
     user_id: UUID = Depends(verify_token),
@@ -40,7 +39,6 @@ def save_model(
     Create a model for a specific project.
 
     Args:
-        request (Request): The incoming HTTP request.
         payload (ISaveModel): The model data to be saved, including name, description, and project ID.
         db (Session): Database session.
         user_id (UUID): User ID from authentication.

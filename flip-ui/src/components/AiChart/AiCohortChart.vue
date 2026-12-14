@@ -53,7 +53,7 @@ const trustStore = useTrustStore();
 // chart legend stays compact; fall back to the name from the cohort result if
 // the trust store hasn't loaded yet or the trust has no code set.
 const trustLabel = (trustId: string, trustName: string): string => {
-    const trust = trustStore.getTrusts.find(t => t.id === trustId);
+    const trust = trustStore.trusts.find(t => t.id === trustId);
 
     return trust?.code || trustName;
 };

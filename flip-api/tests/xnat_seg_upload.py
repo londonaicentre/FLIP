@@ -46,9 +46,10 @@ from urllib.parse import urlparse
 
 import requests
 
-# Both dev trust XNATs. IPv4 literals on purpose: a trust installed before FLIP#2356 publishes
-# XNAT through Docker Swarm ingress, which never answers ::1, and localhost resolves there first.
-DEFAULT_XNAT_URLS = ("http://127.0.0.1:8105", "http://127.0.0.1:8107")
+# Both dev trust XNATs, at xnat-web's plain-HTTP port on the host's loopback: XNAT_WEB_PORT + 10000.
+# XNAT_WEB_PORT itself is HTTPS under a CA of the trust's own (FLIP#2524). IPv4 literals, because the
+# loopback port is bound to 127.0.0.1 only and localhost can resolve to ::1 first.
+DEFAULT_XNAT_URLS = ("http://127.0.0.1:18105", "http://127.0.0.1:18107")
 DCMQI_IMAGE = "qiicr/dcmqi:v1.5.6"
 ROI_COLLECTION_TYPE = "icr:roiCollectionData"
 TRUST_DIR = Path(__file__).resolve().parents[2] / "trust"
@@ -61,11 +62,12 @@ class SegUploadError(RuntimeError):
 def kit_admin_password(xnat_url: str, trust_dir: Path = TRUST_DIR) -> str | None:
     """The XNAT administrator's password of the dev trust whose XNAT answers at ``xnat_url``.
 
-    Each kit mints its own (FLIP#1413), so the trust is found by its XNAT web port: the kit's
-    ``XNAT_WEB_PORT``, else ``XNAT_PORT``, as ``trust/xnat/Makefile`` resolves it.
+    Each kit mints its own (FLIP#1413), so the trust is found by the port, as ``trust/xnat/Makefile``
+    resolves them: its web port (``XNAT_WEB_PORT``, else ``XNAT_PORT``) or xnat-web's loopback port
+    (``XNAT_LOOPBACK_PORT``, else the web port + 10000).
 
     Args:
-        xnat_url (str): Base URL of the trust's XNAT, e.g. http://127.0.0.1:8105.
+        xnat_url (str): Base URL of the trust's XNAT, e.g. http://127.0.0.1:18105.
         trust_dir (Path): Directory holding the ``.env.<CODE>.development`` kit files.
 
     Returns:
@@ -76,7 +78,9 @@ def kit_admin_password(xnat_url: str, trust_dir: Path = TRUST_DIR) -> str | None
         values = dict(
             line.split("=", 1) for line in kit.read_text().splitlines() if "=" in line and not line.startswith("#")
         )
-        if (values.get("XNAT_WEB_PORT") or values.get("XNAT_PORT")) == port:
+        web = values.get("XNAT_WEB_PORT") or values.get("XNAT_PORT")
+        loopback = values.get("XNAT_LOOPBACK_PORT") or (str(int(web) + 10000) if web and web.isdigit() else None)
+        if port in (web, loopback):
             return values.get("XNAT_ADMIN_PASSWORD")
     return None
 

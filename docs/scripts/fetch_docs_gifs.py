@@ -16,7 +16,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Fetch the documentation GIFs from the ``aicentreflip/docs-gifs`` dataset (FLIP#1236, FLIP#1547).
+"""Fetch the documentation GIFs from the ``londonaicentre/docs-gifs`` dataset (FLIP#1236, FLIP#1547).
 
 The user-guide GIFs are not tracked in git. Every recording from ``develop`` is one commit on the dataset's
 ``main`` (``publish_docs_gifs.py``), and ``release.yml`` tags the one each release ships as ``vX.Y.Z``
@@ -69,7 +69,7 @@ import requests
 
 DOCS_DIR = Path(__file__).resolve().parents[1]
 PYPROJECT = DOCS_DIR.parent / "pyproject.toml"
-DEFAULT_REPO = "aicentreflip/docs-gifs"
+DEFAULT_REPO = "londonaicentre/docs-gifs"
 REPO_ENV = "FLIP_DOCS_GIFS_REPO"
 REVISION_ENV = "FLIP_DOCS_GIFS_REVISION"
 DEFAULT_DEST = DOCS_DIR / "source" / "assets" / "generated" / "gifs"

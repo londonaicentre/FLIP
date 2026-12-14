@@ -234,7 +234,7 @@ def _externals(drawn: _Drawn) -> tuple[Node, Node, Node]:
     """The places every Azure node dials out to."""
     hub = drawn.node("Central Hub", Server, caption="Central Hub\n(any FLIP hub)")
     ghcr = drawn.node("GHCR", Github, caption="GHCR\n(trust images)")
-    hf = drawn.node("Hugging Face", Internet, caption="Hugging Face\naicentreflip/trust-data\n(seed data)")
+    hf = drawn.node("Hugging Face", Internet, caption="Hugging Face\nlondonaicentre/trust-data\n(seed data)")
     return hub, ghcr, hf
 
 

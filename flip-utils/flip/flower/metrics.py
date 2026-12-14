@@ -123,10 +123,9 @@ def handle_client_metrics(
                 metric_x_value,
             )
         except Exception:
-            # Never let one bad metric break the aggregation loop; the hub
-            # client already logs its own HTTP failures, but guard here so an
-            # unexpected error in one iteration doesn't drop the remaining
-            # metrics for other clients in the same round.
+            # FLIPBase does not promise that send_metrics never raises: one bad
+            # metric must not break the aggregation loop or drop the rest of the
+            # round's metrics.
             logger.exception("Failed to forward metric %s for client %s", label, site_name)
 
 

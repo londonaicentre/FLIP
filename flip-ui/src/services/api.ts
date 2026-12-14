@@ -26,8 +26,6 @@ const NOT_AUTHORISED_COOLDOWN_MS = 5_000;
 
 export interface IResponse<T> extends AxiosResponse<T> { }
 
-export interface IGenericResponse { body: string }
-
 export type IPaginatedResponse<T> = {
     page: number,
     pageSize: number,
@@ -79,9 +77,6 @@ class Http {
                 }
 
                 return config;
-            },
-            error => {
-                return Promise.reject(error);
             }
         );
 

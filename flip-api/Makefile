@@ -36,7 +36,7 @@ service_name = flip-api
 lint_command = uv run ruff check . --fix
 test_args = --tb=short --disable-warnings --cov=src/ --cov-report=term-missing
 test_coverage_html_command = uv run pytest $(test_args) --cov-report=html --cov-report=xml:coverage.xml
-test_coverage_html_command_unit = uv run pytest ./tests/unit ./tests/step_functions_services $(test_args) --cov-report=html:htmlcov-unit --cov-report=xml:coverage-unit.xml
+test_coverage_html_command_unit = uv run pytest ./tests/unit $(test_args) --cov-report=html:htmlcov-unit --cov-report=xml:coverage-unit.xml
 test_coverage_html_command_integration = uv run pytest ./tests/integration $(test_args) --cov-report=html:htmlcov-integration --cov-report=xml:coverage-integration.xml
 # -p is explicit rather than inherited: compose would otherwise derive the project from the
 # directory of the first -f file (always deploy/), pinning every instance to `deploy` and, on
@@ -192,21 +192,21 @@ capture_demo_project: ## Capture a project as public-demo fixtures: EXTRA_ARGS="
 #
 # Every trust needs enriching, not just one: each trust's XNAT holds only its own studies, so a
 # trust left without labels takes the whole run down at that guard. SPLEEN_XNAT_URLS is the roster
-# the uploader visits in a single invocation — it defaults to the two dev trusts (GSTT :8105,
-# KCH :8107 — the XNAT_WEB_PORT of each, not XNAT_PORT, which is the DICOM SCP receiver since the
-# FLIP#993 port split; IPv4 literals because "localhost" can resolve to ::1, which the swarm-published
-# XNAT ports do not answer on). Override it for any other roster, or blank it to fall back to a
-# single XNAT_HOST.
+# the uploader visits in a single invocation — it defaults to the two dev trusts (GSTT :18105,
+# KCH :18107 — xnat-web's plain-HTTP port on the host's loopback, each XNAT_WEB_PORT + 10000; the web
+# port itself is HTTPS under the trust's own CA, FLIP#2524; IPv4 literals because the loopback port is
+# bound to 127.0.0.1 only and "localhost" can resolve to ::1). Override it for any other roster, or
+# blank it to fall back to a single XNAT_HOST.
 #
 # Prereqs: the MSD labels downloaded locally (`make -C fl-tutorials download-spleen-data
 # NUM_CASES=41`) and XNAT credentials in the environment (XNAT_USER / XNAT_PASS, or XNAT_HOST too
 # when not using SPLEEN_XNAT_URLS). The accession-to-case mapping is fetched at run time from the
-# public aicentreflip/trust-data dataset, so no private repo is required (FLIP#776).
+# public londonaicentre/trust-data dataset, so no private repo is required (FLIP#776).
 # Absolute paths: the command runs with cwd=SPLEEN_ENRICHMENT_CWD (the shared dataset-tooling
 # dir, two levels below the repo root), so relative paths written from flip-api/ would not
 # resolve there.
 SPLEEN_ENRICHMENT_CWD := ../fl-tutorials/datasets/spleen
-SPLEEN_XNAT_URLS ?= http://127.0.0.1:8105 http://127.0.0.1:8107
+SPLEEN_XNAT_URLS ?= http://127.0.0.1:18105 http://127.0.0.1:18107
 # The MSD build by default whichever backend's app is uploaded: enrichment is
 # backend-agnostic, and only the MSD download can reach all 41 mapped cases.
 SPLEEN_LABELS_DIR ?= $(abspath ../fl-tutorials/data/spleen/images)
@@ -227,7 +227,7 @@ e2e_smoke_spleen: e2e_smoke ## The smoke on the spleen segmentation tutorial
 
 # Spleen-segmentation evaluation variant of e2e_smoke_spleen: same cohort query
 # and same data-enrichment step, but uploads the evaluation tutorial's app dir
-# instead of the training one. That dir must hold the pre-trained model.pt
+# instead of the training one. That dir must hold the pre-trained model.safetensors
 # (the tutorial's `make download-checkpoints`) -- the e2e smoke uploads it as
 # part of the model files, and the evaluation server loads it at submit time.
 e2e_smoke_spleen_evaluation: MODEL_FILES_DIR := $(if $(filter flower,$(FL_BACKEND)),$(SPLEEN_EVAL_FLOWER_DIR)/app,$(SPLEEN_EVAL_NVFLARE_DIR)/app_files)
@@ -306,6 +306,8 @@ generate-flower-hub-secrets: ## Mint the Flower hub secrets into ENV_FILE (FORCE
 	uv run python -m flip_api.scripts.generate_flower_hub_secrets $(if $(ENV_FILE),--env-file $(ENV_FILE)) $(if $(FORCE),--force)
 generate-keycloak-secrets: ## Mint the dev Keycloak secrets into ENV_FILE (FORCE=1 rotates)
 	uv run python -m flip_api.scripts.generate_keycloak_secrets $(if $(ENV_FILE),--env-file $(ENV_FILE)) $(if $(FORCE),--force)
+generate-dev-secrets: ## Fill the dev hub's POSTGRES_PASSWORD, AES_KEY_BASE64 and ADMIN_USER_PASSWORD placeholders in ENV_FILE
+	uv run python -m flip_api.scripts.generate_dev_secrets $(if $(ENV_FILE),--env-file $(ENV_FILE))
 generate-xnat-credentials: ## Mint the XNAT passwords into ENV_FILE (FORCE=1 rotates the stack ones)
 	uv run python -m flip_api.scripts.generate_xnat_credentials $(if $(ENV_FILE),--env-file $(ENV_FILE)) $(if $(FORCE),--force)
 

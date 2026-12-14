@@ -65,7 +65,7 @@ def test_startup_logs_the_governance_line_at_a_level_a_quiet_trust_still_prints(
 
     records: list[logging.LogRecord] = []
     handler = logging.Handler()
-    handler.emit = records.append  # type: ignore[method-assign]
+    handler.emit = records.append
     logger = logging.getLogger("data_access_api.utils.logger")
     logger.addHandler(handler)
     try:

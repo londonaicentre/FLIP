@@ -33,6 +33,7 @@ from pathlib import Path
 import nibabel as nib
 import numpy as np
 import nvflare.client as flare
+import pandas as pd
 from flip import FLIP
 from flip.constants import FlipConstants, ResourceType
 from flip.studies import StudyFetcher
@@ -51,13 +52,12 @@ def load_query() -> str:
     """The cohort query. FLIP writes it into the client config, because FLARE splits script
     arguments on spaces. A local run ignores it."""
     client_config = APP_DIR.parent / "config" / "config_fed_client.json"
-    try:
+    if client_config.exists():
         return json.loads(client_config.read_text()).get("query", "")
-    except Exception:
-        return ""
+    return ""
 
 
-def find_images(flip: FLIP, dataframe, project_id: str, config: dict) -> tuple[list[dict], int]:
+def find_images(flip: FLIP, dataframe: pd.DataFrame, project_id: str, config: dict) -> tuple[list[dict], int]:
     """Every converted image in the cohort, as ``{accession_id, image}``, and how many studies have none.
 
     Each study is fetched once, however many cohort rows name it (one per series, say), and a row with no

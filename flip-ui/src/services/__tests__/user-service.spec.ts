@@ -228,7 +228,7 @@ describe("user-service", () => {
     });
 
     describe("registerUser", () => {
-        it("POSTs to /step/users with the payload", async () => {
+        it("POSTs to /users with the payload", async () => {
             const dto = {
                 email: "new@example.test",
                 name: "New User",
@@ -239,7 +239,7 @@ describe("user-service", () => {
 
             const result = await registerUser(dto);
 
-            expect(_http.post).toHaveBeenCalledWith("/step/users", dto);
+            expect(_http.post).toHaveBeenCalledWith("/users", dto);
             expect(result).toEqual(dto);
         });
     });

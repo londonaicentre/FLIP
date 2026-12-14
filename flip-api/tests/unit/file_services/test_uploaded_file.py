@@ -21,7 +21,7 @@ from flip_api.auth.dependencies import verify_token
 from flip_api.config import Settings
 from flip_api.db.database import get_session
 from flip_api.db.models.main_models import UploadedFiles
-from flip_api.domain.schemas.file import FileUploadStatus
+from flip_api.domain.schemas.status import FileUploadStatus
 from flip_api.main import app
 
 client = TestClient(app)

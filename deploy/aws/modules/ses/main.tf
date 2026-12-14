@@ -46,7 +46,7 @@ resource "aws_ses_template" "flip_access_request" {
 }
 
 # Invite email: carries a host-less "set your own password" link (an XNAT alias-token path),
-# never a password (FLIP-PT-079). Renamed from the retired flip-xnat-credentials template.
+# never a password (FLIP-PT-079).
 resource "aws_ses_template" "flip_xnat_invite" {
   name    = var.template_name_prefix == "" ? "flip-xnat-invite" : "${var.template_name_prefix}-flip-xnat-invite"
   subject = "Set your XNAT password for {{trust_name}}"

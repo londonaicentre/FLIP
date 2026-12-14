@@ -141,7 +141,7 @@ def render(kit: dict[str, str], code: str, env: str, out_dir: Path, digests: dic
         "database": names.database,
         # The role every deploy statement runs as: the least-privilege workload role, which
         # owns the database, the pools, the repository, the stages, the secrets and the
-        # services (epic FLIP#1589). FLIP_<CODE>_ADMIN is retired.
+        # services (epic FLIP#1589).
         "role": names.deploy_role,
         # Services are created AS this role so their tokens carry its grants (FLIP#1578).
         "service_role": names.service_role,

@@ -10,7 +10,7 @@
 # limitations under the License.
 #
 
-FROM python:3.13-slim-bookworm AS development
+FROM python:3.13-slim-trixie AS development
 
 # Build identity: CI passes the release tag (v<X.Y.Z>) or the sha-<short7> tag it is
 # publishing; /health reports it. Empty for a local build, where /health falls back to
@@ -24,9 +24,9 @@ RUN apt-get update && apt-get install -y gettext-base \
 
 # Fixed image identity, defaulted here rather than supplied per-build (FLIP#1171) so
 # a locally-built :dev image is identical to CI's :stag. See fl-base/Dockerfile for
-# the full rationale; in short, this identity used to be the building developer's and
-# the dev composes reused it as runtime config, so published images and local ones
-# behaved differently. Whether the runtime uid is re-pointed depends on what the
+# the full rationale; in short, the dev composes reuse this identity as runtime config,
+# so taking it from the building developer would make published images and local ones
+# behave differently. Whether the runtime uid is re-pointed depends on what the
 # compose bind-mounts: the deploy composes (deploy/compose/compose.development.nvflare.yml)
 # give this image only the kit's read-only admin/local and admin/startup, so they
 # set no `user:` and it keeps running as `flip`; the standalone harness

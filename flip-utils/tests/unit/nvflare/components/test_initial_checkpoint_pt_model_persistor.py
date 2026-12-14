@@ -75,7 +75,7 @@ class TestInitialCheckpointPTModelPersistor:
         fl_ctx = _fl_ctx(str(tmp_path))
 
         with (
-            patch("flip.nvflare.components.pt_model_persistor.torch.load") as mock_load,
+            patch("flip.nvflare.components.pt_model_persistor.load_checkpoint") as mock_load,
             patch(
                 "nvflare.app_opt.pt.file_model_persistor.PTFileModelPersistor.load_model", return_value="STOCK"
             ) as mock_super,
@@ -99,7 +99,7 @@ class TestInitialCheckpointPTModelPersistor:
             fl_ctx = _fl_ctx(tmp)
 
             with (
-                patch("flip.nvflare.components.pt_model_persistor.torch.load") as mock_load,
+                patch("flip.nvflare.components.pt_model_persistor.load_checkpoint") as mock_load,
                 patch("nvflare.app_opt.pt.file_model_persistor.PTFileModelPersistor.load_model", return_value="L"),
             ):
                 p.load_model(fl_ctx)
@@ -119,7 +119,7 @@ class TestInitialCheckpointPTModelPersistor:
             fl_ctx = _fl_ctx(tmp)
 
             with (
-                patch("flip.nvflare.components.pt_model_persistor.torch.load", return_value={"w": 1}) as mock_load,
+                patch("flip.nvflare.components.pt_model_persistor.load_checkpoint", return_value={"w": 1}) as mock_load,
                 patch(
                     "nvflare.app_opt.pt.file_model_persistor.PTFileModelPersistor.load_model", return_value="LEARNABLE"
                 ) as mock_super,
@@ -148,7 +148,7 @@ class TestInitialCheckpointPTModelPersistor:
             with (
                 patch("flip.nvflare.components.pt_model_persistor.os.path.isfile", side_effect=lambda x: x == shared),
                 patch("flip.nvflare.components.pt_model_persistor.get_flip_model_id", return_value="model-abc"),
-                patch("flip.nvflare.components.pt_model_persistor.torch.load", return_value={"w": 1}) as mock_load,
+                patch("flip.nvflare.components.pt_model_persistor.load_checkpoint", return_value={"w": 1}) as mock_load,
                 patch("nvflare.app_opt.pt.file_model_persistor.PTFileModelPersistor.load_model", return_value="L"),
             ):
                 p.load_model(fl_ctx)
@@ -172,7 +172,7 @@ class TestInitialCheckpointPTModelPersistor:
             with (
                 patch("flip.nvflare.components.pt_model_persistor.os.path.isfile", return_value=False),
                 patch("flip.nvflare.components.pt_model_persistor.get_flip_model_id", return_value="model-abc"),
-                patch("flip.nvflare.components.pt_model_persistor.torch.load") as mock_load,
+                patch("flip.nvflare.components.pt_model_persistor.load_checkpoint") as mock_load,
                 patch("nvflare.app_opt.pt.file_model_persistor.PTFileModelPersistor.load_model", return_value="L"),
             ):
                 p.load_model(fl_ctx)
@@ -180,3 +180,26 @@ class TestInitialCheckpointPTModelPersistor:
             mock_load.assert_not_called()
             p.log_error.assert_called()
             assert "not found" in str(p.log_error.call_args)
+
+    def test_a_safetensors_backbone_in_the_persistence_format_reaches_the_model(self):
+        """Unmocked load (FLIP#2547): the backbone's weights land in the model, not under a "model" key."""
+        import torch
+
+        from flip.export.checkpoint import save_safetensors
+
+        with tempfile.TemporaryDirectory() as tmp:
+            custom = _write_config(tmp, {"SERVER_CHECKPOINT": "backbone.safetensors"})
+            weights = {"layer.weight": torch.full((2, 2), 7.0)}
+            save_safetensors(
+                {"model": weights, "train_conf": {"train": {"model": "Net"}}},
+                os.path.join(custom, "backbone.safetensors"),
+            )
+
+            p = _persistor_with_module()
+            with patch("nvflare.app_opt.pt.file_model_persistor.PTFileModelPersistor.load_model", return_value="L"):
+                p.load_model(_fl_ctx(tmp))
+
+            loaded, kwargs = p.model.load_state_dict.call_args
+            assert kwargs == {"strict": False}
+            assert loaded[0].keys() == {"layer.weight"}
+            assert torch.equal(loaded[0]["layer.weight"], weights["layer.weight"])
