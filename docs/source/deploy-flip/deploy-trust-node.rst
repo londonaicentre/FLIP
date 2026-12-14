@@ -421,9 +421,10 @@ NetworkPolicies are a second lock: each rule also needs its entry in the site's 
      - ``XNAT_PORT`` on Compose (8104 by default); ``xnat.web.dicomNodePort`` on Kubernetes
      - Imaging
      - The PACS sends the retrieved studies back on a connection of its own. Without this rule queries succeed and
-       retrievals time out. Kubernetes: ``networkPolicies.allowedIngressCIDRsWithPorts``, on the pod's port. A
-       vendor-managed PACS may also need its supplier to open its own firewall
-       (:doc:`../components/component-pacs`).
+       retrievals time out. A clustered PACS sends from whichever node is active, so the rule lists every node's
+       address. Kubernetes: ``networkPolicies.allowedIngressCIDRsWithPorts``, on the pod's port. A
+       vendor-managed PACS may also need its supplier to open its own firewall. The request to hand to the network
+       team is under :ref:`pacs-network-request`.
    * - Clinicians' machines → the node's web pages
      - XNAT: ``XNAT_WEB_PORT`` on Compose, ``webProxy.listeners.xnat.service.nodePort`` on Kubernetes (its
        ``service.port`` for a ``LoadBalancer``). Orthanc's

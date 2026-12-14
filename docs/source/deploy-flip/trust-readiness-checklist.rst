@@ -217,8 +217,11 @@ idle.
 - ☐ **The PACS team will register the FLIP node as a DICOM destination**: an application entity title, the node's
   address and port, as for any other modality or workstation. "What the PACS team must register" on
   :doc:`../components/component-pacs` lists exactly what.
-- ☐ **One network rule inside the trust** lets the PACS send images to the node. This is the only inbound rule FLIP
-  requires, and it is internal to the trust's network.
+- ☐ **Two network rules inside the trust**, where a firewall sits between the node and the PACS. One lets the node
+  ask the PACS for a study. The other lets the PACS send the images back to the node, and it is the only inbound
+  rule FLIP requires. A PACS that runs on several servers can send from any of them, so the second rule lists them
+  all. Both are internal to the trust's network. :ref:`What the network team must open <pacs-network-request>` on
+  the same page is the request to give the network team; allow for the trust's change process.
 - ☐ **A retrieval window is agreed.** Image pulls run on a schedule set in the node so they never compete with
   clinical use.
 - ☐ **The PACS holds exactly one study per accession number**, and matches the value exactly. Duplicates and loose

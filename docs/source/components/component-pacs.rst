@@ -116,9 +116,10 @@ turn out to matter.
      - The details XNAT dials. The port must be reachable from the XNAT container
    * - Whether C-MOVE is served by a **different AE** to the query service
      - Some PACS separate the query and retrieve roles; if so, both must be known
-   * - The **AE title and address the PACS sends C-STORE from**
+   * - The **AE title and every address the PACS sends C-STORE from**
      - FLIP's receiver accepts only these when ``PACS_STORE_SENDERS`` is set (see `Restricting who may send`_).
-       They are often not the query AE title or host
+       They are often not the query AE title or host. A clustered PACS sends from whichever of its nodes is active,
+       so ask for the address of every node: the firewall rule and the allow-lists need them all
    * - Confirmation that STUDY-level matching on Accession Number ``(0008,0050)`` is supported
      - This is the only key FLIP queries by. Without it, nothing resolves
    * - Whether relational queries / extended negotiation are supported
@@ -150,6 +151,48 @@ turn out to matter.
 
    If FLIP has been connected to this PACS before, ask for old FLIP or XNAT node entries to be removed at the same
    time. A retrieval addressed to a stale entry for a decommissioned host goes nowhere, without an error.
+
+.. _pacs-network-request:
+
+What the network team must open
+===============================
+
+Two rules, both inside the trust's network. Neither opens anything to the internet. A node on the same network
+segment as the PACS may need neither. A node in a segregated zone, such as a research enclave, needs both, each as
+a change on the trust's firewall.
+
+The table below is the request to hand to the network team, with the site's own values filled in:
+
+.. list-table::
+   :widths: 6 24 24 14 32
+   :header-rows: 1
+
+   * - Rule
+     - Source
+     - Destination
+     - Port
+     - Purpose
+   * - 1
+     - The address XNAT's connections leave the node from
+     - The PACS's query/retrieve host
+     - TCP, the PACS's query/retrieve port
+     - XNAT asks the PACS for a study (C-ECHO, C-FIND, C-MOVE)
+   * - 2
+     - **Every** address the PACS sends from
+     - The address of the node's DICOM receiver
+     - TCP, the receiver's port (8104 by default)
+     - The PACS returns the study on a new connection (C-STORE)
+
+- **Give addresses, not ranges.** A rule for the PACS's whole subnet admits every other system on it.
+- **Rule 2 lists every sending node.** A rule for only the node that answered the first test works until the PACS
+  fails over to another.
+- **Say what the traffic is for.** A network team will usually need a written justification before raising the
+  change: the project, that the node only requests studies of an approved cohort by accession number, and that both
+  ends are inside the trust.
+- **Allow for the lead time.** A firewall change goes through the trust's change process and is applied in a
+  scheduled window, so it can take weeks from the request. Ask at the same time as the PACS registration.
+
+On Kubernetes each rule also needs its entry in the site's values (:ref:`deploy-trust-node-internal-rules`).
 
 Example: Sectra PACS
 ====================
@@ -522,14 +565,47 @@ Verification
 
 Work outwards from the network layer:
 
-1. **C-ECHO in both directions**: from the PACS to XNAT's AE title and port, and from XNAT to the PACS. This proves
-   both firewall directions before any images move.
-2. **Ping the PACS from XNAT**: on XNAT's REST API, ``GET /xapi/pacs/{id}/status`` (``{id}`` is the PACS's ID in
-   XNAT) should report the PACS as reachable and enabled.
+1. **Open a TCP connection to the PACS's query/retrieve port** from where XNAT runs (on Kubernetes, from inside the
+   ``xnat-web`` pod), for example ``timeout 15 bash -c '</dev/tcp/<pacs-host>/<port>'``. DICOM runs over TCP, so this
+   tests rule 1 of :ref:`pacs-network-request` on its own, before any DICOM setting can confuse the result.
+2. **C-ECHO in both directions**: from XNAT to the PACS, and from the PACS to XNAT's AE title and port. From XNAT,
+   use ``GET /xapi/pacs/{id}/status`` on its REST API (``{id}`` is the PACS's ID in XNAT), or the **Ping** button
+   beside the PACS under *Administer > Plugin Settings > DQR Settings*. Only the PACS team can run the echo towards
+   XNAT, and it is the only test of rule 2 short of a retrieval.
 3. **Query one accession number**: on XNAT's REST API, ``POST /xapi/dqr/query/studies`` should return the matching
    study.
-4. **Import one study**, and check it archives into the expected project with anonymisation applied.
+4. **Import one study**, and check it archives into the expected project with anonymisation applied (see below).
 5. **Run a full project import**, watching the import status counts.
+
+What a failure means:
+
+.. list-table::
+   :widths: 34 66
+   :header-rows: 1
+
+   * - What you see
+     - Where to look
+   * - The TCP connection or the echo times out
+     - A firewall: the trust's (rule 1) or the PACS supplier's own. On Kubernetes, also the chart's egress policy
+   * - The connection opens but the association is rejected
+     - The AE titles or the port. The PACS does not know the AE title XNAT calls from, or XNAT calls the wrong one
+   * - The echo passes but the query returns nothing or is refused
+     - The PACS's permissions for this node (C-FIND at STUDY level), extended negotiation
+       (``PACS_SUPPORTS_EXTENDED_NEGOTIATIONS``), or the accession number itself
+   * - The query finds the study but the import never completes
+     - The return leg: rule 2, the list of sending addresses, ``PACS_STORE_SENDERS``, or the destination AE title
+       registered on the PACS. The PACS's own log says whether it tried to send
+
+**Importing one study.** Agree one accession number with the PACS manager, ideally a test or phantom study. It is
+patient data: keep it out of tickets, chat and notes. Create an XNAT project for the test by hand, apart from any
+FLIP project, and decide beforehand whether the study is kept or deleted afterwards. On the project's page, *Import
+From PACS* runs the query and the import for that one accession number. Have the PACS team watch their log while it
+runs, and note which of their nodes sent the study.
+
+.. important::
+
+   **A passing C-ECHO does not show that a study can be stored.** An echo never reaches XNAT's importer, and it uses
+   one PACS node in one direction. The path is proven only when a study has arrived and archived.
 
 .. note::
 
