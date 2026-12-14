@@ -15,7 +15,7 @@ Each is an ``aws s3 sync --delete`` over a whole net's prefix, so run against a 
 removes every key ``add-fl-kits`` put there. The FLARE target always previewed unless given
 ``DRYRUN=``; the Flower one used ``$(DRYRUN)`` without defining it and uploaded for real. Both now
 upload on ``DRY_RUN=0`` given on the command line, and still on the older ``DRYRUN=`` (FLIP#2323); anything
-that asks for a preview wins.
+that asks for a preview wins. A real upload first refuses any sync that would delete from S3 (FLIP#2565).
 
 The last test covers the Flower Makefile's other guard, on ``up-secure``.
 """
@@ -32,6 +32,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 ENV = {k: v for k, v in os.environ.items() if k not in {"DRYRUN", "DRY_RUN", "HUB", "MAKEFLAGS", "MAIN_ENV_FILE"}}
 NO_ENV_FILE = "MAIN_ENV_FILE=.env.fl-kit-upload-probe"
 
+REFUSE = "deploy/aws/scripts/refuse-s3-sync-delete.sh"
 UPLOADS = [("flower", "upload-creds-to-s3", "FLOWER_KIT_DATE"), ("nvflare", "upload-kits-to-s3", "FLARE_KIT_DATE")]
 
 
@@ -47,6 +48,18 @@ def _syncs(backend: str, target: str, kit_date_var: str, *extra: str, env: dict[
     syncs = [line.strip() for line in result.stdout.splitlines() if line.startswith("aws s3 sync")]
     assert syncs, result.stdout
     return syncs
+
+
+def _recipe(backend: str, target: str, kit_date_var: str, *extra: str) -> list[str]:
+    result = subprocess.run(
+        ["make", "-n", "-C", str(REPO_ROOT / "fl-services" / backend), target]
+        + [NO_ENV_FILE, "AICENTRE_BUCKET_NAME=probe-bucket", f"{kit_date_var}=20260101", *extra],
+        env=ENV,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    return [line.strip() for line in result.stdout.splitlines() if REFUSE in line or line.startswith("aws s3 sync")]
 
 
 @pytest.mark.parametrize(("backend", "target", "kit_date_var"), UPLOADS)
@@ -83,6 +96,73 @@ def test_a_preview_wins_over_the_older_empty_dryrun(backend: str, target: str, k
 def test_a_dry_run_0_left_in_the_shell_still_previews(backend: str, target: str, kit_date_var: str, value: str) -> None:
     for sync in _syncs(backend, target, kit_date_var, env={**ENV, "DRY_RUN": value}):
         assert sync.endswith(" --dryrun"), sync
+
+
+@pytest.mark.parametrize(("backend", "target", "kit_date_var"), UPLOADS)
+def test_each_real_sync_is_checked_for_deletions_first(backend: str, target: str, kit_date_var: str) -> None:
+    lines = _recipe(backend, target, kit_date_var, "DRY_RUN=0")
+    syncs = [i for i, line in enumerate(lines) if line.startswith("aws s3 sync")]
+    for i in syncs:
+        guard = lines[i - 1].split()
+        sync = lines[i].split()
+        assert guard[0].endswith(REFUSE), lines
+        # The same source, destination and options, so the preview is of this sync.
+        assert guard[1:] == [arg for arg in sync[3:] if arg != "--delete"], lines
+
+
+@pytest.mark.parametrize(("backend", "target", "kit_date_var"), UPLOADS)
+def test_a_dry_run_needs_no_deletion_check(backend: str, target: str, kit_date_var: str) -> None:
+    assert not [line for line in _recipe(backend, target, kit_date_var) if REFUSE in line]
+
+
+def _refuse(tmp_path: Path, aws_output: str, aws_status: int = 0, **env: str) -> subprocess.CompletedProcess[str]:
+    """Run the guard with a fake ``aws`` that prints ``aws_output`` and records its arguments."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    aws = bin_dir / "aws"
+    aws.write_text(f'#!/bin/sh\necho "$@" >> {tmp_path}/aws-calls\nprintf "%s" "{aws_output}"\nexit {aws_status}\n')
+    aws.chmod(0o755)
+    return subprocess.run(
+        [str(REPO_ROOT / REFUSE), "./ws/net-1", "s3://b/kits/net-1", "--exclude", "state/*"],
+        env={**ENV, **env, "PATH": f"{bin_dir}:{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_a_sync_that_would_delete_is_refused_and_named(tmp_path: Path) -> None:
+    preview = (
+        "(dryrun) upload: ws/net-1/a to s3://b/kits/net-1/a\n(dryrun) delete: s3://b/kits/net-1/services/Trust_3/x\n"
+    )
+    result = _refuse(tmp_path, preview)
+    assert result.returncode == 1
+    assert "delete: s3://b/kits/net-1/services/Trust_3/x" in result.stderr
+    assert "upload:" not in result.stderr
+    assert "ALLOW_S3_DELETE=1" in result.stderr
+    assert (tmp_path / "aws-calls").read_text().split() == [
+        "s3",
+        "sync",
+        "./ws/net-1",
+        "s3://b/kits/net-1",
+        "--delete",
+        "--exclude",
+        "state/*",
+        "--dryrun",
+    ]
+
+
+def test_a_sync_that_only_uploads_goes_ahead(tmp_path: Path) -> None:
+    assert _refuse(tmp_path, "(dryrun) upload: ws/net-1/a to s3://b/kits/net-1/a\n").returncode == 0
+
+
+def test_a_failed_preview_stops_the_upload(tmp_path: Path) -> None:
+    assert _refuse(tmp_path, "", aws_status=255).returncode != 0
+
+
+def test_allow_s3_delete_skips_the_check(tmp_path: Path) -> None:
+    result = _refuse(tmp_path, "(dryrun) delete: s3://b/kits/net-1/x\n", ALLOW_S3_DELETE="1")
+    assert result.returncode == 0
+    assert not (tmp_path / "aws-calls").exists()
 
 
 def test_the_secure_harness_refuses_to_start_without_the_fl_api_key() -> None:
