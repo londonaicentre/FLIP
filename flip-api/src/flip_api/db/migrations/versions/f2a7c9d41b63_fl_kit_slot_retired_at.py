@@ -12,8 +12,13 @@
 
 """fl_kit_slot: retired_at
 
-When the slot's trust was deleted. A retired slot is never claimed by a later registration (FLIP#2550). Existing slots
-start NULL: the hub has no record of which free slots a deleted trust once held.
+When the slot's trust was deleted. A retired slot is never claimed by a later registration (FLIP#2550).
+
+The hub has no record of which free slots a deleted trust once held, so the upgrade retires every free slot that may
+have been issued. A registration always claims the lowest-numbered free slot, so the slots ever issued are the
+lowest-numbered ones: as many as the highest held slot reaches, and at most one per registration ever audited. Each
+free slot within the larger of the two is retired. A slot never issued may be retired with them, which costs a spare
+kit and nothing else.
 
 Revision ID: f2a7c9d41b63
 Revises: d4f6b8a1c2e3
@@ -35,6 +40,24 @@ depends_on: str | Sequence[str] | None = None
 def upgrade() -> None:
     """Apply this revision."""
     op.add_column("fl_kit_slot", sa.Column("retired_at", sa.DateTime(), nullable=True))
+    op.execute(
+        """
+        WITH ranked AS (
+            SELECT slot_name, assigned_to_trust_id, row_number() OVER (ORDER BY slot_number) AS rank
+            FROM fl_kit_slot
+        ), issued AS (
+            SELECT GREATEST(
+                (SELECT count(*) FROM trusts_audit WHERE action = 'REGISTERED'),
+                (SELECT coalesce(max(rank), 0) FROM ranked WHERE assigned_to_trust_id IS NOT NULL)
+            ) AS slots
+        )
+        UPDATE fl_kit_slot SET retired_at = now() AT TIME ZONE 'utc'
+        FROM ranked, issued
+        WHERE fl_kit_slot.slot_name = ranked.slot_name
+          AND ranked.assigned_to_trust_id IS NULL
+          AND ranked.rank <= issued.slots
+        """
+    )
 
 
 def downgrade() -> None:
