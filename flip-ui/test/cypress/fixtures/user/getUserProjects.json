@@ -1,0 +1,23 @@
+[
+    {
+        "id": "6a0f2c1e-3b7d-4e58-9c41-0d2e5f7a8b10",
+        "name": "Brain tumour segmentation",
+        "status": "APPROVED",
+        "isOwner": true,
+        "hasTrustImaging": true
+    },
+    {
+        "id": "6a0f2c1e-3b7d-4e58-9c41-0d2e5f7a8b11",
+        "name": "Chest X-ray classification",
+        "status": "APPROVED",
+        "isOwner": false,
+        "hasTrustImaging": true
+    },
+    {
+        "id": "6a0f2c1e-3b7d-4e58-9c41-0d2e5f7a8b12",
+        "name": "Spleen segmentation",
+        "status": "UNSTAGED",
+        "isOwner": false,
+        "hasTrustImaging": false
+    }
+]
