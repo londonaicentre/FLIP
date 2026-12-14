@@ -10,6 +10,7 @@
       "download_job": "none",
       "clone_job": "none",
       "operate": "none",
+      "disable_client": "any",
       "shell_commands": "none"
     }
   }

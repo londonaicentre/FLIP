@@ -67,7 +67,7 @@ make status                                   # Health checks
 make bastion-shell                            # Shell on the SSM bastion (Session Manager; it has no SSH key pair and configures itself at first boot)
 make provision-local-trust                     # Provision an on-prem trust host (run ON the host)
 make package-onprem-trust-kit KIT=<CODE> [KIT_FILE=<path>]  # Tarball a filled-in kit (trust/.env.<CODE>.<hub>, or the one at KIT_FILE) + the FL kit slice of its FL_KIT_SLOT for an on-prem operator
-make delete-trust NAME=<name>                 # Hard-delete a trust on the hub (frees the slot)
+make delete-trust NAME=<name>                 # Hard-delete a trust on the hub (retires its FL kit slot)
 make add-fl-kits N=<n> HUB=<stag|prod>       # Mint N more claimable FL kit slots (both backends; the hub reads complete kits or SuperNode key pairs from S3, so no Terraform; Flower copies the new public keys to EFS with `aws ecs run-task`, then redeploys fl-api, whose start-up reset registers them with the SuperLink — see README)
 make destroy                                  # Selective destroy (preserves Cognito, Secrets, S3)
 make aws-login                                # AWS SSO login

@@ -167,14 +167,16 @@ Once your network is provisioned, test it by bringing it up standalone (no hub/t
 Every server and client kit carries [`provision/authorization.json`](./provision/authorization.json) as its
 `local/authorization.json.default`, in place of NVFLARE's default, which gives `project_admin` every right.
 FLIP's hub is the only `project_admin`, and its fl-api sends only `submit_job` (with custom code),
-`list_jobs`, `get_job_meta`, `check_status` and `abort_job`, so the policy grants those and refuses the rest:
+`list_jobs`, `get_job_meta`, `check_status`, `abort_job` and `disable_client` (for the slot of a deleted
+trust, FLIP#2550), so the policy grants those and refuses the rest:
 
 | Right | NVFLARE's default | FLIP's default |
 |---|---|---|
 | `submit_job`, `byoc`, `abort_job`, view (`list_jobs`, `get_job_meta`, `check_status`, …) | allowed | allowed |
 | shell commands: `ls`, `cat`, `pwd`, `grep`, `head`, `tail` | allowed | refused |
 | `download_job`, `clone_job`, `delete_job` and the rest of `manage_job` | allowed | refused |
-| operate: `shutdown`, `restart`, `remove_client`, `sys_info`, … | allowed | refused |
+| `disable_client` | allowed | allowed |
+| the rest of operate: `shutdown`, `restart`, `remove_client`, `enable_client`, `sys_info`, … | allowed | refused |
 | any other role | per NVFLARE's default | nothing |
 
 Study commands are unaffected: NVFLARE checks them against the certificate's role, not this policy. Each site
@@ -198,6 +200,9 @@ then:
 2. The FL server: re-sync its kit to EFS (`deploy/aws/scripts/reset-fl-server-local.sh`) and restart it.
 3. Each trust: its normal kit update (`install-kit` with an update kit, the EC2 root's `stage-kit`, or the
    Helm `stage-kit` / `kit-secret`), then a client restart. Until then that trust keeps the policy it had.
+
+Only the FL server checks `disable_client`, so for that right steps 1 and 2 are enough. Until the server has it,
+it refuses every retired slot: `delete-trust` warns, and the hub logs an error before each job.
 `fl-api-base/tests/provision/` evaluates the policy with NVFLARE's own authorizer.
 
 ### Onboarding a new client onto an existing network
