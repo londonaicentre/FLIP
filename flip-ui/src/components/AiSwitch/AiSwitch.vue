@@ -79,9 +79,7 @@ import { toRefs } from "vue";
 import { getRandomId } from "@/utils/helpers";
 
 interface IAiSwitchProps {
-    required?: boolean;
     disabled?: boolean;
-    error?: string;
     label?: {
         enabled: string;
         disabled: string;
@@ -89,9 +87,7 @@ interface IAiSwitchProps {
     name: string;
     // Names the switch when there is no label beside it to do so.
     ariaLabel?: string;
-    hint?: string;
     dataTest?: string;
-    inputProps?: HTMLInputElement;
     value: string;
     hideError?: boolean;
 }
@@ -99,13 +95,9 @@ interface IAiSwitchProps {
 const props = withDefaults(
     defineProps<IAiSwitchProps>(),
     {
-        required: false,
-        error: "",
         label: undefined,
         ariaLabel: undefined,
-        hint: undefined,
         dataTest: "",
-        inputProps: undefined,
         hideError: false,
         disabled: false
     }

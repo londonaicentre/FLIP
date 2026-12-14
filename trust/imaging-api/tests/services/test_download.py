@@ -62,14 +62,6 @@ class TestFormatDownloadUrl:
         url = format_download_url("PROJ1", "SUBJ1", "EXP1", assessor_type="assessor", resource_type="DICOM")
         assert "/assessors/ALL/resources/DICOM/" in url
 
-    def test_invalid_type_raises_assertion_error(self):
-        with pytest.raises(AssertionError, match="Type must be 'scan' or 'assessor'"):
-            format_download_url("PROJ1", "SUBJ1", "EXP1", assessor_type="invalid")
-
-    def test_case_insensitive_type(self):
-        url = format_download_url("PROJ1", "SUBJ1", "EXP1", assessor_type="SCAN")
-        assert "/scans/ALL/" in url
-
     def test_all_resource_type_drops_resources_segment(self):
         """ALL means every resource: XNAT has no literal ALL resource label (404), so the
         URL must target scans/ALL/files directly — this also serves DICOM series whose
@@ -982,17 +974,6 @@ class TestDownloadFileLocalWriteFailure:
                 download_file("http://xnat/fake", str(destination), {})
         finally:
             parent.chmod(0o700)  # restore so tmp_path cleanup succeeds
-
-    @patch("imaging_api.services.download.os.makedirs", side_effect=PermissionError("mount stale"))
-    @patch("imaging_api.services.download.requests.get")
-    def test_makedirs_failure_raises_local_storage_error(self, mock_get, mock_makedirs):
-        """If the parent dir can't be created in `download_file` itself (e.g.
-        defense-in-depth path when the caller didn't pre-create it), the error
-        is reported as LocalStorageError, not as an XNAT miss."""
-        mock_get.return_value = self._fake_200_response()
-
-        with pytest.raises(LocalStorageError, match="Cannot create parent directory"):
-            download_file("http://xnat/fake", "/nonexistent/parent/out.zip", {})
 
     @patch("imaging_api.services.download.requests.get")
     def test_xnat_404_still_raises_not_found_error(self, mock_get):

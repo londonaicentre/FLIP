@@ -31,7 +31,6 @@ locals {
     obs    = "OBS"
   }
 
-  # FLIP_<CODE>_ADMIN is retired (two-tier decision, 2026-10-20, epic #1589).
   roles = {
     deploy      = "${local.prefix}_DEPLOY"
     svc         = "${local.prefix}_SVC"

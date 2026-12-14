@@ -14,9 +14,9 @@
 
 """Reading the trust kit file, shared by the renderer and the kit sync.
 
-Same parsing rule as ``trust/deploy/helm/sync_k8s_kit.py``: ``KEY=value`` lines, comments
-and blanks skipped, surrounding quotes stripped. Keeping one copy means a kit value that
-renders one way into a spec cannot reach a SECRET object another way.
+Parsing is ``trust/deploy/scripts/trust_kit_lib.read_kit``, the one rule every Python reader of a
+kit uses, so a kit line cannot render one way into a spec and reach a SECRET object, or a Helm or
+Compose trust, another way.
 """
 
 from __future__ import annotations
@@ -25,24 +25,20 @@ import os
 import sys
 from pathlib import Path
 
+_KIT_LIB_DIR = str(Path(__file__).resolve().parents[1] / "scripts")
+if _KIT_LIB_DIR not in sys.path:
+    sys.path.insert(0, _KIT_LIB_DIR)
+
+import trust_kit_lib  # noqa: E402 — the one Python reader of a kit file
+
 #: The ``HUB`` -> kit-file token map lives in ``deploy/env_mode.mk`` and nowhere else.
 #: Scripts here take the resolved token as ``--env``; the Makefile injects it.
 DEFAULT_ENV = "development"
 
 
 def read_env_vars(env_path: Path) -> dict[str, str]:
-    """Read ``KEY=value`` pairs from a kit file, stripping surrounding quotes."""
-    pairs: dict[str, str] = {}
-    if not env_path.exists():
-        return pairs
-    with open(env_path) as f:
-        for line in f:
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#") or "=" not in stripped:
-                continue
-            key, _, value = stripped.partition("=")
-            pairs[key.strip()] = value.strip().strip('"').strip("'")
-    return pairs
+    """The kit file as every Python reader reads it (``trust_kit_lib.read_kit``); empty when there is none."""
+    return trust_kit_lib.read_kit(env_path) if env_path.exists() else {}
 
 
 def is_placeholder(value: str) -> bool:

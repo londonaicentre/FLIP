@@ -140,6 +140,10 @@ describe("getShortDateFromString", () => {
         expect(getShortDateFromString(new Date(2026, 11, 31, 0, 0, 0).toISOString())).toBe("31/12/2026, 00:00:00");
     });
 
+    it("reads an offset-less API timestamp as UTC, not browser-local time", () => {
+        expect(getShortDateFromString("2026-07-01T12:00:00")).toBe(getShortDateFromString("2026-07-01T12:00:00Z"));
+    });
+
     it("throws a RangeError on an unparseable date instead of showing one", () => {
         expect(() => getShortDateFromString("not a date")).toThrow(RangeError);
     });

@@ -17,17 +17,19 @@ import { mount } from "@vue/test-utils";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import type { ILog } from "@/services/model-service";
+import { getShortDateFromString } from "@/utils/helpers";
 
 import Timeline from "../Timeline.vue";
 
 // Two logs (Hub + a trust) so the log list renders, including the connector
-// line between non-final entries.
+// line between non-final entries. logDate is naive UTC, as flip-api sends it,
+// and in British Summer Time so a local-time parse would be an hour out.
 const mockLogs = vi.hoisted(() => ({
     logs: [
         {
             id: "1",
             modelId: "m1",
-            logDate: "2026-01-01T10:00:00Z",
+            logDate: "2026-07-01T10:00:00",
             success: true,
             trustName: null,
             log: "Training started"
@@ -35,7 +37,7 @@ const mockLogs = vi.hoisted(() => ({
         {
             id: "2",
             modelId: "m1",
-            logDate: "2026-01-02T10:00:00Z",
+            logDate: "2026-07-02T10:00:00",
             success: false,
             trustName: "Trust A",
             log: "Round failed"
@@ -90,6 +92,16 @@ describe("Timeline", () => {
 
         expect(comp.text()).toContain("KCH");
         expect(comp.text()).not.toContain("Trust A");
+    });
+
+    test("reads the API's offset-less log date as UTC, not browser-local time", () => {
+        const comp = mountTimeline();
+
+        // Newest first. Under TZ=Europe/London 10:00 UTC shows as 11:00:00; a local parse would show 10:00:00.
+        expect(comp.findAll("[data-test='log-timestamp']").map(stamp => stamp.text())).toEqual([
+            getShortDateFromString("2026-07-02T10:00:00Z"),
+            getShortDateFromString("2026-07-01T10:00:00Z")
+        ]);
     });
 
     test("fills the parent card width instead of forcing a fixed-width horizontal scroll", () => {

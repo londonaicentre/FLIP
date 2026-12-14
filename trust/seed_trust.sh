@@ -48,7 +48,7 @@
 set -euo pipefail
 
 WORK_DIR="${WORK_DIR:-/work}"
-HF_TRUST_DATA_REPO="${HF_TRUST_DATA_REPO:-aicentreflip/trust-data}"
+HF_TRUST_DATA_REPO="${HF_TRUST_DATA_REPO:-londonaicentre/trust-data}"
 # Only projects the dataset publishes BOTH tables and a DICOM set for: one list drives both
 # halves, and since FLIP#1221 spleen and brain_mri publish tables only (their DICOMs are
 # regenerated locally, which nothing in a cluster or on an EC2 host can do).

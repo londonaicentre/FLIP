@@ -373,37 +373,19 @@ def create_project_with_query(
     project_id = _ensure_ok(_post(client, "/projects", project_payload, headers), "create project").json()["id"]
     _log(f"  ✅ project_id={project_id}")
 
-    _log("📝 Adding cohort query")
-    add_resp = _ensure_ok(
+    _log("📤 Saving the cohort query and submitting it to trusts")
+    cohort_resp = _ensure_ok(
         _post(
             client,
-            "/cohort/save",
+            "/cohort",
             {"query": query, "name": "E2E smoke query", "project_id": project_id},
-            headers,
-        ),
-        "save cohort query",
-    )
-    query_id = add_resp.json()["query_id"]
-    _log(f"  ✅ query_id={query_id}")
-
-    _log("📤 Submitting query to trusts")
-    _ensure_ok(
-        _post(
-            client,
-            "/cohort/submit",
-            {
-                "authenticationToken": headers.get("authorization", headers.get("Authorization", "")),
-                "query": query,
-                "name": "E2E smoke query",
-                "project_id": project_id,
-                "query_id": query_id,
-            },
             headers,
             timeout=60,
         ),
         "submit cohort query",
     )
-    _log("  ✅ submitted")
+    query_id = cohort_resp.json()["queryId"]
+    _log(f"  ✅ submitted, query_id={query_id}")
     return project_id, query_id
 
 
@@ -446,14 +428,14 @@ def wait_for_trusts_responded(
 ) -> int:
     """Block until the required trusts have posted a cohort result.
 
-    `/cohort/submit/` dispatches the query asynchronously: the hub records the
+    `POST /cohort` dispatches the query asynchronously: the hub records the
     dispatched trusts in `query.queriedTrustIds` immediately, but each trust
     only posts its result a few poll-cycles later (it polls the hub, runs the
     OMOP query, then POSTs `/cohort/results`). `/projects/{id}/stage` rejects a
     project whose staged trusts are not in `query.respondedTrustIds`, so the
     smoke must wait for the results to land — not merely for the dispatch.
 
-    The hub always dispatches to every registered trust (`/cohort/submit/` has
+    The hub always dispatches to every registered trust (`POST /cohort` has
     no subset parameter), so with ``required_trust_ids`` (the ``--trusts``
     subset) only those trusts must respond — a registered-but-offline trust no
     longer blocks the run.
@@ -517,9 +499,9 @@ def stage_and_approve(
         _post(client, f"/projects/{project_id}/stage", {"trusts": trust_ids}, headers),
         "stage project",
     )
-    _log("✅ Approving project (step function)")
+    _log("✅ Approving project")
     _ensure_ok(
-        _post(client, f"/step/project/{project_id}/approve", {"trusts": trust_ids}, headers),
+        _post(client, f"/projects/{project_id}/approve", {"trusts": trust_ids}, headers),
         "approve project",
     )
     _log("  ✅ approved")
@@ -754,7 +736,7 @@ def wait_for_files_scanned(
     poll_interval = 3
     pending: dict[str, str] = {name: "UNKNOWN" for name in file_names}
     while time.monotonic() < deadline:
-        resp = _try_request(_post, client, f"/step/model/{model_id}", {}, headers)
+        resp = _try_request(_get, client, f"/model/{model_id}", headers)
         if resp is None or resp.status_code >= 300:
             time.sleep(poll_interval)
             continue
@@ -819,7 +801,7 @@ def wait_for_model_advanced(client: requests.Session, headers: dict[str, str], m
     last_status = ""
     poll_interval = 5
     while time.monotonic() < deadline:
-        resp = _try_request(_post, client, f"/step/model/{model_id}", {}, headers)
+        resp = _try_request(_get, client, f"/model/{model_id}", headers)
         if resp is None or resp.status_code >= 300:
             time.sleep(poll_interval)
             continue
@@ -855,7 +837,7 @@ def wait_for_training_finished(client: requests.Session, headers: dict[str, str]
     last_status = ""
     poll_interval = 15
     while time.monotonic() < deadline:
-        resp = _try_request(_post, client, f"/step/model/{model_id}", {}, headers)
+        resp = _try_request(_get, client, f"/model/{model_id}", headers)
         if resp is None or resp.status_code >= 300:
             time.sleep(poll_interval)
             continue
@@ -888,7 +870,7 @@ def wait_for_model_running(client: requests.Session, headers: dict[str, str], mo
     last_status = ""
     poll_interval = 5
     while time.monotonic() < deadline:
-        resp = _try_request(_post, client, f"/step/model/{model_id}", {}, headers)
+        resp = _try_request(_get, client, f"/model/{model_id}", headers)
         if resp is None or resp.status_code >= 300:
             time.sleep(poll_interval)
             continue
@@ -916,10 +898,9 @@ def stop_training(client: requests.Session, headers: dict[str, str], model_id: s
 def assert_model_stopped(client: requests.Session, headers: dict[str, str], model_id: str) -> None:
     """After a successful stop the model should report STOPPED.
 
-    There is no GET /model/{id}; /step/model/{id} is the codebase's canonical
-    "current model status" call (it is what every wait_for_* helper polls).
+    GET /model/{id} is the "current model status" call every wait_for_* helper polls.
     """
-    resp = _ensure_ok(_post(client, f"/step/model/{model_id}", {}, headers), "fetch model status after stop")
+    resp = _ensure_ok(_get(client, f"/model/{model_id}", headers), "fetch model status after stop")
     status = resp.json().get("status", "")
     if status != ModelStatus.STOPPED.value:
         raise SmokeFailure(f"expected model status STOPPED after stop, got {status!r}")

@@ -330,9 +330,9 @@ fi
 # branch would let every workflow merged to develop read the production secrets —
 # before making any AWS call, so the OIDC trust policies do not constrain it.
 #
-# The nightly drift job used to be the reason to admit develop (a `schedule` only
-# ever fires from the default branch). It no longer is: the develop-scheduled run
-# dispatches terraform_drift.yml onto `main` and the production leg runs there.
+# The nightly drift job does not need develop admitted either. A `schedule` only
+# ever fires from the default branch, so the develop-scheduled run dispatches
+# terraform_drift.yml onto `main` and the production leg runs there.
 # See .github/workflows/terraform_drift.yml.
 #
 # The environment names are deliberately NOT part of the network mode. Repointing an
@@ -514,8 +514,8 @@ if ((${#MISSING[@]} > 0)); then
 fi
 # What the file leaves unset is not cleared on GitHub: an environment that held a
 # value before keeps it, and the workflows read it. Repointing aws-stag from one
-# account to another left legacy staging's ENFORCE_MFA=false in place — the next
-# apply would have switched MFA off. List those keys; deleting stays the
+# account to another would leave the old estate's ENFORCE_MFA=false in place, and
+# the next apply would switch MFA off. List those keys; deleting stays the
 # operator's call, since a few (the demo bucket on prod) are absent by mistake.
 # Reads only, so a dry run makes the same check.
 UNSET_HERE+=(${OPTIONAL_ABSENT[@]+"${OPTIONAL_ABSENT[@]}"} ${MISSING[@]+"${MISSING[@]}"})

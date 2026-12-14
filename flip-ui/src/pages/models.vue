@@ -406,7 +406,7 @@ import AiSearch from "@/components/AiSearch/AiSearch.vue";
 import useErrorHandler from "@/composables/useErrorHandler";
 import { usePermissions } from "@/composables/usePermissions";
 import CreateModelModal from "@/partials/models/CreateModelModal.vue";
-// Status pill/dot classes, shared with the mobile project-models list; imported under their historical local names.
+// Status pill/dot classes, shared with the mobile project-models list; imported under this page's shorter local names.
 import { getAllModels,
     getModelProjectOptions,
     IModelProjectOption,
@@ -512,11 +512,7 @@ const {
     shouldRetryOnError: false
 });
 
-// The options as a list, whatever arrived. Array-checked rather than `?? []`: the body comes off
-// the wire, and a catch-all stub answering with an empty string would otherwise reach `.find()`
-// and take the whole page down with a TypeError.
-const projectOptionList = computed<IModelProjectOption[]>(() =>
-    Array.isArray(projectOptions.value) ? projectOptions.value : []);
+const projectOptionList = computed<IModelProjectOption[]>(() => projectOptions.value ?? []);
 
 // With `?project=` in the URL, hold the models fetch until the options have confirmed the id: a
 // stale or unauthorised link would otherwise fire a scoped call the backend 403s/404s, flashing
@@ -601,9 +597,7 @@ watch(
         // keeps the last list on error, and bouncing off that would drop a good deep link.
         // scopedWithoutName covers the failure case instead.
         if (validating || projectOptionsError.value) return;
-        // Array-checked, not truthiness-checked: an unstubbed route answering with an empty
-        // string body must not reach `.some()`.
-        if (!Array.isArray(options)) return;
+        if (!options) return;
         if (options.some(project => project.id === filter)) return;
 
         if (revalidatedOptionsFor.value !== filter) {

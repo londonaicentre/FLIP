@@ -415,9 +415,9 @@ expect_tag DOCKER_FL_PROXY_TAG ""
 
 # 11. FAIL CLOSED ON AN AWS ERROR. The invariant in the header only holds if
 #     "no service" is distinguishable from "the call did not work". An expired
-#     session, a throttle, an AccessDenied or a wrong --cluster all used to
-#     return empty, and the resolver then printed the mutable configured tag with
-#     exit 0 — the FLIP#751 un-pin, on an unattended production apply.
+#     session, a throttle, an AccessDenied or a wrong --cluster must not read as
+#     empty: the resolver would then print the mutable configured tag with exit
+#     0 — the FLIP#751 un-pin, on an unattended production apply.
 fixture "" \
     "flip-api:41" "ghcr.io/londonaicentre/flip-api:sha-9999999" \
     "fl-server-net-1:12" "ghcr.io/londonaicentre/flare-fl-server:sha-8888888"
@@ -476,7 +476,7 @@ expect_rc 0 "exits 0"
 expect_tag DOCKER_TAG "sha-9999999"
 
 # 15. An UNTAGGED live image has no tag to reuse. `${image##*:}` returns the
-#     whole reference when there is no colon at all, so the resolver used to
+#     whole reference when there is no colon at all, so the resolver must not
 #     emit `ghcr.io/londonaicentre/flip-api` as a "tag" — and a registry port is
 #     the same trap with a colon in the wrong place.
 fixture "" \
@@ -950,8 +950,8 @@ fi
 expect_tag DOCKER_TAG "sha-9999999"
 expect_tag DOCKER_FL_TAG "sha-8888888"
 
-# ...and a leading zero is whole seconds, not octal: `08` used to fail every
-# comparison, so the wait never ended.
+# ...and a leading zero is whole seconds, not octal: read as octal, `08` fails
+# every comparison, so the wait never ends.
 run_resolve "a leading-zero budget still times out" \
     GHCR_WAIT_SECONDS_HUB=0 GHCR_WAIT_SECONDS_FL=08 GHCR_POLL_SECONDS=8
 if [[ "${RC}" -eq 0 && "${STDERR}" == *"not published within 8s."* ]]; then

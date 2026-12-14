@@ -337,7 +337,7 @@ describe("Access Requests page", () => {
 });
 
 describe("admin subpage gutters", () => {
-    // admin.vue no longer pads the content wrapper (Users runs edge-to-edge),
+    // admin.vue does not pad the content wrapper (Users runs edge-to-edge),
     // so carded subpages own their gutters via this wrapper.
     it("wraps the card in a gutter that owns the page padding", () => {
         const wrapper = mountPage();

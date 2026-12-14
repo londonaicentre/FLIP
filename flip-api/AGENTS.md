@@ -27,10 +27,9 @@ Central Hub REST API. FastAPI + psycopg2 + SQLModel (sync sessions). Handles use
 | `user_services/` | Register, authenticate, update/delete users, roles, permissions |
 | `project_services/` | Project CRUD, approval workflows |
 | `model_services/` | ML model management, metrics, logs, approvals |
-| `fl_services/` | FL training initiation, status, stop, per-net/quiesce status, job scheduling |
+| `fl_services/` | FL training initiation, status, stop, quiesce status, job scheduling |
 | `trusts_services/` | Trust registration, health checks, imaging creation, kit download (`trust_kit.py`: `GET`/`POST /trust/{trust_id}/kit`, `POST /trust/{trust_id}/kit/rotate`, FLIP#1852) |
 | `cohort_services/` | Cohort query submission, results retrieval |
-| `step_functions_services/` | Step function orchestration (register user, approve, cohort, retrieve model) |
 | `file_services/` | S3 model-file upload/download, plus the scan-and-promote pipeline (`services/malware_scan_service.py`) that gates the `uploaded/` → `scanned/` quarantine boundary (#52) |
 | `private_services/` | Trust-to-hub internal endpoints (tasks, cohort results) and the FL server's callbacks (logs, metrics, status, results upload) |
 | `site_services/` | Site configuration, details |
@@ -42,7 +41,7 @@ Central Hub REST API. FastAPI + psycopg2 + SQLModel (sync sessions). Handles use
 
 ```bash
 make test          # ruff + mypy + pytest (unit + integration)
-make unit_test     # ruff + mypy + pytest unit + step function tests
+make unit_test     # ruff + mypy + the unit tests
 make integration_test  # ruff + mypy + the integration tests (a throwaway Postgres via Testcontainers)
 make local_test    # Tests without Docker (same suite as unit_test)
 make lint          # ruff check --fix (this host's venv)
@@ -68,7 +67,7 @@ make backfill_cohort_snapshots # queue PERSIST_COHORT for approved projects with
 - DB schema is owned by **Alembic** (`db/migrations/`), not `SQLModel.metadata.create_all`. The entrypoint runs `alembic upgrade head` before seeding at boot (fail-fast). Every schema-affecting change to `db/models/*.py` must ship a revision — the integration drift guard (`tests/integration/test_migrations.py`) enforces it. Native-PG-enum gotcha: `ALTER TYPE … ADD VALUE` needs `op.get_context().autocommit_block()`, and downgrades dropping an enum-typed table must `DROP TYPE`.
 - pytest + factory_boy for test data. Fixtures in `conftest.py`.
 - Ruff config (`[tool.ruff.lint]`, `preview = true`): line-length 120, select I/F/E/W/PT + UP006/UP007/UP035/UP042/UP045 (`UP042` enforces `StrEnum` over the legacy `(str, Enum)` pattern).
-- All tests in `tests/unit/`, `tests/integration/` and `tests/step_functions_services/` (run with the unit tests).
+- All tests in `tests/unit/` and `tests/integration/`.
 
 - Dependency injection: FastAPI `Depends()`. DB: sync SQLModel `Session` via `get_session()` — the `with Session(...)` block is load-bearing on error paths (FLIP#773). Prod authenticates to RDS with a per-connection IAM token (SQLAlchemy `do_connect` hook, passwordless engine URL).
 
@@ -125,7 +124,7 @@ cause. (Older app copies die with torch's opaque `num_samples=0` instead.)
 **between the image pull and training**, with `FLIP_PROJECT_ID` exported. Since FLIP#776 the spleen uploader is
 in-tree at `fl-tutorials/datasets/spleen/upload_spleen_labels_to_xnat.py` (the shared dataset-tooling tree)
 — **no private repo required**. It resolves each trust's XNAT project by `secondary_ID == <FLIP project_id>`,
-fetches the accession→MSD-case mapping at run time from the public `aicentreflip/trust-data` dataset
+fetches the accession→MSD-case mapping at run time from the public `londonaicentre/trust-data` dataset
 (`omop-csv/spleen_project/image_occurrence.csv` at the pinned data-version tag, which also carries `source_trust`), and writes each
 label into the scan's existing `NIFTI` resource, renaming `input_` → `label_`. The XNAT protocol work lives in
 `flip.xnat` (`flip-utils/flip/xnat/`), also exposed as the `flip-xnat` CLI.
@@ -145,14 +144,16 @@ outside the smoke:
 
 ```bash
 make -C fl-tutorials upload-spleen-labels FLIP_PROJECT_ID=<uuid> \
-  XNAT_URLS="http://127.0.0.1:8105 http://127.0.0.1:8107" DRY_RUN=1   # then drop DRY_RUN
+  XNAT_URLS="http://127.0.0.1:18105 http://127.0.0.1:18107" DRY_RUN=1   # then drop DRY_RUN
 ```
 
 The mapping is cached beside the labels dir (so a re-run needs no huggingface.co egress) and
 `HF_TRUST_DATA_REVISION=<sha|main>` overrides the dataset revision, which defaults to the tag in
-`trust/.data_version`. The uploader speaks REST to XNAT, so those URLs carry each trust's
-**`XNAT_WEB_PORT`** — 8105 (GSTT) and 8107 (KCH), not 8104/8106, which are the DICOM SCP receiver
-ports: dialling those reaches a DIMSE listener and hangs rather than refusing the connection.
+`trust/.data_version`. The uploader speaks REST to XNAT, so those URLs carry each trust's xnat-web
+**loopback port** — 18105 (GSTT) and 18107 (KCH), plain HTTP bound to 127.0.0.1, each `XNAT_WEB_PORT`
++ 10000 unless the kit sets `XNAT_LOOPBACK_PORT`. `XNAT_WEB_PORT` (8105, 8107) is HTTPS under the
+trust's own CA since FLIP#2524. Not 8104/8106, which are the DICOM SCP receiver ports: dialling those
+reaches a DIMSE listener and hangs rather than refusing the connection.
 
 Through the smoke, `make -C flip-api e2e_smoke_spleen` (or `e2e_smoke_spleen_evaluation`) carries the
 in-tree command already, targeting both dev trusts via `SPLEEN_XNAT_URLS` (override for another roster;
@@ -166,7 +167,7 @@ cd flip-api && uv run python -m tests.e2e_smoke \
   --model-files-dir ../fl-tutorials/nvflare/image_segmentation/3d_spleen_segmentation/app_files \
   --query-file ../fl-tutorials/nvflare/image_segmentation/3d_spleen_segmentation/query.sql \
   --data-enrichment-cwd ../fl-tutorials/datasets/spleen \
-  --data-enrichment-cmd 'uv run --no-project --with ../../../flip-utils python upload_spleen_labels_to_xnat.py --flip-project-id "$FLIP_PROJECT_ID" --labels-dir ../../data/spleen/images --xnat-url http://127.0.0.1:8105 --xnat-url http://127.0.0.1:8107'
+  --data-enrichment-cmd 'uv run --no-project --with ../../../flip-utils python upload_spleen_labels_to_xnat.py --flip-project-id "$FLIP_PROJECT_ID" --labels-dir ../../data/spleen/images --xnat-url http://127.0.0.1:18105 --xnat-url http://127.0.0.1:18107'
 ```
 
 (The `$`-escaping trap still applies to any hand-written `EXTRA_ARGS`: `make -C flip-api …` expands once, so
@@ -174,7 +175,7 @@ cd flip-api && uv run python -m tests.e2e_smoke \
 `$`-escape survives it — `$$` lands empty and `$$$$` injects the recipe shell's PID. Pass the id literally
 there. The in-Makefile targets handle this for you. `e2e_smoke_spleen` and `e2e_smoke_spleen_evaluation`
 upload the tutorial matching `FL_BACKEND` (FLARE's `app_files/` by default, Flower's `app/` with
-`FL_BACKEND=flower`, FLIP#1695); the evaluation app dir must hold `model.pt` from that tutorial's
+`FL_BACKEND=flower`, FLIP#1695); the evaluation app dir must hold `model.safetensors` from that tutorial's
 `make download-checkpoints`. The enrichment step itself is backend-agnostic and runs out of the
 shared `fl-tutorials/datasets/spleen/` tree either way.)
 
@@ -199,7 +200,7 @@ Standalone, outside the smoke:
 
 ```bash
 make -C fl-tutorials upload-prostate-labels FLIP_PROJECT_ID=<uuid> \
-  XNAT_URLS="http://127.0.0.1:8105 http://127.0.0.1:8107" DRY_RUN=1   # then drop DRY_RUN
+  XNAT_URLS="http://127.0.0.1:18105 http://127.0.0.1:18107" DRY_RUN=1   # then drop DRY_RUN
 ```
 
 Enrichment must land **after** the pull and after DICOM→NIfTI conversion; the hook's position guarantees that.
@@ -378,7 +379,7 @@ make -C flip-api demo_video DEMO_ARGS="--app spleen --publish-segmentations \
   --data-enrichment-cmd 'uv run --no-project --with ../../../flip-utils python upload_spleen_labels_to_xnat.py --flip-project-id \"\$\$FLIP_PROJECT_ID\" --labels-dir ../../data/spleen/images'"
 ```
 
-XNAT is reached from Python by IPv4 literal (`--xnat-url`, default `http://127.0.0.1:8105`). Before segment 3 the recorder waits for the XNAT project's container
+XNAT is reached from Python by IPv4 literal (`--xnat-url`, default `http://127.0.0.1:18105`). Before segment 3 the recorder waits for the XNAT project's container
 jobs (the dcm2niix burst right after the import, during which a page takes ~40 s to open) to drain, giving up with a
 warning after 90 s without progress (a finalize stall) or 15 min, then deletes the XNAT user's sessions last, which
 otherwise surface on camera as a sessions-per-IP banner or a greyed "Session Expired" page. Segment 6 switches the

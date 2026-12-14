@@ -30,7 +30,7 @@ describe("redirect user to the project list page if the given project does not e
             cy.intercept("GET", `/projects/${getModel.projectId}`, { statusCode: 404 })
                 .as("getProject404");
 
-            cy.intercept("POST", `/step/model/${getModel.modelId}`, { fixture: "model/getModel" })
+            cy.intercept("GET", `/model/${getModel.modelId}`, { fixture: "model/getModel" })
                 .as("getModel");
 
             cy.visit(`project/${getModel.projectId}/model/${getModel.modelId}`);

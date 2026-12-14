@@ -71,7 +71,7 @@ def test_user_role_join_returns_role_metadata(session):
 
 def test_revoke_all_roles_leaves_no_join_rows(session):
     """Revoking all roles must remove every join row for that sub — Cognito retains the
-    underlying identity, but we no longer mirror it here."""
+    underlying identity, which is not mirrored here."""
     user_id = uuid4()
 
     session.add(UserRole(user_id=user_id, role_id=RoleRef.VIEWER.value))

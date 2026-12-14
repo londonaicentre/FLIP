@@ -55,9 +55,9 @@ class TestFLIPFactory:
 
     # diffusion_model was a two-stage job type that is gone: naming it fails rather than running standard.
     @pytest.mark.parametrize(
-        "job_type", ["invalid_job_type", "diffusion_model"], ids=["unknown", "removed-diffusion-model"]
+        "job_type", ["invalid_job_type", "diffusion_model", None], ids=["unknown", "removed-diffusion-model", "none"]
     )
     def test_factory_rejects_unknown_job_type(self, job_type):
-        """Factory should raise ValueError for an unknown job type string."""
+        """Factory should raise ValueError for an unknown job type, a non-string one included."""
         with pytest.raises(ValueError, match="Unknown job_type"):
             FLIP(job_type)

@@ -17,6 +17,8 @@ on:
     branches: [main, develop]
     paths:
       - "trust/deploy/snowflake/**"
+      # kitfile.py reads the kit through it.
+      - "trust/deploy/scripts/trust_kit_lib.py"
       # The Makefile derives the kit env token from HUB through it.
       - "deploy/env_mode.mk"
       - ".github/workflows/test_snowflake_specs.yml"
@@ -45,6 +47,7 @@ jobs:
     with:
       paths: |
         trust/deploy/snowflake/**
+        trust/deploy/scripts/trust_kit_lib.py
         deploy/env_mode.mk
         .github/workflows/test_snowflake_specs.yml
 

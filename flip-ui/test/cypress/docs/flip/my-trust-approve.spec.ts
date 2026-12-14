@@ -70,7 +70,7 @@ describe("docs: approve a project for your trust", () => {
             ]);
         }).as("getTrusts");
         cy.intercept("GET", "**/trust/*/decisions", { fixture: "trust/decisions" }).as("getDecisions");
-        cy.intercept("POST", "/step/project/*/approve", {
+        cy.intercept("POST", "/projects/*/approve", {
             statusCode: 200,
             body: {
                 projectStatus: "APPROVED",

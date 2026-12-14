@@ -441,23 +441,37 @@ def test_remove_job_not_found(fake_session):
 
 
 def test_remove_job_from_queue(fake_session, model_id):
-    job = MagicMock()
+    job = MagicMock(status=JobStatus.QUEUED, completed=None)
     fake_session.exec.return_value.all.return_value = [job]
 
     # Patched so its batch commit doesn't skew the count asserted below;
     # the re-emission behaviour has its own tests in TestLogQueuePositions.
     with patch.object(fl_scheduler_service, "log_queue_positions"):
-        fl_scheduler_service.remove_job_from_queue(model_id, fake_session)
+        removed = fl_scheduler_service.remove_job_from_queue(model_id, fake_session)
 
+    assert removed == [JobStatus.QUEUED]
     assert job.status == JobStatus.DELETED
     assert job.completed is not None
     fake_session.commit.assert_called_once()
 
 
+def test_remove_job_from_queue_keeps_when_a_finished_job_finished(fake_session, model_id):
+    finished = datetime(2026, 1, 2, 3, 4, 5)
+    job = MagicMock(status=JobStatus.COMPLETED, completed=finished)
+    fake_session.exec.return_value.all.return_value = [job]
+
+    with patch.object(fl_scheduler_service, "log_queue_positions"):
+        removed = fl_scheduler_service.remove_job_from_queue(model_id, fake_session)
+
+    assert removed == [JobStatus.COMPLETED]
+    assert job.status == JobStatus.DELETED
+    assert job.completed == finished
+
+
 def test_remove_job_from_queue_no_jobs(fake_session, model_id):
     fake_session.exec.return_value.all.return_value = []
 
-    fl_scheduler_service.remove_job_from_queue(model_id, fake_session)
+    assert fl_scheduler_service.remove_job_from_queue(model_id, fake_session) == []
     fake_session.commit.assert_not_called()
 
 
@@ -523,27 +537,12 @@ def test_get_net_by_model_id(fake_session, model_id):
     assert result.fl_backend == FLBackend.NVFLARE
 
 
-def test_get_net_by_model_id_not_found(fake_session, model_id):
+def test_get_net_by_model_id_not_found(fake_session, model_id, caplog):
     fake_session.exec.return_value.first.return_value = None
     with pytest.raises(NotFoundError, match=f"Net not found for model ID: {model_id}"):
         fl_scheduler_service.get_net_by_model_id(model_id, fake_session)
-
-
-def test_get_net_by_name(fake_session):
-    fake_session.exec.return_value.first.return_value = ("endpoint", "net-name", FLBackend.FLOWER)
-
-    result = fl_scheduler_service.get_net_by_name("net-name", fake_session)
-
-    assert isinstance(result, INetDetails)
-    assert result.name == "net-name"
-    assert result.fl_backend == FLBackend.FLOWER
-
-
-def test_get_net_by_name_not_found(fake_session):
-    fake_session.exec.return_value.first.return_value = None
-
-    result = fl_scheduler_service.get_net_by_name("net-missing", fake_session)
-    assert result is None
+    # The caller decides whether a missing net is an error; an abort expects it.
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
 
 
 def test_get_nets(fake_session):
@@ -1271,7 +1270,6 @@ def test_check_for_queued_jobs_ignores_an_expired_lease(fake_session, scheduler_
         ("revert_scheduler_pickup", uuid4(), "Error reverting scheduler pickup", True),
         ("update_fl_scheduler", uuid4(), "Error updating FL scheduler", True),
         ("get_net_by_model_id", uuid4(), "Error getting net by model ID", False),
-        ("get_net_by_name", "net-1", "Database error while getting net by name", False),
         ("get_required_training_details", uuid4(), "Error getting required training details", False),
     ],
 )

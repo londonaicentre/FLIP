@@ -13,7 +13,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Publish a new version of ``aicentreflip/trust-data``: ONE commit on ``main``, ONE tag (FLIP#1100).
+"""Publish a new version of ``londonaicentre/trust-data``: ONE commit on ``main``, ONE tag (FLIP#1100).
 
 The dataset holds exactly one copy of every artefact, at an unversioned path::
 
@@ -60,7 +60,7 @@ from huggingface_hub import CommitOperationAdd, CommitOperationDelete, HfApi
 
 CommitOperation = CommitOperationAdd | CommitOperationDelete
 
-HF_TRUST_DATA_REPO = os.environ.get("HF_TRUST_DATA_REPO", "aicentreflip/trust-data")
+HF_TRUST_DATA_REPO = os.environ.get("HF_TRUST_DATA_REPO", "londonaicentre/trust-data")
 
 # A version suffix in a name is the old layout and is refused: the version is the tag, and a
 # suffixed file would be a second copy nobody fetches.

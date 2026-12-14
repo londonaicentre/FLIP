@@ -46,8 +46,12 @@ const shortDateFormat = new Intl.DateTimeFormat("en-GB", {
     hourCycle: "h23"
 });
 
-/** "dd/MM/yyyy, HH:mm:ss" in the browser's time zone. Throws a RangeError on an unparseable date. */
-export const getShortDateFromString = (dateString: string): string => shortDateFormat.format(new Date(dateString));
+/**
+ * "dd/MM/yyyy, HH:mm:ss" in the browser's time zone, from an API timestamp (offset-less means UTC, as in
+ * apiTimestampMs). Throws a RangeError on an unparseable date.
+ */
+export const getShortDateFromString = (dateString: string): string =>
+    shortDateFormat.format(apiTimestampMs(dateString) ?? NaN);
 
 /**
  * A copy of `items` ordered by `key`: stable, compared with `<` and `>` (so strings sort by code unit, not

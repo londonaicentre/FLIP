@@ -26,7 +26,7 @@ resource "aws_ecs_cluster" "flip" {
 }
 
 # FARGATE only. FARGATE_SPOT is intentionally omitted: a capacity provider that
-# no service references is dead config and was flagged in the v1 review.
+# no service references is dead config.
 resource "aws_ecs_cluster_capacity_providers" "flip" {
   cluster_name       = aws_ecs_cluster.flip.name
   capacity_providers = ["FARGATE"]

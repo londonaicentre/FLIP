@@ -11,14 +11,14 @@
  * limitations under the License.
  */
 
-import { execFileSync } from "node:child_process";
+import { readdirSync } from "node:fs";
 import path from "node:path";
 
 import { ESLint, type Linter } from "eslint";
 
 // Runs the import guards through the real eslint.config.mjs, so a config change that stops a guard
 // applying to a file (such as a later block replacing a rule's options) fails here: the probes lint
-// imports as if they sat at a path, and the sweep checks the resolved config of every tracked src/ file.
+// imports as if they sat at a path, and the sweep checks the resolved config of every src/ file.
 const ROOT = path.resolve(__dirname, "../..");
 const eslint = new ESLint({ cwd: ROOT });
 
@@ -133,12 +133,11 @@ describe("every tracked src/ file", () => {
     }
 
     const isSpec = (file: string) => /\.spec\.ts$|\/__tests__\/|^src\/unit-tests\//.test(file);
-    const files = execFileSync("git", ["ls-files", "--", "src/*.ts", "src/*.vue"], {
-        cwd: ROOT,
-        encoding: "utf8"
-    })
-        .split("\n")
-        .filter(Boolean);
+    // From the tree, not git: `make unit_test` runs this in the flip-ui container, which mounts flip-ui/ without .git.
+    const files = readdirSync(path.join(ROOT, "src"), { recursive: true, encoding: "utf8" })
+        .filter((file) => /\.(ts|vue)$/.test(file))
+        .map((file) => `src/${file.split(path.sep).join("/")}`)
+        .sort();
 
     it("finds the source tree", () => {
         expect(files.length).toBeGreaterThan(100);

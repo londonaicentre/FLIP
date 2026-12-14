@@ -24,11 +24,16 @@ FLIP has two parts:
    the Trust's imaging archive, its :term:`OMOP` database and its GPUs. Training and evaluation happen there, on the
    Trust's own data, and **only model updates leave**.
 
-.. figure:: ../assets/support/flip_architecture-flip_architecture.png
+.. figure:: ../assets/support/flip-architecture.svg
    :align: center
-   :alt: The Central Hub in the cloud and a FLIP node inside each Trust's network.
+   :width: 100%
+   :alt: The Central Hub holds flip-ui, flip-api, its PostgreSQL database, object storage, the identity provider, and
+         an FL API and FL server per net. In the Trust's network, the FLIP node holds trust-api, data-access-api,
+         imaging-api, XNAT and an FL client per net. data-access-api reads the Trust's OMOP database, which the
+         Trust fills from its EHR, and XNAT exchanges images with the Trust's PACS. trust-api polls flip-api over
+         HTTPS and each FL client connects out to its FL server over TLS. Nothing connects in to the Trust.
 
-   FLIP architecture.
+   FLIP architecture. The FLIP node is the secure enclave, and it opens both connections to the hub.
 
 **All connections are outbound from the Trust.** The hub never connects in to a Trust: ``trust-api`` polls the hub
 for work over HTTPS, and each FL client opens its own connection to its FL server. A Trust needs no inbound firewall

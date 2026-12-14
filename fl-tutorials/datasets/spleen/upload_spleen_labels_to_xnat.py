@@ -45,7 +45,7 @@ from flip.xnat import EnrichmentItem, XnatClient, run_enrichment
 
 logger = logging.getLogger(__name__)
 
-HF_TRUST_DATA_REPO = "aicentreflip/trust-data"
+HF_TRUST_DATA_REPO = "londonaicentre/trust-data"
 
 HF_TRUST_DATA_REVISION = os.environ.get("HF_TRUST_DATA_REVISION")
 """Override of the dataset revision to read the mapping at (a sha, ``main``, or another tag).

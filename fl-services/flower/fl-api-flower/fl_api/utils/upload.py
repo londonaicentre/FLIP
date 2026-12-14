@@ -128,7 +128,7 @@ def upload_application(model_id: str, body: UploadAppRequest, upload_dir: Path) 
     # If the job directory already exists, we remove it to avoid conflicts with previous uploads.
     if job_dir.exists():
         logger.warning(f"Job directory {job_dir} already exists, removing it...")
-        shutil.rmtree(job_dir, ignore_errors=True)
+        shutil.rmtree(job_dir)
 
     # Then we create the job directory.
     job_dir.mkdir(parents=True, exist_ok=True)

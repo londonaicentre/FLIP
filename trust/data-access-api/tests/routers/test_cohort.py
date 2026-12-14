@@ -86,7 +86,7 @@ sample_statistics_response = StatisticsResponse(
 @patch("data_access_api.routers.cohort.get_statistics")
 def test_receive_cohort_query_success(mock_get_statistics, mock_validate_query, mock_get_settings, mock_get_records):
     mock_get_settings.return_value.COHORT_QUERY_THRESHOLD = 5
-    mock_get_statistics.return_value = sample_statistics_response
+    mock_get_statistics.return_value = StatisticsResponse(**sample_statistics_response)
 
     # Mock DataFrame
     mock_df = pd.DataFrame({"col1": range(10)})
@@ -237,6 +237,37 @@ def test_receive_cohort_query_zero_rows_with_person_id_is_not_misdiagnosed(
     assert response.status_code == 200
     assert response.json()["suppressed"] is True
     assert "neither person_id nor accession_id" not in caplog.text
+
+
+@pytest.mark.parametrize("subjects", [0, 3])
+@patch("data_access_api.routers.cohort.forget_cached_result")
+@patch("data_access_api.routers.cohort.get_records")
+@patch("data_access_api.routers.cohort.get_settings")
+@patch("data_access_api.routers.cohort.validate_query")
+def test_a_suppressed_result_is_not_kept_whether_zero_or_small(
+    mock_validate_query, mock_get_settings, mock_get_records, mock_forget, subjects
+):
+    """A cached zero would hide rows loaded later; keeping only one of the two would time apart (#519)."""
+    mock_get_settings.return_value.COHORT_QUERY_THRESHOLD = 5
+    mock_get_records.return_value = pd.DataFrame({"person_id": range(subjects)})
+
+    response = client.post("/cohort", json=sample_query_input, headers=AUTH_HEADERS)
+
+    assert response.json()["suppressed"] is True
+    mock_forget.assert_called_once_with(mock_get_records.call_args.args[0])
+
+
+@patch("data_access_api.routers.cohort.forget_cached_result")
+@patch("data_access_api.routers.cohort.get_statistics", return_value=StatisticsResponse(**sample_statistics_response))
+@patch("data_access_api.routers.cohort.get_records")
+@patch("data_access_api.routers.cohort.validate_query")
+def test_a_result_above_the_floor_stays_cached(mock_validate_query, mock_get_records, mock_statistics, mock_forget):
+    mock_get_records.return_value = pd.DataFrame({"person_id": range(30)})
+
+    response = client.post("/cohort", json=sample_query_input, headers=AUTH_HEADERS)
+
+    assert response.json()["suppressed"] is False
+    mock_forget.assert_not_called()
 
 
 # Stands in for anything the query itself decides: a result column's alias and its values.

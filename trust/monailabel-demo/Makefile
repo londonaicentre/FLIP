@@ -27,6 +27,8 @@ OUT_DIR ?= $(CURDIR)/out
 
 # The password reaches the container through the environment, never the command line.
 demo-video: export XNAT_PASSWORD = $(XNAT_ADMIN_PASSWORD)
+# XNAT_URL is xnat-web's plain-HTTP port on the host's loopback, as trust/xnat/Makefile derives it: the
+# web port itself is HTTPS under the trust's own CA (FLIP#2524), which the recording browser does not trust.
 demo-video: ## Record the demo on XNAT_EXPERIMENT=<session ID> (one CT scan) of trust KIT=<CODE>
 	@[ -n "$(KIT)" ] || { echo "❌ KIT=<CODE> is required: the trust whose XNAT holds the session"; exit 1; }
 	@[ -n "$(XNAT_EXPERIMENT)" ] || { echo "❌ XNAT_EXPERIMENT=<session ID> is required: a CT session with exactly one scan"; exit 1; }
@@ -34,7 +36,7 @@ demo-video: ## Record the demo on XNAT_EXPERIMENT=<session ID> (one CT scan) of 
 	docker build -q -t $(IMAGE) .
 	mkdir -p $(OUT_DIR)
 	docker run --rm --network host --shm-size=2g --user $$(id -u):$$(id -g) -e HOME=/tmp \
-	  -e XNAT_URL=http://127.0.0.1:$(XNAT_WEB_PORT) -e XNAT_USER=$(XNAT_ADMIN_USER) -e XNAT_PASSWORD \
+	  -e XNAT_URL=http://127.0.0.1:$(or $(XNAT_LOOPBACK_PORT),$(shell expr $(XNAT_WEB_PORT) + 10000)) -e XNAT_USER=$(XNAT_ADMIN_USER) -e XNAT_PASSWORD \
 	  -e XNAT_EXPERIMENT=$(XNAT_EXPERIMENT) -e MONAI_LABEL_URL=http://127.0.0.1:$(or $(MONAI_LABEL_PORT),8030) \
 	  -e DEMO_VIDEO_SCALE=$(or $(DEMO_VIDEO_SCALE),2) -v $(OUT_DIR):/out $(IMAGE)
 

@@ -93,7 +93,6 @@ extensions = [
     "sphinx.ext.ifconfig",
     "sphinx.ext.extlinks",
     "sphinxcontrib.bibtex",
-    "sphinxcontrib.mermaid",
     "sphinx_reredirects",
 ]
 
@@ -104,36 +103,6 @@ if os.environ.get("READTHEDOCS_VERSION_TYPE") == "external":
 else:
     _gh_ref = os.environ.get("READTHEDOCS_GIT_IDENTIFIER", "develop")
 extlinks = {"gh": (f"https://github.com/londonaicentre/FLIP/blob/{_gh_ref}/%s", "%s")}
-
-# Swimlane diagrams (sphinxcontrib-mermaid) in the FLIP design-system colours of _static/style.css.
-mermaid_light_theme = "base"
-mermaid_dark_theme = "base"  # the docs theme has no dark mode, so keep the same colours
-# Natural size, scaled down only to fit a narrow screen (the plugin default is a fixed 500px-high box).
-mermaid_width = "auto"
-mermaid_height = "auto"
-mermaid_init_config = {
-    "startOnLoad": False,
-    # Counter-based SVG ids: time-based ones can collide when several diagrams render in one millisecond.
-    "deterministicIds": True,
-    "themeVariables": {
-        "fontFamily": "Montserrat, system-ui, sans-serif",
-        "fontSize": "14px",
-        "actorBkg": "#F7F3F9",
-        "actorBorder": "#61366E",
-        "actorTextColor": "#61366E",
-        "actorLineColor": "#B88AC6",
-        "signalColor": "#2C3E6B",
-        "signalTextColor": "#333333",
-        "labelBoxBkgColor": "#F7F3F9",
-        "labelBoxBorderColor": "#872B6E",
-        "labelTextColor": "#872B6E",
-        "loopTextColor": "#872B6E",
-        "noteBkgColor": "#F7F3F9",
-        "noteBorderColor": "#B88AC6",
-        "sequenceNumberColor": "#FFFFFF",
-    },
-    "sequence": {"mirrorActors": False, "showSequenceNumbers": True, "useMaxWidth": False},
-}
 
 # Renamed or moved pages keep their old URLs as HTML redirect stubs (target is relative to the old page).
 redirects = {
@@ -279,7 +248,7 @@ def _render_generated_figures(app: Sphinx) -> None:
 
 # -- Documentation GIFs ------------------------------------------------------
 # The user-guide GIFs are not tracked in git (FLIP#1236): each Cypress recording from develop is published to the
-# public Hugging Face dataset aicentreflip/docs-gifs, each release tags the one it ships (FLIP#1547), and the hook
+# public Hugging Face dataset londonaicentre/docs-gifs, each release tags the one it ships (FLIP#1547), and the hook
 # below fetches the set this build calls for (a release's tag, a PR's own recording, else the newest) into
 # assets/generated/gifs/ (gitignored, wiped by `make clean`) before Sphinx reads the sources, verifying every file
 # against the published manifest. Needs outbound HTTPS to huggingface.co (and *.hf.co) and nothing else: the

@@ -20,7 +20,6 @@ Exports:
     - ServerEventHandler: Server-side event handler
     - FlipFedOptShareableGenerator: FedOpt shareable generator that also accepts a dict-config source_model
     - PTModelLocator: PyTorch model locator
-    - InitialPTModelLocator: PyTorch model locator for initial models
     - EvaluationModelLocator: Single-model checkpoint locator for Client-API evaluation (standard interface)
     - InitialCheckpointPTModelPersistor: Seeds the initial global model from a server-side backbone checkpoint
     - KeepOnlyVars: Include-only DXO filter (keep matching weights) — head-only per-round updates
@@ -48,11 +47,7 @@ from flip.nvflare.components.flip_client_event_handler import ClientEventHandler
 from flip.nvflare.components.flip_server_event_handler import ServerEventHandler
 from flip.nvflare.components.keep_vars_filter import KeepOnlyVars
 from flip.nvflare.components.persist_and_cleanup import PersistToS3AndCleanup
-from flip.nvflare.components.pt_model_locator import (
-    EvaluationModelLocator,
-    InitialPTModelLocator,
-    PTModelLocator,
-)
+from flip.nvflare.components.pt_model_locator import EvaluationModelLocator, PTModelLocator
 from flip.nvflare.components.pt_model_persistor import InitialCheckpointPTModelPersistor
 from flip.nvflare.components.reconstruct_model_filter import ReconstructFullModel, ReconstructFullModelForEval
 from flip.nvflare.components.validation_json_generator import ValidationJsonGenerator
@@ -62,7 +57,6 @@ __all__ = [
     "FlipFedOptShareableGenerator",
     "ServerEventHandler",
     "PTModelLocator",
-    "InitialPTModelLocator",
     "EvaluationModelLocator",
     "InitialCheckpointPTModelPersistor",
     "KeepOnlyVars",

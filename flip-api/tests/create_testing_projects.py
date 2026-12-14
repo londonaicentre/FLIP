@@ -59,36 +59,11 @@ def create_new_project(client, project_data: ProjectDetails) -> Response | None:
         return None
 
 
-def add_project_query(client, query_info: dict) -> Response | None:
-    print(f"  📝 Adding query to project: {query_info.get('name', 'Unnamed Query')}")
-    try:
-        response = client.post(
-            f"{constants.BASE_URL}/cohort/save",
-            json=query_info,
-            headers=AUTH_TOKEN,
-            timeout=30,
-        )
-
-        if response.status_code < 300:
-            print("    ✅ Query added successfully")
-            return response
-        else:
-            warning_msg = f"Failed to add query: {response.status_code} - {response.text}"
-            print(f"    ❗Error: {warning_msg}")
-            warnings.warn(warning_msg)
-            return None
-    except Exception as e:
-        warning_msg = f"Exception adding query: {str(e)}"
-        print(f"    ❗Error: {warning_msg}")
-        warnings.warn(warning_msg)
-        return None
-
-
 def submit_query_to_trusts(client, query_info: dict) -> Response | None:
-    print("  📤 Submitting query to trusts...")
+    print(f"  📤 Saving query and submitting it to trusts: {query_info.get('name', 'Unnamed Query')}")
     try:
         response = client.post(
-            f"{constants.BASE_URL}/cohort/submit",
+            f"{constants.BASE_URL}/cohort",
             json=query_info,
             headers=AUTH_TOKEN,
             timeout=30,  # 30 second timeout
@@ -118,7 +93,7 @@ def client_approve_project(client, project_id: str, trust_ids: list[str]) -> Res
     print(f"  ✅ Approving project {project_id} for {len(trust_ids)} trusts")
     try:
         response = client.post(
-            f"{constants.BASE_URL}/step/project/{project_id}/approve",
+            f"{constants.BASE_URL}/projects/{project_id}/approve",
             json={"trusts": trust_ids},
             headers=AUTH_TOKEN,
             timeout=30,
@@ -184,35 +159,14 @@ def create_unstaged_project_with_query(
         "project_id": str(project_id),
     }
 
-    add_query_response = add_project_query(client, query_info)
-    if add_query_response is None:
-        print("    ❗Error: Failed to add query, continuing with project only")
+    response = submit_query_to_trusts(client, query_info)
+    if response is None:
+        print("    ❗Error: Failed to submit query to trusts, continuing with project only")
         return project_id
 
-    try:
-        query_id = add_query_response.json()["query_id"]
-        print(f"  🆔 Query ID: {query_id}")
-
-        # Submit the query to trusts
-        submit_query_info = {
-            "authenticationToken": AUTH_TOKEN.get("Authorization", ""),
-            "query": QUERY,
-            "name": query_name,
-            "project_id": str(project_id),
-            "query_id": str(query_id),
-        }
-
-        response = submit_query_to_trusts(client, submit_query_info)
-        if response is None:
-            print("    ❗Error: Failed to submit query to trusts")
-
-        print("  ✅ Project with query created successfully")
-        return project_id
-    except Exception as e:
-        warning_msg = f"Exception processing query response: {str(e)}"
-        print(f"    ❗Error: {warning_msg}")
-        warnings.warn(warning_msg)
-        return project_id
+    print(f"  🆔 Query ID: {response.json()['queryId']}")
+    print("  ✅ Project with query created successfully")
+    return project_id
 
 
 def create_staged_project(

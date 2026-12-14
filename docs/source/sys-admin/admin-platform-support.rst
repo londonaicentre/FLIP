@@ -19,19 +19,24 @@ PACS return leg, is on the site's own network (see `Firewall rules`_ below).
 
    :ref:`security` explains why FLIP is built this way and the wider controls around it.
 
-.. figure:: ../assets/support/flip_architecture-flip_network_architecture.png
+.. figure:: ../assets/support/flip-network-paths.svg
    :align: center
-   :alt: FLIP network architecture diagram: trust nodes connecting outbound to the Central Hub.
+   :width: 100%
+   :alt: In the trust's network, through the site firewall, trust-api polls flip-api over HTTPS 443 through the
+         hub's CloudFront and load balancer, and the FL client connects to the FL server over TLS through the hub's
+         network load balancer. The node pulls its images from ghcr.io over HTTPS 443. XNAT queries the local PACS,
+         and the PACS sends the images back to XNAT on the site's network.
 
-   FLIP network architecture.
+   FLIP's network paths. The trust opens every connection to the hub; the PACS return leg stays on the site's
+   network.
 
 .. _site-to-site-vpn:
 
 Site-to-site VPN
 ================
 
-Most trusts do not need one: the FL client reaches the hub's FL endpoint over the internet on 443, which avoids the
-firewalls that reset TLS on other ports. Use a VPN if site policy forbids internet egress for the trust's traffic to
+Most trusts do not need one: the FL client reaches the hub's FL endpoint over the internet, on 443 where the site's
+firewall resets TLS on other ports. Use a VPN if site policy forbids internet egress for the trust's traffic to
 the hub. Both legs then run over an IPsec tunnel between the trust's network and the hub's networking account: the FL
 client → FL server leg, and trust-api's polling of the hub's API. The tunnel is set up on request, not by default.
 
@@ -81,7 +86,8 @@ Firewall rules
      - 443
    * - FL client → FL server (via NLB)
      -
-     - the kit's ``FL_EDGE_PORT_OVERRIDE``, else ``FL_EDGE_PORT`` (443 on production), else ``FL_SERVER_PORT``
+     - the kit's ``FL_EDGE_PORT_OVERRIDE``, else ``FL_EDGE_PORT``, else ``FL_SERVER_PORT``: 8002 on production (443
+       for a site admitted on the 443 listener), 8003 on staging
    * - Image pulls, OS packages and mock data (hosts in :ref:`deploy-trust-node-network`)
      -
      - 443; 80 for OS packages

@@ -112,6 +112,14 @@ def test_the_file_mode_stays_0600(tmp_path):
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
+def test_a_world_readable_file_is_left_0600(tmp_path):
+    """The file holds the trust's credentials, so a realign never keeps a wider mode it found."""
+    path = _values_file(tmp_path)
+    path.chmod(0o644)
+    sync_k8s_kit.align_values_secrets(path, PATCHED)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
 def test_a_missing_slot_is_added_rather_than_left_for_the_chart_to_omit(tmp_path):
     """templates/secrets.yaml omits an empty slot, and the pod then dies on a missing key."""
     path = _values_file(tmp_path, 'secrets:\n  create: True\n  data:\n    xnat-admin-password: "keep"\n')

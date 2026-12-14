@@ -504,6 +504,23 @@ def test_retrieve_federated_results_returns_presigned_urls(client: TestClient, s
         assert "uploaded_federated_data" in url
 
 
+def test_retrieve_federated_results_404_for_a_deleted_model(client: TestClient, session, s3_buckets):
+    """Deleting a model leaves its results in S3; the endpoint answers as for a missing model (FLIP#2530)."""
+    user_id = admin_user(session)
+    _, model_id = _seed_project_and_model(session, user_id)
+    model = session.get(Model, model_id)
+    model.deleted = True
+    session.add(model)
+    session.commit()
+    override_verify_token_as(user_id)
+    bucket, prefix = _bucket_and_prefix(get_settings().UPLOADED_FEDERATED_DATA_BUCKET)
+    boto3.client("s3").put_object(Bucket=bucket, Key=f"{prefix}/{model_id}/metrics.json", Body=b"x")
+
+    response = client.get(f"/api/files/model/{model_id}/fl/results")
+
+    assert response.status_code == 404, response.text
+
+
 def test_retrieve_federated_results_404_for_unknown_model(client: TestClient, session, s3_buckets):
     """Federated-results endpoint should 404 a missing model before S3."""
     user_id = admin_user(session)

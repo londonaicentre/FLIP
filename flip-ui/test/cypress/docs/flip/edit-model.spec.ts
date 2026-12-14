@@ -22,7 +22,7 @@ describe("docs: edit model", () => {
 
         cy.login();
         cy.intercept("GET", "/projects/*", { fixture: "project/getApprovedProject" });
-        cy.intercept("POST", `/step/model/${modelId}`, { fixture: "model/getModel" }).as("getModel");
+        cy.intercept("GET", `/model/${modelId}`, { fixture: "model/getModel" }).as("getModel");
         cy.intercept("GET", `/model/${modelId}/logs`, []);
         cy.intercept("PUT", "/model/*", {
             statusCode: 200,

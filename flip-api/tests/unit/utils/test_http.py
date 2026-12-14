@@ -104,13 +104,7 @@ def test_raises_on_request_error(method, call, url):
 # ---------------------------------------------------------------------------
 
 
-def test_http_get_passes_request_id_header(json_response):
-    with patch.object(httpx.Client, "get", return_value=json_response) as mock_get:
-        http_get("http://example.com/resource", request_id="req-1")
-    mock_get.assert_called_once_with("http://example.com/resource", headers={**KEY_HEADER, "x-request-id": "req-1"})
-
-
-def test_http_get_no_request_id_sends_only_the_key(json_response):
+def test_http_get_sends_only_the_key(json_response):
     with patch.object(httpx.Client, "get", return_value=json_response) as mock_get:
         http_get("http://example.com/resource")
     mock_get.assert_called_once_with("http://example.com/resource", headers=KEY_HEADER)
@@ -137,22 +131,14 @@ def test_http_get_omits_timeout_when_none(json_response):
 # ---------------------------------------------------------------------------
 
 
-def test_http_post_passes_request_id_header(json_response):
-    with patch.object(httpx.Client, "post", return_value=json_response) as mock_post:
-        http_post("http://example.com/resource", request_id="req-2", data={"x": 1})
-    mock_post.assert_called_once_with(
-        "http://example.com/resource",
-        headers={**KEY_HEADER, "Content-Type": "application/json", "x-request-id": "req-2"},
-        json={"x": 1},
-    )
-
-
-def test_http_post_no_request_id_omits_x_request_id_header(json_response):
+def test_http_post_sends_the_key_and_a_json_body(json_response):
     with patch.object(httpx.Client, "post", return_value=json_response) as mock_post:
         http_post("http://example.com/resource", data={"x": 1})
-    call_headers = mock_post.call_args.kwargs["headers"]
-    assert "x-request-id" not in call_headers
-    assert call_headers["Content-Type"] == "application/json"
+    mock_post.assert_called_once_with(
+        "http://example.com/resource",
+        headers={**KEY_HEADER, "Content-Type": "application/json"},
+        json={"x": 1},
+    )
 
 
 def test_http_post_passes_timeout_when_provided(json_response):
@@ -177,13 +163,7 @@ def test_http_post_omits_timeout_when_none(json_response):
 # ---------------------------------------------------------------------------
 
 
-def test_http_delete_passes_request_id_header(json_response):
-    with patch.object(httpx.Client, "delete", return_value=json_response) as mock_del:
-        http_delete("http://example.com/resource/1", request_id="req-3")
-    mock_del.assert_called_once_with("http://example.com/resource/1", headers={**KEY_HEADER, "x-request-id": "req-3"})
-
-
-def test_http_delete_no_request_id_sends_only_the_key(json_response):
+def test_http_delete_sends_only_the_key(json_response):
     with patch.object(httpx.Client, "delete", return_value=json_response) as mock_del:
         http_delete("http://example.com/resource/1")
     mock_del.assert_called_once_with("http://example.com/resource/1", headers=KEY_HEADER)

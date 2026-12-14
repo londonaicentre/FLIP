@@ -125,7 +125,7 @@ const runCohortQuery = async (v: unknown) => {
     const values = v as ICohortQueryCreate;
 
     try {
-        const response = await sendQuery("/step/cohort", {
+        const response = await sendQuery("/cohort", {
             ...values,
             name: `${project.value?.name}: Cohort Query`,
             projectId: route.params["projectId"].toString()

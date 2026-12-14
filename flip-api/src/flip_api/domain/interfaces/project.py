@@ -196,7 +196,7 @@ class IModelsInfoResponse(BaseModel):
 class IEditProject(BaseModel):
     name: str = Field(..., description="Project name")
     description: str = Field(default="", description="Project description")
-    users: list[UUID] | None = Field(default=[], description="List of user IDs to add to the project")  # type: ignore[arg-type]
+    users: list[UUID] | None = Field(default=[], description="List of user IDs to add to the project")
 
     # Handles cases where no users are added when editing a project (in which case the input is '[null]')
     @validator("users", pre=True)
@@ -213,7 +213,7 @@ class IEditProject(BaseModel):
 class IProjectDetails(BaseModel):
     name: str = Field(..., description="Project name")
     description: str = Field(default="", description="Project description")
-    users: list[UUID] | None = Field(default=[], description="List of user IDs to add to the project")  # type: ignore[arg-type]
+    users: list[UUID] | None = Field(default=[], description="List of user IDs to add to the project")
 
     _validate_name_xml = field_validator("name")(_reject_xml_control_chars)
 
@@ -228,14 +228,6 @@ class IProjectApproval(BaseModel):
         default_factory=list,
         description="List of Trust IDs that decline the project.",
     )
-
-
-class ICountResponse(BaseModel):
-    count: int
-
-
-class IStageProjectRequest(BaseModel):
-    trusts: list[UUID]
 
 
 # Imaging Related Interfaces
@@ -345,15 +337,6 @@ class IUpdateXnatProfile(BaseModel):
     enabled: bool
 
 
-class IImagingProjectStatusParams(BaseModel):
-    project_id: UUID = Field()
-    query_id: UUID = Field()
-
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-
-
 class IReimportQuery(BaseModel):
     query_id: UUID = Field()
     query: str = Field()
@@ -361,17 +344,6 @@ class IReimportQuery(BaseModel):
     last_reimport: Annotated[datetime | None, Field(default_factory=datetime.utcnow)]
     trust_id: UUID = Field()
     trust_name: str = Field()
-
-    model_config = ConfigDict(
-        populate_by_name=True,
-    )
-
-
-class IReimportResponse(BaseModel):
-    xnat_project_id: UUID = Field()
-    trust_id: UUID = Field()
-    trust_name: str = Field()
-    status: int  # HTTP status code or similar
 
     model_config = ConfigDict(
         populate_by_name=True,

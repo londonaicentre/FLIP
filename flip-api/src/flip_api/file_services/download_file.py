@@ -42,9 +42,9 @@ def download_file(
     Fargate task's egress bandwidth.
 
     Important: Do not confuse with the 'retrieve_federated_results' endpoint which is for downloading 'model results'
-    generated as a result of a training/evaluation job and are stored in a different S3 bucket. While 'viewer' users
-    can download 'model results' using the 'retrieve_federated_results' endpoint, only users with 'modify' access to a
-    model can download 'model files' using this 'download_file' endpoint.
+    generated as a result of a training/evaluation job and are stored in a different S3 bucket. Neither is open to
+    'viewer' users: 'model results' need contribute access to the model's project, and 'model files' need 'modify'
+    access to the model.
 
     Args:
         model_id (UUID): The ID of the model to retrieve the file for.

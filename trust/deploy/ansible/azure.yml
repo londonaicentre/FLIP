@@ -74,6 +74,9 @@
       register: swarm_state
       changed_when: false
 
+    # Only this host's Container Service uses the swarm, through the local socket, so its manager
+    # (2377/tcp) and gossip (7946/tcp+udp) ports listen on loopback: --advertise-addr alone leaves
+    # both on every interface (FLIP#2506).
     - name: Initialise a single-node swarm (XNAT's Container Service runs its jobs as swarm services)
-      ansible.builtin.command: docker swarm init --advertise-addr 127.0.0.1
+      ansible.builtin.command: docker swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377
       when: swarm_state.stdout | trim != "active"

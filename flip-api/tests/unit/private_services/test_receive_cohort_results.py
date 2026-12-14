@@ -27,7 +27,6 @@ from flip_api.domain.schemas.private import (
     AggregatedCohortStats,
     AggregatedFieldResult,
     AggregatedTrustFieldResult,
-    FetchedAggregationData,
     OmopCohortResults,
     OmopData,
     Results,
@@ -169,10 +168,6 @@ class TestPydanticModels:
         )
         assert stats.trust_suppressed == ["trustB"]
         assert stats.trust_record_counts == {"trustA": 5, "trustB": 0}
-
-    def test_fetched_aggregation_data_creation(self):
-        fetched = FetchedAggregationData(trust_name=["Trust X"], trust_id=["idX"], data=['{"key": "value"}'])
-        assert fetched.trust_name == ["Trust X"]
 
 
 class TestSaveIndividualResult:
@@ -369,17 +364,6 @@ class TestAggregateAndSaveResults:
 
         mock_db_session.commit.assert_called_once()
         mock_db_session.rollback.assert_not_called()
-
-    def test_aggregate_no_data_found_for_query(self, mock_db_session: MagicMock, query_id_for_agg: UUID):
-        mock_db_session.exec.return_value.all.return_value = None
-
-        with pytest.raises(HTTPException) as exc_info:
-            _aggregate_and_save_results(mock_db_session, query_id_for_agg)
-
-        assert exc_info.value.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
-        assert f"No results found in database for query_id {query_id_for_agg} to aggregate" in exc_info.value.detail
-        mock_db_session.commit.assert_not_called()
-        mock_db_session.rollback.assert_called_once()
 
     def test_aggregate_fail_to_save_stats(
         self, mock_db_session: MagicMock, query_id_for_agg: UUID, mock_aggregation_select_success: MagicMock

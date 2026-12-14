@@ -35,7 +35,6 @@ from imaging_api.services.projects import (
     get_project,
     get_project_from_central_hub_project_id,
     get_subject_id_from_experiment_response,
-    get_subjects,
     get_wrapper_action_key,
     set_project_prearchive_settings,
     to_create_project,
@@ -72,7 +71,7 @@ _USER_DICT = {
 
 
 def _listing(*rows: dict) -> MagicMock:
-    """A 200 XNAT ResultSet listing (``GET /data/projects``, ``/subjects``, ``/experiments``) carrying ``rows``."""
+    """A 200 XNAT ResultSet listing (``GET /data/projects`` or ``/experiments``) carrying ``rows``."""
     return MagicMock(status_code=200, json=MagicMock(return_value={"ResultSet": {"Result": list(rows)}}))
 
 
@@ -729,37 +728,6 @@ async def test_delete_project_failure(mock_delete, mock_get_project, headers):
 
 
 # ===========================================================================
-# get_subjects
-# ===========================================================================
-@patch("imaging_api.services.projects.requests.get")
-@patch("imaging_api.services.projects.get_project")
-def test_get_subjects_success(mock_get_project, mock_get, headers):
-    mock_get_project.return_value = Project(**_PROJECT_DICT)
-    mock_get.return_value = _listing(
-        {
-            "ID": "S1",
-            "label": "subj1",
-            "insert_date": "2023-01-01",
-            "project": "TEST",
-            "insert_user": "admin",
-            "URI": "/subjects/S1",
-        }
-    )
-    subjects = get_subjects("TEST", headers)
-    assert len(subjects) == 1
-    assert subjects[0].label == "subj1"
-
-
-@patch("imaging_api.services.projects.requests.get")
-@patch("imaging_api.services.projects.get_project")
-def test_get_subjects_failure(mock_get_project, mock_get, headers):
-    mock_get_project.return_value = Project(**_PROJECT_DICT)
-    mock_get.return_value = MagicMock(status_code=500, text="Error")
-    with pytest.raises(Exception, match="XNAT subjects fetch failed"):
-        get_subjects("TEST", headers)
-
-
-# ===========================================================================
 # get_experiments
 # ===========================================================================
 @patch("imaging_api.services.projects.requests.get")
@@ -984,7 +952,6 @@ def test_project_scoped_urls_are_unchanged_for_an_ordinary_project_id(sent_xnat_
     ):
         set_project_prearchive_settings(_PROJECT_ID, {})
         create_project_event_subscription(_PROJECT_ID, "img:1.0", True, {})
-        get_subjects(_PROJECT_ID, {})
         get_experiments(_PROJECT_ID, {})
         get_all_projects({})
 
@@ -992,7 +959,6 @@ def test_project_scoped_urls_are_unchanged_for_an_ordinary_project_id(sent_xnat_
         ("PUT", f"{_XNAT}/data/projects/{_PROJECT_ID}/prearchive_code/4"),
         ("PUT", f"{_XNAT}/xapi/projects/{_PROJECT_ID}/commands/7/wrappers/dcm2niix-scan/enabled"),
         ("POST", f"{_XNAT}/xapi/projects/{_PROJECT_ID}/events/subscription"),
-        ("GET", f"{_XNAT}/data/projects/{_PROJECT_ID}/subjects"),
         ("GET", f"{_XNAT}/data/experiments?project={_PROJECT_ID}"),
         ("GET", f"{_XNAT}/data/projects"),
     ]
@@ -1020,10 +986,6 @@ def test_project_scoped_urls_keep_a_hostile_project_id_in_one_segment(sent_xnat_
         patch.object(requests.Response, "json", return_value={"ResultSet": {"Result": []}}),
     ):
         set_project_prearchive_settings(raw, {})
-        get_subjects(raw, {})
 
-    assert [urlsplit(r.url).path for r in sent_xnat_requests] == [
-        f"/data/projects/{encoded}/prearchive_code/4",
-        f"/data/projects/{encoded}/subjects",
-    ]
+    assert [urlsplit(r.url).path for r in sent_xnat_requests] == [f"/data/projects/{encoded}/prearchive_code/4"]
     assert all(urlsplit(r.url).query == "" for r in sent_xnat_requests)

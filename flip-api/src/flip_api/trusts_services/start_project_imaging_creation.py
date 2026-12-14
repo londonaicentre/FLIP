@@ -13,7 +13,7 @@
 import json
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Path, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Path, status
 from sqlmodel import Session
 
 from flip_api.auth.dependencies import verify_token
@@ -47,7 +47,6 @@ router = APIRouter(prefix="/trust", tags=["trusts_services"])
     response_model=dict[str, str],
 )
 async def start_project_imaging_creation(
-    request: Request,
     project_id: UUID = Path(..., description="ID of the project"),
     trust: ITrust = Body(..., description="Trust information"),
     db: Session = Depends(get_session),
@@ -61,7 +60,6 @@ async def start_project_imaging_creation(
     that the trust will pick up during its next polling cycle.
 
     Args:
-        request (Request): FastAPI request object.
         project_id (UUID): ID of the project.
         trust (ITrust): Trust information.
         db (Session): Database session.
@@ -81,12 +79,10 @@ async def start_project_imaging_creation(
             detail=f"User with ID: {user_id} was unable to start XNAT project creation",
         )
 
-    return await queue_imaging_creation(request=request, project_id=project_id, trust=trust, db=db, idp=idp)
+    return await queue_imaging_creation(project_id=project_id, trust=trust, db=db, idp=idp)
 
 
-async def queue_imaging_creation(
-    request: Request, project_id: UUID, trust: ITrust, db: Session, idp: IdentityProvider
-) -> dict[str, str]:
+async def queue_imaging_creation(project_id: UUID, trust: ITrust, db: Session, idp: IdentityProvider) -> dict[str, str]:
     """
     Queues imaging project creation as a task for the trust, with no authority check of its own.
 
@@ -99,7 +95,6 @@ async def queue_imaging_creation(
     a trust — the approving call, a late trust's approval, the route above — has that trust freeze the cohort first.
 
     Args:
-        request (Request): FastAPI request object.
         project_id (UUID): ID of the project.
         trust (ITrust): Trust information.
         db (Session): Database session.

@@ -941,15 +941,18 @@ describe("ConnectionStatus", () => {
         expect(detail().exists()).toBe(false);
     });
 
-    it("sizes every column but Trust to its content, and Trust takes what is left and truncates", async () => {
+    it("caps Trust at a third, shrinks Status and the chevron, and lets the data columns share the rest", async () => {
         const wrapper = await mountLoaded();
 
         // Automatic layout: a column that cannot wrap cannot be squeezed, so a long region
         // widens its own column instead of running into the next one (FLIP#1852).
         expect(wrapper.find("table").classes()).not.toContain("table-fixed");
-        expect(wrapper.find("[data-test='sort-header-name']").classes()).toContain("w-full");
-        const others = wrapper.findAll("th").filter(h => h.attributes("data-test") !== "sort-header-name");
-        expect(others.every(h => h.classes().includes("w-px") && h.classes().includes("whitespace-nowrap"))).toBe(true);
+        const headers = wrapper.findAll("th");
+        expect(headers.every(h => h.classes().includes("whitespace-nowrap") && h.classes().includes("text-left")))
+            .toBe(true);
+        expect(wrapper.find("[data-test='sort-header-name']").classes()).toContain("w-1/3");
+        const contentSized = headers.filter(h => h.classes().includes("w-px")).map(h => h.attributes("data-test"));
+        expect(contentSized).toEqual(["sort-header-severity", undefined]);
         expect(wrapper.find("[data-test='trust-row']").classes()).toContain("whitespace-nowrap");
         // max-w-0 gives the cell zero min-content, so the truncate spans clip.
         const nameCell = wrapper.find("[data-test='trust-name']").element.closest("td");

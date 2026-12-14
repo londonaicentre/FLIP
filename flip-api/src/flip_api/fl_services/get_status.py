@@ -12,7 +12,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlmodel import Session
 
 from flip_api.auth.dependencies import verify_token
@@ -73,7 +73,6 @@ def match_trust_clients(
 
 @router.get("/status", response_model=list[INetStatus])
 def get_status_endpoint(
-    request: Request,
     db: Session = Depends(get_session),
     user_id: UUID = Depends(verify_token),
 ) -> list[INetStatus]:
@@ -84,7 +83,6 @@ def get_status_endpoint(
     INetStatus objects representing each network's status.
 
     Args:
-        request (Request): FastAPI request object.
         db (Session): Database session.
         user_id (UUID): ID of the authenticated user.
 

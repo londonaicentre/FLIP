@@ -16,7 +16,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tag the docs GIFs a release ships: ``vX.Y.Z`` on ``aicentreflip/docs-gifs`` (FLIP#1547).
+"""Tag the docs GIFs a release ships: ``vX.Y.Z`` on ``londonaicentre/docs-gifs`` (FLIP#1547).
 
 ``release.yml`` runs this at the release commit before it pushes the git tag, so ReadTheDocs' build of the new
 version finds the dataset tag (``fetch_docs_gifs.py``). Every recording on the dataset's ``main`` carries a
@@ -42,7 +42,7 @@ from huggingface_hub import HfApi
 from huggingface_hub.errors import EntryNotFoundError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_REPO = os.environ.get("FLIP_DOCS_GIFS_REPO", "aicentreflip/docs-gifs")
+DEFAULT_REPO = os.environ.get("FLIP_DOCS_GIFS_REPO", "londonaicentre/docs-gifs")
 MANIFEST_NAME = "manifest.json"
 
 

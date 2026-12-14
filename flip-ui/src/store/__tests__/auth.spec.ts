@@ -130,29 +130,6 @@ describe("authStore", () => {
             expect(useAuthStore().capabilities).toEqual(NO_CAPABILITIES);
         });
 
-        it("confirmedUser is true once challenges clear AND (env is MFA-off OR TOTP is active)", () => {
-            expect(store.confirmedUser).toBe(false);
-
-            store.signInStep = SignInStep.DONE;
-            store.user = { ...STORE_USER };
-            // Stag/prod path: mfaRequired=true forces mfaEnabled=true gate.
-            store.mfaRequired = true;
-            store.mfaEnabled = true;
-            expect(store.confirmedUser).toBe(true);
-
-            store.mfaEnabled = false;
-            expect(store.confirmedUser).toBe(false);
-
-            store.mfaEnabled = null;
-            expect(store.confirmedUser).toBe(false);
-
-            // Dev path: mfaRequired=false bypasses the mfaEnabled check
-            // entirely — users who never enrolled still count as confirmed.
-            store.mfaRequired = false;
-            store.mfaEnabled = false;
-            expect(store.confirmedUser).toBe(true);
-        });
-
         it("needsMfaEnrolment is true only when DONE + mfaRequired=true + mfaEnabled=false", () => {
             expect(store.needsMfaEnrolment).toBe(false);
 
@@ -289,8 +266,8 @@ describe("authStore", () => {
         });
     });
 
-    describe("fetchInfo / finaliseSignIn", () => {
-        it("both delegate to hydrate", async () => {
+    describe("fetchInfo", () => {
+        it("delegates to hydrate", async () => {
             vi.mocked(getMfaStatus).mockResolvedValue({
                 enabled: false,
                 required: true
@@ -299,15 +276,6 @@ describe("authStore", () => {
             await store.fetchInfo();
             expect(store.signInStep).toBe(SignInStep.DONE);
             expect(store.mfaEnabled).toBe(false);
-
-            vi.mocked(getMfaStatus).mockResolvedValue({
-                enabled: true,
-                required: true
-            });
-            vi.mocked(getUserPermissions).mockResolvedValue({ permissions: [] });
-
-            await store.finaliseSignIn();
-            expect(store.mfaEnabled).toBe(true);
         });
     });
 

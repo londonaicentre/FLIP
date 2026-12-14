@@ -100,9 +100,9 @@ sudo -E make -C trust up-trust KIT=<CODE> HUB=<stag|prod>
 ```
 
 Use the trust code you registered, whose kit file is `trust/.env.<CODE>.<stag|prod>`.
-`-E` is load-bearing: it preserves `$HOME`, so root's docker client reuses your
-`~/.docker/config.json` GHCR login for the image pulls — a plain `sudo` looks in
-`/root/.docker` and the pulls fail. (`HUB` needs no preserving: it is a make argument.)
+The images are public, so the pulls need no GHCR login. `-E` keeps your `$HOME`, so root's Docker reads your
+`~/.docker/config.json`, which holds the containers' proxy setting behind a forward proxy. (`HUB` needs no
+preserving: it is a make argument.)
 Any direct `docker`, `docker compose`, or
 `docker swarm` invocations on the trust host should likewise be prefixed with `sudo`.
 
@@ -150,7 +150,7 @@ make provision-local-trust KIT=<CODE> HUB=<stag|prod>
        (uid/gid 49999) on upstream `flwr/base`, so group `49999` + `0775`. Re-run
        the playbook (or fix by hand) if you switch `FL_BACKEND`.
      - the **XNAT bind mounts** `/opt/flip/xnat`,
-       `/opt/flip/xnat/xnat-data/{tomcat_logs,archive,build,cache,prearchive}` and
+       `/opt/flip/xnat/xnat-data/{tomcat_logs,archive,build,cache,prearchive,tls}` and
        `/opt/flip/xnat/xnat-db-data`, owned by **UID/GID 1001** — the in-image
        `xnat` user (`trust/xnat/xnat/Dockerfile`), not the login user. See the
        XNAT-directory warning below.
@@ -191,7 +191,7 @@ make provision-local-trust KIT=<CODE> HUB=<stag|prod>
 >   `/opt/flip/xnat-trust$(TRUST_NUM)` under `HUB=stag|prod` (`TRUST_NUM` = the kit's
 >   `FL_KIT_SLOT_NUMBER`), `./xnat-data-trust<N>` in dev. This keeps two trusts on one host isolated.
 > - **What to chown:** the kit's `XNAT_DATA_DIR` itself, to `1001:1001`. The live tree under it is
->   `xnat-data/{tomcat_logs,archive,build,cache,prearchive}` plus `xnat-db-data`. Compose, `xnat-reset` and the ownership check all
+>   `xnat-data/{tomcat_logs,archive,build,cache,prearchive,tls}` plus `xnat-db-data`. Compose, `xnat-reset` and the ownership check all
 >   read the same variable. Set `XNAT_DATA_DIR` explicitly in the kit if you want one fixed path.
 > - **Destructive:** `up-xnat` runs `xnat-reset`, which **deletes and recreates** `XNAT_DATA_DIR` with
 >   the right owner, verifies it, and fails naming the exact `chown` if it is wrong. Do not use it to
@@ -299,4 +299,4 @@ The hub identifies a trust by its API key and FL kit credentials, not its addres
 - [Helm chart README](../helm/README.md) — the same trust stack rendered for Kubernetes
 - [Trust Compose stack README](../README.md) — the compose files
 - [Trust README](../../README.md) — Trust service stack details
-- [Deploy README](../../../deploy/README.md) — General deployment prerequisites (AWS CLI, SSH keys, GHCR login)
+- [Deploy README](../../../deploy/README.md) — General deployment prerequisites (AWS CLI, SSH keys)

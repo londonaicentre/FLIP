@@ -223,6 +223,13 @@ on-prem trust, from the root of a FLIP checkout:
    (``Trust_3`` gets partition 1, ``Trust_4`` partition 2), and so shares it with another trust;
    ``SOURCE_TRUST=1`` (or ``2``) in its kit picks one.
 
+.. important::
+
+   ``join`` starts the trust, and a trust loads FLIP's synthetic patients into its OMOP database and PACS at first
+   start unless its kit says ``TRUST_DATA_SEED=false``. For a node that will hold real patient data, the hub admin
+   adds that line to the kit file before packaging the tarball. The UI download route below packs the kit as it
+   comes, so use the hub admin's route for such a node.
+
 The hub admin hands the tarball to the node operator. From ``trust/deploy/terraform/azure/vm``, the
 operator uploads it to the kit drop and installs it with ``join``:
 
@@ -259,6 +266,9 @@ Run these from ``vm/`` with ``AZ_SUBSCRIPTION="$SUB"``, like every node command.
 
 - ``make reprovision REF=<sha or vX.Y.Z>`` moves the node's code without rebuilding it. Without ``REF`` it runs the
   play again on the code the node is already at: the ref given to ``plan`` is the one for first boot only.
+- There is no release upgrade for an Azure VM node yet. ``join`` is a first install, which refuses once XNAT holds
+  data, and ``reprovision`` moves the code without upgrading the running trust. Talk to the FLIP team before a node
+  that holds data needs a new release.
 - ``make stop`` / ``make start`` deallocate and start the VM (a stopped VM costs only its disks,
   plus the NAT gateway on a standalone node). The VM also shuts itself down at 19:00 UK time by default.
 - ``make destroy`` (with the same ``SUBNET_ID``) removes the node, its network and the kit drop,

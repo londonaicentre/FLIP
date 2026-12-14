@@ -14,12 +14,12 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from flip_api.db.models.main_models import UploadedFiles
 from flip_api.domain.interfaces.fl import IJobResources
 from flip_api.domain.schemas.actions import ModelAuditAction
-from flip_api.domain.schemas.status import ModelStatus, ProjectStatus, TrustIntersectStatus
+from flip_api.domain.schemas.status import ModelStatus, ProjectStatus
 
 
 class ModelStatusEdit(StrEnum):
@@ -105,14 +105,6 @@ class IModelsListResponse(BaseModel):
     model_config = ConfigDict(populate_by_name=True, arbitrary_types_allowed=True)
 
 
-class IModelStatus(BaseModel):
-    modelStatus: str
-
-
-class ModelTrustIntersectStatus(BaseModel):
-    status: TrustIntersectStatus
-
-
 # ---------------------------
 # Deeply Nested Stats Models
 # ---------------------------
@@ -185,23 +177,6 @@ class IModelResponse(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-
-
-class IBuildImagesForModel(BaseModel):
-    files: dict = Field(...)
-
-    @validator("files")
-    def validate_files(cls, v: dict) -> dict:
-        required_keys = {"opener", "algo", "model"}
-        if not isinstance(v, dict):
-            raise ValueError("'files' must be an object")
-        missing = required_keys - v.keys()
-        if missing:
-            raise ValueError(f"'files' must contain keys: {', '.join(missing)}")
-        for key in required_keys:
-            if not isinstance(v.get(key), str) or not v[key].strip():
-                raise ValueError(f"'{key}' must be a non-empty string")
-        return v
 
 
 class IDetailedModelStatus(BaseModel):

@@ -20,17 +20,20 @@ permissions:
   contents: read
 
 jobs:
-    # Tag the docs GIFs this release ships as v<X.Y.Z> on the aicentreflip/docs-gifs dataset
+    # Tag the docs GIFs this release ships as v<X.Y.Z> on the londonaicentre/docs-gifs dataset
     # (FLIP#1547) before `release` pushes the git tag, so ReadTheDocs' first build of the new
-    # version finds them. A job of its own because it alone needs HF_TOKEN; a failure here does
-    # not hold the release back (that build then shows the newest recording instead) — re-run it.
+    # version finds them. A job of its own because it alone needs a Hugging Face token, which no
+    # secret holds: the dataset's trusted publisher admits this workflow on refs/heads/main and
+    # exchanges the run's OIDC identity for an hour-long token that can write docs-gifs alone
+    # (docs/developer/hugging-face.md). A failure here does not hold the release back (that build
+    # then shows the newest recording instead) — re-run it.
     docs-gifs:
         name: Tag the docs GIFs this release ships
         if: github.repository == 'londonaicentre/FLIP'
         runs-on: ubuntu-latest
-        environment: flip
         permissions:
             contents: read
+            id-token: write # the OIDC identity the tag step exchanges for its Hugging Face token
         steps:
             - name: Checkout repository
               uses: actions/checkout@v5
@@ -47,8 +50,12 @@ jobs:
 
             - name: Tag the dataset
               env:
-                  HF_TOKEN: ${{ secrets.HF_TOKEN }}
-              run: uv run docs/scripts/freeze_docs_gifs.py --release-commit "$GITHUB_SHA"
+                  HF_OIDC_RESOURCE: datasets/londonaicentre/docs-gifs
+              run: |
+                  HF_TOKEN="$(uvx --exclude-newer "3 days" --from "huggingface_hub>=1.19" hf auth token)"
+                  echo "::add-mask::$HF_TOKEN"
+                  export HF_TOKEN
+                  uv run docs/scripts/freeze_docs_gifs.py --release-commit "$GITHUB_SHA"
 
     release:
         name: Tag and Create GitHub Release
@@ -148,7 +155,7 @@ jobs:
                       docker_build_xnat_dcm2niix.yml \
                       docker_build_xnat_export_mask.yml \
                       docker_build_xnat_nifti_to_seg.yml \
-                      docker_build_xnat_nginx.yml \
+                      docker_build_web_proxy.yml \
                       docker_build_xnat_web.yml \
                       fl-docker-build-flower.yml \
                       fl-docker-build-nvflare.yml; do

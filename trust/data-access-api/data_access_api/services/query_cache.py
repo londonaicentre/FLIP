@@ -88,6 +88,13 @@ def set_cached_result(query: Any, df: pd.DataFrame, params: Mapping[str, Any] | 
     logger.info(f"Cached result for query hash {key[:12]}... ({len(_cache)} entries in cache)")
 
 
+def forget_cached_result(query: Any, params: Mapping[str, Any] | None = None) -> None:
+    """Drop one query's cached result, if it has one."""
+    key = _make_cache_key(query, params)
+    if _cache.pop(key, None) is not None:
+        logger.info(f"Dropped the cached result for query hash {key[:12]}...")
+
+
 def clear_cache() -> None:
     _cache.clear()
     logger.info("Query cache cleared")
