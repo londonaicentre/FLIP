@@ -266,6 +266,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--seg-xnat-url",
+        action="append",
+        default=None,
+        help=(
+            "Trust XNAT base URL --publish-segmentations publishes to; repeatable, one per trust (default: "
+            "tests.xnat_seg_upload's, the default dev stack's two trusts). Needed on a stack with offset ports"
+        ),
+    )
+    parser.add_argument(
         "--seg-series-description",
         default=None,
         help="Build the DICOM-SEG only from scans with this series description (default: the app profile's)",
@@ -696,6 +705,33 @@ def check_reused_project_matches_profile(
         )
 
 
+def seg_upload_argv(args: argparse.Namespace, project_id: str) -> list[str]:
+    """The tests.xnat_seg_upload command line --publish-segmentations runs for this take.
+
+    Args:
+        args (argparse.Namespace): The recorder's parsed options, with the app profile already applied.
+        project_id (str): The FLIP project whose XNAT sessions get a DICOM-SEG.
+
+    Returns:
+        list[str]: Arguments for ``xnat_seg_upload.main``.
+    """
+    argv = [
+        "--flip-project-id",
+        project_id,
+        "--segment-label",
+        args.seg_segment_label,
+        "--collection-name",
+        args.seg_collection_name,
+        "--limit",
+        str(args.seg_limit),
+    ]
+    if args.seg_series_description:
+        argv += ["--series-description", args.seg_series_description]
+    for url in args.seg_xnat_url or []:
+        argv += ["--xnat-url", url]
+    return argv
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     profile = APPS[args.app]
@@ -874,19 +910,7 @@ def record_segments(
     # trains on are invisible to a viewer, so republish them as DICOM-SEG for the
     # OHIF beat. Runs after the labels are in place, and only when asked for.
     if args.publish_segmentations:
-        if xnat_seg_upload.main(
-            [
-                "--flip-project-id",
-                project_id,
-                "--segment-label",
-                args.seg_segment_label,
-                "--collection-name",
-                args.seg_collection_name,
-                "--limit",
-                str(args.seg_limit),
-                *(["--series-description", args.seg_series_description] if args.seg_series_description else []),
-            ]
-        ):
+        if xnat_seg_upload.main(seg_upload_argv(args, project_id)):
             raise SmokeFailure("publishing DICOM-SEG collections failed — see the log above")
 
     # ── Segment 3: XNAT + OHIF at one trust ───────────────────────────────

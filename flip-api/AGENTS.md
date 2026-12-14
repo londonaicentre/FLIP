@@ -367,7 +367,8 @@ lacks is refused before the take starts), `--publish-segmentations` (republish t
 conversion, the viewer's own `PUT /xapi/roi/…?type=SEG` for the upload; `--seg-limit` caps how many sessions per trust
 are converted; the label, collection name and source series come from the app's profile, so the prostate SEG is built
 from the axial T2W series its masks are drawn on; `--seg-segment-label`, `--seg-collection-name` and
-`--seg-series-description` override them), `--skip-xnat`, `--project-id <uuid> --from-segment <n>` (iterate on later segments without re-running
+`--seg-series-description` override them; on a stack with offset ports, name each trust's XNAT loopback URL with a
+repeatable `--seg-xnat-url`, or the upload goes to the default stack's ports), `--skip-xnat`, `--project-id <uuid> --from-segment <n>` (iterate on later segments without re-running
 the pull; `--model-id` for 5–6), `--keep-workspace` (a fresh run otherwise first deletes every project the demo
 researcher owns outside the demo catalogue, then seeds that catalogue (`make seed-demo-projects`) as the researcher, so
 each take opens on the same workspace of its own projects; never for the fallback admin. A catalogue seeded earlier

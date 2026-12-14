@@ -549,3 +549,43 @@ def test_publishing_segmentations_for_a_classification_app_is_refused(capsys: py
     with pytest.raises(SystemExit):
         demo_video.parse_args(["--app", "xray", "--publish-segmentations"])
     assert "--publish-segmentations needs a segmentation app" in capsys.readouterr().err
+
+
+def test_the_seg_upload_gets_the_profile_series_and_every_xnat_url() -> None:
+    """On a stack with offset ports the uploader's default XNATs are other services, so the URLs ride through."""
+    args = demo_video.parse_args(
+        [
+            "--app",
+            "prostate",
+            "--fl-backend",
+            "flower",
+            "--publish-segmentations",
+            "--seg-xnat-url",
+            "http://127.0.0.1:28105",
+            "--seg-xnat-url",
+            "http://127.0.0.1:28107",
+        ]
+    )
+    assert demo_video.seg_upload_argv(args, "proj-1") == [
+        "--flip-project-id",
+        "proj-1",
+        "--segment-label",
+        "Prostate",
+        "--collection-name",
+        "Prostate segmentation",
+        "--limit",
+        "4",
+        "--series-description",
+        "T2 Weighted",
+        "--xnat-url",
+        "http://127.0.0.1:28105",
+        "--xnat-url",
+        "http://127.0.0.1:28107",
+    ]
+
+
+def test_without_seg_urls_the_uploader_keeps_its_defaults() -> None:
+    args = demo_video.parse_args(["--app", "spleen", "--fl-backend", "flower", "--publish-segmentations"])
+    argv = demo_video.seg_upload_argv(args, "proj-1")
+    assert "--xnat-url" not in argv
+    assert "--series-description" not in argv
