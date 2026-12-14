@@ -86,7 +86,7 @@ def test_the_owner_builds_the_project_and_the_admin_approves_it(
 
     assert [(path, headers["authorization"]) for path, headers in posts] == [
         ("/projects", "Bearer researcher"),
-        ("/cohort/", "Bearer researcher"),
+        ("/cohort", "Bearer researcher"),
         ("/projects/p1/stage", "Bearer researcher"),
         ("/projects/p1/approve", "Bearer admin"),
     ]

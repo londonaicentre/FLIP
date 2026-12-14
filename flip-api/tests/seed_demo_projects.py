@@ -240,7 +240,7 @@ def existing_projects(client: requests.Session, headers: dict[str, str], names: 
     found: dict[str, dict[str, Any]] = {}
     for name in sorted(names):
         resp = _ensure_ok(
-            _get(client, f"/projects/?search={quote(name)}&pageSize=50", headers), f"look up project {name!r}"
+            _get(client, f"/projects?search={quote(name)}&pageSize=50", headers), f"look up project {name!r}"
         )
         row = next((row for row in resp.json().get("data", []) if row.get("name") == name), None)
         if row is not None:
@@ -253,7 +253,7 @@ def submit_query(client: requests.Session, headers: dict[str, str], project_id: 
     _ensure_ok(
         _post(
             client,
-            "/cohort/",
+            "/cohort",
             {"query": query, "name": "Radiology cohort query", "project_id": project_id},
             headers,
             timeout=60,
