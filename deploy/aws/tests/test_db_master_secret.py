@@ -21,21 +21,42 @@ the shared execution role above all, would let any task definition be handed the
 
 from pathlib import Path
 
-from tf_source import strip_comments
+from tf_source import hcl_block, strip_comments
 
 AWS_DIR = Path(__file__).resolve().parents[1]
 MASTER_SECRET = "module.flip_db.db_instance_master_user_secret_arn"
+SOURCES = {path.name: strip_comments(path.read_text(encoding="utf-8")) for path in AWS_DIR.glob("*.tf")}
+EVERYTHING = "\n".join(SOURCES.values())
 
 
 def test_only_the_database_role_task_is_given_the_master_secret() -> None:
-    users = {
-        path.name for path in AWS_DIR.glob("*.tf") if MASTER_SECRET in strip_comments(path.read_text(encoding="utf-8"))
-    }
+    users = {name for name, source in SOURCES.items() if MASTER_SECRET in source}
     # main.tf only outputs the ARN; rds_proxy.tf is the unused proxy, removed with it.
     assert users == {"db_app_role.tf", "main.tf", "rds_proxy.tf"}
 
 
-def test_the_database_role_task_runs_under_its_own_execution_role() -> None:
-    source = strip_comments((AWS_DIR / "db_app_role.tf").read_text(encoding="utf-8"))
+def test_no_policy_reaches_the_master_secret_by_its_name() -> None:
+    # RDS names the secret `rds!db-<id>`: a grant on that pattern needs no reference to the module.
+    assert "rds!" not in EVERYTHING
+
+
+def test_in_its_file_the_master_secret_is_named_by_one_policy_and_one_task() -> None:
+    source = SOURCES["db_app_role.tf"]
+    policy = hcl_block(source, 'data "aws_iam_policy_document" "db_app_role_execution_secret"')
+    task = hcl_block(source, 'resource "aws_ecs_task_definition" "db_app_role"')
+    assert source.count(MASTER_SECRET) == policy.count(MASTER_SECRET) + task.count(MASTER_SECRET)
+    assert policy.count(MASTER_SECRET) == 1
+
+
+def test_that_policy_is_attached_to_the_tasks_own_execution_role_alone() -> None:
+    assert EVERYTHING.count("data.aws_iam_policy_document.db_app_role_execution_secret.json") == 1
+    attachment = hcl_block(SOURCES["db_app_role.tf"], 'resource "aws_iam_role_policy" "db_app_role_execution_secret"')
+    assert "role   = aws_iam_role.db_app_role_execution.id" in attachment
+    assert "policy = data.aws_iam_policy_document.db_app_role_execution_secret.json" in attachment
+
+
+def test_the_database_role_task_alone_runs_under_that_execution_role() -> None:
+    source = SOURCES["db_app_role.tf"]
     assert "execution_role_arn = aws_iam_role.db_app_role_execution.arn" in source
     assert "aws_iam_role.ecs_task_execution" not in source
+    assert EVERYTHING.count("aws_iam_role.db_app_role_execution.arn") == 1
