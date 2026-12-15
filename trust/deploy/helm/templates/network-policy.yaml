@@ -167,10 +167,14 @@ metadata:
   labels:
     {{- include "flip-trust.labels" . | nindent 4 }}
 spec:
+  # XNAT's receiver and Orthanc, whatever orthanc.dicomService is: each entry admits its port on both pods.
   podSelector:
     matchLabels:
       {{- include "flip-trust.selectorLabels" . | nindent 6 }}
-      app.kubernetes.io/component: xnat-web
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values: [xnat-web, orthanc]
   ingress:
 {{- range .Values.networkPolicies.allowedIngressCIDRsWithPorts }}
     - from:
@@ -187,6 +191,39 @@ spec:
 {{- end }}
   policyTypes:
     - Ingress
+{{- end }}
+{{- if .Values.webProxy.enabled }}
+{{- range include "flip-trust.webProxyListeners" . | fromJsonArray }}
+{{- $listener := index $.Values.webProxy.listeners .name }}
+{{- if ne $listener.service.type "ClusterIP" }}
+---
+# Browsers on the site's listed ranges reach this web UI on its web-proxy listener, and on nothing
+# else (FLIP#2549). allowedCIDRs is required once the listener is exposed (validateWebExposure).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "flip-trust.fullname" $ }}-allow-web-proxy-{{ .name }}-ingress
+  namespace: {{ include "flip-trust.namespace" $ }}
+  labels:
+    {{- include "flip-trust.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "flip-trust.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/component: web-proxy
+  ingress:
+    - from:
+        {{- range $listener.allowedCIDRs }}
+        - ipBlock:
+            cidr: {{ . | quote }}
+        {{- end }}
+      ports:
+        - port: {{ .port }}
+          protocol: TCP
+  policyTypes:
+    - Ingress
+{{- end }}
+{{- end }}
 {{- end }}
 ---
 # Allow egress to specific destinations (Central Hub, FL server, DNS)

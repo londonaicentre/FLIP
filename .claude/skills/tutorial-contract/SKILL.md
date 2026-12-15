@@ -27,7 +27,7 @@ containers, and a README. Most of the contract is enforced by the CPU-only guard
 `fl-tutorials/tests/` (`make -C fl-tutorials test`); the rest is a handful of hand-maintained lists
 that silently leave a tutorial out when forgotten. This file is the map of both. Two lookups sit
 beside it: `references/readme-shape.md` (what the README shows: task figure, reference results,
-citations, demo video) and `references/registration-checklist.md` (every list a tutorial must be
+citations, recording the demo video) and `references/registration-checklist.md` (every list a tutorial must be
 added to).
 
 ## 1. What settles a tutorial's shape
@@ -151,7 +151,7 @@ parity test refuses any difference.
 | `app/config.json` | `"job_type"` + the tutorial's own hyperparameters — the only per-tutorial knob that rides through the upload. Required. |
 | `app/config.toml` | Run-config overrides fl-api feeds to `flwr run --run-config` on a platform submit: top-level keys the template pyproject already declares (`num-server-rounds`, `best-model-metric`, `dp-*`, `checkpoint`). |
 | `query.sql` | Same rules as NVFLARE; evaluation tutorials reuse the training tutorial's (none of their own). |
-| `.gitignore` | `.flwr/ .venv/ uv.lock .ruff_cache/`, plus `*.pt` when a checkpoint is downloaded into `app/`. |
+| `.gitignore` | `.flwr/ .venv/ uv.lock .ruff_cache/`. A checkpoint downloaded into `app/` (`model.safetensors`) needs no entry: the root `.gitignore` covers `*.pt`, `*.pth` and `*.safetensors`. |
 | `.env.app` + `Makefile` | Evaluation tutorials only: `MODEL_CHECKPOINT_URL=…` and a `download-checkpoints` target. Not a discovery marker on Flower. |
 
 `[tool.flwr.app.config]` must hold: `num-server-rounds`; the five `dp-*` keys with `dp-enabled =

@@ -44,12 +44,13 @@ in any layout, grouped by the ``AccessionNumber`` tag, and the slice is selected
 ``image_occurrence.csv`` by the same ``source_trust`` column.
 
 Normally reached through ``make -C trust seed-orthanc KIT=<CODE>``, which supplies the slot number,
-the PACS port and the credentials from the kit. Direct use::
+the PACS port and the credentials from the kit. Direct use, at the kit's ``PACS_LOOPBACK_PORT``
+(Orthanc's own plain HTTP; ``PACS_UI_PORT`` is web-proxy's HTTPS)::
 
     ORTHANC_USERNAME=… ORTHANC_PASSWORD=… uv run trust/orthanc/seed_orthanc.py \\
-        --trust-index 2 --orthanc-url http://127.0.0.1:8044 --projects cxr_project
+        --trust-index 2 --orthanc-url http://127.0.0.1:18044 --projects cxr_project
     ORTHANC_USERNAME=… ORTHANC_PASSWORD=… uv run trust/orthanc/seed_orthanc.py \\
-        --trust-index 1 --orthanc-url http://127.0.0.1:8042 --projects brain_mri_project \\
+        --trust-index 1 --orthanc-url http://127.0.0.1:18042 --projects brain_mri_project \\
         --source ../../fl-tutorials/data/brain_mri/dicom --tables-dir ../../fl-tutorials/data/brain_mri/canonical
 """
 
@@ -87,12 +88,24 @@ SOURCE_TRUST_COLUMN = "source_trust"
 PAIRING_ERROR = "❌ --source and --tables-dir go together: a local DICOM tree needs the local tables it was cut from"
 
 
+KIT_HINT = "it comes from the trust's kit file; use `make -C trust seed-orthanc KIT=<CODE>` to supply it"
+
+
 def require_env(name: str, hint: str) -> str:
     """One environment variable, or a message naming it — never a bare ``KeyError`` traceback."""
     value = os.environ.get(name)
     if not value:
         raise SystemExit(f"❌ {name} is not set — {hint}")
     return value
+
+
+def default_orthanc_url() -> str:
+    """Orthanc's own HTTP on the host's loopback (FLIP#2549); PACS_UI_PORT is web-proxy's HTTPS listener.
+
+    Returns:
+        str: ``http://127.0.0.1:$PACS_LOOPBACK_PORT``.
+    """
+    return f"http://127.0.0.1:{require_env('PACS_LOOPBACK_PORT', KIT_HINT)}"
 
 
 def hf_url(revision: str, path: str, repo: str = HF_TRUST_DATA_REPO) -> str:
@@ -425,7 +438,7 @@ def main(argv: list[str] | None = None) -> int:
         default=Path(os.environ.get("TRUST_DATA_MANIFEST") or MANIFEST_FILE),
         help=f"the dataset manifest. Default: $TRUST_DATA_MANIFEST, else {MANIFEST_FILE}",
     )
-    parser.add_argument("--orthanc-url", default=None, help="default: http://127.0.0.1:$PACS_UI_PORT")
+    parser.add_argument("--orthanc-url", default=None, help="default: http://127.0.0.1:$PACS_LOOPBACK_PORT")
     parser.add_argument("--cache-dir", type=Path, default=Path(__file__).resolve().parent / "volumes" / "dicom")
     parser.add_argument("--clear-projects", action="store_true", help="delete these projects' studies first")
     parser.add_argument(
@@ -453,10 +466,9 @@ def main(argv: list[str] | None = None) -> int:
 
     revision = resolve_revision(args.revision)
     fetch_at, expected = (revision, None) if args.tables_dir else pin(revision, args.manifest)
-    kit_hint = "it comes from the trust's kit file; use `make -C trust seed-orthanc KIT=<CODE>` to supply it"
-    orthanc_url = args.orthanc_url or f"http://127.0.0.1:{require_env('PACS_UI_PORT', kit_hint)}"
+    orthanc_url = args.orthanc_url or default_orthanc_url()
     session = requests.Session()
-    session.auth = (require_env("ORTHANC_USERNAME", kit_hint), require_env("ORTHANC_PASSWORD", kit_hint))
+    session.auth = (require_env("ORTHANC_USERNAME", KIT_HINT), require_env("ORTHANC_PASSWORD", KIT_HINT))
 
     if not args.dry_run:
         session.get(f"{orthanc_url}/system", timeout=30).raise_for_status()

@@ -740,7 +740,8 @@ deploy/aws/
 ├── locals.tf                   # Shared locals
 ├── cloudfront.tf               # flip-ui bucket and its cross-account OAC read for the edge distribution
 ├── certificate.tf              # ACM certificate for the web listener where this account keeps the zone (MANAGE_DNS=true)
-├── rds_proxy.tf                # RDS Proxy + IAM DB auth
+├── db_app_role.tf              # flip-api's own database roles and the one-shot task that creates them
+├── rds_proxy.tf                # RDS Proxy: unused since FLIP#2456, removed in a follow-up
 ├── kms.tf                      # FLIP application KMS key (S3 SSE-KMS, Secrets Manager)
 ├── ecr.tf                      # Lifecycle policy for the ECR pull-through cache repositories
 ├── s3_logging.tf               # S3 server-access-log bucket for every FLIP application bucket
@@ -1709,7 +1710,7 @@ commit a re-render whose only change is the graphviz that made it.
 
 - **Network**: the accelerator-provisioned VPC, discovered by Name tag (`network_lza.tf`): compute in its TGW-routed **app** subnets, RDS in the isolated **data** subnets. No IGW and no NAT — AWS APIs go through the estate's central interface endpoints, images through the in-account ECR pull-through cache.
 - **ECS Fargate cluster**: Runs the Central Hub application services (`flip-api`, `fl-api-net-1`, `fl-server-net-1`, and on Flower `fl-serverapp-net-1`) as awsvpc tasks in the **app subnets**. Task definitions, services, and per-service security groups live in `ecs*.tf` and `iam_ecs.tf`.
-- **Central Hub SSM bastion**: t3.micro instance with a 10 GB root volume in a **private subnet**. It carries only the SSM managed IAM policy and a PostgreSQL client for ad-hoc RDS operations; application workloads run on ECS Fargate.
+- **Central Hub SSM bastion**: t3.micro instance with a 10 GB root volume in a **private subnet**. Its role carries the SSM managed IAM policy plus the platform's Session Manager key and log group (`bastion_session` in `main.tf`), and it has a PostgreSQL client for ad-hoc RDS operations; application workloads run on ECS Fargate.
 - **Internal NLB** (`module.fl_server_internal_nlb`, `fl_ingress_lza.tf`): one static private IP per app subnet, which the networking account's edge registers once as targets. A `:443` web listener forwards to the `ecs-flip-api-lza` target group (TLS on the ACM certificate, ending at the NLB) and an `FL_SERVER_PORT` listener to the `fl-server-net-1` target group. Its security group admits the networking ingress CIDRs, plus, on NVFLARE, fl-api's security group on the FL port (its FLARE admin kit dials the bare `fl-server-net-1` name, which resolves here); nothing else in the VPC, the bastion included. **Why an NLB?** FLARE FL traffic is end-to-end mutual TLS (a WebSocket inside it), and a Layer 7 load balancer terminates TLS, which breaks FLARE's own certificate handshake. An NLB (Layer 4) does raw TCP pass-through, so the FL client and FL server complete their mTLS handshake untouched. The driver being called `http` does not change this: the WebSocket runs inside that mutual TLS, and the server checks each trust's client certificate against FLIP's root CA in the handshake. NVFLARE's `connection_security: tls` would let an ALB or CloudFront end TLS, but the server would then stop asking for a client certificate and a trust's identity would rest on NVFLARE's own registration tokens alone, so FLIP keeps `mtls`. A Flower SuperNode authenticates in the application layer and its fleet proxy ends TLS itself, so it would survive an L7 front; it shares the NLB to keep one FL path for both backends.
 - **Edge (networking account)**: CloudFront with its WAF, serving the UI bucket over cross-account OAC and relaying `/api/*`, and an internet-facing edge NLB for FL traffic — declared in aicentre-lza-iac, not here.
 - **ACM**: one `eu-west-2` certificate for the web listener, issued into the account by `aicentre-lza-iac`.
@@ -1753,7 +1754,7 @@ Ports referenced internally only (no internet-facing ingress; reached only from 
 
 - **8000** — `flip-api` ECS task port (the web target group's target port). Not exposed externally; inside the VPC only the internal NLB and the `ecs-fl-server` SG (job callbacks; on Flower also the `ecs-fl-serverapp` SG) reach it.
 - **8000** — `fl-api-net-1` ECS task port (`local.api_container_port`). Cloud Map internal only; no LB and no external ingress.
-- **5432** — RDS PostgreSQL. Reachable only from the Central Hub bastion SG and the RDS Proxy SG; the proxy admits the `flip-api` ECS task SG.
+- **5432** — RDS PostgreSQL. Reachable only from the Central Hub bastion SG, the `flip-api` ECS task SG and, until it is removed, the RDS Proxy SG.
 - **Trust API** — no inbound port needed; trusts poll the hub outbound.
 
 ### Security-group egress

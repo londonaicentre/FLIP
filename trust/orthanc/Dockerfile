@@ -23,8 +23,8 @@ FROM orthancteam/orthanc:26.11.1
 # DICOM-Web stays disabled: nothing in FLIP issues QIDO/WADO/STOW — XNAT DQR
 # pulls over plain DICOM (port 4242). Do NOT set
 # ORTHANC__REMOTE_ACCESS_ALLOWED=false: it limits the HTTP server to loopback
-# clients, which would break the published UI port and the XNAT nginx
-# /orthanc/ proxy.
+# clients, which would break web-proxy's UI listener (another container) and
+# the loopback-published port that seeding uses.
 ENV ORTHANC__AUTHENTICATION_ENABLED=true
 
 # DICOM: an AE title Orthanc does not know may not C-STORE (FLIP-SR-102). FLIP's one peer, XNAT,

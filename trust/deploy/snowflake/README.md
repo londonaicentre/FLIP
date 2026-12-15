@@ -116,10 +116,9 @@ One SPCS service per container. All endpoints `public: false`.
 | `smoke-cstore` (job) | stage XNAT_ARCHIVE (read-only) | ORTHANC_PASSWORD, XNAT_SERVICE_PASSWORD | none |
 | `reconvert` (job) | stages CONVERTER_IO, XNAT_ARCHIVE (read-only) | TRUST_INTERNAL_SERVICE_KEY, AES_KEY_BASE64, XNAT_SERVICE_PASSWORD | none |
 
-`xnat-nginx` is not deployed on SPCS: its configuration proxies to the Compose host names
-`xnat-web` and `orthanc`, it binds port 80 as a non-root user (SPCS grants no low-port
-capability), and nothing in the trust calls it, since every service reaches XNAT on
-`xnat-web` directly. The XNAT UI through a public endpoint is a follow-up.
+`web-proxy`, which serves the trust web UIs to browsers on Compose and Kubernetes, is not deployed on
+SPCS: nothing in the trust calls it, since every service reaches XNAT on `xnat-web` directly, and an
+SPCS public endpoint terminates TLS itself. The XNAT UI through a public endpoint is a follow-up.
 
 Not on Snowflake: `omop-db` (replaced by native Snowflake tables) and Loki/Grafana/Alloy
 (replaced by the account event table: three always-on containers cost about 44 credits a

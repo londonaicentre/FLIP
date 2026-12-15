@@ -10,7 +10,7 @@ Central Hub REST API. FastAPI + psycopg2 + SQLModel (sync sessions). Handles use
 |------|---------|
 | `src/flip_api/main.py` | FastAPI app factory, middleware, router registration |
 | `src/flip_api/config.py` | Pydantic settings, env var loading |
-| `src/flip_api/db/database.py` | SQLModel sync `Session` via `get_session()`; lazily-built engine; RDS Proxy + IAM auth `do_connect` hook in prod (FLIP#556); `with Session(...)` block load-bearing on error paths (FLIP#773) |
+| `src/flip_api/db/database.py` | SQLModel sync `Session` via `get_session()`; lazily-built engine; IAM auth `do_connect` hook in prod (FLIP#2456); `with Session(...)` block load-bearing on error paths (FLIP#773) |
 | `src/flip_api/db/models/main_models.py` | SQLModel ORM: Project, Trust, Model, File, etc. |
 | `src/flip_api/db/models/user_models.py` | User, Role, Permission models |
 | `src/flip_api/db/seed/` | DB seed data: roles, permissions, FL kit slots, FL scheduler, banners |
@@ -69,7 +69,7 @@ make backfill_cohort_snapshots # queue PERSIST_COHORT for approved projects with
 - Ruff config (`[tool.ruff.lint]`, `preview = true`): line-length 120, select I/F/E/W/PT + UP006/UP007/UP035/UP042/UP045 (`UP042` enforces `StrEnum` over the legacy `(str, Enum)` pattern).
 - All tests in `tests/unit/` and `tests/integration/`.
 
-- Dependency injection: FastAPI `Depends()`. DB: sync SQLModel `Session` via `get_session()` — the `with Session(...)` block is load-bearing on error paths (FLIP#773). Prod authenticates through RDS Proxy with a per-connection IAM token (SQLAlchemy `do_connect` hook, passwordless engine URL).
+- Dependency injection: FastAPI `Depends()`. DB: sync SQLModel `Session` via `get_session()` — the `with Session(...)` block is load-bearing on error paths (FLIP#773). Prod authenticates to RDS with a per-connection IAM token (SQLAlchemy `do_connect` hook, passwordless engine URL).
 
 ## End-to-End Smoke Test
 
@@ -267,8 +267,12 @@ form in `trust/deploy/helm/README.md`, "Local clusters (kind)"), then restart bo
 EHR query was ever submitted before the load (results are cached by query text). Imaging projects
 get fast feedback instead: submitting a cohort whose explicit SELECT list
 has no `accession_id` column is a 400 at submission (hub pre-check, not a security control — `SELECT *` passes
-through to the trust's authoritative check). Every project gets the same for an explicit SELECT list naming neither
-`person_id` nor `accession_id` (`projection_lacks_subject_column`, FLIP#1219), which the trusts refuse anyway.
+through to the trust's authoritative check). Every project gets the same for an explicit SELECT list with no
+`person_id` (`projection_lacks_subject_column`, FLIP#1219, FLIP#2582), which the trusts refuse anyway. Only a trust can
+see the rows, so the one-row-per-study rule is trust-side alone (`trust/data-access-api/AGENTS.md`). A tabular cohort
+may have a row per visit: each trust reports `subject_count` beside `record_count`, the aggregate sums it
+(`AggregatedCohortStats.subject_count`, None while any trust that answered with rows did not report it) and the
+project query serves it as `totalSubjects` (`cohort_totals_from_stats`).
 
 **Testing a change on BOTH FL backends in one sitting (the backend switch).** The pulled DICOM lives in
 each trust's Orthanc/XNAT, which `make restart-fl` leaves untouched — so you can pull once on the first
@@ -343,7 +347,7 @@ download) against the **live dev stack** and assembles one mp4. Local dev tool, 
 `tests/demo_video.py`, plays the six segments (`tests/demo_segments.py`) in a Playwright Chromium on the host and does
 the slow platform waits (cohort responses, ~6 min imaging import, FL training) **off-camera** between them, reusing
 `tests/e2e_smoke.py`'s wait functions. Prerequisites: stack up, Playwright's browser (`uv run playwright install
-chromium`), ffmpeg on PATH, and ideally the demo users (created in the dev Keycloak realm) — `make demo-users` (reads
+chromium`; ffmpeg comes with the dev group as imageio-ffmpeg's static build, and `FFMPEG=<path>` picks another), and ideally the demo users (created in the dev Keycloak realm) — `make demo-users` (reads
 `DEMO_RESEARCHER_PASSWORD` / `DEMO_ADMIN_PASSWORD` / `DEMO_TRUST_ADMIN_PASSWORD` from env, never committed) then
 restart flip-api so seeding grants their roles; without them the recorder falls back to the well-known admin for both
 parts, and says so on camera. Segment 2 is the demo Trust Admin approving on **My Trust** for the first trust; the
@@ -361,22 +365,45 @@ screencast overlays (they survive navigations), the pointer a page-injected arro
 Useful `DEMO_ARGS`: `--app ehr` (record the tabular EHR risk-prediction tutorial: the project is created with imaging
 off and the XNAT segment is skipped), `--app spleen` (record the 3D spleen segmentation tutorial instead of chest
 X-ray; pair with `--data-enrichment-cwd/-cmd` for the off-camera label upload, same contract as `e2e_smoke`),
-`--publish-segmentations` (republish those NIfTI labels as DICOM-SEG ROI collections via
+`--app prostate` (the prostate MRI zonal segmentation tutorial: Flower only, so `--fl-backend flower`; a backend an app
+lacks is refused before the take starts), `--publish-segmentations` (republish those NIfTI labels as DICOM-SEG ROI collections via
 `flip-api/tests/xnat_seg_upload.py` so segment 3 shows the segmentation overlaid in OHIF — dcmqi in Docker for the
-conversion, the viewer's own `PUT /xapi/roi/…?type=SEG` for the upload; `--seg-limit` caps how many sessions per trust
-are converted), `--skip-xnat`, `--project-id <uuid> --from-segment <n>` (iterate on later segments without re-running
-the pull; `--model-id` for 5–6), `--keep-workspace` (a fresh run otherwise first deletes every project the demo
+conversion, the viewer's own `PUT /xapi/roi/…?type=SEG` for the upload, signed by the kit's service account, which owns the
+project; `--seg-limit` caps how many sessions per trust
+are converted; the label, collection name and source scan come from the app's profile, so the prostate SEG is built
+from the T2W its masks are drawn on, XNAT scan 1 (scans are numbered by SeriesNumber, and a pulled study's scans carry
+no type or description); `--seg-segment-label`, `--seg-collection-name` and `--seg-scan-id` override them; on a stack with offset ports, name each trust's XNAT loopback URL with a
+repeatable `--seg-xnat-url`, or the upload goes to the default stack's ports), `--skip-xnat`, `--project-id <uuid> --from-segment <n>` (iterate on later segments without re-running
+the pull; `--model-id` for 5–6; `--to-segment <n>` stops after segment n, so `--from-segment 3 --to-segment 3` re-records one segment and
+leaves the cut unassembled), `--keep-workspace` (a fresh run otherwise first deletes every project the demo
 researcher owns outside the demo catalogue, then seeds that catalogue (`make seed-demo-projects`) as the researcher, so
 each take opens on the same workspace of its own projects; never for the fallback admin. A catalogue seeded earlier
-under another owner is only reported: `make seed-demo-projects EXTRA_ARGS=--cleanup` once to re-seed it), `--keep-project <uuid>` (repeatable: reset as usual but spare that project, e.g. the spleen project MONAI Label points at), `--trusts GSTT`, `--fl-backend flower`, `--ui-url`, `--video-scale 1` (fast drafts;
-the default 3 records the 1280x800 viewport at 3840x2400). Segment mp4s, `state.json` and the final cut land under
+under another owner is only reported: `make seed-demo-projects EXTRA_ARGS=--cleanup` once to re-seed it; the catalogue
+queries the x-ray and spleen cohorts, so both trusts need `cxr_project`, seeded at bring-up, and `spleen_project`,
+whose DICOM is regenerated rather than published: `make -C fl-tutorials seed-spleen KIT=<CODE>` per trust; its x-ray
+query needs the OMOP core vocabulary loaded, unlike the smoke's `query_novocab.sql`), `--keep-project <uuid>` (repeatable: reset as usual but spare that project, e.g. the spleen project MONAI Label points at), `--trusts GSTT`, `--fl-backend flower`, `--ui-url`, `--viewport` and `--video-scale 1` (fast drafts;
+the defaults lay FLIP out at 1512x850, a 14-inch MacBook Pro's Chrome window, and record it at 2×: 3024x1700, 16:9). Segment mp4s, `state.json` and the final cut land under
 `flip-api/demo-video/` (gitignored); the final mp4 is named for the recorded app (`flip-demo-xray.mp4` /
-`flip-demo-spleen.mp4`), and a failed segment leaves a `*.failure.png` of the page beside its mp4. The spleen take:
+`flip-demo-spleen.mp4`), and a failed segment leaves a `*.failure.png` of the page beside its mp4. Segment 3 signs in to XNAT as the kit's
+`XNAT_ADMIN_USER`, which holds no data access (FLIP#1569), so the recorder first adds it to the demo project's
+Members through the kit's service account, as imaging-api adds a person. Segment 2 approves at that same trust,
+the one whose kit publishes `--xnat-url`; the other trusts follow by code. The spleen take:
 
 ```bash
 make -C flip-api demo_video DEMO_ARGS="--app spleen --publish-segmentations \
   --data-enrichment-cwd ../fl-tutorials/datasets/spleen \
   --data-enrichment-cmd 'uv run --no-project --with ../../../flip-utils python upload_spleen_labels_to_xnat.py --flip-project-id \"\$\$FLIP_PROJECT_ID\" --labels-dir ../../data/spleen/images'"
+```
+
+The prostate take needs the PI-CAI cohort seeded on the trusts (`make -C trust seed-trusts PROJECTS="cxr_project
+prostate_project"`), its labels (`make -C fl-tutorials download-prostate-data FOLDS=0`), a Flower hub (`FL_BACKEND=flower`
+in its env file, which `make restart-no-trust` reads) and
+`XNAT_USER` / `XNAT_PASS` exported. The enrichment command is `e2e_smoke_prostate`'s:
+
+```bash
+make -C flip-api demo_video DEMO_ARGS="--app prostate --fl-backend flower --publish-segmentations \
+  --data-enrichment-cwd ../fl-tutorials/datasets/prostate \
+  --data-enrichment-cmd 'uv run --no-project --with ../../../flip-utils python upload_prostate_labels_to_xnat.py --flip-project-id \"\$\$FLIP_PROJECT_ID\" --labels-dir ../../data/prostate/labels --zonal-labels-dir ../../data/prostate/zonal_labels --xnat-url http://127.0.0.1:18105 --xnat-url http://127.0.0.1:18107 --require-full-coverage'"
 ```
 
 XNAT is reached from Python by IPv4 literal (`--xnat-url`, default `http://127.0.0.1:18105`). Before segment 3 the recorder waits for the XNAT project's container
@@ -392,7 +419,7 @@ Auth, email, and the model-file upload/scan pipeline. The cross-cutting keys
 [`AGENTS.md`](../AGENTS.md#key-environment-variables); FL knobs live in
 [`../fl-services/AGENTS.md`](../fl-services/AGENTS.md).
 
-- Database auth — In production (`ENV=production`) flip-api authenticates to Postgres through **RDS Proxy** using a short-lived AWS IAM auth token minted per-connection by a SQLAlchemy `do_connect` hook in `flip_api/db/database.py` (passwordless engine URL, `sslmode=require`, `pool_pre_ping` + `pool_recycle`). The proxy reaches RDS with the rotating RDS-managed master secret it re-reads natively, so the app holds no static DB credential and secret rotation causes no outage. Dev (`ENV=development`) uses the static `POSTGRES_PASSWORD` from the environment. There is no separate toggle — the path is selected by `ENV`.
+- Database auth — In production (`ENV=production`) flip-api authenticates to the RDS instance with a short-lived AWS IAM auth token minted per-connection by a SQLAlchemy `do_connect` hook in `flip_api/db/database.py` (passwordless engine URL, `sslmode=verify-full` against the RDS CA bundle the Dockerfile adds to the image, `pool_pre_ping` + `pool_recycle`). It logs in as its own role `flip_api`, not the RDS master user, and its sessions act as `flip_owner`, which owns the schema (so `current_user` is `flip_owner`): `db/app_role.sql` creates both roles and hands the schema over, and Terraform runs it as a one-shot task (`deploy/aws/db_app_role.tf`, FLIP#2456). The app holds no static DB credential, so rotation of the master secret causes no outage (FLIP#556). Dev (`ENV=development`) uses the static `POSTGRES_PASSWORD` from the environment. There is no separate toggle — the path is selected by `ENV`.
 - `FL_KITS_URI` — where the pre-provisioned FL participant kits live, for building a trust's downloadable kit (FLIP#1852): a directory or `s3://bucket/prefix` that holds `net-N/`. Dev compose mounts `FL_PROVISIONED_DIR` read-only at `/fl-kits`; Terraform sets it to the kit bucket prefix of the active backend's kit date (`locals.tf`). Unset, every kit download is a 409. The kit's hub-shared block is read from flip-api's own environment (`HUB_SHARED_ENV_KEYS`; `AES_KEY_BASE64` from the key it decrypts with), and a production hub missing one refuses to issue kits. The first `POST /trust/{trust_id}/kit` mints the trust's keys (a full kit, `KEYS_ISSUED` + `KIT_DOWNLOADED` in `trusts_audit`); later ones are update kits without keys; `POST .../kit/rotate` reissues them and cuts the old key off at once. Gate: trust-scoped `CAN_MANAGE_TRUST_KIT` (Trust Admin) or `CAN_ACCESS_ADMIN_PANEL`. `POST /admin/trusts` mints no keys. Nothing is stored: no kit, passphrase or plaintext key.
 - `ENFORCE_MFA` — `true` (the `Settings` default; do **not** set in `.env*` files for stag/prod) gates every authenticated route on TOTP enrolment via the app-layer MFA check in `verify_token`. The dev override lives in `deploy/compose/compose.development.yml` (`ENFORCE_MFA=false`) so local development doesn't force enrolment on a burner authenticator app. Prod compose (`compose.prod.yml`) passes `ENFORCE_MFA=${ENFORCE_MFA:-true}` so the env var can be overridden from `.env.stag`/`.env.prod` for testing, but falls back to the secure `true` default when unset. Left unset in `.env.development.example` (a commented-out line only) and absent from AWS Secrets Manager — the Settings default (`true`) is the canonical secure anchor. The UI mirrors this flag from `/users/me/mfa/status` and skips the enrolment redirect when it's false. Parsing fails closed: `false`/`0`/`no`/`off` (trimmed, any case) are the only values that turn MFA off; `true`/`1`/`yes`/`on`, empty and unset keep it on, and any other value keeps it on with a startup warning naming the value.
 - `AUTO_UPGRADE_TARGET_RELEASE` — the release trusts with automatic upgrades on are moved to (FLIP#1644), a stable `vX.Y.Z` or a staging candidate `vX.Y.Z-dev.N` (FLIP#2173; Terraform admits the candidate on staging only); anything else is a boot-time `ValidationError`, and empty/unset means the release the hub itself runs (`auto_upgrade.target_release`). Staging sets it, because its hub runs `sha-` builds and would otherwise offer no target; production sets it only to hold a release back. Reaches ECS through `var.AUTO_UPGRADE_TARGET_RELEASE` (omitted from the task env when empty, like `ENFORCE_MFA`) and the GitHub environment variable of the same name.

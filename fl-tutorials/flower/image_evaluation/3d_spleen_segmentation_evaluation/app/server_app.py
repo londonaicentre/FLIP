@@ -49,7 +49,7 @@ def main(grid: Grid, context: Context, flip: FLIP = FLIP()) -> None:
     #
     # ``flip-job-dir`` is injected as a run-config override by the FL API at
     # submission time and points at the app directory on the shared volume,
-    # where the uploaded .pt checkpoint lives next to config.toml and the app
+    # where the uploaded checkpoint lives next to config.toml and the app
     # sources. ``checkpoint`` is the checkpoint filename within that directory.
     # ------------------------------------------------------------------
     app_dir = run_config.get("flip-job-dir")

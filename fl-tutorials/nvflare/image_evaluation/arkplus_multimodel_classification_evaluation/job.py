@@ -31,7 +31,7 @@ The checkpoints stay server-side in both modes — ``EvaluationModelLocator`` lo
 ``GlobalModelEval`` broadcasts each one as its own named ``validate`` task; the evaluator scores the
 broadcast weights and caches scores across tasks for the DeLong comparison (see
 ``app_files/evaluator.py``). This matches the production platform, where the FL API de-bundles the
-``.pt`` files onto the hub staging volume and clients never receive them. Both modes go through FLARE's
+checkpoint files onto the hub staging volume and clients never receive them. Both modes go through FLARE's
 :meth:`Recipe.execute`, which consumes ``--export``/``--export-dir`` from ``sys.argv`` itself (it strips
 them before this script's own ``argparse`` runs) and exports-or-runs accordingly — so there is no
 separate ``--export`` branch here.

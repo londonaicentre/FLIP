@@ -38,6 +38,22 @@ ifeq ($(origin KIT_FILE),undefined)
 KIT_FILE := $(call kit_file,,$(KIT))
 endif
 -include $(KIT_FILE)
+# Orthanc's plain HTTP, on the host's loopback only: PACS_UI_PORT is web-proxy's HTTPS listener for its UI,
+# which is not up before the XNAT stack (FLIP#2549). PACS_UI_PORT + 10000 unless the kit sets it, as
+# XNAT_LOOPBACK_PORT is for xnat-web. Exported for the compose files, which read it.
+export PACS_LOOPBACK_PORT := $(or $(PACS_LOOPBACK_PORT),$(if $(PACS_UI_PORT),$(shell expr $(PACS_UI_PORT) + 10000 2>/dev/null)))
+ifneq ($(strip $(PACS_UI_PORT)$(PACS_LOOPBACK_PORT)),)
+ifeq ($(shell [ "$(PACS_LOOPBACK_PORT)" -ge 1 ] 2>/dev/null && [ "$(PACS_LOOPBACK_PORT)" -le 65535 ] && echo ok),)
+$(error PACS_LOOPBACK_PORT is '$(PACS_LOOPBACK_PORT)' (PACS_UI_PORT is '$(PACS_UI_PORT)'), not a port: set PACS_UI_PORT to a port below 55536, or PACS_LOOPBACK_PORT to a free one, in $(or $(KIT_FILE),the kit file))
+endif
+endif
+# MONAI_LABEL_PORT is web-proxy's HTTPS listener, and the https viewer blocks an http MONAI Label as
+# mixed content, so a kit's old http address is refused rather than left to fail in the browser (FLIP#2549).
+ifeq ($(strip $(MONAI_LABEL)),true)
+ifneq ($(filter http://%,$(strip $(MONAI_LABEL_PUBLIC_URL))),)
+$(error MONAI_LABEL_PUBLIC_URL is $(strip $(MONAI_LABEL_PUBLIC_URL)), but web-proxy serves MONAI Label over https: set it to $(patsubst http://%,https://%,$(strip $(MONAI_LABEL_PUBLIC_URL))) in $(or $(KIT_FILE),the kit file))
+endif
+endif
 include ../deploy/data_root.mk
 
 # The fl-client runs researcher code, so it never holds the trust-internal key: it gets this
@@ -339,7 +355,7 @@ define rebind_monailabel_archive
 	$(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) up -d --force-recreate --no-deps monailabel
 endef
 
-MONAI_LABEL_STATUS_MSG :=$(if $(MONAILABEL_OVERRIDE),🧠 MONAI Label on — serving $(or $(strip $(MONAI_LABEL_MODELS)),deepedit) at $(or $(strip $(MONAI_LABEL_PUBLIC_URL)),http://localhost:$(or $(strip $(MONAI_LABEL_PORT)),8030)),)
+MONAI_LABEL_STATUS_MSG :=$(if $(MONAILABEL_OVERRIDE),🧠 MONAI Label on — serving $(or $(strip $(MONAI_LABEL_MODELS)),deepedit) at $(or $(strip $(MONAI_LABEL_PUBLIC_URL)),https://localhost:$(or $(strip $(MONAI_LABEL_PORT)),8030)),)
 
 # TRUST_NAME (passed to trust-api for display/logging) prefers the kit's
 # registered name, falling back to the assigned slot then the CODE so a
@@ -1246,9 +1262,9 @@ omop-db-roles: wait-omop-db
 
 wait-pacs:
 	$(require_kit)
-	@echo "⏳ Waiting for Orthanc ($(KIT)) on 127.0.0.1:$(PACS_UI_PORT)..."
+	@echo "⏳ Waiting for Orthanc ($(KIT)) on 127.0.0.1:$(PACS_LOOPBACK_PORT)..."
 	@for i in $$(seq 1 60); do \
-	  curl -fs -u "$(ORTHANC_USERNAME):$(ORTHANC_PASSWORD)" "http://127.0.0.1:$(PACS_UI_PORT)/system" >/dev/null 2>&1 && exit 0; \
+	  curl -fs -u "$(ORTHANC_USERNAME):$(ORTHANC_PASSWORD)" "http://127.0.0.1:$(PACS_LOOPBACK_PORT)/system" >/dev/null 2>&1 && exit 0; \
 	  sleep 2; \
 	done; echo "❌ Orthanc ($(KIT)) not ready after 120s — docker logs $(call trust_container,orthanc)"; exit 1
 
@@ -1277,7 +1293,7 @@ else
 	else \
 	  $(MAKE) seed-omop KIT=$(KIT) HUB=$(HUB) PROJECTS="$(PROJECTS)" SOURCE_TRUST=$(SOURCE_TRUST) SOURCE_TRUST_IS_DEFAULT=$(SOURCE_TRUST_IS_DEFAULT) || exit 1; \
 	fi; \
-	if curl -fs --max-time 30 -u "$(ORTHANC_USERNAME):$(ORTHANC_PASSWORD)" "http://127.0.0.1:$(PACS_UI_PORT)/statistics" 2>/dev/null \
+	if curl -fs --max-time 30 -u "$(ORTHANC_USERNAME):$(ORTHANC_PASSWORD)" "http://127.0.0.1:$(PACS_LOOPBACK_PORT)/statistics" 2>/dev/null \
 	    | grep -Eq '"CountStudies"[[:space:]]*:[[:space:]]*[1-9]'; then \
 	  echo "✅ PACS ($(KIT)) already holds studies, left as they are (re-seed: make -C trust seed-orthanc KIT=$(KIT) CLEAR=1)"; \
 	else \
@@ -1389,7 +1405,7 @@ seed-orthanc:
 	$(refuse_seed_when_off)
 	$(note_shared_partition)
 	$(ORTHANC_CMD) seed-orthanc TRUST_INDEX=$(TRUST_NUM) SOURCE_TRUST=$(SOURCE_TRUST) \
-	  PACS_UI_PORT=$(PACS_UI_PORT) \
+	  PACS_LOOPBACK_PORT=$(PACS_LOOPBACK_PORT) \
 	  ORTHANC_USERNAME=$(ORTHANC_USERNAME) ORTHANC_PASSWORD='$(ORTHANC_PASSWORD)' \
 	  PROJECTS="$(PROJECTS)" \
 	  $(if $(DICOM_SOURCE),DICOM_SOURCE=$(DICOM_SOURCE)) $(if $(TABLES_DIR),TABLES_DIR=$(TABLES_DIR)) \
@@ -1431,7 +1447,7 @@ unseed-orthanc:
 	$(refuse_seed_when_off)
 	$(note_shared_partition)
 	$(ORTHANC_CMD) unseed-orthanc TRUST_INDEX=$(TRUST_NUM) SOURCE_TRUST=$(SOURCE_TRUST) \
-	  PACS_UI_PORT=$(PACS_UI_PORT) \
+	  PACS_LOOPBACK_PORT=$(PACS_LOOPBACK_PORT) \
 	  ORTHANC_USERNAME=$(ORTHANC_USERNAME) ORTHANC_PASSWORD='$(ORTHANC_PASSWORD)' \
 	  PROJECTS="$(PROJECTS)" \
 	  $(if $(TABLES_DIR),TABLES_DIR=$(TABLES_DIR)) $(if $(IS_DRY_RUN),DRY_RUN=1)

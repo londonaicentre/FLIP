@@ -255,8 +255,8 @@ them, and the tutorial matches them by exact string against the ``LESIONS`` map 
    :caption: ``fl-tutorials/nvflare/image_segmentation/3d_spleen_segmentation/query.sql``
 
 The query is short because there is nothing to pivot. A segmentation mask is a 3D volume and OMOP has no column for
-one, so the query only names the studies (``modality_concept_id = 4300757`` is *Computed tomography*) and lets
-``SELECT *`` carry ``accession_id`` through. The masks reach the model separately: they are uploaded into XNAT
+one, so the query only names the studies (``modality_concept_id = 4300757`` is *Computed tomography*), returning
+the ``person_id`` and ``accession_id`` of each. The masks reach the model separately: they are uploaded into XNAT
 alongside the converted images during :doc:`data enrichment </user-guides/user-data-enrichment>`.
 
 This gives a simple test for a new app:

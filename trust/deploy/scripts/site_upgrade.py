@@ -132,7 +132,7 @@ _SITE_IMAGE_PINS = {
     "orthanc": "ORTHANC_TAG",
     "xnat-web": "XNAT_TAG",
     "xnat-db": "XNAT_TAG",
-    "xnat-nginx": "XNAT_TAG",
+    "web-proxy": "XNAT_TAG",
 }
 _FL_CLIENT_IMAGE = {"nvflare": "flare-fl-client", "flower": "flower-supernode"}
 

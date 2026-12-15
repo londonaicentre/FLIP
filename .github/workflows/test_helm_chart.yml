@@ -230,8 +230,7 @@ jobs:
         run: |
           helm template trust-release trust/deploy/helm/ --set flClient.kitHostPath=/opt/flip/fl-kit \
             --set monailabel.enabled=true \
-            --set monailabel.publicUrl=http://node.example.com:30030 \
-            --set 'monailabel.allowedIngressCIDRs[0]=10.0.0.0/8' > /tmp/monailabel.yaml
+            --set monailabel.publicUrl=https://node.example.com:30445 > /tmp/monailabel.yaml
           if ! grep -q "flip-trust.*-monailabel" /tmp/monailabel.yaml; then
             echo "::error::monailabel resources did not render with monailabel.enabled=true"
             exit 1
@@ -772,6 +771,14 @@ jobs:
           done
           echo "the staging pod was not removed" >&2; exit 1
 
+      # web-proxy is built from this checkout, so the install runs this PR's listeners rather than the
+      # published :stag ones, and a new or changed listener is tested before its image is published.
+      - name: Build web-proxy into the cluster
+        run: |
+          nginx_version=$(sed -n 's/^NGINX_VERSION=//p' trust/xnat/.env)
+          docker build -q --build-arg NGINX_VERSION="${nginx_version}" -t flip-ci/web-proxy:ci trust/xnat/nginx
+          kind load docker-image flip-ci/web-proxy:ci --name flip-helm-test
+
       # The trust-seed hook installs its loaders from FLIP at trustData.seed.sourceRef (a GitHub
       # source archive), so the install must point it at the commit under test — the chart
       # default, the ref of the :stag test images, would seed with develop's loaders, not this
@@ -787,7 +794,10 @@ jobs:
             -f trust/deploy/helm/ci/test-values.yaml \
             --set secrets.existingName=flip-trust-secrets \
             --set trustApi.env.CENTRAL_HUB_API_URL=http://test-hub.example.com/api \
-            --set trustData.seed.sourceRef="${SEED_REF}"
+            --set trustData.seed.sourceRef="${SEED_REF}" \
+            --set webProxy.image.repository=flip-ci/web-proxy \
+            --set webProxy.image.tag=ci \
+            --set webProxy.image.pullPolicy=Never
 
       - name: Check pod status
         run: |

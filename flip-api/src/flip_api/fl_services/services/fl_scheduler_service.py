@@ -51,6 +51,7 @@ from flip_api.fl_services.services.fl_service import (
     abort_job,
     bundle_flower_application,
     bundle_nvflare_application,
+    disable_retired_clients,
     fl_api_is_serving,
     get_bundle_urls,
     start_training,
@@ -1002,6 +1003,9 @@ def prepare_and_start_training(model_id: UUID, fl_job_id: UUID, trust_ids: list[
         slot_names = list(
             session.exec(select(FLKitSlot.slot_name).where(col(FLKitSlot.assigned_to_trust_id).in_(trust_ids))).all()
         )
+
+        if fl_backend == FLBackend.NVFLARE:
+            disable_retired_clients(session, net_details.endpoint)
 
         # An offline trust does not stop the submission (#1133): the backend waits for it.
         offline_slots = unavailable_clients(slot_names, net_details.endpoint)

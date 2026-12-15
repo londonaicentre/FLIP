@@ -59,19 +59,20 @@ class SegUploadError(RuntimeError):
     """A step of the conversion/upload pipeline failed unrecoverably."""
 
 
-def kit_admin_password(xnat_url: str, trust_dir: Path = TRUST_DIR) -> str | None:
-    """The XNAT administrator's password of the dev trust whose XNAT answers at ``xnat_url``.
+def kit_values(xnat_url: str, trust_dir: Path = TRUST_DIR) -> dict[str, str] | None:
+    """The kit of the dev trust whose XNAT answers at ``xnat_url``.
 
-    Each kit mints its own (FLIP#1413), so the trust is found by the port, as ``trust/xnat/Makefile``
-    resolves them: its web port (``XNAT_WEB_PORT``, else ``XNAT_PORT``) or xnat-web's loopback port
-    (``XNAT_LOOPBACK_PORT``, else the web port + 10000).
+    Each kit mints its own XNAT logins (FLIP#1413), so the trust is found by the port, as
+    ``trust/xnat/Makefile`` resolves them: its web port (``XNAT_WEB_PORT``, else ``XNAT_PORT``) or
+    xnat-web's loopback port (``XNAT_LOOPBACK_PORT``, else the web port + 10000).
 
     Args:
         xnat_url (str): Base URL of the trust's XNAT, e.g. http://127.0.0.1:18105.
         trust_dir (Path): Directory holding the ``.env.<CODE>.development`` kit files.
 
     Returns:
-        str | None: The kit's ``XNAT_ADMIN_PASSWORD``, or None when no kit publishes that port.
+        dict[str, str] | None: The kit's settings, with its trust code under ``_KIT_CODE`` (the ``<CODE>``
+        of its file name), or None when no kit publishes that port.
     """
     port = str(urlparse(xnat_url).port)
     for kit in sorted(trust_dir.glob(".env.*.development")):
@@ -81,8 +82,59 @@ def kit_admin_password(xnat_url: str, trust_dir: Path = TRUST_DIR) -> str | None
         web = values.get("XNAT_WEB_PORT") or values.get("XNAT_PORT")
         loopback = values.get("XNAT_LOOPBACK_PORT") or (str(int(web) + 10000) if web and web.isdigit() else None)
         if port in (web, loopback):
-            return values.get("XNAT_ADMIN_PASSWORD")
+            values["_KIT_CODE"] = kit.name.split(".")[2]
+            return values
     return None
+
+
+def kit_admin_password(xnat_url: str, trust_dir: Path = TRUST_DIR) -> str | None:
+    """The kit's ``XNAT_ADMIN_PASSWORD`` for the XNAT at ``xnat_url`` (see :func:`kit_values`)."""
+    values = kit_values(xnat_url, trust_dir)
+    return values.get("XNAT_ADMIN_PASSWORD") if values else None
+
+
+def kit_service_login(xnat_url: str, trust_dir: Path = TRUST_DIR) -> tuple[str, str] | None:
+    """The kit's XNAT service account for the XNAT at ``xnat_url``, the account that owns FLIP's projects.
+
+    XNAT keeps site administration apart from data access, and FLIP's administrator holds only the former
+    (FLIP#1569), so the projects the imaging import makes are visible to the service account alone.
+
+    Returns:
+        tuple[str, str] | None: ``(XNAT_SERVICE_USER, XNAT_SERVICE_PASSWORD)``, or None when no kit
+        publishes that port or it carries no service account.
+    """
+    values = kit_values(xnat_url, trust_dir) or {}
+    user, password = values.get("XNAT_SERVICE_USER"), values.get("XNAT_SERVICE_PASSWORD")
+    return (user, password) if user and password else None
+
+
+def grant_member(xnat_url: str, service_login: tuple[str, str], flip_project_id: str, username: str) -> str | None:
+    """Add ``username`` to the Members of the XNAT project mirroring a FLIP project, as the trust adds people.
+
+    imaging-api grants a person a project the same way (``PUT .../users/Members/<user>``, signed by the
+    service account), so the demo's administrator sees the one project it shows and nothing more.
+
+    Args:
+        xnat_url (str): Base URL of the trust's XNAT.
+        service_login (tuple[str, str]): The kit's service account (:func:`kit_service_login`).
+        flip_project_id (str): FLIP project UUID.
+        username (str): XNAT user to add.
+
+    Returns:
+        str | None: The XNAT project id, or None while the import has not made the project yet.
+
+    Raises:
+        SegUploadError: If XNAT refuses the membership.
+    """
+    xnat = requests.Session()
+    xnat.auth = service_login
+    project_id = find_project(xnat, xnat_url, flip_project_id)
+    if not project_id:
+        return None
+    resp = xnat.put(f"{xnat_url}/data/projects/{project_id}/users/Members/{username}", timeout=60)
+    if resp.status_code >= 300:
+        raise SegUploadError(f"adding {username} to {project_id}'s Members failed with HTTP {resp.status_code}")
+    return project_id
 
 
 def _log(message: str) -> None:
@@ -292,6 +344,10 @@ def process_experiment(
     scans = xnat.get(f"{xnat_url}/data/experiments/{experiment_id}/scans?format=json", timeout=120)
     scans.raise_for_status()
     for scan in scans.json()["ResultSet"]["Result"]:
+        # XNAT numbers a session's scans by DICOM SeriesNumber; type and series_description stay empty
+        # on a pulled study, so the number is the only thing that tells the series apart.
+        if args.scan_id and str(scan["ID"]) != args.scan_id:
+            continue
         scan_uri = str(scan["URI"])
         label_name = _label_file(xnat, xnat_url, scan_uri, args.label_prefix)
         if not label_name:
@@ -318,7 +374,8 @@ def process_experiment(
             _log(f"    ✅ {experiment_id} ({slices} slices) → {collection_id}")
             return True
 
-    _log(f"    ↷ {experiment_id}: no {args.label_prefix}*.nii.gz in any scan")
+    scope = f"scan {args.scan_id}" if args.scan_id else "scan"
+    _log(f"    ↷ {experiment_id}: no {args.label_prefix}*.nii.gz in any {scope}")
 
     return False
 
@@ -329,11 +386,13 @@ def process_xnat(xnat_url: str, args: argparse.Namespace) -> int:
     Returns:
         int: Number of sessions that got a collection.
     """
-    password = args.xnat_password or kit_admin_password(xnat_url)
-    if not password:
-        raise SegUploadError(f"no XNAT admin password for {xnat_url}: pass --xnat-password or set XNAT_ADMIN_PASSWORD")
+    # The service account owns the project, so it publishes unless a login is given.
+    login = (args.xnat_username, args.xnat_password) if args.xnat_username and args.xnat_password else None
+    login = login or kit_service_login(xnat_url)
+    if not login:
+        raise SegUploadError(f"no XNAT login for {xnat_url}: no kit publishes it; pass --xnat-username/--xnat-password")
     xnat = requests.Session()
-    xnat.auth = (args.xnat_username, password)
+    xnat.auth = login
     project_id = find_project(xnat, xnat_url, args.flip_project_id)
     if not project_id:
         _log(f"  ↷ {xnat_url}: no project with secondary_ID={args.flip_project_id}")
@@ -369,17 +428,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help=f"Trust XNAT base URL; repeatable (default: {' '.join(DEFAULT_XNAT_URLS)})",
     )
-    parser.add_argument("--xnat-username", default=os.environ.get("XNAT_ADMIN_USER", "flipAdmin"))
+    parser.add_argument("--xnat-username", help="XNAT login to publish as, with --xnat-password")
     parser.add_argument(
         "--xnat-password",
-        default=os.environ.get("XNAT_ADMIN_PASSWORD"),
-        help="Default: each XNAT's own, from the dev kit that publishes its port",
+        help="Default: each XNAT's service account, which owns the project, from the dev kit that publishes its port",
     )
     parser.add_argument("--label-prefix", default="label_", help="Filename prefix of the NIfTI labels")
+    parser.add_argument(
+        "--scan-id",
+        default=None,
+        help=(
+            "Only convert the scan with this XNAT scan id (its DICOM SeriesNumber), for sessions whose scans all "
+            "carry the same label but only one series matches its grid (prostate: 1, the T2W). Default: every scan"
+        ),
+    )
     parser.add_argument("--segment-label", default="Spleen", help="Anatomical label encoded in the SEG")
     parser.add_argument(
         "--collection-name",
-        default="Spleen segmentation",
+        default="Reference annotation",
         help="SeriesDescription of the SEG — the name the viewer's Masks > Import dialog lists",
     )
     parser.add_argument("--collection-label", default="SEG", help="XNAT assessor label prefix")

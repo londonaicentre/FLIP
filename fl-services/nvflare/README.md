@@ -167,14 +167,16 @@ Once your network is provisioned, test it by bringing it up standalone (no hub/t
 Every server and client kit carries [`provision/authorization.json`](./provision/authorization.json) as its
 `local/authorization.json.default`, in place of NVFLARE's default, which gives `project_admin` every right.
 FLIP's hub is the only `project_admin`, and its fl-api sends only `submit_job` (with custom code),
-`list_jobs`, `get_job_meta`, `check_status` and `abort_job`, so the policy grants those and refuses the rest:
+`list_jobs`, `get_job_meta`, `check_status`, `abort_job` and `disable_client` (for the slot of a deleted
+trust, FLIP#2550), so the policy grants those and refuses the rest:
 
 | Right | NVFLARE's default | FLIP's default |
 |---|---|---|
 | `submit_job`, `byoc`, `abort_job`, view (`list_jobs`, `get_job_meta`, `check_status`, …) | allowed | allowed |
 | shell commands: `ls`, `cat`, `pwd`, `grep`, `head`, `tail` | allowed | refused |
 | `download_job`, `clone_job`, `delete_job` and the rest of `manage_job` | allowed | refused |
-| operate: `shutdown`, `restart`, `remove_client`, `sys_info`, … | allowed | refused |
+| `disable_client` | allowed | allowed |
+| the rest of operate: `shutdown`, `restart`, `remove_client`, `enable_client`, `sys_info`, … | allowed | refused |
 | any other role | per NVFLARE's default | nothing |
 
 Study commands are unaffected: NVFLARE checks them against the certificate's role, not this policy. Each site
@@ -191,13 +193,25 @@ make -C fl-services/nvflare apply-kit-defaults NET_NUMBER=<N> [HUB=stag|prod]   
 
 It rewrites only `local/authorization.json.default` (and a `start.sh` that still backgrounds FLARE) in the
 server kit and every client kit; nothing in a kit is signed. In development, restart the FL server and
-clients. On a deployed hub the workspace must hold the current kits (the ones under the hub's `FLARE_KIT_DATE`),
-then:
+clients. On a deployed hub the workspace must hold every kit in S3 under the hub's `FLARE_KIT_DATE`, then:
 
-1. `make -C fl-services/nvflare upload-kits-to-s3 HUB=<env>` (a dry run until `DRY_RUN=0`).
+1. `make -C fl-services/nvflare upload-kits-to-s3 HUB=<env>` (a dry run until `DRY_RUN=0`). It syncs with
+   `--delete`, and refuses to upload anything when that would delete an object in S3, listing those objects.
 2. The FL server: re-sync its kit to EFS (`deploy/aws/scripts/reset-fl-server-local.sh`) and restart it.
 3. Each trust: its normal kit update (`install-kit` with an update kit, the EC2 root's `stage-kit`, or the
    Helm `stage-kit` / `kit-secret`), then a client restart. Until then that trust keeps the policy it had.
+
+Only the FL server checks `disable_client`, so for that right the server kit is enough, and no workspace is
+needed. Copy the policy over the server kit's file, then do step 2:
+
+```sh
+aws s3 cp fl-services/nvflare/provision/authorization.json \
+  s3://<AICENTRE_BUCKET_NAME>/fl-flare-participant-kits/<FLARE_KIT_DATE>/net-1/services/fl-server-net-1/local/authorization.json.default
+```
+
+The file is the whole policy, so a server still on NVFLARE's permissive default gets FLIP's policy with it. Until
+the server has it, it refuses every retired slot: `delete-trust` warns, and the hub logs an error before each job.
+
 `fl-api-base/tests/provision/` evaluates the policy with NVFLARE's own authorizer.
 
 ### Onboarding a new client onto an existing network
@@ -292,6 +306,8 @@ aws s3 cp provision/workspace-<env>/net-<N>/state/cert.json \
 > `aws s3 sync --delete` over the **whole** `net-<N>/` prefix, so unless your local
 > workspace is a complete, byte-identical copy of everything in S3 (a fresh checkout
 > is not), it will **delete or overwrite the live kits of already-onboarded trusts**.
+> It refuses a sync that would delete an object in S3 unless given `ALLOW_S3_DELETE=1`,
+> but it still overwrites any kit the workspace holds a different copy of.
 > Reserve it for full (re-)provisions in a maintenance window.
 
 > ⚠️ Do **not** add a client by appending it to the project YAML and re-running

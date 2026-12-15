@@ -95,6 +95,14 @@ class TestSelectAccessions:
         assert seed.select_accessions([], 1) == []
 
 
+class TestDefaultOrthancUrl:
+    def test_is_orthancs_loopback_port(self, seed, monkeypatch):
+        """PACS_UI_PORT is web-proxy's HTTPS listener; Orthanc's own HTTP is on PACS_LOOPBACK_PORT (FLIP#2549)."""
+        monkeypatch.setenv("PACS_UI_PORT", "8042")
+        monkeypatch.setenv("PACS_LOOPBACK_PORT", "18042")
+        assert seed.default_orthanc_url() == "http://127.0.0.1:18042"
+
+
 class TestRequireEnv:
     def test_returns_the_value(self, seed, monkeypatch):
         monkeypatch.setenv("PACS_UI_PORT", "8042")

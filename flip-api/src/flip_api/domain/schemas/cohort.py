@@ -45,6 +45,8 @@ class OmopCohortResultsResponse(BaseModel):
     """Response model for OMOP cohort results."""
 
     record_count: int = Field(..., alias="recordCount")
+    # See AggregatedCohortStats.subject_count.
+    subject_count: int | None = Field(default=None, alias="subjectCount")
     trusts_results: list[OMOPResult] = Field(..., alias="trustsResults")
     # Per-trust signals so the UI can distinguish "responded with 0", "errored"
     # and "still running" — see AggregatedCohortStats for the threat model.

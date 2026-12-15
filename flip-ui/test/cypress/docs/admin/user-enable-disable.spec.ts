@@ -21,6 +21,7 @@ describe("docs: enable / disable user", () => {
         cy.intercept("GET", "/users/**/permissions", { fixture: "user/getPermissions" });
         cy.intercept("GET", "/users?pageNumber=1&pageSize=20", { fixture: "user/getUsers" });
         cy.intercept("GET", "/roles", { fixture: "user/getRoles" });
+        cy.intercept("GET", "/users/*/projects", { fixture: "user/getUserProjects" });
         cy.intercept("PUT", "/users/**", { statusCode: 200 }).as("toggleUser");
 
         cy.visit("/admin/users");
@@ -29,15 +30,20 @@ describe("docs: enable / disable user", () => {
         // Disable an active user.
         cy.getBySel("user").contains("Researcher User").demoClick();
         cy.demoPause();
+        cy.getBySel("edit-user-btn").demoClick();
+        cy.demoPause();
         cy.getBySel("disable-user-btn").demoClick();
         cy.demoPause();
         cy.getBySel("confirm-modal-btn").demoClick();
         cy.wait("@toggleUser");
         cy.contains("The user has been disabled").should("be.visible");
         cy.demoPause(900);
+        cy.getBySel("close-edit-user-btn").demoClick();
 
         // Re-enable the user that's already disabled in the fixture.
         cy.getBySel("user").contains("Disabled User").demoClick();
+        cy.demoPause();
+        cy.getBySel("edit-user-btn").demoClick();
         cy.demoPause();
         cy.getBySel("enable-user-btn").demoClick();
         cy.demoPause();

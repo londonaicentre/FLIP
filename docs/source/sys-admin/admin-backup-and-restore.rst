@@ -112,7 +112,7 @@ It **removes**:
 
 - the database (once you have lifted its deletion protection), after a final snapshot on production-grade estates,
   with its parameter and subnet groups;
-- the bastion, the security groups, the EC2 IAM role and the key pairs;
+- the bastion, the security groups and the EC2 IAM role and instance profile;
 - the SES email templates;
 - any resources Terraform finds depend on these.
 
@@ -150,7 +150,7 @@ Restoring the hub
 
 The hub database
    AWS restores a snapshot, or a point in time within the last 7 days, into a **new** DB instance. FLIP has no
-   runbook for putting that instance behind the hub (flip-api reaches the database through RDS Proxy, and Terraform
+   runbook for putting that instance behind the hub (flip-api is given the instance's address by Terraform, which
    manages the instance by its name), so plan the cut-over with the AWS documentation. Restore onto the release that
    wrote the backup or a later one: flip-api upgrades the schema when it starts, but cannot move it backward.
 
@@ -331,7 +331,8 @@ FLIP has no restore command for a trust. When you restore one with your own tool
    **Do not delete a trust on the hub and register it again to give it new credentials**
    (``make -C deploy/aws delete-trust NAME=<trust-name> HUB=<env>``). Deleting a
    trust also deletes its records on the hub: its task queue, project and model links, FL job participation, metrics
-   and logs, cohort results, cohort snapshot and imaging status, and user roles scoped to it.
+   and logs, cohort results, cohort snapshot and imaging status, and user roles scoped to it. It also retires the
+   trust's FL slot for good, so the hub needs a free one for the new registration.
 
 ************************
 Trust node on Kubernetes

@@ -25,7 +25,7 @@ HTTP basic auth is always enforced, so the container can never boot as an unauth
 
 Orthanc username and password are set by `ORTHANC_USERNAME` and `ORTHANC_PASSWORD` in the per-trust kit file `trust/.env.<CODE>.<env>` — see the **Trust-local credentials** section of [.env.GSTT.development.example](../.env.GSTT.development.example). These are trust-local secrets; the hub never sees them. The dev templates default to `admin`/`admin` — acceptable for this mock PACS serving public test data, but change them in the kit for any shared deployment. On Kubernetes the user map comes from the `orthanc-registered-users` secret key instead (see [`trust/deploy/helm/README.md`](../deploy/helm/README.md)).
 
-Only humans consume these credentials (the Orthanc Explorer UI on the published `PACS_UI_PORT`, or via the XNAT nginx `/orthanc/` reverse proxy, which passes the browser's `Authorization` header through). The platform's data path is plain DICOM (DIMSE) on port 4242 — XNAT's DQR plugin does C-FIND/C-MOVE by AE title, which involves no HTTP credentials. The DICOM-Web plugin is not enabled: nothing in FLIP issues QIDO/WADO/STOW requests.
+Only humans and the trust's own seeding consume these credentials: people reach the Orthanc Explorer UI over HTTPS through `web-proxy` on `PACS_UI_PORT`, which passes the browser's `Authorization` header through, and seeding uses Orthanc's own plain HTTP on the host's loopback, `PACS_LOOPBACK_PORT` (`PACS_UI_PORT` + 10000 unless the kit sets it; FLIP#2549). The platform's data path is plain DICOM (DIMSE) on port 4242 — XNAT's DQR plugin does C-FIND/C-MOVE by AE title, which involves no HTTP credentials. The DICOM-Web plugin is not enabled: nothing in FLIP issues QIDO/WADO/STOW requests.
 
 ## Getting data into Orthanc
 
@@ -65,7 +65,7 @@ make -C fl-tutorials seed-spleen KIT=GSTT                                 # sple
 1. reads the published `omop-csv/<project>/image_occurrence.csv` at the pinned data version (the tag in `trust/.data_version`, fetched at the commit `trust/.data_manifest.json` names for it; override with `--revision` / `HF_TRUST_DATA_REVISION`: another revision is fetched unchecked, and only with `TRUST_DATA_UNPINNED=1`, which this Makefile sets when `HF_TRUST_DATA_REVISION` is overridden);
 2. keeps the accession numbers whose `source_trust` is this trust's partition: `SOURCE_TRUST` where the kit or the command line names one, else the slot number wrapped round the dataset's partitions (slot 3 of two gets 1);
 3. streams the project's DICOM set (`dicom/<project>.tar.gz` at that commit — one archive per project, one copy, `<accession>/*.dcm` inside) into `volumes/dicom/<revision>/`, once, refusing it if its sha256 is not the manifest's;
-4. POSTs each matching instance to `/instances` on `PACS_UI_PORT`.
+4. POSTs each matching instance to `/instances` on `PACS_LOOPBACK_PORT` (Orthanc's own HTTP on the host's loopback; `PACS_UI_PORT` is `web-proxy`'s HTTPS).
 
 The studies that land are therefore exactly the ones the trust's OMOP rows point at. If any accession in the OMOP slice has no directory in the archive, it uploads nothing. Orthanc dedupes on `SOPInstanceUID` and never overwrites, so a re-run is a no-op (`AlreadyStored`); to replace instances, use `CLEAR=1`.
 

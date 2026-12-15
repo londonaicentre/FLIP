@@ -279,8 +279,10 @@ The ``data-access-api`` runs the project's cohort query against the Trust's OMOP
      - Returns
    * - ``POST /cohort``
      - Trust-internal
-     - Aggregate statistics the researcher sees while refining the query: the record count and the age, sex and
-       modality breakdowns. Called by ``trust-api``; researcher code cannot run live queries against OMOP.
+     - Aggregate statistics the researcher sees while refining the query: the record count, the age, sex,
+       ethnicity and condition-category breakdowns of its patients, and the modality, body site, study year and
+       studies-per-patient breakdowns of its imaging. Called by ``trust-api``; researcher code cannot run live
+       queries against OMOP.
    * - ``POST /cohort/dataframe``
      - FL client
      - The row-level table an FL client trains on (``flip.get_dataframe``).
@@ -320,10 +322,18 @@ Disclosure threshold
 ``COHORT_QUERY_THRESHOLD`` (default 10), set in the kit file, is the Trust's own **disclosure floor**:
 
 - Aggregate statistics are suppressed when the cohort has fewer distinct patients than the threshold, and
-  smaller categories are folded into *Other*.
-- Patients are counted from the query's ``person_id`` or ``accession_id`` column. A query whose SELECT list names
-  neither is refused as invalid before it runs, with a reason naming the column to add; one that selects ``*``
-  from a table with neither is suppressed like a small cohort.
+  smaller categories are folded into *Other (grouped)*. When those come to less than the threshold, the smallest
+  category shown joins them, so a hidden count cannot be worked out by subtracting the rest from the total.
+- Patients are counted from the query's ``person_id`` column, which every query returns. A query whose SELECT list
+  leaves it out is refused as invalid before it runs, with a reason naming the column to add; one that selects
+  ``*`` is counted from ``person_id`` or, failing that, ``accession_id``, and suppressed like a small cohort when it
+  has neither.
+- An imaging cohort, one with ``accession_id``, has one row per study. A cohort that clears the threshold but repeats
+  an ``accession_id`` is refused as invalid, with a reason saying how to collapse the series rows, so its record
+  count is a study count. A cohort without ``accession_id`` may repeat a ``person_id`` (one row per visit); the Trust
+  then reports its distinct patients beside the record count. The check reads the rows, so it runs only past the
+  threshold, where a refusal cannot reveal anything about a small cohort, and the patient count is released only
+  there too.
 - Both row-level endpoints refuse a cohort with fewer distinct patients than the threshold. They use one fixed
   message, so a below-threshold cohort looks the same as an empty one.
 - The FL client is given the same value, so an app that releases site-level statistics instead of model weights

@@ -573,7 +573,8 @@ Later — issue new keys
 *Who: the trust's Trust Admin or a FLIP admin, then the trust operator*
 
 Do this when a trust's keys may have been exposed, or when its kit or the passphrase of its first download is lost.
-The trust keeps its id, code and FL slot.
+The trust keeps its id, code and FL slot. The FL kit of that slot is not renewed: if it may have been exposed as well,
+tell the FLIP admin (:ref:`deploy-central-hub-rotate-trust-keys`).
 
 .. warning::
 

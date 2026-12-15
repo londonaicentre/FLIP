@@ -16,7 +16,14 @@ from types import SimpleNamespace
 from unittest.mock import call, patch
 
 import pytest
-from nvflare.fuel.flare_api.api_spec import ClientInfo, InternalError, ServerInfo, SessionClosed, SystemInfo
+from nvflare.fuel.flare_api.api_spec import (
+    AuthorizationError,
+    ClientInfo,
+    InternalError,
+    ServerInfo,
+    SessionClosed,
+    SystemInfo,
+)
 from nvflare.fuel.flare_api.flare_api import Session
 
 from fl_api.utils.flip_session import FLIP_Session
@@ -571,3 +578,36 @@ def test_collect_info_commands_reach_the_transport(session, call_session, expect
     # keywords are what this test is pinning, so only assert the payload where one applies.
     if isinstance(result, dict):
         assert result == {"server": {"ServerRunner": "some error"}}
+
+
+def test_disable_client_reaches_the_transport(session):
+    """The pinned NVFLARE has the command the ``/disable_client`` route relies on (FLIP#2550).
+
+    Only ``session.api`` is faked, so this runs NVFLARE's own ``Session.disable_client``.
+    """
+    sent = []
+
+    def do_command(command, props=None):
+        sent.append(command)
+        result = {"clients": [{"client_name": "Trust_3", "state": "disabled"}]}
+        return {"status": "SUCCESS", "meta": {"status": "ok"}, "data": [{"type": "dict", "data": result}]}
+
+    session.api = SimpleNamespace(closed=False, do_command=do_command)
+
+    assert session.disable_client("Trust_3")["clients"][0]["state"] == "disabled"
+    assert sent == ["disable_client Trust_3"]
+
+
+def test_disable_client_raises_when_the_fl_server_refuses_it(session):
+    """An FL server whose kit predates the policy refuses the command; that must not read as done."""
+    session.api = SimpleNamespace(
+        closed=False,
+        do_command=lambda command, props=None: {
+            "status": "SUCCESS",
+            "meta": {"status": "not_authorized", "info": "user not authorized for disable_client"},
+            "data": [{"type": "error", "data": "Authorization Error"}],
+        },
+    )
+
+    with pytest.raises(AuthorizationError):
+        session.disable_client("Trust_3")

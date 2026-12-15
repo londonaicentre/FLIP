@@ -18,7 +18,7 @@ services:
     restart: unless-stopped
     ports:
       # Plain HTTP on the host's loopback only, for the Container Service's jobs (XNAT_PROCESSING_URL
-      # below). People reach the web UI through xnat-nginx, over TLS on XNAT_WEB_PORT (FLIP#2524).
+      # below). People reach the web UI through web-proxy, over TLS on XNAT_WEB_PORT (FLIP#2524).
       # The DICOM SCP receiver (XNAT_PORT) is published only for a trust whose kit names a real PACS,
       # by docker-compose-stack.real-pacs.yml (FLIP#1142); the mocked Orthanc reaches
       # xnat-web:${XNAT_PORT} over the container network.
@@ -132,22 +132,30 @@ services:
       - XNAT_DATASOURCE_USERNAME=${XNAT_DATASOURCE_USERNAME}
       - XNAT_DATASOURCE_PASSWORD=${XNAT_DATASOURCE_PASSWORD}
 
-  # The web UI over TLS (FLIP#2524). Its certificate is the site's, copied into xnat-data/tls by
-  # trust/xnat/Makefile (xnat-tls) from the kit's XNAT_TLS_CERT_FILE and XNAT_TLS_KEY_FILE, or else one
-  # nginx/30-xnat-tls.sh makes and signs with a CA of the trust's own on first start.
-  xnat-nginx:
-    image: ${DOCKER_REGISTRY}xnat-nginx:${XNAT_TAG}
+  # The trust's web UIs over TLS (FLIP#2524, #2549): XNAT on XNAT_WEB_PORT, Orthanc's on PACS_UI_PORT,
+  # MONAI Label's when docker-compose-stack.monailabel.yml adds it. Each app keeps its own port, so its
+  # own browser origin. The certificate is the site's, copied into xnat-data/tls by trust/xnat/Makefile
+  # (web-tls) from the kit's WEB_TLS_CERT_FILE and WEB_TLS_KEY_FILE, or else one nginx/30-web-tls.sh makes
+  # and signs with a CA of the trust's own on first start.
+  web-proxy:
+    image: ${DOCKER_REGISTRY}web-proxy:${XNAT_TAG}
     # The uid that owns the XNAT tree, tls/ and its private key included.
     user: "${FLIP_UID:-1001}:${FLIP_GID:-1001}"
-    # Until xnat-web is up its name does not resolve and nginx exits with `host not found in
-    # upstream "xnat-web"`; the restart policy retries it (FLIP#1204).
     restart: unless-stopped
     ports:
       - ${XNAT_WEB_PORT}:8443
+      # Orthanc's UI, on the host's loopback unless the kit names an interface (PACS_UI_BIND_HOST).
+      # Orthanc's own plain HTTP stays on the host's loopback (compose_trust.*.yml, PACS_LOOPBACK_PORT).
+      - ${PACS_UI_BIND_HOST:-127.0.0.1}:${PACS_UI_PORT}:8444
     environment:
+      # Docker's resolver: each app is looked up per request, so the proxy starts while Orthanc (the
+      # trust project's, started apart) or xnat-web is down, and answers 502 for it until it is up.
+      - WEB_PROXY_RESOLVER=127.0.0.11
+      - WEB_PROXY_XNAT_UPSTREAM=xnat-web:8080
+      - WEB_PROXY_ORTHANC_UPSTREAM=orthanc:8042
       # Extra names for the self-signed certificate, comma-separated: the host's name or address
       # as clinicians type it. localhost and 127.0.0.1 are always in it.
-      - XNAT_TLS_HOSTNAMES=${XNAT_TLS_HOSTNAMES:-}
+      - WEB_TLS_HOSTNAMES=${WEB_TLS_HOSTNAMES:-}
     # Its tls/ mount is in the prod and development overlays, beside the other XNAT data dirs.
     security_opt:
       - no-new-privileges:true

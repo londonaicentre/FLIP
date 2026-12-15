@@ -31,8 +31,10 @@ from data_access_api.services.cohort import (
     _ALLOWED_NODES,
     _ALLOWED_SYNTAX_NODES,
     ALLOWED_SCHEMA,
+    DUPLICATE_ACCESSION_ROWS_DETAIL,
     INVALID_QUERY,
     MAX_QUERY_LENGTH,
+    OTHER_LABEL,
     REFUSAL_HEADER,
     UNCOUNTABLE_SUBJECTS_DETAIL,
     _check_emitted,
@@ -44,6 +46,7 @@ from data_access_api.services.cohort import (
     get_statistics,
     keep_imaging_accessions,
     make_other_category,
+    require_one_row_per_study,
     require_subject_column,
     validate_query,
 )
@@ -103,6 +106,8 @@ def test_get_statistics(mock_read_sql, mock_df):
 
     # Check the record count
     assert stats.record_count == 21
+    # The patient count travels beside it, here resolved through the accessions.
+    assert stats.subject_count == 21
     # An above-threshold count is a genuine result, not privacy-suppressed.
     assert stats.suppressed is False
 
@@ -126,6 +131,7 @@ def test_get_statistics_below_threshold(mock_read_sql, mock_df_below_threshold):
     )
     stats = get_statistics(mock_df_below_threshold, query_input, threshold=10)
     assert stats.record_count == 0
+    assert stats.subject_count == 0
     assert stats.data == []
     assert stats.query_id == "2"
     assert stats.trust_id == "mock_trust"
@@ -1639,7 +1645,7 @@ def test_make_other_category_with_grouping():
     expected = [
         {"value": "A", "count": 10},
         {"value": "B", "count": 8},
-        {"value": "Other", "count": 6},  # 3 + 2 + 1
+        {"value": OTHER_LABEL, "count": 6},  # 3 + 2 + 1
     ]
 
     assert result == expected
@@ -1658,7 +1664,7 @@ def test_make_other_category_all_below_threshold():
     result = make_other_category(results, min_count=5)
 
     expected = [
-        {"value": "Other", "count": 6},  # 3 + 2 + 1
+        {"value": OTHER_LABEL, "count": 6},  # 3 + 2 + 1
     ]
 
     assert result == expected
@@ -1693,7 +1699,7 @@ def test_make_other_category_custom_min_count():
     expected = [
         {"value": "A", "count": 15},
         {"value": "B", "count": 12},
-        {"value": "Other", "count": 13},  # 8 + 5
+        {"value": OTHER_LABEL, "count": 13},  # 8 + 5
     ]
 
     assert result == expected
@@ -1712,28 +1718,67 @@ def test_make_other_category_defaults_to_configured_threshold(mock_get_settings)
         {"value": "B", "count": 15},  # Below the configured 20, so folded — and dropped, see below
     ]
 
-    # "Other" would be 15 here, a count below the configured floor published under another
-    # label, so it is dropped rather than emitted. The assertion pins that the *configured*
-    # threshold (20, not the shipped 10) is what decided it.
-    assert make_other_category(results) == [{"value": "A", "count": 25}]
+    # B's 15 is below the configured floor, so A is folded in with it rather than shown alone
+    # (A: 25 against a known total of 40 would give B away). The assertion pins that the
+    # *configured* threshold (20, not the shipped 10) is what decided it.
+    assert make_other_category(results) == [{"value": OTHER_LABEL, "count": 40}]
 
 
-def test_make_other_category_drops_other_when_a_single_bucket_would_be_relabelled():
+def test_make_other_category_never_relabels_a_single_small_bucket():
     """One sub-threshold bucket folded alone is that bucket's exact count under a new name.
 
-    ``[CT: 300, Plain radiography: 4]`` at a floor of 10 used to become ``[CT: 300, Other: 4]``,
-    telling a reader that exactly four studies carry the one other modality.
+    ``[CT: 300, Plain radiography: 4]`` at a floor of 10 must not become ``[CT: 300, Other: 4]``,
+    telling a reader that exactly four studies carry the one other modality. Nor can it become
+    ``[CT: 300]``: the cohort's 304 studies are published by the other imaging charts, and the
+    difference is the same four.
     """
     results = [{"value": "CT", "count": 300}, {"value": "Plain radiography", "count": 4}]
 
-    assert make_other_category(results, min_count=10) == [{"value": "CT", "count": 300}]
+    assert make_other_category(results, min_count=10) == [{"value": OTHER_LABEL, "count": 304}]
 
 
-def test_make_other_category_drops_other_when_the_folded_total_is_below_the_threshold():
-    """Two small buckets summing below the floor are still a sub-threshold count."""
-    results = [{"value": "A", "count": 30}, {"value": "B", "count": 4}, {"value": "C", "count": 3}]
+def test_make_other_category_folds_the_smallest_shown_bucket_when_the_remainder_is_below_the_threshold():
+    """Two small buckets summing below the floor are still a sub-threshold count, and dropping them
+    would leave it to be read off the chart's total. The smallest shown bucket joins them."""
+    results = [
+        {"value": "A", "count": 30},
+        {"value": "B", "count": 12},
+        {"value": "C", "count": 4},
+        {"value": "D", "count": 3},
+    ]
 
-    assert make_other_category(results, min_count=10) == [{"value": "A", "count": 30}]
+    assert make_other_category(results, min_count=10) == [
+        {"value": "A", "count": 30},
+        {"value": OTHER_LABEL, "count": 19},
+    ]
+
+
+def test_make_other_category_folds_only_one_bucket_on_a_tie():
+    """Every shown bucket reaches the floor, so one is always enough; on a tie the later one goes."""
+    results = [{"value": "A", "count": 12}, {"value": "B", "count": 12}, {"value": "C", "count": 1}]
+
+    assert make_other_category(results, min_count=10) == [
+        {"value": "A", "count": 12},
+        {"value": OTHER_LABEL, "count": 13},
+    ]
+
+
+def test_make_other_category_leaves_out_nothing_or_at_least_the_threshold():
+    """Whatever the chart leaves out can be read off its known total, so it is 0 or >= the floor."""
+    for counts in ([25, 15, 9, 5, 2], [20, 12, 8], [10, 9], [9, 9], [300, 4], [11, 11, 11, 3]):
+        results = [{"value": str(i), "count": count} for i, count in enumerate(counts)]
+
+        shown = make_other_category(results, min_count=10)
+
+        assert all(item["count"] >= 10 for item in shown)
+        left_out = sum(counts) - sum(item["count"] for item in shown)
+        assert left_out == 0 or left_out >= 10, (counts, shown)
+
+
+def test_make_other_category_drops_everything_when_the_whole_total_is_below_the_threshold():
+    results = [{"value": "A", "count": 4}, {"value": "B", "count": 3}]
+
+    assert make_other_category(results, min_count=10) == []
 
 
 def test_make_other_category_emits_other_once_the_folded_total_clears_the_threshold():
@@ -1742,7 +1787,7 @@ def test_make_other_category_emits_other_once_the_folded_total_clears_the_thresh
 
     assert make_other_category(results, min_count=10) == [
         {"value": "A", "count": 30},
-        {"value": "Other", "count": 10},
+        {"value": OTHER_LABEL, "count": 10},
     ]
 
 
@@ -1782,7 +1827,12 @@ def test_get_statistics_no_person_id_column(mock_read_sql):
     assert result.record_count == 30
     # Modality Distribution alone: the cohort projects accession_id, so it describes imaging even
     # though it exposes no person_id for the age/sex charts. No series is built from its columns.
-    assert [item["name"] for item in result.data] == ["Modality Distribution"]
+    assert [item["name"] for item in result.data] == [
+        "Modality Distribution",
+        "Body Site Distribution",
+        "Study Year Distribution",
+        "Studies Per Patient Distribution",
+    ]
 
     # Check that age and sex distributions are empty
     age_data = next((item for item in result.data if item["name"] == "Age Distribution"), None)
@@ -1794,10 +1844,10 @@ def test_get_statistics_no_person_id_column(mock_read_sql):
     modality_data = next((item for item in result.data if item["name"] == "Modality Distribution"), None)
     assert modality_data is not None
     # The 5-study XR bucket is below the threshold of 10. Folded alone it would be published
-    # verbatim as "Other: 5", so it is dropped rather than relabelled.
+    # verbatim as "Other: 5", and dropped it is 30 - 15 - 10, so MR goes into the grouped bucket too.
     assert modality_data["results"] == [
         {"value": "CT", "count": 15},
-        {"value": "MR", "count": 10},
+        {"value": OTHER_LABEL, "count": 15},
     ]
 
 
@@ -1860,7 +1910,16 @@ def test_get_statistics_with_person_id_column(mock_read_sql):
     result = get_statistics(mock_df, query_input, threshold=10)
 
     assert result.record_count == 30
-    assert [item["name"] for item in result.data] == ["Age Distribution", "Sex Distribution", "Modality Distribution"]
+    assert [item["name"] for item in result.data] == [
+        "Age Distribution",
+        "Sex Distribution",
+        "Ethnicity Distribution",
+        "Condition Distribution",
+        "Modality Distribution",
+        "Body Site Distribution",
+        "Study Year Distribution",
+        "Studies Per Patient Distribution",
+    ]
 
     # Check that age distribution is present
     age_data = next((item for item in result.data if item["name"] == "Age Distribution"), None)
@@ -1944,20 +2003,17 @@ def test_get_statistics_with_person_id_and_low_count_categories(mock_read_sql):
     assert len(age_data["results"]) == 3
     assert {"value": "20-29", "count": 25} in age_data["results"]
     assert {"value": "30-39", "count": 15} in age_data["results"]
-    other_age = next((item for item in age_data["results"] if item["value"] == "Other"), None)
+    other_age = next((item for item in age_data["results"] if item["value"] == OTHER_LABEL), None)
     assert other_age is not None
     assert other_age["count"] == 16  # 9+5+2
 
-    # Check sex distribution has 'Other' category
+    # Check sex distribution hides the small bucket
     sex_data = next((item for item in result.data if item["name"] == "Sex Distribution"), None)
     assert sex_data is not None
-    # With COHORT_QUERY_THRESHOLD=10: M (20), F (12) are kept separate; U (8) is folded into
-    # "Other", which at 8 is itself below the floor and therefore dropped — publishing it would
-    # give the single sub-threshold sex bucket's exact count under another label.
-    assert len(sex_data["results"]) == 2
-    assert {"value": "M", "count": 20} in sex_data["results"]
-    assert {"value": "F", "count": 12} in sex_data["results"]
-    assert not any(item["value"] == "Other" for item in sex_data["results"])
+    # With COHORT_QUERY_THRESHOLD=10, U (8) is below the floor. Shown alone under "Other" it
+    # would be its exact count, and dropped it could be read off M + F against the age chart's
+    # total, so the smallest shown bucket, F (12), is grouped with it.
+    assert sex_data["results"] == [{"value": "M", "count": 20}, {"value": OTHER_LABEL, "count": 20}]
 
 
 # ---------------------------------------------------------------------------
@@ -2182,16 +2238,19 @@ def test_get_modality_distribution_breaks_studies_down_by_modality(mock_read_sql
 
 @patch("pandas.read_sql_query")
 def test_get_modality_distribution_counts_studies_not_people(mock_read_sql):
-    """Modality is a property of a study, so the query counts distinct image occurrences.
+    """Modality is a property of a study, so the query counts distinct accessions.
 
     This is deliberately a different unit from the age and sex charts beside it: one patient with
-    a CT and an MR is one person there and two studies here.
+    a CT and an MR is one person there and two studies here. It is not series either: a
+    three-series MR study is one MR (FLIP#2582), where counting image occurrences made it three.
     """
     mock_read_sql.return_value = pd.DataFrame({"modality": ["CT"], "count": [2]})
 
     get_modality_distribution(pd.DataFrame({"accession_id": ["ACC1", "ACC2"]}))
 
-    assert "COUNT(DISTINCT io.image_occurrence_id)" in str(mock_read_sql.call_args[0][0])
+    sql = str(mock_read_sql.call_args[0][0])
+    assert "COUNT(DISTINCT io.accession_id)" in sql
+    assert "image_occurrence_id" not in sql
 
 
 @patch("pandas.read_sql_query")
@@ -2281,6 +2340,9 @@ def test_keep_imaging_accessions_skips_the_lookup_for_an_empty_cohort(mock_read_
         "WITH c AS (SELECT person_id FROM omop.person) SELECT 1 AS n FROM c",
         # A set operation takes its output names from its left-most SELECT.
         "SELECT year_of_birth FROM omop.person UNION SELECT person_id FROM omop.person",
+        # accession_id alone no longer counts: every cohort returns person_id (FLIP#2582).
+        "SELECT accession_id FROM omop.image_occurrence",
+        "SELECT DISTINCT io.accession_id FROM omop.image_occurrence io",
     ],
 )
 def test_require_subject_column_refuses_an_explicit_projection_without_one(query):
@@ -2299,7 +2361,8 @@ def test_require_subject_column_refuses_an_explicit_projection_without_one(query
     "query",
     [
         "SELECT person_id FROM omop.person",
-        "SELECT accession_id FROM omop.image_occurrence",
+        "SELECT person_id, accession_id FROM omop.image_occurrence",
+        "SELECT DISTINCT io.person_id, io.accession_id FROM omop.image_occurrence io",
         "SELECT p.person_id, year_of_birth FROM omop.person p",
         "SELECT person_source_value AS person_id FROM omop.person",
         # Unquoted identifiers fold to lower case.
@@ -2319,3 +2382,48 @@ def test_require_subject_column_passes_what_it_cannot_prove_uncountable(query):
     validate_query(query)
 
     require_subject_column(query)
+
+
+# ---------------------------------------------------------------------------
+# One row per study for an imaging cohort; a tabular cohort may repeat a patient (FLIP#2582)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        # Three series rows of one study: the shape the prostate tutorial query used to have.
+        pd.DataFrame({"person_id": [1, 1, 1, 2], "accession_id": ["A", "A", "A", "B"]}),
+        # A projection carrying accession_id twice is judged on its first copy, not raised on.
+        pd.DataFrame([[1, "A", "A"], [2, "A", "A"]], columns=["person_id", "accession_id", "accession_id"]),
+    ],
+    ids=["series-rows", "duplicated-column"],
+)
+def test_require_one_row_per_study_refuses_a_repeated_study(frame):
+    with pytest.raises(HTTPException) as exc_info:
+        require_one_row_per_study(frame)
+
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.detail == DUPLICATE_ACCESSION_ROWS_DETAIL
+    # Marked as the validator's refusal, so trust-api relays the reason to the hub.
+    assert exc_info.value.headers == {REFUSAL_HEADER: INVALID_QUERY}
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        # A patient with two studies is two rows of an imaging cohort; the unit is the study.
+        pd.DataFrame({"person_id": [1, 1, 2], "accession_id": ["A", "B", "C"]}),
+        pd.DataFrame({"person_id": [1, 2, 3], "age": [40, 50, 60]}),
+        # No accession_id: a tabular cohort may have one row per visit (longitudinal).
+        pd.DataFrame({"person_id": [1, 1, 2], "visit_date": ["2020", "2021", "2020"]}),
+        # A missing accession is not a repeated one.
+        pd.DataFrame({"person_id": [1, 2, 3], "accession_id": ["A", None, None]}),
+        # Nothing to judge: the threshold backstop answers a frame with neither column.
+        pd.DataFrame({"value": [1, 1, 1]}),
+        pd.DataFrame({"person_id": []}),
+    ],
+    ids=["patient-with-two-studies", "tabular", "visit-rows", "null-accessions", "no-unit-column", "empty"],
+)
+def test_require_one_row_per_study_passes_other_shapes(frame):
+    require_one_row_per_study(frame)

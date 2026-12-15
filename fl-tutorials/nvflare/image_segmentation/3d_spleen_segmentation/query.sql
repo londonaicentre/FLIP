@@ -9,7 +9,12 @@
 -- See the License for the specific language governing permissions and
 -- limitations under the License.
 
-SELECT *
+-- One row per CT study (each spleen study is a single series). The app reads only accession_id;
+-- person_id is what gives the project page its age and sex charts: a trust draws them only for a
+-- cohort that returns it.
+SELECT
+    person_id,
+    accession_id
 FROM omop.image_occurrence
 WHERE modality_concept_id = 4300757
 -- Load-bearing, not cosmetic: without it the LIMIT below picks an unspecified 50 studies in an
