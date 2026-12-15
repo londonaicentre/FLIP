@@ -112,7 +112,7 @@ def test_training_refusal_reaches_activity_feed(net, failed_path, body):
         patch.object(fl_scheduler_service, "_stop_submitted_run", return_value=True),
         patch.object(fl_scheduler_service, "remove_job") as remove_job,
         patch.object(fl_scheduler_service, "update_model_status") as update_status,
-        patch.object(fl_scheduler_service, "release_scheduler_for_model") as release,
+        patch.object(fl_scheduler_service, "release_net_for_job") as release,
         patch.object(fl_scheduler_service.logger, "exception") as logged,
         pytest.raises(httpx.HTTPStatusError) as caught,
     ):
@@ -133,7 +133,7 @@ def test_training_refusal_reaches_activity_feed(net, failed_path, body):
     assert "private" not in logged.call_args.args[0]
     remove_job.assert_called_once_with(job_id, session)
     update_status.assert_called_once_with(model_id, ModelStatus.ERROR, session)
-    release.assert_called_once_with(model_id, session)
+    release.assert_called_once_with(job_id, session)
 
 
 @pytest.mark.parametrize(
@@ -177,7 +177,7 @@ def test_scheduler_failure_feed_allowlist(net, caplog, failure, safe_message):
         patch.object(fl_scheduler_service, "_stop_submitted_run", return_value=True),
         patch.object(fl_scheduler_service, "remove_job") as remove_job,
         patch.object(fl_scheduler_service, "update_model_status") as update_status,
-        patch.object(fl_scheduler_service, "release_scheduler_for_model") as release,
+        patch.object(fl_scheduler_service, "release_net_for_job") as release,
         pytest.raises(type(failure)) as caught,
     ):
         fl_scheduler_service.prepare_and_start_training(model_id, job_id, [uuid4()], session)
@@ -191,7 +191,7 @@ def test_scheduler_failure_feed_allowlist(net, caplog, failure, safe_message):
     assert str(job_id) in record.getMessage()
     remove_job.assert_called_once_with(job_id, session)
     update_status.assert_called_once_with(model_id, ModelStatus.ERROR, session)
-    release.assert_called_once_with(model_id, session)
+    release.assert_called_once_with(job_id, session)
 
 
 @pytest.mark.parametrize("failed_path", ["/list_jobs", "/abort_job"])
@@ -221,7 +221,7 @@ def test_abort_refusal_reaches_feed_and_router_stays_sanitized(net, failed_path,
         patch.object(httpx.Client, "request", side_effect=respond),
         patch.object(fl_scheduler_service, "get_net_by_job_id", return_value=net),
         patch.object(fl_scheduler_service, "remove_job_from_queue", return_value=[JobStatus.IN_PROGRESS]) as dequeue,
-        patch.object(fl_scheduler_service, "release_scheduler_for_model") as release,
+        patch.object(fl_scheduler_service, "release_net_for_job") as release,
         patch.object(fl_service, "get_submitted_job", return_value=(uuid4(), "job-1")),
         patch.object(fl_service, "_run_may_be_live", return_value=True),
         patch("flip_api.fl_services.stop_training.can_modify_model", return_value=True),

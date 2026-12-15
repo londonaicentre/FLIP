@@ -14,14 +14,15 @@
 
 A job's server-side process reports its own terminal status (RESULTS_UPLOADED, ERROR, ...) to the hub. If that
 process dies first, nothing does: the model stays RUNNING and its net BUSY. This compares every job the hub believes
-is running with its net's FL API and fails the ones the backend has ended or lost. It also stops the runs the hub
-ended but could not abort, whose nets are held for them (#2553).
+is running with its net's FL API and fails the ones the backend has ended or lost. It also aborts again the runs an
+earlier abort failed on, and frees their nets once they have ended (#2553).
 """
 
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import cache
+from typing import Any
 from uuid import UUID
 
 from sqlmodel import Session, col, func, select
@@ -32,7 +33,7 @@ from flip_api.db.models.main_models import FLJob, FLJobTrust, FLNets, FLSchedule
 from flip_api.domain.interfaces.fl import IJobMetaData
 from flip_api.domain.schemas.status import FLJobStatus, JobStatus, ModelStatus, NetStatus
 from flip_api.domain.schemas.types import FLBackend
-from flip_api.fl_services.services.fl_scheduler_service import release_held_net, release_scheduler_for_model
+from flip_api.fl_services.services.fl_scheduler_service import release_net_for_job
 from flip_api.fl_services.services.fl_service import (
     UPLOAD_APP_TIMEOUT_SECONDS,
     abort_job,
@@ -54,7 +55,7 @@ _ENDED = {
 
 @dataclass(frozen=True)
 class WatchedJob:
-    """A job the hub believes is running, with the net it runs on."""
+    """A job that a net is BUSY with, and the net."""
 
     job_id: UUID
     model_id: UUID
@@ -73,15 +74,8 @@ class WatchedJob:
 RUNNING_MODEL_STATUSES = (ModelStatus.INITIATED, ModelStatus.PREPARED, ModelStatus.RUNNING)
 
 
-def find_watched_jobs(session: Session) -> list[WatchedJob]:
-    """List the jobs the hub believes are running: picked up, holding a BUSY net, model not ended.
-
-    Args:
-        session (Session): The database session.
-
-    Returns:
-        list[WatchedJob]: One entry per running job.
-    """
+def _jobs_on_busy_nets(session: Session, *conditions: Any) -> list[WatchedJob]:
+    """List the jobs that a net is BUSY with and that meet the conditions."""
     trusts = (
         select(func.count())
         .select_from(FLJobTrust)
@@ -94,11 +88,7 @@ def find_watched_jobs(session: Session) -> list[WatchedJob]:
         .join(FLScheduler, col(FLScheduler.job_id) == FLJob.id)
         .join(FLNets, col(FLNets.id) == FLScheduler.net_id)
         .join(Model, col(Model.id) == FLJob.model_id)
-        .where(
-            FLJob.status == JobStatus.IN_PROGRESS,
-            FLScheduler.status == NetStatus.BUSY,
-            col(Model.status).in_(RUNNING_MODEL_STATUSES),
-        )
+        .where(FLScheduler.status == NetStatus.BUSY, *conditions)
     )
     return [
         WatchedJob(
@@ -116,76 +106,30 @@ def find_watched_jobs(session: Session) -> list[WatchedJob]:
     ]
 
 
-@dataclass(frozen=True)
-class HeldRun:
-    """A run the hub has ended but could not abort: its job is DELETED, and its net is held for it."""
-
-    scheduler_id: UUID
-    job_id: UUID
-    model_id: UUID
-    fl_backend_job_id: str
-    net_endpoint: str
-    study: str | None = None
-
-
-def find_held_runs(session: Session) -> list[HeldRun]:
-    """List the runs whose nets are held for them (``hold_net_for_run``).
+def find_watched_jobs(session: Session) -> list[WatchedJob]:
+    """List the jobs the hub believes are running: picked up, holding a BUSY net, model not ended.
 
     Args:
         session (Session): The database session.
 
     Returns:
-        list[HeldRun]: One entry per held run.
+        list[WatchedJob]: One entry per running job.
     """
-    statement = (
-        select(FLScheduler.id, FLJob, FLNets.endpoint, Model.project_id)
-        .join(FLJob, col(FLScheduler.job_id) == FLJob.id)
-        .join(FLNets, col(FLNets.id) == FLScheduler.net_id)
-        .outerjoin(Model, col(Model.id) == FLJob.model_id)
-        .where(
-            FLScheduler.status == NetStatus.BUSY,
-            FLJob.status == JobStatus.DELETED,
-            col(FLJob.fl_backend_job_id).is_not(None),
-        )
+    return _jobs_on_busy_nets(
+        session, FLJob.status == JobStatus.IN_PROGRESS, col(Model.status).in_(RUNNING_MODEL_STATUSES)
     )
-    return [
-        HeldRun(
-            scheduler_id=scheduler_id,
-            job_id=job.id,
-            model_id=job.model_id,
-            fl_backend_job_id=job.fl_backend_job_id,
-            net_endpoint=endpoint,
-            study=str(project_id) if project_id is not None else None,
-        )
-        for scheduler_id, job, endpoint, project_id in session.exec(statement).all()
-        if job.fl_backend_job_id is not None
-    ]
 
 
-def stop_held_run(run: HeldRun, backend_jobs: list[IJobMetaData] | None, session: Session) -> bool:
-    """Ask the FL server again to abort a held run, or free its net once the server no longer runs it.
+def find_unaborted_jobs(session: Session) -> list[WatchedJob]:
+    """List the jobs the hub has ended whose abort failed: submitted, DELETED, and still holding their net.
 
     Args:
-        run (HeldRun): The run.
-        backend_jobs (list[IJobMetaData] | None): Every job on the run's net, or None if its FL API could not say.
         session (Session): The database session.
 
     Returns:
-        bool: True when the net was freed.
+        list[WatchedJob]: One entry per job.
     """
-    if backend_jobs is None:
-        return False
-    if any(j.job_id == run.fl_backend_job_id and j.status in _ALIVE for j in backend_jobs):
-        # Freed on a later tick, once the server lists the run as ended.
-        try:
-            abort_job(run.net_endpoint, run.fl_backend_job_id, run.study)
-        except Exception:
-            logger.exception({"message": "Could not abort a run whose net is held for it", "model": run.model_id})
-        return False
-    freed = release_held_net(run.scheduler_id, run.job_id, session)
-    if freed:
-        logger.info({"message": "Freed the net held for a run that has ended", "model": run.model_id})
-    return freed
+    return _jobs_on_busy_nets(session, FLJob.status == JobStatus.DELETED, col(FLJob.fl_backend_job_id).is_not(None))
 
 
 # A Flower job's prepare limit outlasts the hub's waits for its upload and submit by this much, for bundling the app.
@@ -305,25 +249,26 @@ def _fail_job(job: WatchedJob, reason: str, session: Session) -> bool:
     update_model_status(job.model_id, ModelStatus.ERROR, session)
     # update_model_status frees the net of the model's newest job. A model started twice has a newer QUEUED job
     # beside this one, so free this job's net explicitly too (a no-op when it is already free).
-    release_scheduler_for_model(job.model_id, session)
+    release_net_for_job(job.job_id, session)
     add_log(job.model_id, reason, session, success=False)
     return True
 
 
-def _abort_if_still_held(job: WatchedJob, backend_jobs: list[IJobMetaData] | None) -> None:
-    """Abort a job its backend still holds, so it cannot start after its model has failed (FLIP#1133).
+def _abort_if_still_held(job: WatchedJob, backend_jobs: list[IJobMetaData] | None) -> bool:
+    """Abort a job its backend still holds, running or waiting to start (FLIP#1133). A failed abort is logged.
 
-    Only a job failed for never starting is still listed as alive. A failed abort is logged and does not stop
-    the model being failed.
+    Returns:
+        bool: True when the backend still held the job.
     """
     if job.fl_backend_job_id is None or not any(
         j.job_id == job.fl_backend_job_id and j.status in _ALIVE for j in backend_jobs or []
     ):
-        return
+        return False
     try:
         abort_job(job.net_endpoint, job.fl_backend_job_id, job.study)
     except Exception:
-        logger.exception({"message": "Could not abort an FL job that never started", "model": job.model_id})
+        logger.exception({"message": "Could not abort an FL job its backend still holds", "model": job.model_id})
+    return True
 
 
 def _list_or_unknown(net_endpoint: str, studies: list[str]) -> list[IJobMetaData] | None:
@@ -354,7 +299,7 @@ class JobWatchdog:
         self._looked_dead: dict[UUID, int] = {}
 
     def tick(self, session: Session, now: datetime) -> list[UUID]:
-        """Check every running job, and every run whose net is held for it, once.
+        """Check every running job, and every job whose abort failed, once.
 
         Args:
             session (Session): The database session.
@@ -364,21 +309,20 @@ class JobWatchdog:
             list[UUID]: The ids of the models this tick set to ERROR.
         """
         jobs = find_watched_jobs(session)
-        held = find_held_runs(session)
+        unaborted = find_unaborted_jobs(session)
         studies: dict[str, set[str]] = defaultdict(set)
-        submitted = [(j.net_endpoint, j.study) for j in jobs if j.fl_backend_job_id is not None]
-        for endpoint, study in submitted + [(run.net_endpoint, run.study) for run in held]:
-            named = studies[endpoint]
-            if study:
-                named.add(study)
+        for job in [*jobs, *unaborted]:
+            if job.fl_backend_job_id is not None:
+                named = studies[job.net_endpoint]
+                if job.study:
+                    named.add(job.study)
         backend_jobs = {endpoint: _list_or_unknown(endpoint, sorted(named)) for endpoint, named in studies.items()}
 
-        for run in held:
-            try:
-                stop_held_run(run, backend_jobs.get(run.net_endpoint), session)
-            except Exception:
-                logger.exception({"message": "Could not stop a run whose net is held for it", "model": run.model_id})
-                session.rollback()
+        for job in unaborted:
+            listed = backend_jobs[job.net_endpoint]
+            # An aborted job's net is freed on a later tick, once the backend lists the job as ended.
+            if listed is not None and not _abort_if_still_held(job, listed):
+                release_net_for_job(job.job_id, session)
 
         failed: list[UUID] = []
         looked_dead: dict[UUID, int] = {}

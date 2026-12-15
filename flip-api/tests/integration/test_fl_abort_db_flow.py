@@ -15,7 +15,7 @@
 Covers the pre-running abort, an abort of a finished or already-removed job, a Stop that lands
 during the submit request, and which net a re-started model's abort asks. The SQL-shaped parts
 that pass silently under mocked sessions are the FLScheduler→FLJob join in
-``release_scheduler_for_model``, the newest-job lookups (``get_submitted_job``,
+``release_net_for_job``, the newest-job lookups (``get_submitted_job``,
 ``get_net_by_job_id``, ``_run_may_be_live``), and the assumption that ``FLScheduler.job_id``
 survives the job's flip to DELETED (so the scheduler is still findable after
 ``remove_job_from_queue``).
@@ -36,7 +36,7 @@ from flip_api.domain.schemas.types import FLBackend
 from flip_api.fl_services.run_jobs import _recover_stale_busy_schedulers
 from flip_api.fl_services.services.fl_scheduler_service import (
     prepare_and_start_training,
-    release_scheduler_for_model,
+    release_net_for_job,
 )
 from flip_api.fl_services.services.fl_service import abort_model_training, get_submitted_job
 from flip_api.fl_services.watch_jobs import JobWatchdog
@@ -98,46 +98,32 @@ def test_abort_pre_running_job_deletes_job_and_frees_net(session, scheduled_pre_
     assert scheduler.job_id is None
 
 
-def test_release_scheduler_ignores_other_models_busy_net(session, scheduled_pre_running_job, model_factory):
-    """Releasing for one model never frees a BUSY scheduler pinned to a different model's job."""
+def test_release_ignores_a_net_busy_with_another_job(session, scheduled_pre_running_job):
     ctx = scheduled_pre_running_job
+    other_job = FLJob(model_id=ctx["model"].id, status=JobStatus.DELETED)
+    session.add(other_job)
+    session.commit()
 
-    other_model = model_factory.build(
-        project_id=ctx["project"].id,
-        owner_id=ctx["user"].id,
-        status=ModelStatus.INITIATED,
-        deleted=False,
-    )
-    session.add(other_model)
-    session.flush()
-
-    released = release_scheduler_for_model(other_model.id, session)
+    assert not release_net_for_job(other_job.id, session)
 
     session.expire_all()
     scheduler = session.get(FLScheduler, ctx["scheduler"].id)
-    assert released == 0
     assert scheduler is not None
-    assert scheduler.status == NetStatus.BUSY
-    assert scheduler.job_id == ctx["job"].id
+    assert (scheduler.status, scheduler.job_id) == (NetStatus.BUSY, ctx["job"].id)
 
 
-def test_release_scheduler_finds_net_through_deleted_job(session, scheduled_pre_running_job):
-    """The scheduler is still released when its job is already DELETED.
-
-    ``FLScheduler.job_id`` survives the status flip, so the FLScheduler→FLJob join must still
-    resolve the net after ``remove_job_from_queue`` ran.
-    """
+def test_release_frees_the_net_of_a_deleted_job(session, scheduled_pre_running_job):
+    """The net is still released after ``remove_job_from_queue`` has set its job DELETED."""
     ctx = scheduled_pre_running_job
     job = session.get(FLJob, ctx["job"].id)
     assert job is not None
     job.status = JobStatus.DELETED
     session.commit()
 
-    released = release_scheduler_for_model(ctx["model"].id, session)
+    assert release_net_for_job(ctx["job"].id, session)
 
     session.expire_all()
     scheduler = session.get(FLScheduler, ctx["scheduler"].id)
-    assert released == 1
     assert scheduler is not None
     assert scheduler.status == NetStatus.AVAILABLE
     assert scheduler.job_id is None
@@ -554,6 +540,21 @@ def test_a_run_whose_abort_failed_holds_its_net_until_it_is_stopped(session, sch
     scheduler = session.get(FLScheduler, ctx["scheduler"].id)
     assert scheduler is not None
     assert (scheduler.status, scheduler.job_id) == (NetStatus.AVAILABLE, None)
+
+
+def test_stopping_a_later_job_does_not_free_the_net_an_earlier_run_holds(session, scheduled_pre_running_job):
+    """The model is queued again while its first run still holds a net; stopping the new job leaves that net held."""
+    ctx = scheduled_pre_running_job
+    _prepare_with_a_stop_mid_submit(session, ctx, abort_error=httpx.ReadTimeout("slow"))
+    session.add(FLJob(model_id=ctx["model"].id, status=JobStatus.QUEUED))
+    session.commit()
+
+    abort_model_training(ctx["model"].id, session)
+
+    session.expire_all()
+    scheduler = session.get(FLScheduler, ctx["scheduler"].id)
+    assert scheduler is not None
+    assert (scheduler.status, scheduler.job_id) == (NetStatus.BUSY, ctx["job"].id)
 
 
 def test_the_watchdog_frees_a_held_net_once_its_run_has_ended(session, scheduled_pre_running_job):

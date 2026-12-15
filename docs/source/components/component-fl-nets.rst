@@ -154,10 +154,9 @@ reported, and the net moves on to the next queued job. A job still in preparatio
 
 An FL API the hub cannot reach fails nothing: the net shows as offline on the Connection Status page instead.
 
-A run that the hub has ended but could not abort keeps its net ``BUSY``, and the model's log says the run may still
-be going. This happens when a model is stopped while its job is being submitted and the FL server does not answer
-the abort. At each check the watchdog asks the FL server again to abort the run, and it frees the net once the
-server lists the run as ended or no longer has it.
+If the FL server does not confirm an abort, the run may still be going, so its net stays ``BUSY`` and takes no other
+job. The watchdog asks for the abort again at each check, and frees the net once the FL server lists the job as ended
+or no longer has it.
 
 Scheduler settings
 ------------------

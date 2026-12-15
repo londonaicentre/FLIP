@@ -37,9 +37,8 @@ def _recover_stale_busy_schedulers(db: Session) -> int:
     are unrecoverable unless cleaned up here. This prevents a single crash
     from permanently starving a net of new training jobs.
 
-    A net BUSY with a DELETED job that has a backend job id is left alone: its
-    run may still be going (an abort of it failed, ``hold_net_for_run``), and
-    the job watchdog frees it once the FL server no longer runs the job.
+    A net BUSY with a DELETED job that was submitted is left to the job watchdog
+    (``watch_jobs``): the abort failed, so its run may still be going.
     """
     stmt = text(
         """

@@ -553,7 +553,15 @@ def submit_job(
     # Validate that the fl_backend_job_id is returned and is a string
     if not fl_backend_job_id or not isinstance(fl_backend_job_id, str):
         raise ValueError("No backend job id returned or invalid format")
-    add_fl_backend_job_id(fl_job_id, fl_backend_job_id, session)
+    try:
+        add_fl_backend_job_id(fl_job_id, fl_backend_job_id, session)
+    except Exception:
+        # The id is known only here, so nothing later could abort the run.
+        try:
+            abort_job(endpoint, fl_backend_job_id, study=study)
+        except Exception:
+            logger.exception(f"Run {fl_backend_job_id} on {endpoint} could be neither recorded nor aborted")
+        raise
 
 
 def _get_fl_status(endpoint: str, subject: str, noun: str) -> Any | None:
@@ -766,6 +774,12 @@ def disable_retired_clients(session: Session, endpoint: str | None = None) -> li
             logger.error(f"Could not disable retired FL clients at {net_endpoint}: {e}")
             failed.append(net_endpoint)
     return failed
+
+
+def model_study(model_id: UUID, session: Session) -> str | None:
+    """The NVFLARE study a model's jobs run in: its project id. None when it has no project."""
+    model = session.get(Model, model_id)
+    return str(model.project_id) if model is not None and model.project_id is not None else None
 
 
 def abort_job(endpoint: str, job_id: str, study: str | None = None) -> dict:
@@ -1593,8 +1607,8 @@ def _run_may_be_live(model_id: UUID, session: Session) -> bool:
     Whether the FL server may still be running the model's newest job.
 
     A COMPLETED job has ended, though a run can outlive it (``reporting_jobs``). A DELETED job has ended too,
-    unless its net is still BUSY with it (an abort of its run failed: ``hold_net_for_run``) or it was completed where a
-    run can outlive its job (``run_may_outlive_job``).
+    unless its net is still BUSY with it (the abort of its run failed) or it was completed where a run can outlive
+    its job (``run_may_outlive_job``).
 
     Args:
         model_id (UUID): The ID of the model.
@@ -1625,9 +1639,9 @@ def _run_may_be_live(model_id: UUID, session: Session) -> bool:
     return not ended or bool(reporting_jobs(model_id, session))
 
 
-def _submitted_meanwhile(model_id: UUID, session: Session) -> bool:
+def _lock_newest_job(model_id: UUID, session: Session) -> tuple[UUID, str | None] | None:
     """
-    Lock the model's newest job and say whether it has a backend job id by now.
+    Lock the model's newest job and re-read whether it was submitted.
 
     The lock is held until the caller's dequeue commits, so a submit that returns in between
     waits to write its backend job id, and its gate in ``start_training`` then sees the job DELETED.
@@ -1637,16 +1651,16 @@ def _submitted_meanwhile(model_id: UUID, session: Session) -> bool:
         session (Session): The database session.
 
     Returns:
-        bool: True when the newest job has been submitted.
+        tuple[UUID, str | None] | None: The job's id and its backend job id, or None if the model has no job.
     """
     statement = (
-        select(FLJob.fl_backend_job_id)
+        select(FLJob.id, FLJob.fl_backend_job_id)
         .where(FLJob.model_id == model_id)
         .order_by(col(FLJob.created).desc())
         .limit(1)
         .with_for_update()
     )
-    return session.exec(statement).first() is not None
+    return session.exec(statement).first()
 
 
 def abort_model_training(model_id: UUID, session: Session) -> None:
@@ -1690,7 +1704,8 @@ def abort_model_training(model_id: UUID, session: Session) -> None:
         # net pinned to the newest job (NotFoundError: not picked up yet, or the net was released
         # or took another job). There is no FL server this call can ask; a run the in-flight
         # submit creates is aborted by start_training's gate (#2553).
-        if isinstance(e, ValueError) and _submitted_meanwhile(model_id, session):
+        newest = _lock_newest_job(model_id, session)
+        if isinstance(e, ValueError) and newest is not None and newest[1] is not None:
             # The submit returned between the lookup and the lock, so its gate may have passed
             # already: abort as for any submitted job.
             session.rollback()
@@ -1700,10 +1715,10 @@ def abort_model_training(model_id: UUID, session: Session) -> None:
         # dequeue or lookup itself failed, and must surface as an error — not as a successful
         # abort.
         removed = fl_scheduler_service.remove_job_from_queue(model_id, session)
-        released = fl_scheduler_service.release_scheduler_for_model(model_id, session)
+        released = newest is not None and fl_scheduler_service.release_net_for_job(newest[0], session)
         logger.info(
-            f"Model {model_id} not currently running training; removed from queue "
-            f"(released {released} scheduler(s)). Reason: {e}"
+            f"Model {model_id} not currently running training; removed from queue (net released: {released}). "
+            f"Reason: {e}"
         )
         # A finished or failed model (as when its project is deleted) had nothing queued to abort.
         if any(status in (JobStatus.QUEUED, JobStatus.IN_PROGRESS) for status in removed):
@@ -1711,8 +1726,7 @@ def abort_model_training(model_id: UUID, session: Session) -> None:
         return
 
     # The job runs in its project's NVFLARE study, and the FL API sees it only through that study's session.
-    model = session.get(Model, model_id)
-    study = str(model.project_id) if model is not None and model.project_id is not None else None
+    study = model_study(model_id, session)
 
     # The FL server is asked what it is running before anything is dequeued. If it cannot say, the
     # job stays as it was, so a retried Stop finds it and its net again.
@@ -1741,7 +1755,7 @@ def abort_model_training(model_id: UUID, session: Session) -> None:
     # If the model's job is neither running nor waiting to start, it has already ended — abort is an
     # idempotent no-op. Free the net promptly instead of leaving it to the stale-BUSY watchdog.
     if current_job is None:
-        fl_scheduler_service.release_scheduler_for_model(model_id, session)
+        fl_scheduler_service.release_net_for_job(fl_job_id, session)
         logger.info(
             f"No running or waiting FL job for model {model_id} (job ID {fl_backend_job_id}); already ended — "
             "nothing to abort."
@@ -1760,8 +1774,8 @@ def abort_model_training(model_id: UUID, session: Session) -> None:
 
     # The dequeue above DELETEd the model's jobs, so update_fl_scheduler (which only considers
     # non-DELETED jobs) can no longer free the net — release it here now the abort is delivered.
-    released = fl_scheduler_service.release_scheduler_for_model(model_id, session)
-    logger.info(f"Released {released} scheduler(s) for model {model_id} after abort")
+    released = fl_scheduler_service.release_net_for_job(fl_job_id, session)
+    logger.info(f"Net of model {model_id} released after abort: {released}")
 
 
 def add_fl_job(model_id: UUID, trusts: list[Trust], session: Session, resources: IJobResources | None = None) -> None:
