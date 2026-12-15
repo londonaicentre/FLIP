@@ -58,6 +58,7 @@ def person() -> pd.DataFrame:
             "gender_concept_id": [8507, 8532, 9999, 8532],  # 9999 is non-standard → zeroed
             "year_of_birth": [1980, 1975, 2000, 1990],
             "birth_datetime": ["1980-06-15", "1975-01-01", "2000-12-31", "1990-03-03"],
+            "race_concept_id": [8527, 8516, 0, 38003563],  # 38003563 is not a Race concept → zeroed
         }
     )
 
@@ -130,7 +131,9 @@ def test_build_person_rows_offsets_and_sanitises_concepts(person: pd.DataFrame):
     assert list(rows["person_id"]) == [1 + PERSON_ID_OFFSET, 2 + PERSON_ID_OFFSET, 3 + PERSON_ID_OFFSET]
     # Standard gender concepts survive; a non-standard one is zeroed to stay FK-safe.
     assert list(rows["gender_concept_id"]) == [8507, 8532, 0]
-    assert (rows["race_concept_id"] == 0).all()
+    # Standard race concepts survive for the ethnicity chart; anything else is zeroed.
+    assert list(rows["race_concept_id"]) == [8527, 8516, 0]
+    assert list(build_person_rows(person, {4})["race_concept_id"]) == [0]
     assert (rows["ethnicity_concept_id"] == 0).all()
     # clean_reserved_band's delete keys off this prefix — it must actually be there.
     assert list(rows["person_source_value"]) == [
