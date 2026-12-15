@@ -47,6 +47,9 @@ from imaging_api.utils.xnat_url import XNAT_REQUEST_TIMEOUT, xnat_url
 # How long a download trusts the list it last read. A training round asks once per study.
 SERVED_MAX_AGE_SECONDS = 60
 
+# How long after a pass that failed the next one runs. XNAT is often still starting when imaging-api does.
+RETRY_SECONDS = 15 * 60
+
 # Module snapshot, as in download.py: tests patch this name.
 BASE_IMAGES_DOWNLOAD_DIR = get_settings().BASE_IMAGES_DOWNLOAD_DIR
 
@@ -262,12 +265,15 @@ async def reconcile(headers: dict[str, str], grace_seconds: float) -> None:
 
 
 async def run_reconcile() -> None:
-    """Reconcile every ``COHORT_RECONCILE_MINUTES`` for the app's lifetime."""
+    """Reconcile every ``COHORT_RECONCILE_MINUTES`` for the app's lifetime, and sooner after a pass that failed."""
     settings = get_settings()
+    interval = settings.COHORT_RECONCILE_MINUTES * 60
     while True:
+        wait = interval
         try:
             headers = await run_in_threadpool(get_xnat_auth_headers)
             await reconcile(headers, settings.COHORT_REMOVAL_GRACE_HOURS * 3600)
         except Exception as e:
             logger.warning(f"Approved-cohort reconcile failed ({type(e).__name__}: {e}); trying again later")
-        await asyncio.sleep(settings.COHORT_RECONCILE_MINUTES * 60)
+            wait = min(interval, RETRY_SECONDS)
+        await asyncio.sleep(wait)

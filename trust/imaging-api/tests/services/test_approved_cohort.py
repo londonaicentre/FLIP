@@ -439,4 +439,4 @@ async def test_the_loop_survives_a_pass_that_fails():
         await approved_cohort.run_reconcile()
 
     assert passes.await_count == 2
-    sleeps.assert_awaited_with(15 * 60)
+    assert [call.args[0] for call in sleeps.await_args_list] == [15 * 60, DAY], "soon after a failure, then daily"
