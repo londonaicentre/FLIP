@@ -157,12 +157,13 @@ class UpgradeTrust(unittest.TestCase):
         assert "OMOP_DATA_DIR=" not in build, build
         assert build.count("ORTHANC_STORAGE_DIR=") == 1, build
 
-    def test_development_keeps_its_per_slot_dirs_inside_the_checkout(self):
+    def test_development_keeps_every_store_in_one_folder_named_by_trust_code(self):
         result = run_target("up-trust", kit=DATA_DIRS_UNSET, dry=True, hub="")
         assert result.returncode == 0, result.stderr
         out = result.stdout
-        assert '/trust/omop-db/volumes/Trust_9/db_data"; pacs="' in out, out
-        assert '/trust/orthanc/orthanc-storage-trust9"' in out, out
+        assert '/trust/data/SCR/omop"; pacs="' in out, out
+        assert '/trust/data/SCR/orthanc"' in out, out
+        assert '/trust/data/SCR/cohort-snapshots"' in out, out
         assert "/opt/flip/omop" not in out, out
         assert "/opt/flip/orthanc" not in out, out
 

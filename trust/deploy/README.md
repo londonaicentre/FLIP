@@ -63,7 +63,7 @@ A compose file belongs next to the source tree whose images it builds — the sa
 `fl-services/<backend>/compose.dev.yml` and `trust/xnat/docker-compose-stack.yml` where they are. They have
 never lived under the repo-root `deploy/` (moved into `trust/deploy/compose/` by FLIP#1438).
 
-**The relative paths inside them (`./trust-api`, `./observability/`, `./omop-db/volumes/`, …) resolve from
+**The relative paths inside them (`./trust-api`, `./observability/`, `./xnat/`, …) resolve from
 `trust/`, not from `trust/deploy/compose/` where the files sit.** That works because every caller passes `--project-directory`:
 
 ```bash

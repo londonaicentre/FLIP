@@ -403,17 +403,17 @@ class TrustKit:
     data_access_api_port: str | None
 
 
-def xnat_ca_file(trust_dir: Path, env_vars: dict[str, str], slot_number: int | None) -> Path | None:
+def xnat_ca_file(trust_dir: Path, env_vars: dict[str, str], code: str) -> Path | None:
     """The CA of a trust's self-signed web certificate, or None when it has none here (FLIP#2524).
 
     The XNAT tree is found as trust/xnat/Makefile finds it in development: the kit's XNAT_DATA_DIR
-    (relative to trust/xnat/), else xnat/ under FLIP_DATA_ROOT, else trust/xnat/xnat-data-trust<slot>.
+    (relative to trust/xnat/), else xnat/ under FLIP_DATA_ROOT, else trust/data/<CODE>/xnat.
     web-proxy keeps the CA in the tree's tls/ folder only when it made the certificate itself.
 
     Args:
         trust_dir (Path): The trust/ directory holding the kit files.
         env_vars (dict[str, str]): The kit's values.
-        slot_number (int | None): The kit's FL_KIT_SLOT_NUMBER.
+        code (str): The trust's code, as its kit file is named.
 
     Returns:
         Path | None: tls/ca.crt of the trust's XNAT tree, if web-proxy made one there.
@@ -423,7 +423,7 @@ def xnat_ca_file(trust_dir: Path, env_vars: dict[str, str], slot_number: int | N
     elif env_vars.get("FLIP_DATA_ROOT"):
         root = Path(env_vars["FLIP_DATA_ROOT"]) / "xnat"
     else:
-        root = trust_dir / "xnat" / f"xnat-data-trust{slot_number if slot_number is not None else ''}"
+        root = trust_dir / "data" / code / "xnat"
     ca = root / "xnat-data" / "tls" / "ca.crt"
     return ca if ca.is_file() else None
 
@@ -477,7 +477,7 @@ def discover_trust_kits(trust_dir: Path, env: str) -> list[TrustKit]:
                 xnat_web_port=web_port,
                 xnat_loopback_port=env_vars.get("XNAT_LOOPBACK_PORT")
                 or (str(int(web_port) + 10000) if web_port and web_port.isdigit() else None),
-                xnat_ca_file=xnat_ca_file(trust_dir, env_vars, slot_number),
+                xnat_ca_file=xnat_ca_file(trust_dir, env_vars, code),
                 pacs_ui_port=pacs_ui_port,
                 pacs_loopback_port=env_vars.get("PACS_LOOPBACK_PORT")
                 or (str(int(pacs_ui_port) + 10000) if pacs_ui_port and pacs_ui_port.isdigit() else None),

@@ -83,5 +83,5 @@ def test_development_paths_are_unchanged() -> None:
     assert (env, compose_suffix) == ("development", "development")
     env, _, data_dir, stack_files = _probe(XNAT_DIR, XNAT_ITEMS, "")
     assert env == "development"
-    assert data_dir.endswith("/trust/xnat/xnat-data-trust1")
+    assert data_dir.endswith("/trust/data/ZZPROBE/xnat")
     assert "docker-compose-stack.development.yml" in stack_files

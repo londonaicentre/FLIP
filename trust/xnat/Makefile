@@ -65,6 +65,7 @@ KIT_FILE := $(call kit_file,../,$(KIT))
 endif
 -include $(KIT_FILE)
 include ../../deploy/data_root.mk
+FLIP_DATA_ROOT := $(or $(FLIP_DATA_ROOT),$(dev_data_root))
 # Kit-file values must reach the shell env, not just Make vars: docker compose
 # substitutes ${XNAT_ADMIN_USER}, ${PACS_UI_PORT}, ${DOCKER_REGISTRY}, etc. in
 # the compose YAML from the calling shell env (and trust/xnat/.env, not the kit).
@@ -137,12 +138,10 @@ PACS_UI_PORT_EFFECTIVE := $(or $(PACS_UI_PORT),8042)
 
 # Host path that backs this trust's XNAT bind mounts (parent of xnat-data/
 # and xnat-db-data/). Sourced from the kit file's Host-local profile, else
-# xnat/ under the kit's FLIP_DATA_ROOT (FLIP#2113); falls back to a per-trust
-# default when the kit sets neither:
-#   stag/prod → /opt/flip/xnat-trust$(TRUST_NUM)   (per-slot dir; isolates
-#               xnat1 / xnat2 when multiple trusts share one EC2 host)
-#   dev       → ./xnat-data-trust$(TRUST_NUM)   (per-stack local dir; isolates
-#               concurrent Trust_1 / Trust_2 stacks on the same host)
+# xnat/ under the kit's FLIP_DATA_ROOT (FLIP#2113), which in development
+# defaults to trust/data/<CODE>. A deployed kit that sets neither falls back to
+# /opt/flip/xnat-trust$(TRUST_NUM): a per-slot dir, which isolates xnat1 / xnat2
+# when multiple trusts share one EC2 host.
 # Override per-host (e.g. on a box where /opt is small and the XNAT archive
 # lives on a larger /data volume) by setting XNAT_DATA_DIR in
 # trust/.env.<KIT>.<env> or exporting it before invoking make. Resolved to an
@@ -150,7 +149,7 @@ PACS_UI_PORT_EFFECTIVE := $(or $(PACS_UI_PORT),8042)
 # bind-mount it directly without a separate `${XNAT_PATH}/` prefix. Both
 # this recipe and the compose stacks read the same exported var so the
 # dirs Make creates and the dirs compose mounts stay in lockstep.
-XNAT_DATA_DIR ?= $(call data_root_or,xnat,$(if $(IS_DEPLOYED),/opt/flip/xnat-trust$(TRUST_NUM),./xnat-data-trust$(TRUST_NUM)))
+XNAT_DATA_DIR ?= $(call data_root_or,xnat,/opt/flip/xnat-trust$(TRUST_NUM))
 XNAT_DATA_DIR := $(abspath $(XNAT_DATA_DIR))
 export XNAT_DATA_DIR
 

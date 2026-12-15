@@ -246,7 +246,7 @@ runs `trust/Makefile`'s `ensure_data_dirs`, which chowns it to UID 999 first.
 caller is not root, so a developer needs no `sudo` to seed the mock storage directory in dev.
 
 Unlike Orthanc's storage directory, XNAT's dev tree is not chowned through a container. `xnat-reset` creates
-`trust/xnat/xnat-data-trust<N>/` owned by the kit's `FLIP_UID`, or by UID 1001 for a kit without one. A development kit
+`trust/data/<CODE>/xnat/` owned by the kit's `FLIP_UID`, or by UID 1001 for a kit without one. A development kit
 made by `make register-trusts` gets your ids when you have no passwordless `sudo`, so the tree is yours. A kit without
 them leaves it to UID 1001 — unprivileged when the invoking developer is themselves UID 1001 with its GID (the GitHub
 runner is too), under `sudo` otherwise — and on a host whose developer is not UID 1001 that tree is readable but not

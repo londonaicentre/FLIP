@@ -144,13 +144,13 @@ def test_finds_the_self_signed_ca_where_the_makefile_puts_the_tree() -> None:
     _write_kit(trust, "GSTT", "development", TRUST_NAME="GSTT", FL_KIT_SLOT_NUMBER=1, XNAT_WEB_PORT=8105)
     _write_kit(trust, "KCH", "development", TRUST_NAME="KCH", XNAT_WEB_PORT=8107, XNAT_DATA_DIR="./kch-xnat")
     _assert(all(k.xnat_ca_file is None for k in discover_trust_kits(trust, "development")), "no CA, none given")
-    for tree in ("xnat-data-trust1", "kch-xnat"):
-        tls = trust / "xnat" / tree / "xnat-data" / "tls"
+    for tree in ("data/GSTT/xnat", "xnat/kch-xnat"):
+        tls = trust / tree / "xnat-data" / "tls"
         tls.mkdir(parents=True)
         (tls / "ca.crt").write_text("-----BEGIN CERTIFICATE-----\n")
     by_code = {k.code: k for k in discover_trust_kits(trust, "development")}
     gstt, kch = by_code["GSTT"].xnat_ca_file, by_code["KCH"].xnat_ca_file
-    _assert(gstt is not None and gstt.parts[-4] == "xnat-data-trust1", "the slot's default tree", str(gstt))
+    _assert(gstt is not None and gstt.parts[-5:-3] == ("GSTT", "xnat"), "the code's default tree", str(gstt))
     _assert(kch is not None and kch.parts[-4] == "kch-xnat", "the kit's XNAT_DATA_DIR", str(kch))
 
 
