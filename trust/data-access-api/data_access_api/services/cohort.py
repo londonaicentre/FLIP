@@ -35,9 +35,25 @@ from data_access_api.routers.schema import CohortQueryInput, StatisticsResponse
 from data_access_api.services.query_cache import get_cached_result, set_cached_result
 from data_access_api.utils.logger import logger
 
-# OMOP schema is the only schema callers may reference. Any qualified
-# reference to a different schema is rejected by validate_query.
+# The one schema cohort SQL may name. A logical name, the same on every trust: the validator
+# points each reference at the backend's real schema (``OmopBackend.schema_name``), so the hub's
+# one query string serves every trust whatever its OMOP schema is called. FLIP's own SQL is
+# written the same way (``_omop_sql``).
 ALLOWED_SCHEMA = "omop"
+_OMOP_QUALIFIER = re.compile(rf"\b{ALLOWED_SCHEMA}\.")
+
+
+def _omop_sql(sql: str) -> TextClause:
+    """FLIP's own SQL, written against ``omop.`` like a cohort query, naming this backend's schema.
+
+    Args:
+        sql (str): The statement, with every OMOP table qualified as ``omop.<table>``.
+
+    Returns:
+        TextClause: The statement with ``omop.`` replaced by the backend's schema.
+    """
+    return text(_OMOP_QUALIFIER.sub(f"{get_backend().schema_name}.", sql))
+
 
 # The dialect cohort SQL is AUTHORED in. The central hub fans out ONE query string to every
 # trust in a project and every ``query.sql`` in this repo is written as PostgreSQL, so the
@@ -70,7 +86,7 @@ SOURCE_DIALECT = "postgres"
 # Cheapest possible "is the vocabulary there?" test: an existence probe, not a count. On a
 # loaded trust concept_ancestor holds ~33M rows, so COUNT(*) would be a seq scan on the very
 # path we are trying not to slow down.
-_VOCABULARY_PROBE = text("SELECT 1 FROM omop.concept_ancestor LIMIT 1")
+_VOCABULARY_PROBE = "SELECT 1 FROM omop.concept_ancestor LIMIT 1"
 
 
 def _warn_if_vocabulary_missing() -> None:
@@ -88,7 +104,7 @@ def _warn_if_vocabulary_missing() -> None:
     """
     try:
         with get_engine().connect() as connection:
-            if connection.execute(_VOCABULARY_PROBE).first() is not None:
+            if connection.execute(_omop_sql(_VOCABULARY_PROBE)).first() is not None:
                 return
     except SQLAlchemyError as exc:
         # Never escalate: the caller's response is already correct without this diagnosis.
@@ -579,7 +595,8 @@ def _validate_query_ast(query: str) -> str:
                 if not table.name:
                     _reject_disallowed_table_function(table, backend)
 
-                # Already qualified to omop — nothing to pin.
+                # Qualified to omop: point it at the backend's schema.
+                table.set("db", exp.to_identifier(backend.schema_name))
                 continue
 
             table_name = table.name
@@ -607,7 +624,7 @@ def _validate_query_ast(query: str) -> str:
             # Pinning rather than rejecting is deliberate — unqualified references are ordinary in
             # the cohort queries researchers write, and rejecting them would break saved queries to
             # close a hole that pinning closes completely.
-            table.set("db", exp.to_identifier(ALLOWED_SCHEMA))
+            table.set("db", exp.to_identifier(backend.schema_name))
             # On a backend with a catalog namespace (Snowflake), pin that too: a session's
             # current database is a connection property, and pinning it in the tree means the
             # emitted query names the trust's own OMOP database explicitly rather than relying
@@ -637,6 +654,8 @@ def _validate_query_ast(query: str) -> str:
             isinstance(schema_node, exp.Identifier) and backend.names_schema(schema_node, ALLOWED_SCHEMA)
         ):
             raise _invalid_query(f"Only the '{ALLOWED_SCHEMA}' schema is allowed in a column reference.")
+        if schema_node is not None:
+            column.set("db", exp.to_identifier(backend.schema_name))
 
     # The scope walk above only reaches functions that sqlglot parsed into an exp.Table (a bare
     # ``FROM func(...)`` item). A dangerous function reached any other way — ``FROM LATERAL
@@ -1116,7 +1135,7 @@ def keep_imaging_accessions(df: pd.DataFrame, use_cache: bool = True) -> pd.Data
     if not ids:
         return df.iloc[0:0]
 
-    lookup = text("""
+    lookup = _omop_sql("""
     SELECT DISTINCT io.accession_id AS accession_id
     FROM omop.image_occurrence io
     WHERE io.accession_id IN :accession_ids
@@ -1169,7 +1188,7 @@ def _subjects_behind_accessions(accession_ids: pd.Series, use_cache: bool = True
     if not ids:
         return 0
 
-    subject_count_query = text("""
+    subject_count_query = _omop_sql("""
     SELECT COUNT(DISTINCT io.person_id) AS subject_count
     FROM omop.image_occurrence io
     WHERE io.accession_id IN :accession_ids
@@ -1203,7 +1222,7 @@ def get_sex_distribution(df: pd.DataFrame) -> dict:
 
     person_ids = [int(pid) for pid in df["person_id"].unique()]
 
-    sex_counts_database_query = text("""
+    sex_counts_database_query = _omop_sql("""
     SELECT sex, COUNT(*) AS count
     FROM (
         SELECT COALESCE(
@@ -1247,7 +1266,7 @@ def get_age_distribution(df: pd.DataFrame) -> dict:
     # years from a birth datetime — comes from the backend. PostgreSQL's ``AGE()`` does not
     # exist on Snowflake at all, so leaving it hardcoded failed /cohort at runtime there
     # (FLIP#13). Both forms yield the same integer, so the decade buckets agree across backends.
-    age_distribution_database_query = text(f"""
+    age_distribution_database_query = _omop_sql(f"""
     SELECT
     FLOOR({get_backend().age_years_sql("p.birth_datetime")} / 10) * 10 AS age_group,
     COUNT(*) AS count
@@ -1302,7 +1321,7 @@ def get_modality_distribution(df: pd.DataFrame) -> dict:
     if not accession_ids:
         return {"name": "Modality Distribution", "results": []}
 
-    modality_database_query = text("""
+    modality_database_query = _omop_sql("""
     SELECT
     COALESCE(c.concept_name, CAST(io.modality_concept_id AS VARCHAR)) AS modality,
     COUNT(DISTINCT io.accession_id) AS count
@@ -1418,7 +1437,7 @@ def get_body_site_distribution(df: pd.DataFrame) -> dict:
     if not accession_ids:
         return {"name": BODY_SITE_SERIES, "results": []}
 
-    body_site_query = text("""
+    body_site_query = _omop_sql("""
     SELECT body_site, COUNT(DISTINCT accession_id) AS count
     FROM (
         SELECT
@@ -1465,7 +1484,7 @@ def get_study_year_distribution(df: pd.DataFrame) -> dict:
     # EXTRACT(YEAR FROM ...) and the casts are spelled the same on PostgreSQL and Snowflake, so this
     # needs no backend hook (this SQL is not transpiled). Four-digit years sort as text, and the
     # letters of "Not recorded" after them.
-    study_year_query = text("""
+    study_year_query = _omop_sql("""
     SELECT study_year, COUNT(DISTINCT accession_id) AS count
     FROM (
         SELECT
@@ -1508,7 +1527,7 @@ def get_studies_per_patient_distribution(df: pd.DataFrame) -> dict:
     if not accession_ids:
         return {"name": STUDIES_PER_PATIENT_SERIES, "results": []}
 
-    studies_per_patient_query = text("""
+    studies_per_patient_query = _omop_sql("""
     SELECT
     CASE
         WHEN studies = 1 THEN '1'
@@ -1554,7 +1573,7 @@ def get_ethnicity_distribution(df: pd.DataFrame) -> dict:
     if not person_ids:
         return {"name": ETHNICITY_SERIES, "results": []}
 
-    ethnicity_query = text("""
+    ethnicity_query = _omop_sql("""
     SELECT ethnicity, COUNT(*) AS count
     FROM (
         SELECT
@@ -1603,7 +1622,7 @@ def get_condition_distribution(df: pd.DataFrame) -> dict:
 
     # concept_ancestor carries each concept as its own ancestor (level 0), so a condition coded to a
     # category concept itself counts in it.
-    condition_query = text("""
+    condition_query = _omop_sql("""
     WITH condition_category AS (
         SELECT ca.descendant_concept_id AS category_concept_id
         FROM omop.concept_ancestor ca

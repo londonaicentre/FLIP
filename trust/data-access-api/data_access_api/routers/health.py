@@ -16,7 +16,6 @@ from functools import lru_cache
 from pathlib import Path
 
 from fastapi import APIRouter
-from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from data_access_api.config import get_settings
@@ -24,11 +23,6 @@ from data_access_api.db.database import get_engine
 from data_access_api.utils.logger import logger
 
 router = APIRouter(prefix="/health", tags=["Health"])
-
-# Cheapest possible "can I reach OMOP and am I allowed to read it?" test. Not a table read:
-# on a billed Snowflake warehouse every probe is metered compute, and the imaging status poll
-# already re-runs the cohort query roughly every 10 s while a project page is open.
-_LIVENESS_PROBE = text("SELECT 1")
 
 # The service is a uv "virtual" project (never installed as a distribution), so the
 # only version source shared by the repo checkout and the container image is the
@@ -83,8 +77,10 @@ async def omop_health() -> dict[str, str]:
     """
     backend = get_settings().OMOP_BACKEND
     try:
-        with get_engine().connect() as connection:
-            connection.execute(_LIVENESS_PROBE)
+        # No statement: each backend checks the session as the pool hands it out, and trust-api
+        # asks every 30 s, which on Snowflake could keep a billed warehouse from suspending.
+        with get_engine().connect():
+            pass
     except SQLAlchemyError as exc:
         # Category only on the wire: the driver's text can name hosts, roles and pool
         # internals, and this endpoint is unauthenticated.

@@ -20,26 +20,6 @@ metadata:
     {{- include "flip-trust.labels" . | nindent 4 }}
     app.kubernetes.io/component: data-access-api
 ---
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: {{ include "flip-trust.fullname" . }}-data-access-api
-  namespace: {{ include "flip-trust.namespace" . }}
-  labels:
-    {{- include "flip-trust.labels" . | nindent 4 }}
-    app.kubernetes.io/component: data-access-api
-data:
-  OMOP_DB_SERVICE_NAME: {{ if .Values.omopDb.enabled }}omop-db{{ else }}{{ .Values.omopDb.external.host }}{{ end }}
-  OMOP_POSTGRES_DB: {{ .Values.dataAccessApi.env.OMOP_POSTGRES_DB | quote }}
-  DATA_ACCESS_POSTGRES_USER: {{ .Values.dataAccessApi.env.DATA_ACCESS_POSTGRES_USER | quote }}
-  ENV: {{ .Values.environment | quote }}
-  LOG_LEVEL: {{ .Values.logLevel | quote }}
-  {{- if .Values.dataAccessApi.snapshots.enabled }}
-  # Approved-cohort membership store (FLIP#857) — the PVC mount below. Row-level serving is
-  # fail-closed without it.
-  COHORT_SNAPSHOT_DIR: "/snapshots"
-  {{- end }}
----
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -62,14 +42,17 @@ spec:
       app.kubernetes.io/component: data-access-api
   template:
     metadata:
-      {{- if .Values.governance.document }}
       annotations:
+        # data-access-api reads its ConfigMap once, at start: a changed value (the OMOP host, port or
+        # schema among them) must roll the pod, or it keeps the old one while the deploy succeeds.
+        checksum/config: {{ include (print $.Template.BasePath "/data-access-api-configmap.yaml") . | sha256sum }}
+        {{- if .Values.governance.document }}
         # Editing the governance document must roll this pod: a ConfigMap content change
         # restarts nothing by itself, so without this hash data-access-api would keep
         # serving the rules it read at container start. (templates/fl-client.yaml keeps
         # FL_SITE_PRIVACY_* in the pod template for the same reason.)
         checksum/governance: {{ include (print $.Template.BasePath "/governance-configmap.yaml") . | sha256sum }}
-      {{- end }}
+        {{- end }}
       labels:
         {{- include "flip-trust.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: data-access-api
@@ -107,11 +90,33 @@ spec:
             - configMapRef:
                 name: {{ include "flip-trust.fullname" . }}-data-access-api
           env:
-            - name: DATA_ACCESS_POSTGRES_PASSWORD
+            {{- if eq (include "flip-trust.omopBackend" .) "snowflake" }}
+            {{- $sf := .Values.dataAccessApi.omop.snowflake }}
+            # OMOP in the trust's own Snowflake account, as a key-pair service user. In the pod
+            # template rather than the ConfigMap so a changed value rolls the pod.
+            - name: OMOP_BACKEND
+              value: "snowflake"
+            - name: SNOWFLAKE_ACCOUNT
+              value: {{ required "dataAccessApi.omop.snowflake.account is required when dataAccessApi.omop.backend is snowflake" $sf.account | quote }}
+            - name: SNOWFLAKE_WAREHOUSE
+              value: {{ required "dataAccessApi.omop.snowflake.warehouse is required when dataAccessApi.omop.backend is snowflake" $sf.warehouse | quote }}
+            - name: SNOWFLAKE_DATABASE
+              value: {{ required "dataAccessApi.omop.snowflake.database is required when dataAccessApi.omop.backend is snowflake" $sf.database | quote }}
+            - name: SNOWFLAKE_SCHEMA
+              value: {{ $sf.schema | default "OMOP" | quote }}
+            - name: SNOWFLAKE_ROLE
+              value: {{ required "dataAccessApi.omop.snowflake.role is required when dataAccessApi.omop.backend is snowflake" $sf.role | quote }}
+            - name: SNOWFLAKE_USER
+              value: {{ required "dataAccessApi.omop.snowflake.user is required when dataAccessApi.omop.backend is snowflake" $sf.user | quote }}
+            - name: SNOWFLAKE_PRIVATE_KEY_FILE
+              value: /run/secrets/snowflake/private-key
+            {{- else }}
+            - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: {{ if .Values.secrets.create }}{{ include "flip-trust.fullname" . }}-secrets{{ else }}{{ .Values.secrets.existingName }}{{ end }}
                   key: data-access-postgres-password
+            {{- end }}
             - name: AES_KEY_BASE64
               valueFrom:
                 secretKeyRef:
@@ -133,6 +138,8 @@ spec:
             # what check-governance checked — before this, every chart-deployed trust ran at 10.
             - name: COHORT_QUERY_THRESHOLD
               value: {{ .Values.dataAccessApi.cohortQueryThreshold | quote }}
+            - name: COHORT_REFRESH_DAYS
+              value: {{ .Values.dataAccessApi.cohortRefreshDays | quote }}
             {{- if .Values.governance.document }}
             # The trust's governance document (FLIP#1259), mounted read-only below. Present
             # only when governance.document is set: unset leaves this service on the
@@ -140,8 +147,14 @@ spec:
             - name: ACCESS_POLICY_FILE
               value: /app/governance.toml
             {{- end }}
-          {{- if or .Values.dataAccessApi.snapshots.enabled .Values.governance.document }}
+          {{- $snowflake := eq (include "flip-trust.omopBackend" .) "snowflake" }}
+          {{- if or .Values.dataAccessApi.snapshots.enabled .Values.governance.document $snowflake }}
           volumeMounts:
+            {{- if $snowflake }}
+            - name: snowflake-key
+              mountPath: /run/secrets/snowflake
+              readOnly: true
+            {{- end }}
             {{- if .Values.dataAccessApi.snapshots.enabled }}
             - name: cohort-snapshots
               mountPath: /snapshots
@@ -172,8 +185,16 @@ spec:
             initialDelaySeconds: {{ .Values.dataAccessApi.probes.readiness.initialDelaySeconds }}
             periodSeconds: {{ .Values.dataAccessApi.probes.readiness.periodSeconds }}
             timeoutSeconds: {{ .Values.dataAccessApi.probes.readiness.timeoutSeconds }}
-      {{- if or .Values.dataAccessApi.snapshots.enabled .Values.governance.document }}
+      {{- if or .Values.dataAccessApi.snapshots.enabled .Values.governance.document $snowflake }}
       volumes:
+        {{- if $snowflake }}
+        - name: snowflake-key
+          secret:
+            secretName: {{ include "flip-trust.snowflakeKeySecret" . }}
+            items:
+              - key: private-key
+                path: private-key
+        {{- end }}
         {{- if .Values.dataAccessApi.snapshots.enabled }}
         - name: cohort-snapshots
           persistentVolumeClaim:
@@ -189,8 +210,8 @@ spec:
       {{- end }}
 {{- if .Values.dataAccessApi.snapshots.enabled }}
 ---
-# Approved-cohort membership store (FLIP#857): one record per approved project UUID (the query
-# of record + person/accession ids, no clinical values) — back this PV up with the OMOP volume.
+# Approved-cohort store (FLIP#857): one record per approved project UUID (the query of record +
+# person/accession ids) and its saved rows (FLIP#2594) — back this PV up with the OMOP volume.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

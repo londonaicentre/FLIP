@@ -130,7 +130,10 @@ Governance and people
   data. The "Data protection roles and impact assessment" section of :doc:`../governance-and-compliance` lists
   what to record.
 - ☐ **The national data opt-out has been applied** to the trust's OMOP data, and the trust has agreed how often it is
-  re-applied. FLIP queries only what that database holds, so an opt-out applied there is honoured in every project.
+  re-applied. FLIP queries only what that database holds, so an opt-out applied there is honoured in every project:
+  at once in a new one, and within 10 days in the training of one already approved (``COHORT_REFRESH_DAYS``).
+- ☐ **The node's disks are encrypted.** The node holds the scans and, for up to 10 days, the cohort rows of approved
+  projects. FLIP does not encrypt these files itself.
 - ☐ **The trust has chosen its minimum group size** for cohort counts. The default is 10 patients; a smaller cohort is
   reported as if it were empty. The hub cannot lower a trust's setting.
 - ☐ **The trust understands what leaves.** Approving a project also approves the release of the trained model to the

@@ -136,7 +136,7 @@ services:
       AES_KEY_BASE64: ${AES_KEY_BASE64}
       ENV: production
       BASE_IMAGES_DOWNLOAD_DIR: /app/data/images
-      COHORT_RECONCILE_MINUTES: ${COHORT_RECONCILE_MINUTES:-15}
+      COHORT_RECONCILE_MINUTES: ${COHORT_RECONCILE_MINUTES:-1440}
       COHORT_REMOVAL_GRACE_HOURS: ${COHORT_REMOVAL_GRACE_HOURS:-24}
       IMAGE_CACHE_RETENTION_HOURS: ${IMAGE_CACHE_RETENTION_HOURS:-168}
       LOG_LEVEL: ${TRUST_LOG_LEVEL}
@@ -173,11 +173,12 @@ services:
       # uv's cache dir: under FLIP_UID the uid has no home (HOME is "/"), and `uv run` refuses
       # to start without one it can write. The image's venv is complete, so nothing else is written.
       UV_CACHE_DIR: /tmp/uv-cache
-      # OMOP_DB_SERVICE_NAME and TRUST_INTERNAL_SERVICE_KEY_HEADER default in
-      # data_access_api/config.py — not injected (see imaging-api note above).
-      DATA_ACCESS_POSTGRES_USER: ${DATA_ACCESS_POSTGRES_USER}
-      DATA_ACCESS_POSTGRES_PASSWORD: ${DATA_ACCESS_POSTGRES_PASSWORD}
-      OMOP_POSTGRES_DB: ${OMOP_POSTGRES_DB}
+      # POSTGRES_HOST and POSTGRES_PORT default in data_access_api/db/backend.py, and
+      # TRUST_INTERNAL_SERVICE_KEY_HEADER in data_access_api/config.py — not injected (see
+      # imaging-api note above). The kit's read-only OMOP user, under the service's own names.
+      POSTGRES_USER: ${DATA_ACCESS_POSTGRES_USER}
+      POSTGRES_PASSWORD: ${DATA_ACCESS_POSTGRES_PASSWORD}
+      POSTGRES_DB: ${OMOP_POSTGRES_DB}
       AES_KEY_BASE64: ${AES_KEY_BASE64}
       ENV: production
       LOG_LEVEL: ${TRUST_LOG_LEVEL}
@@ -186,6 +187,8 @@ services:
       # kit file to release less. The `:-10` keeps an unset variable from arriving as an
       # empty string, which pydantic would reject against `int`.
       COHORT_QUERY_THRESHOLD: ${COHORT_QUERY_THRESHOLD:-10}
+      # How old the saved rows of an approved cohort may be before training reads OMOP again (FLIP#2594).
+      COHORT_REFRESH_DAYS: ${COHORT_REFRESH_DAYS:-10}
       # Approved-cohort snapshot store (FLIP#857): the container-side path of the bind
       # mount below. Fixed here; the HOST side is the kit's COHORT_SNAPSHOT_STORAGE_DIR.
       COHORT_SNAPSHOT_DIR: /snapshots

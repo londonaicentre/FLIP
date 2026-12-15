@@ -55,30 +55,31 @@ It requires the [OMOP database](../omop-db/) to be running and populated with da
 
 ## Configuration
 
-Key environment variables. Most come from the trust kit file — template at [`../.env.example`](../.env.example), copied per trust to `trust/.env.<CODE>.<env>` — but `OMOP_DB_SERVICE_NAME` is an internal-topology constant with a default in `data_access_api/config.py` (`"omop-db"`); it is deliberately absent from the kit template and must not be injected.
+Key environment variables. Most come from the trust kit file — template at [`../.env.example`](../.env.example), copied per trust to `trust/.env.<CODE>.<env>`. The Postgres backend's are the container's own `POSTGRES_*` names, which Compose and Helm fill from the kit lines named below; `POSTGRES_HOST` is an internal-topology constant with a default in `data_access_api/db/backend.py` (`"omop-db"`), which only Helm's external OMOP sets.
 
 | Variable | Description |
 | --- | --- |
 | `OMOP_BACKEND` | Which OMOP backend to read: `postgres` (default) or `snowflake`. Unset or empty = `postgres`, so a kit file carrying only the `*POSTGRES*` variables keeps working untouched. See [OMOP backends](#omop-backends) |
-| `OMOP_DB_SERVICE_NAME` | Docker service name or hostname of the OMOP database (`postgres` backend) |
-| `OMOP_DB_PORT` | Port of the OMOP database (`postgres` backend) |
-| `DATA_ACCESS_POSTGRES_USER` | PostgreSQL username for OMOP database access |
-| `DATA_ACCESS_POSTGRES_PASSWORD` | PostgreSQL password for OMOP database access. Give it raw, never percent-encoded: the service URL-escapes it when it builds the connection URL |
-| `OMOP_POSTGRES_DB` | Name of the OMOP PostgreSQL database |
+| `POSTGRES_HOST` | Docker service name or hostname of the OMOP database (`postgres` backend; default `omop-db`) |
+| `POSTGRES_PORT` | Port of the OMOP database (`postgres` backend; default 5432) |
+| `POSTGRES_USER` | PostgreSQL username for OMOP database access (kit: `DATA_ACCESS_POSTGRES_USER`) |
+| `POSTGRES_PASSWORD` | PostgreSQL password for OMOP database access (kit: `DATA_ACCESS_POSTGRES_PASSWORD`). Give it raw, never percent-encoded: the service URL-escapes it when it builds the connection URL |
+| `POSTGRES_DB` | Name of the OMOP PostgreSQL database (kit: `OMOP_POSTGRES_DB`) |
+| `POSTGRES_SCHEMA` | Schema the OMOP tables are in (default `omop`). Cohort SQL calls it `omop` whatever it is; see [OMOP backends](#omop-backends) |
 | `SNOWFLAKE_ACCOUNT` | Snowflake account locator (`snowflake` backend) |
 | `SNOWFLAKE_HOST` | Hostname SPCS injects inside a container service; unset off SPCS |
 | `SNOWFLAKE_WAREHOUSE` | Warehouse the cohort query runs on |
 | `SNOWFLAKE_DATABASE` | Database holding the OMOP schema (`FLIP_TRUST_<CODE>`) |
-| `SNOWFLAKE_SCHEMA` | Schema holding the OMOP CDM tables (default `OMOP`) |
+| `SNOWFLAKE_SCHEMA` | Schema holding the OMOP views (default `OMOP`). Cohort SQL calls it `omop` whatever it is |
 | `SNOWFLAKE_ROLE` | Read-only role to run as (`FLIP_<CODE>_OMOP_READER`) |
 | `SNOWFLAKE_USER` | Service user for key-pair auth; unset on SPCS, where the token carries the identity |
-| `SNOWFLAKE_PRIVATE_KEY_FILE` | PEM private key for key-pair auth. Optional: unset on SPCS |
-| `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE` | Passphrase for an encrypted private key. Optional |
+| `SNOWFLAKE_PRIVATE_KEY_FILE` | Unencrypted PKCS#8 PEM private key for key-pair auth, as a path in the container; when set, the service signs in with it, otherwise with the SPCS token. In a kit file it is the key's path on the trust host (Compose) or on the machine that runs the deploy (Helm), and the deployment mounts it. Unset on SPCS |
 | `SNOWFLAKE_TOKEN_FILE` | SPCS OAuth token path (default `/snowflake/session/token`) |
 | `AES_KEY_BASE64` | AES-256 key shared with the hub, used to open the AES-256-GCM-enveloped project identifiers the FL client forwards (FLIP#1179). Must be byte-identical to the hub's and to trust-api's; a mismatch fails closed |
 | `TRUST_INTERNAL_SERVICE_KEY_HEADER` | Header name for trust-internal service auth (default `X-Trust-Internal-Service-Key`) |
 | `TRUST_INTERNAL_SERVICE_KEY` | Per-trust plaintext key. Required on every `/cohort` request. |
 | `COHORT_SNAPSHOT_DIR` | Container path of the approved-cohort membership store (the compose files fix it to `/snapshots` and bind-mount the kit's host-side `COHORT_SNAPSHOT_STORAGE_DIR` there). Empty = store disabled, so row-level routes refuse every project — fail-closed. |
+| `COHORT_REFRESH_DAYS` | How old, in days, an approved project's saved rows may be before training reads OMOP again (default 10). `0` saves no rows. See [The saved rows](#the-saved-rows-flip2594) |
 | `SNAPSHOT_MAX_BYTES` | Hard cap on one serialized membership record (default 512 MiB). An over-cap cohort is refused, never truncated. |
 | `COHORT_QUERY_THRESHOLD` | The trust's minimum cohort size in distinct subjects (default `10`; see below) |
 | `ACCESS_POLICY_FILE` | Optional path to the trust's governance document (FLIP#1259, see below). Unset = platform defaults |
@@ -94,18 +95,32 @@ has no effect.
 ### OMOP backends (FLIP#13)
 
 A trust's OMOP is read through one configured backend (`data_access_api/db/backend.py`), selected by the
-`OMOP_BACKEND` environment variable of this service; the hub is not involved. The engine is built on
-**first use**, not at import, so the backend is a deployment decision rather than an import-time one.
+`OMOP_BACKEND` environment variable of this service; the hub is not involved. Each backend is a settings
+model that reads its own variables from the table above (`POSTGRES_*` or `SNOWFLAKE_*`), from the process
+environment only: the repo-root `.env.development` is the hub's file, and its `POSTGRES_*` lines are
+flip-db's. The service builds it once at start-up, so a missing or empty setting stops the service with that
+setting's name; the engine itself is built on first use. The connector reads the key file or the SPCS token
+file itself, on every new session, so a token SPCS rotates is picked up without a restart.
 
-Setting `OMOP_BACKEND` in a kit file is not yet enough on every node shape. The SPCS service spec
-(`trust/deploy/snowflake/spec_templates.py`) sets it and the `SNOWFLAKE_*` variables on the container. The
-Compose files and the Helm chart pass `data-access-api` a fixed list of variables that includes neither, so
-a Compose or Kubernetes trust reads PostgreSQL whatever its kit file says until they are wired.
+Cohort SQL always names the OMOP schema `omop`, so the hub's one query string serves every trust. Its real
+name is the backend's `POSTGRES_SCHEMA` (default `omop`) or `SNOWFLAKE_SCHEMA` (default `OMOP`): the
+validator admits `omop` only, then points every table and column reference at the real schema before it
+emits the SQL, and FLIP's own statistics SQL is rewritten the same way (`_omop_sql`). A query that names the
+real schema directly is refused, so there is one name to check and one to grant. A worked example, and the
+views a trust with differently named tables creates, are in `docs/source/components/component-omop-database.rst`
+("Where `omop` points at each Trust").
+
+Every node shape sets it from the kit. The SPCS service spec (`trust/deploy/snowflake/spec_templates.py`)
+derives it and the `SNOWFLAKE_*` variables from the trust's object names. On Compose, `trust/Makefile` adds
+`deploy/compose/compose_trust.snowflake-omop.yml` when the kit has `OMOP_BACKEND=snowflake`; on Kubernetes,
+`sync-kit` writes `dataAccessApi.omop` into the trust's override (FLIP#2355). On both the node then runs no
+`omop-db`, and the private key reaches this service as a read-only file: a bind mount on Compose, a Secret of
+its own (`make -C trust/deploy/helm snowflake-key-secret`) on Kubernetes.
 
 | `OMOP_BACKEND` | Where OMOP is | Notes |
 | --- | --- | --- |
 | `postgres` (default) | The trust node's PostgreSQL `omop-db`, or any PostgreSQL it can reach | Dev/CI default. Behaviourally unchanged by the seam: same URL, same `create_engine(echo=False)`, same psycopg2 diagnostics, same emitted SQL |
-| `snowflake` | The trust's own Snowflake warehouse | Reached over outbound HTTPS 443. `pool_pre_ping` + `pool_recycle`, because an auto-suspending warehouse drops idle sessions |
+| `snowflake` | The trust's own Snowflake warehouse | Reached over outbound HTTPS 443. Snowflake drops idle sessions, so the pool checks each connection with the driver's heartbeat (no SQL) and replaces it after an hour |
 
 **One query string, every backend.** The hub fans out a single cohort query, authored in PostgreSQL
 dialect (every `query.sql` in this repo is). `validate_query` always **parses and identifier-folds as
@@ -191,8 +206,8 @@ Executed cohort SQL is memoised in an **in-process, per-container** dictionary
 bound parameters. The statistics route receives the same cohort SQL repeatedly, and the
 subject count resolves accession numbers through `omop.image_occurrence`; the cache spares OMOP the
 repeat scan. (The row-level routes never execute the caller's SQL — they run the query of record
-frozen below — and snapshot creation and both row-level routes, including their `image_occurrence`
-lookups, deliberately bypass the cache.) It holds DataFrames in memory and is copied in and out, is not shared between replicas, and is
+frozen below — and whatever they and snapshot creation read from OMOP, `image_occurrence` lookups
+included, deliberately bypasses the cache.) It holds DataFrames in memory and is copied in and out, is not shared between replicas, and is
 lost on restart, which is why all three bounds above exist. Note it is a *result* cache with no
 invalidation hook: within `CACHE_TTL_DAYS`, a query re-run after the underlying OMOP rows change can
 return the earlier result. The statistics route keeps no suppressed result, a zero included, so a
@@ -206,23 +221,24 @@ of record is validated and executed **once**, and its **membership** is persiste
 `COHORT_SNAPSHOT_DIR/<hub-project-uuid>/membership.json` — the raw SQL of record plus the distinct
 `person_id` and/or `accession_id` values it returned, with the row/subject counts and column names
 at approval (written with atomic directory renames, so a reader never sees a half-written record).
-No clinical values are stored: the record is a small, human-readable file an operator can open,
-diff and audit, and the attribute data stays in OMOP under the trust's existing governance.
+The record holds no clinical values: it is a small, human-readable file an operator can open, diff
+and audit. The rows the query returned are saved beside it, for a limited time (*The saved rows* below).
 
 From then on the two row-level routes serve **only** that membership, keyed on the encrypted hub
 project id; the SQL the caller supplies is ignored (hash-compared against the query of record and
 logged when it differs). Consequences:
 
-- `/cohort/dataframe` re-runs the query of record against live OMOP (uncached) and keeps only the
-  rows whose `person_id` / `accession_id` are in the frozen sets — every frozen column a row has a
-  value in must hold a member, and at least one must — so the cohort's membership **can shrink but
-  never grow**: a patient removed from OMOP (an opt-out, a correction) drops out on the next fetch,
-  while neither a new patient nor a new study of an approved patient can enter. The membership is
-  frozen, not the records (*What is frozen* below);
-- `/cohort/accession-ids` never runs the cohort SQL: it serves the frozen accession ids that still
-  resolve through `omop.image_occurrence` (uncached), so the imaging status poll costs two lookups on
-  that table — sequential scans today, since the OMOP DDL has no index on `accession_id` — and a
-  study removed from OMOP drops out on the next poll;
+- `/cohort/dataframe` serves the saved rows, and runs the query of record against OMOP again once
+  they are `COHORT_REFRESH_DAYS` old. It keeps only the rows whose `person_id` / `accession_id` are in
+  the frozen sets — every frozen column a row has a value in must hold a member, and at least one
+  must — so the cohort's membership **can shrink but never grow**: a patient removed from OMOP (an
+  opt-out, a correction) drops out when the rows are next read, while neither a new patient nor a new
+  study of an approved patient can enter. The membership is frozen, not the records (*What is frozen*
+  below);
+- `/cohort/accession-ids` never runs the cohort SQL: it serves the frozen accession ids that resolve
+  through `omop.image_occurrence`, looked up when the rows are read and saved with them, so the imaging
+  status poll reads no OMOP until that answer is `COHORT_REFRESH_DAYS` old. `fresh: true` looks them up now and saves the answer: imaging-api asks for
+  it before it deletes a study from XNAT;
 - researcher FL code calling `flip.get_dataframe(...)` cannot choose the SQL executed against
   OMOP — the arbitrary-SQL exposure on `/cohort/dataframe` is closed;
 - a project with no membership record is refused outright (fixed generic detail);
@@ -253,26 +269,45 @@ logged when it differs). Consequences:
   cohort — see [Authentication](#authentication).
 
 **What is frozen: patients, not records.** Approval freezes **who** is in the cohort — its patients
-and imaging studies — not their records. The query of record runs against live OMOP on every fetch,
-so an approved patient's records are served as OMOP holds them now, including records added after
-approval: a new measurement, visit or condition for an approved patient is served by a tabular
-cohort, and by an imaging cohort on any row whose `accession_id` is NULL. A query that aggregates
-per patient is recomputed over those records too. What cannot happen is a new patient, or a new
-imaging study, entering the cohort.
+and imaging studies — not their records. When the rows are read again, an approved patient's records
+are served as OMOP holds them then, including records added after approval: a new measurement, visit or
+condition for an approved patient is served by a tabular cohort, and by an imaging cohort on any row
+whose `accession_id` is NULL. A query that aggregates per patient is recomputed over those records
+too. What cannot happen is a new patient, or a new imaging study, entering the cohort.
 
 That is the intended scope of the freeze. The national data opt-out is per patient, so it acts on
-membership: once a patient's opt-out is applied in OMOP, they drop out on the next fetch. Freezing
-the records as well would mean keeping a second copy of patient data outside OMOP, which the store
-deliberately does not do (it holds identifiers only).
+membership: once a patient's opt-out is applied in OMOP, they drop out when the rows are next read.
 
-It follows that a training run is not bit-identical across rounds if OMOP changes mid-run: rows can
-disappear, an approved patient's values can change, and an approved patient can gain rows.
+### The saved rows (FLIP#2594)
+
+Flower starts its app afresh for every step, so it asks for the cohort twice a round, and an open
+project page asks for its accessions every ten seconds. On a Snowflake OMOP each of those would be a
+query on the site's billed warehouse. `services/cohort_rows.py` keeps what one query returned, in the
+project's directory beside `membership.json`:
+
+| File | Holds | Until |
+| --- | --- | --- |
+| `rows.json` | The rows as `/cohort/dataframe` answers them: **patient data** | `COHORT_REFRESH_DAYS` (10) after they were read. An hourly sweep then deletes the file, so the rows of a project nobody trains on, or that was deleted on the hub, do not stay |
+| `imaging.json` | The approved accessions that are imaging studies: identifiers | Replaced with the rows, or by two `image_occurrence` lookups the first time it is asked for once it is `COHORT_REFRESH_DAYS` old; deleted with the record |
+
+- **Nothing runs on a timer against OMOP.** The rows are read again by the first training read after
+  they expire; others that arrive meanwhile wait for that one query. A project nobody trains on costs
+  two accession lookups every `COHORT_REFRESH_DAYS`, so that someone who has left OMOP leaves XNAT too.
+- **Models of one project share the copy**, and the rounds of a run see the same rows unless the copy
+  expires during it.
+- **A read that fails, or finds fewer subjects than the threshold, replaces nothing** and is refused;
+  the next read queries again.
+- **A copy that is missing, unreadable, over `SNAPSHOT_MAX_BYTES` or cannot be written** costs a query,
+  never a refusal. A project approved before rows were saved gets its copy on first use.
+- **Both files are readable by this service's user alone** (mode `0600`) and are not encrypted by
+  FLIP: the key would sit on the same node. Keep `COHORT_SNAPSHOT_STORAGE_DIR` on an encrypted disk.
+- **`COHORT_REFRESH_DAYS=0` saves neither file**, and every read queries OMOP.
 
 The disclosure threshold below is enforced at snapshot creation (nothing is persisted for a
 below-threshold cohort, nor for one exposing neither `person_id` nor `accession_id`, which has no
-membership to freeze — that is a 400 naming the column) and **re-counted on every row-level fetch**
-against the live threshold, so a cohort that shrinks below the floor stops being served and an
-operator raising their floor takes effect on already-approved projects. The one exception is a
+membership to freeze — that is a 400 naming the column) and **on every row-level fetch**: the subjects
+counted when the rows were read, against the live threshold. So a cohort found below the floor stops
+being served, and an operator raising their floor takes effect on already-approved projects. The one exception is a
 tabular project's empty accession list: `/cohort/accession-ids` never runs the cohort SQL and has no
 accessions to resolve, so it applies the live threshold to the subject count frozen at approval.
 Snapshot creation reads OMOP (and counts its subjects) with the query cache bypassed, so it freezes
@@ -536,8 +571,8 @@ A cohort exposes its subjects one of two ways, resolved by `count_distinct_subje
 | `person_id` | Counted directly from the dataframe, no database round trip; never more than the row count |
 | `accession_id` | Resolved through `omop.image_occurrence`; the row count remains an upper bound, since nothing in the schema stops one accession number mapping to several people |
 
-The count is taken at snapshot creation (`/cohort/snapshot`) and again on every row-level fetch,
-over what that fetch would release (a tabular project's empty accession list is gated on the
+The count is taken at snapshot creation (`/cohort/snapshot`) and each time the rows are read from
+OMOP, over what is served from them, and compared with the live threshold on every row-level fetch (a tabular project's empty accession list is gated on the
 approval-time count). A cohort exposing neither column cannot be gated and is refused
 at creation, as a **400** naming the missing column — safe to be specific about because it describes
 the query's shape and never its contents — so no uncountable cohort is ever approved and the
@@ -701,11 +736,10 @@ The trust applies that check itself rather than relying on the hub. The hub does
 on it would be exactly the "assume the hub filtered first" this layering rejects, and the hub's own
 `start_project_imaging_creation` endpoint does not re-check staging.
 
-**Both row-level gates evaluate the approved membership as it stands in OMOP now** (FLIP#857 — see
-[Approved-cohort snapshots](#approved-cohort-snapshots-flip857)). The cohort cannot grow after
-approval, but it can shrink, and a cohort that shrinks below the floor starts refusing. The imaging
-status poll (roughly every 10 seconds while a user has the project page open) never re-runs the
-cohort SQL. The threshold *value* is read live, so an operator raising their floor does bite
+**Both row-level gates evaluate the approved membership as last found in OMOP** (see
+[The saved rows](#the-saved-rows-flip2594)). The cohort cannot grow after approval, but it can shrink,
+and a cohort that shrinks below the floor starts refusing. The imaging status poll (roughly every 10
+seconds while a user has the project page open) reads the saved accession list. The threshold *value* is read live, so an operator raising their floor does bite
 already-approved projects.
 
 When `/cohort/accession-ids` refuses, imaging-api translates the 403 into a

@@ -18,8 +18,8 @@
 #   host_from_kit   the kit variable that names the host, for the two hub endpoints
 #   port            a number, or port_from_kit for the FL port
 #   when            always | first-install | provisioning
-#   platform        omitted: every node. Otherwise the one platform that also needs it
-#                   (azure-vm, aks, kubernetes)
+#   platform        omitted: every node. Otherwise the one kind of node that also needs it
+#                   (azure-vm, aks, kubernetes; snowflake-omop is a node with OMOP_BACKEND=snowflake)
 
 [[endpoint]]
 name = "hub-api"
@@ -93,3 +93,11 @@ hosts = []
 port = 443
 when = "always"
 why = "Microsoft's outbound rules for AKS (the AzureKubernetesService FQDN tag) on 443. One row holds one port: the same rules also need UDP 1194, TCP 9000 and NTP to AzureCloud.<region>"
+
+[[endpoint]]
+name = "snowflake-omop"
+platform = "snowflake-omop"
+hosts = []
+port = 443
+when = "always"
+why = "The site's own Snowflake account, where cohort queries run: the hosts SYSTEM$ALLOWLIST() lists in that account (SYSTEM$ALLOWLIST_PRIVATELINK() for one reached over a private link). One row holds one port: the certificate status (OCSP) hosts in that list are on 80"

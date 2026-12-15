@@ -48,6 +48,8 @@ class Trust:
 
     def __init__(self) -> None:
         self.served: list[str] | Exception = []
+        # What OMOP says when asked now, where it differs from the list data-access-api saved.
+        self.in_omop: list[str] | Exception | None = None
         self.experiments: list[dict] = []
         self.prearchive: list[PrearchiveSession] = []
         self.deleted: list[str] = []
@@ -72,12 +74,13 @@ class Trust:
 def trust(tmp_path: Path) -> Iterator[Trust]:
     trust = Trust()
 
-    async def get_accession_ids(encrypted_project_id: str, query: str) -> list[str]:
+    async def get_accession_ids(encrypted_project_id: str, query: str, fresh: bool = False) -> list[str]:
         assert decrypt(encrypted_project_id, context=PROJECT_ID_CONTEXT) == HUB_ID
         assert query == ""
-        if isinstance(trust.served, Exception):
-            raise trust.served
-        return trust.served
+        answer = trust.in_omop if fresh and trust.in_omop is not None else trust.served
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
     with (
         patch.object(approved_cohort, "get_accession_ids", side_effect=get_accession_ids),
@@ -217,6 +220,20 @@ async def test_an_accession_that_comes_back_within_the_grace_period_starts_the_w
 
     trust.now += DAY / 2
     trust.served = []
+    await trust.reconcile()
+
+    assert trust.deleted == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("in_omop", [["A1"], CohortBelowThresholdError("refused"), RuntimeError("down")])
+async def test_omop_is_asked_before_a_session_is_removed(trust, in_omop):
+    """The saved list can have been made while the trust's OMOP was half loaded, and then stands for days."""
+    trust.experiments = [_session("A1", "S1")]
+    trust.served = []
+    trust.in_omop = in_omop
+    await trust.reconcile()
+    trust.now += DAY
     await trust.reconcile()
 
     assert trust.deleted == []
@@ -422,4 +439,4 @@ async def test_the_loop_survives_a_pass_that_fails():
         await approved_cohort.run_reconcile()
 
     assert passes.await_count == 2
-    sleeps.assert_awaited_with(15 * 60)
+    assert [call.args[0] for call in sleeps.await_args_list] == [15 * 60, DAY], "soon after a failure, then daily"
