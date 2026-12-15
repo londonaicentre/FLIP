@@ -525,7 +525,8 @@ def test_a_star_query_with_no_subject_column_is_still_suppressed_whatever_it_mat
 def test_a_below_threshold_cohort_with_a_subject_column_is_reported_as_before(
     mock_get_records, mock_get_settings, frame
 ):
-    """Zero and below-threshold answer identically, and the response carries nothing new."""
+    """Zero and below-threshold answer identically, and the response carries nothing new: the patient
+    count is the same constant 0 as the record count."""
     mock_get_settings.return_value.COHORT_QUERY_THRESHOLD = 10
     mock_get_records.return_value = frame
 
@@ -539,7 +540,14 @@ def test_a_below_threshold_cohort_with_a_subject_column_is_reported_as_before(
     assert REFUSAL_HEADER not in response.headers
     body = response.json()
     assert body.pop("created")
-    assert body == {"query_id": "1", "trust_id": "mock_trust", "record_count": 0, "data": [], "suppressed": True}
+    assert body == {
+        "query_id": "1",
+        "trust_id": "mock_trust",
+        "record_count": 0,
+        "subject_count": 0,
+        "data": [],
+        "suppressed": True,
+    }
 
 
 @patch("data_access_api.routers.cohort.get_records")
@@ -1025,8 +1033,9 @@ def test_snapshot_never_counts_more_subjects_than_rows(
     mock_save_snapshot.assert_not_called()
 
 
-# One row is one study for an imaging cohort and one patient for a tabular one (FLIP#2582). The rows
-# are judged only once the cohort has cleared the threshold, so a small cohort is answered as before.
+# One row is one study for an imaging cohort (FLIP#2582); a tabular cohort may repeat a patient, and the
+# patient count is reported beside the row count. The rows are judged only once the cohort has cleared
+# the threshold, so a small cohort is answered as before.
 
 _SERIES_ROWS = pd.DataFrame(
     {
@@ -1058,18 +1067,45 @@ def test_a_releasable_cohort_with_one_row_per_series_is_refused_for_its_shape(mo
 @patch("data_access_api.routers.cohort.get_settings")
 @patch("data_access_api.routers.cohort.get_records")
 def test_a_below_threshold_cohort_with_repeated_rows_is_suppressed_not_refused(mock_get_records, mock_get_settings):
-    """Three patients, three rows each, under a floor of ten: the answer is the ordinary suppression,
-    so the repeated rows of a small cohort cannot be read off the response."""
+    """Three patients, three series rows of one study each, under a floor of ten: the answer is the
+    ordinary suppression, so the repeated rows of a small cohort cannot be read off the response."""
     mock_get_settings.return_value.COHORT_QUERY_THRESHOLD = 10
-    mock_get_records.return_value = pd.DataFrame({"person_id": [1, 1, 1, 2, 2, 2, 3, 3, 3]})
+    mock_get_records.return_value = pd.DataFrame(
+        {"person_id": [1, 1, 1, 2, 2, 2, 3, 3, 3], "accession_id": ["A"] * 3 + ["B"] * 3 + ["C"] * 3}
+    )
 
     response = client.post(
         "/cohort",
-        json={**sample_query_input, "query": "SELECT person_id FROM omop.visit_occurrence"},
+        json={**sample_query_input, "query": "SELECT person_id, accession_id FROM omop.image_occurrence"},
         headers=AUTH_HEADERS,
     )
 
     assert response.status_code == 200
     assert REFUSAL_HEADER not in response.headers
     body = response.json()
-    assert (body["record_count"], body["data"], body["suppressed"]) == (0, [], True)
+    assert (body["record_count"], body["subject_count"], body["data"], body["suppressed"]) == (0, 0, [], True)
+
+
+@patch("data_access_api.services.cohort.get_records")
+@patch("data_access_api.routers.cohort.get_settings")
+@patch("data_access_api.routers.cohort.get_records")
+def test_a_releasable_tabular_cohort_with_one_row_per_visit_reports_both_counts(
+    mock_get_records, mock_get_settings, mock_chart_records
+):
+    """Twelve patients with three visits each: a longitudinal tabular cohort is answered, with the
+    rows as the record count and the patients beside it."""
+    mock_get_settings.return_value.COHORT_QUERY_THRESHOLD = 10
+    mock_get_records.return_value = pd.DataFrame(
+        {"person_id": [p for p in range(12) for _ in range(3)], "visit_date": ["2020", "2021", "2022"] * 12}
+    )
+    mock_chart_records.return_value = pd.DataFrame()
+
+    response = client.post(
+        "/cohort",
+        json={**sample_query_input, "query": "SELECT person_id, visit_start_date FROM omop.visit_occurrence"},
+        headers=AUTH_HEADERS,
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["record_count"], body["subject_count"], body["suppressed"]) == (36, 12, False)

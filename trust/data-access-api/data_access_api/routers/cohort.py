@@ -45,7 +45,7 @@ from data_access_api.services.cohort import (
     get_records,
     get_statistics,
     keep_imaging_accessions,
-    require_one_row_per_unit,
+    require_one_row_per_study,
     require_subject_column,
     validate_query,
 )
@@ -401,7 +401,7 @@ def receive_cohort_query(query_input: CohortQueryInput) -> StatisticsResponse:
     if not results.suppressed:
         # Only here, past the threshold: a refusal that read the rows of a small cohort would be the
         # membership oracle suppression exists to close (#519). A suppressed cohort is not judged.
-        require_one_row_per_unit(df)
+        require_one_row_per_study(df)
 
     if results.suppressed:
         # A suppressed result is not kept, a zero and a small count alike. A cached zero would hide

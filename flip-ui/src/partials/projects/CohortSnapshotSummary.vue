@@ -137,9 +137,10 @@ const hasDrifted = (snapshot: ICohortSnapshot): boolean =>
 
 const formatCount = (value: number | null): string => (value === null ? "—" : value.toLocaleString());
 
-// One frozen row is one study, or one patient for a cohort with no accessions (FLIP#2582).
+// One frozen row is one study, or one record (a patient, or a visit) for a cohort with no accessions
+// (FLIP#2582).
 const formatFrozenCount = (snapshot: ICohortSnapshot): string => {
-    const unit = snapshot.hasAccessions === false ? "patients" : "studies";
+    const unit = snapshot.hasAccessions === false ? "records" : "studies";
 
     return snapshot.rowCount === null ? `— ${unit}` : countWithUnit(snapshot.rowCount, unit);
 };

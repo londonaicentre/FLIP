@@ -127,13 +127,35 @@ describe("QueryDetails summary", () => {
         expect(wrapper.find("[data-test=model-dashboard-cohort-trusts-queried]").text()).toBe("2");
     });
 
-    it("counts a tabular project's cohort in patients", () => {
+    it("counts a tabular project's cohort in patients, with its records when a patient has several", () => {
         const wrapper = mountQueryDetails({
             ...baseQuery(),
-            totalCohort: 1
+            totalCohort: 4800,
+            totalSubjects: 1200
+        }, false);
+
+        expect(wrapper.find("[data-test=model-dashboard-cohort-size]").text())
+            .toBe(`${(1200).toLocaleString()} patients (${(4800).toLocaleString()} records)`);
+    });
+
+    it("counts a tabular cohort of one row per patient in patients alone", () => {
+        const wrapper = mountQueryDetails({
+            ...baseQuery(),
+            totalCohort: 1,
+            totalSubjects: 1
         }, false);
 
         expect(wrapper.find("[data-test=model-dashboard-cohort-size]").text()).toBe("1 patient");
+    });
+
+    it("counts a tabular cohort in records when the trusts did not report patients", () => {
+        const wrapper = mountQueryDetails({
+            ...baseQuery(),
+            totalCohort: 30,
+            totalSubjects: null
+        }, false);
+
+        expect(wrapper.find("[data-test=model-dashboard-cohort-size]").text()).toBe("30 records");
     });
 
     it("offers to create a cohort query when the project has none, and navigates to the query page", async () => {

@@ -427,6 +427,63 @@ class TestAggregateAndSaveResults:
             str(trust_c_id): 0,
         }
 
+    def test_save_stores_the_patient_count(self, mock_db_session: MagicMock, sample_cohort_dict: dict):
+        """The trust's patient count is kept beside its row count (FLIP#2582)."""
+        sample_cohort_dict["subject_count"] = 12
+        mock_db_session.exec.return_value.first.return_value = None
+
+        _save_individual_result(mock_db_session, OmopCohortResults(**sample_cohort_dict))
+
+        assert json.loads(mock_db_session.add.call_args[0][0].data)["subject_count"] == 12
+
+    @pytest.mark.parametrize(
+        ("rows", "expected"),
+        [
+            # Longitudinal tabular (36 visit rows, 12 patients) beside an imaging trust (20 studies,
+            # 15 patients); a suppressed trust and an errored one add nothing.
+            pytest.param(
+                [
+                    TrustSpecificData(record_count=36, subject_count=12, data=[]),
+                    TrustSpecificData(record_count=20, subject_count=15, data=[]),
+                    TrustSpecificData(record_count=0, subject_count=0, data=[], suppressed=True),
+                    TrustSpecificData(record_count=0, data=[], error="query_failed"),
+                ],
+                27,
+                id="summed",
+            ),
+            # A trust that predates the count answered with rows: a sum without it would undercount.
+            pytest.param(
+                [
+                    TrustSpecificData(record_count=36, subject_count=12, data=[]),
+                    TrustSpecificData(record_count=20, data=[]),
+                ],
+                None,
+                id="a-trust-without-the-count",
+            ),
+            # One that answered with no rows adds no patients either way.
+            pytest.param(
+                [
+                    TrustSpecificData(record_count=36, subject_count=12, data=[]),
+                    TrustSpecificData(record_count=0, data=[], suppressed=True),
+                ],
+                12,
+                id="an-old-trust-with-no-rows",
+            ),
+        ],
+    )
+    def test_aggregate_totals_the_patient_count(
+        self, mock_db_session: MagicMock, query_id_for_agg: UUID, rows, expected
+    ):
+        existing_stats_mock = MagicMock()
+        mock_db_session.exec.return_value.all.return_value = [
+            (f"Trust {i}", uuid.uuid4(), ptd.model_dump_json()) for i, ptd in enumerate(rows)
+        ]
+        mock_db_session.exec.return_value.first.return_value = existing_stats_mock
+
+        _aggregate_and_save_results(mock_db_session, query_id_for_agg)
+
+        assert json.loads(existing_stats_mock.stats)["subject_count"] == expected
+
     def test_aggregate_leaves_out_series_a_stored_row_still_holds(
         self, mock_db_session: MagicMock, query_id_for_agg: UUID
     ):

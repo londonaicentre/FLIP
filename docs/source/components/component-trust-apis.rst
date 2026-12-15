@@ -325,10 +325,12 @@ Disclosure threshold
   leaves it out is refused as invalid before it runs, with a reason naming the column to add; one that selects
   ``*`` is counted from ``person_id`` or, failing that, ``accession_id``, and suppressed like a small cohort when it
   has neither.
-- One row is one unit: one study for a cohort with ``accession_id``, one patient for any other. A cohort that clears
-  the threshold but repeats an ``accession_id`` (or, without one, a ``person_id``) is refused as invalid, with a
-  reason saying which, so the record count is a study or a patient count. The check reads the rows, so it runs only
-  past the threshold, where a refusal cannot reveal anything about a small cohort.
+- An imaging cohort, one with ``accession_id``, has one row per study. A cohort that clears the threshold but repeats
+  an ``accession_id`` is refused as invalid, with a reason saying how to collapse the series rows, so its record
+  count is a study count. A cohort without ``accession_id`` may repeat a ``person_id`` (one row per visit); the Trust
+  then reports its distinct patients beside the record count. The check reads the rows, so it runs only past the
+  threshold, where a refusal cannot reveal anything about a small cohort, and the patient count is released only
+  there too.
 - Both row-level endpoints refuse a cohort with fewer distinct patients than the threshold. They use one fixed
   message, so a below-threshold cohort looks the same as an empty one.
 - The FL client is given the same value, so an app that releases site-level statistics instead of model weights

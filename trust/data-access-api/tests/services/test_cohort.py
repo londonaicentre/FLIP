@@ -32,7 +32,6 @@ from data_access_api.services.cohort import (
     _ALLOWED_SYNTAX_NODES,
     ALLOWED_SCHEMA,
     DUPLICATE_ACCESSION_ROWS_DETAIL,
-    DUPLICATE_PERSON_ROWS_DETAIL,
     INVALID_QUERY,
     MAX_QUERY_LENGTH,
     REFUSAL_HEADER,
@@ -46,7 +45,7 @@ from data_access_api.services.cohort import (
     get_statistics,
     keep_imaging_accessions,
     make_other_category,
-    require_one_row_per_unit,
+    require_one_row_per_study,
     require_subject_column,
     validate_query,
 )
@@ -106,6 +105,8 @@ def test_get_statistics(mock_read_sql, mock_df):
 
     # Check the record count
     assert stats.record_count == 21
+    # The patient count travels beside it, here resolved through the accessions.
+    assert stats.subject_count == 21
     # An above-threshold count is a genuine result, not privacy-suppressed.
     assert stats.suppressed is False
 
@@ -129,6 +130,7 @@ def test_get_statistics_below_threshold(mock_read_sql, mock_df_below_threshold):
     )
     stats = get_statistics(mock_df_below_threshold, query_input, threshold=10)
     assert stats.record_count == 0
+    assert stats.subject_count == 0
     assert stats.data == []
     assert stats.query_id == "2"
     assert stats.trust_id == "mock_trust"
@@ -2332,34 +2334,26 @@ def test_require_subject_column_passes_what_it_cannot_prove_uncountable(query):
 
 
 # ---------------------------------------------------------------------------
-# One row per study (imaging) or per patient (tabular) (FLIP#2582)
+# One row per study for an imaging cohort; a tabular cohort may repeat a patient (FLIP#2582)
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    ("frame", "detail"),
+    "frame",
     [
         # Three series rows of one study: the shape the prostate tutorial query used to have.
-        (
-            pd.DataFrame({"person_id": [1, 1, 1, 2], "accession_id": ["A", "A", "A", "B"]}),
-            DUPLICATE_ACCESSION_ROWS_DETAIL,
-        ),
-        # No accession_id: a tabular cohort, one row per visit.
-        (pd.DataFrame({"person_id": [1, 1, 2], "visit_date": ["2020", "2021", "2020"]}), DUPLICATE_PERSON_ROWS_DETAIL),
+        pd.DataFrame({"person_id": [1, 1, 1, 2], "accession_id": ["A", "A", "A", "B"]}),
         # A projection carrying accession_id twice is judged on its first copy, not raised on.
-        (
-            pd.DataFrame([[1, "A", "A"], [2, "A", "A"]], columns=["person_id", "accession_id", "accession_id"]),
-            DUPLICATE_ACCESSION_ROWS_DETAIL,
-        ),
+        pd.DataFrame([[1, "A", "A"], [2, "A", "A"]], columns=["person_id", "accession_id", "accession_id"]),
     ],
-    ids=["series-rows", "visit-rows", "duplicated-column"],
+    ids=["series-rows", "duplicated-column"],
 )
-def test_require_one_row_per_unit_refuses_a_repeated_unit(frame, detail):
+def test_require_one_row_per_study_refuses_a_repeated_study(frame):
     with pytest.raises(HTTPException) as exc_info:
-        require_one_row_per_unit(frame)
+        require_one_row_per_study(frame)
 
     assert exc_info.value.status_code == 400
-    assert exc_info.value.detail == detail
+    assert exc_info.value.detail == DUPLICATE_ACCESSION_ROWS_DETAIL
     # Marked as the validator's refusal, so trust-api relays the reason to the hub.
     assert exc_info.value.headers == {REFUSAL_HEADER: INVALID_QUERY}
 
@@ -2370,13 +2364,15 @@ def test_require_one_row_per_unit_refuses_a_repeated_unit(frame, detail):
         # A patient with two studies is two rows of an imaging cohort; the unit is the study.
         pd.DataFrame({"person_id": [1, 1, 2], "accession_id": ["A", "B", "C"]}),
         pd.DataFrame({"person_id": [1, 2, 3], "age": [40, 50, 60]}),
+        # No accession_id: a tabular cohort may have one row per visit (longitudinal).
+        pd.DataFrame({"person_id": [1, 1, 2], "visit_date": ["2020", "2021", "2020"]}),
         # A missing accession is not a repeated one.
         pd.DataFrame({"person_id": [1, 2, 3], "accession_id": ["A", None, None]}),
         # Nothing to judge: the threshold backstop answers a frame with neither column.
         pd.DataFrame({"value": [1, 1, 1]}),
         pd.DataFrame({"person_id": []}),
     ],
-    ids=["patient-with-two-studies", "tabular", "null-accessions", "no-unit-column", "empty"],
+    ids=["patient-with-two-studies", "tabular", "visit-rows", "null-accessions", "no-unit-column", "empty"],
 )
-def test_require_one_row_per_unit_passes_one_row_per_unit(frame):
-    require_one_row_per_unit(frame)
+def test_require_one_row_per_study_passes_other_shapes(frame):
+    require_one_row_per_study(frame)

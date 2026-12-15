@@ -11,12 +11,12 @@
  * limitations under the License.
  */
 
-import { chartUnit, cohortUnit, countWithUnit } from "../cohort-units";
+import { chartUnit, cohortSizeLabel, cohortUnit, countWithUnit } from "../cohort-units";
 
 describe("cohortUnit", () => {
-    it("counts an imaging project in studies and a tabular one in patients", () => {
+    it("counts an imaging project's rows as studies and a tabular one's as records", () => {
         expect(cohortUnit(true)).toBe("studies");
-        expect(cohortUnit(false)).toBe("patients");
+        expect(cohortUnit(false)).toBe("records");
     });
 
     it("treats a hub that omits the flag as imaging", () => {
@@ -28,8 +28,26 @@ describe("countWithUnit", () => {
     it("names the unit, singular for one", () => {
         expect(countWithUnit(1, "studies")).toBe("1 study");
         expect(countWithUnit(1, "patients")).toBe("1 patient");
+        expect(countWithUnit(1, "records")).toBe("1 record");
         expect(countWithUnit(0, "studies")).toBe("0 studies");
         expect(countWithUnit(145, "studies")).toBe(`${(145).toLocaleString()} studies`);
+    });
+});
+
+describe("cohortSizeLabel", () => {
+    it("counts an imaging cohort in studies, whatever the patient count", () => {
+        expect(cohortSizeLabel(145, 120, true)).toBe("145 studies");
+        expect(cohortSizeLabel(145, 120, undefined)).toBe("145 studies");
+    });
+
+    it("counts a tabular cohort in patients, with its records beside when they differ", () => {
+        expect(cohortSizeLabel(36, 12, false)).toBe("12 patients (36 records)");
+        expect(cohortSizeLabel(12, 12, false)).toBe("12 patients");
+    });
+
+    it("counts a tabular cohort in records when the patient count is not known", () => {
+        expect(cohortSizeLabel(36, null, false)).toBe("36 records");
+        expect(cohortSizeLabel(36, undefined, false)).toBe("36 records");
     });
 });
 

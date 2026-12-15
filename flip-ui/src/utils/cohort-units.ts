@@ -11,23 +11,44 @@
  * limitations under the License.
  */
 
-// What one cohort row is (FLIP#2582). The trust refuses a cohort with more than one row per
-// accession_id, or, with no such column, per person_id, so a cohort's record count is its study count
-// for an imaging project and its patient count for a tabular one. Every figure built from it says which.
+// What one cohort row is (FLIP#2582). The trust refuses an imaging cohort with more than one row per
+// accession_id, so its record count is its study count. A tabular cohort may have one row per patient
+// or one per visit or measurement, so its rows are records, and the trust reports the patients behind
+// them beside the count. Every figure built from them says which.
 
-export type CohortUnit = "studies" | "patients";
+export type CohortUnit = "studies" | "patients" | "records";
 
 const SINGULAR: Record<CohortUnit, string> = {
     studies: "study",
-    patients: "patient"
+    patients: "patient",
+    records: "record"
 };
 
-// A project's cohort unit. A hub predating the has_imaging flag omits it, and absent means imaging.
-export const cohortUnit = (hasImaging: boolean | undefined): CohortUnit => (hasImaging === false ? "patients" : "studies");
+// What a project's cohort rows are. A hub predating the has_imaging flag omits it, and absent means imaging.
+export const cohortUnit = (hasImaging: boolean | undefined): CohortUnit => (hasImaging === false ? "records" : "studies");
 
 // "145 studies", "1 patient".
 export const countWithUnit = (count: number, unit: CohortUnit): string =>
     `${count.toLocaleString()} ${count === 1 ? SINGULAR[unit] : unit}`;
+
+// A cohort's size: "145 studies" for imaging. A tabular cohort is counted in patients when the trusts
+// reported them, with its records beside when a patient has more than one ("1,200 patients (4,800
+// records)"), and in records alone when the patient count is not known (a trust that predates it).
+export const cohortSizeLabel = (
+    records: number,
+    patients: number | null | undefined,
+    hasImaging: boolean | undefined
+): string => {
+    const unit = cohortUnit(hasImaging);
+
+    if (unit === "studies" || patients === null || patients === undefined) {
+        return countWithUnit(records, unit);
+    }
+
+    const patientLabel = countWithUnit(patients, "patients");
+
+    return patients === records ? patientLabel : `${patientLabel} (${countWithUnit(records, "records")})`;
+};
 
 // The unit each trust chart counts in. Age and sex belong to a patient and are counted once per
 // patient; modality belongs to a study and is counted once per study, so one patient with a CT and

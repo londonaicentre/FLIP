@@ -231,7 +231,7 @@ describe("CohortSnapshotSummary", () => {
         expect(swrvKey?.()).toBe("");
     });
 
-    it("counts a frozen cohort in studies, or in patients when it has no accessions (FLIP#2582)", () => {
+    it("counts a frozen cohort in studies, or in records when it has no accessions (FLIP#2582)", () => {
         mockSwrvData.value = [
             frozenSnapshot(),
             frozenSnapshot({
@@ -244,7 +244,7 @@ describe("CohortSnapshotSummary", () => {
         const counts = mountComponent().findAll("[data-test='cohort-snapshot-count']").map(c => c.text());
 
         expect(counts[0]).toMatch(new RegExp(`^${(300).toLocaleString()} studies · `));
-        expect(counts[1]).toMatch(/^1 patient · /);
+        expect(counts[1]).toMatch(/^1 record · /);
     });
 
     it("shows a dash for a frozen trust whose count and date are not reported", () => {

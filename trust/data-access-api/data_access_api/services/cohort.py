@@ -122,18 +122,14 @@ UNCOUNTABLE_SUBJECTS_DETAIL = (
     "Cohort query must return person_id: add a person_id column to the SELECT list (and an "
     "accession_id column for an imaging cohort), so the cohort can be counted per patient."
 )
-# The answers to a cohort with more than one row per unit (FLIP#2582). One row is one study for an
-# imaging cohort and one patient for a tabular one, which is what lets the row count be shown as
-# "N studies" or "N patients". They are given only once the cohort has cleared the disclosure
-# threshold (see require_one_row_per_unit), so they say nothing about a small cohort.
+# The answer to an imaging cohort with more than one row per study (FLIP#2582). One row is one study,
+# which is what lets the row count be shown as "N studies" and is what the import pulls. It is given
+# only once the cohort has cleared the disclosure threshold (see require_one_row_per_study), so it
+# says nothing about a small cohort. A cohort without accession_id may repeat a person_id (one row per
+# visit or measurement); its patient count is reported beside the row count instead.
 DUPLICATE_ACCESSION_ROWS_DETAIL = (
     "Cohort query returns more than one row for an accession_id: an imaging cohort has one row per "
     "study. Collapse the per-series rows, for example with SELECT DISTINCT or GROUP BY accession_id."
-)
-DUPLICATE_PERSON_ROWS_DETAIL = (
-    "Cohort query returns more than one row for a person_id: a cohort without accession_id has one "
-    "row per patient. Aggregate the per-visit or per-measurement rows, for example with GROUP BY "
-    "person_id."
 )
 
 # Top-level statement shapes that count as SELECT-like for the cohort API. This is an
@@ -1021,36 +1017,33 @@ def require_subject_column(query: str) -> None:
     raise _invalid_query(UNCOUNTABLE_SUBJECTS_DETAIL)
 
 
-def require_one_row_per_unit(df: pd.DataFrame) -> None:
-    """Refuse, as an invalid query, a cohort with more than one row per study or per patient.
+def require_one_row_per_study(df: pd.DataFrame) -> None:
+    """Refuse, as an invalid query, an imaging cohort with more than one row per study.
 
-    One row is one unit the project uses (FLIP#2582): one study for an imaging cohort, which is the
-    one that returns ``accession_id``, and one patient for any other. The row count the trust
-    reports is then the study count or the patient count, so the hub and UI can name its unit. The
-    import is per study already (imaging-api pulls distinct accessions), so a cohort with one row
-    per series was counted three times over for a three-series study.
+    An imaging cohort, the one that returns ``accession_id``, has one row per study (FLIP#2582), so
+    the row count the trust reports is the study count the import will pull (imaging-api pulls
+    distinct accessions); a cohort with one row per series was counted three times over for a
+    three-series study. A cohort without ``accession_id`` is not judged: it may repeat a
+    ``person_id`` for a patient's visits or measurements, and the patient count is reported beside
+    the row count (``StatisticsResponse.subject_count``).
 
     Unlike :func:`require_subject_column` this reads the rows, because the text cannot show whether
     a join fans out. The caller must therefore call it only for a cohort that has already cleared
     the disclosure threshold: a refusal here then says only that a releasable cohort repeats a
-    unit, which nothing below the threshold can be made to reveal. Rows with no value in the column
-    are not judged; a missing accession is not a repeated one.
+    study, which nothing below the threshold can be made to reveal. Rows with no accession are not
+    judged; a missing accession is not a repeated one.
 
     Args:
         df (pd.DataFrame): The cohort's rows, as the statistics route ran them.
 
     Raises:
-        HTTPException: 400 marked ``invalid_query`` when an ``accession_id``, or with no such column
-            a ``person_id``, appears on more than one row.
+        HTTPException: 400 marked ``invalid_query`` when an ``accession_id`` appears on more than
+            one row.
     """
-    if ACCESSION_ID_COLUMN in df.columns:
-        column, detail = ACCESSION_ID_COLUMN, DUPLICATE_ACCESSION_ROWS_DETAIL
-    elif SUBJECT_ID_COLUMN in df.columns:
-        column, detail = SUBJECT_ID_COLUMN, DUPLICATE_PERSON_ROWS_DETAIL
-    else:
+    if ACCESSION_ID_COLUMN not in df.columns:
         return
-    if _first_column(df, column).dropna().duplicated().any():
-        raise _invalid_query(detail)
+    if _first_column(df, ACCESSION_ID_COLUMN).dropna().duplicated().any():
+        raise _invalid_query(DUPLICATE_ACCESSION_ROWS_DETAIL)
 
 
 def count_distinct_subjects(df: pd.DataFrame, use_cache: bool = True) -> int | None:
@@ -1463,6 +1456,7 @@ def get_statistics(df: pd.DataFrame, query_input: CohortQueryInput, threshold: i
         query_id=query_input.query_id,
         trust_id=query_input.trust_id,
         record_count=record_count,
+        subject_count=subject_count,
         created=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
         data=[],
         suppressed=False,

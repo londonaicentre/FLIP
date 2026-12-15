@@ -316,10 +316,10 @@
                         >
                             <icon-ph-users-three-duotone class="w-4 h-4 text-gray-500 dark:text-gray-300 shrink-0" />
                             <template v-if="cohortSize(project)">
-                                <span class="font-semibold tabular-nums text-gray-800 dark:text-gray-200">
-                                    {{ cohortSize(project)?.toLocaleString() }}
+                                <span class="font-semibold tabular-nums text-gray-800 dark:text-gray-200" data-test="project-cohort-size">
+                                    {{ cohortLabel(project) }}
                                 </span>
-                                <span class="text-gray-500 dark:text-gray-300">{{ cohortUnit(project.has_imaging) }} in cohort</span>
+                                <span class="text-gray-500 dark:text-gray-300">in cohort</span>
                             </template>
                             <span v-else class="text-gray-500 dark:text-gray-300">
                                 No cohort yet
@@ -369,7 +369,7 @@ import TrustChips from "@/partials/projects/TrustChips.vue";
 import { getProjects, IProject, ProjectStatus } from "@/services/project-service";
 import { useAuthStore } from "@/store/auth";
 import { useModalsStore } from "@/store/modals";
-import { cohortUnit, countWithUnit } from "@/utils/cohort-units";
+import { cohortSizeLabel } from "@/utils/cohort-units";
 import { apiTimestampMs, relativeCreatedLabel } from "@/utils/helpers";
 import { segmentClass, SEGMENTED_GROUP_CLASS } from "@/utils/segmented";
 
@@ -567,9 +567,9 @@ const cohortSize = (project: IProject): number | null => {
     return typeof total === "number" && total > 0 ? total : null;
 };
 
-// A cohort row is one study for an imaging project and one patient for a tabular one (FLIP#2582).
+// Studies for an imaging project; patients, and records when they differ, for a tabular one (FLIP#2582).
 const cohortLabel = (project: IProject): string =>
-    countWithUnit(cohortSize(project) ?? 0, cohortUnit(project.has_imaging));
+    cohortSizeLabel(cohortSize(project) ?? 0, project.query?.totalSubjects, project.has_imaging);
 
 const ownerLabel = (project: IProject): string => {
     // Prefer the proper display name (UserProfile.name surfaced by the

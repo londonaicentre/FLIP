@@ -175,6 +175,7 @@ def _save_individual_result(db: Session, cohort_results: OmopCohortResults) -> N
     data_to_store = json.dumps(
         {
             "record_count": cohort_results.record_count,
+            "subject_count": cohort_results.subject_count,
             "data": [d.model_dump() for d in cohort_results.data if d.name in COHORT_SERIES_NAMES],
             "error": category,
             "error_detail": _invalid_query_detail(category, cohort_results.error_detail),
@@ -263,6 +264,11 @@ def _aggregate_and_save_results(db: Session, query_id: UUID) -> None:
         # Errored trusts don't contribute to record_count or field aggregates —
         # they only populate trust_errors so the UI can show a red chip.
         total_record_count = sum(ptd.record_count for _, _, ptd in trust_results if not ptd.error)
+        # Trusts with no rows (zero or suppressed) add no patients whether or not they reported
+        # the count; a trust with rows and no count leaves the total unknown.
+        answering = [ptd for _, _, ptd in trust_results if not ptd.error and ptd.record_count > 0]
+        subject_counts = [ptd.subject_count for ptd in answering]
+        total_subject_count = None if None in subject_counts else sum(c or 0 for c in subject_counts)
 
         trust_record_counts: dict[str, int] = {}
         trust_errors: dict[str, str] = {}
@@ -327,6 +333,7 @@ def _aggregate_and_save_results(db: Session, query_id: UUID) -> None:
 
         final_aggregated_stats = AggregatedCohortStats(
             record_count=total_record_count,
+            subject_count=total_subject_count,
             trusts_results=aggregated_field_results,
             trust_record_counts=trust_record_counts,
             trust_errors=trust_errors,

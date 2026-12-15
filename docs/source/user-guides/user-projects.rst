@@ -152,11 +152,12 @@ imaging tables. See :ref:`the schema reference <omop-schema>` for the tables you
    ``person_id`` nor ``accession_id`` cannot be checked in advance: each Trust shows it as **suppressed**, as it
    does a cohort below its privacy threshold.
 
-   **One row is one study, or one patient.** An imaging query returns one row per ``accession_id``, so a study with
-   several series (an MRI with T2, ADC and DWI) is one row, not one per series. A query without ``accession_id``
-   returns one row per ``person_id``, so per-visit or per-measurement rows have to be aggregated. A Trust refuses a
-   query that repeats a study or a patient, with a message saying which, so the cohort size each Trust reports is a
-   count of studies or of patients. It checks this only for a cohort large enough to be reported at all.
+   **An imaging query returns one row per study.** It returns one row per ``accession_id``, so a study with several
+   series (an MRI with T2, ADC and DWI) is one row, not one per series. A Trust refuses a query that repeats a study,
+   with a message saying how to fix it, so the cohort size each Trust reports is a count of studies. It checks this
+   only for a cohort large enough to be reported at all. A query without ``accession_id`` may return several rows
+   for a patient, one per visit or measurement; the cohort size is then shown in patients, with the number of
+   records beside it.
 
    **Imaging projects must select** ``accession_id``. This column of ``image_occurrence`` identifies the DICOM study;
    XNAT uses it to retrieve the images from PACS. If an imaging project's query names its columns explicitly and leaves
@@ -175,8 +176,10 @@ The query must return ``person_id``, which each Trust counts patients by, and:
 - **Imaging project**: ``accession_id`` too, which FLIP uses to fetch each study's images, with one row per study.
   The cohort size is shown in studies. A query that names its columns and leaves ``accession_id`` out is refused
   when you submit it.
-- **Health-records project** (created with **Includes imaging data** turned off): one row per person, with your
-  features and labels as columns. The cohort size is shown in patients. Your app receives these rows as they are.
+- **Health-records project** (created with **Includes imaging data** turned off): one row per person, or one per
+  visit or measurement for a longitudinal cohort, with your features and labels as columns. The cohort size is shown
+  in patients, with the records beside it when a patient has more than one. Your app receives these rows as they
+  are; with several rows per patient, split them by ``person_id`` so no patient is on both sides of a split.
 
 1. On the project page, click **Create Cohort Query** in the **Cohort Query** card on the left.
 2. Enter the query in SQL. For an imaging project, for example:

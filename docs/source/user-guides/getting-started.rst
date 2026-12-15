@@ -62,7 +62,7 @@ data and reports back.
 
 - Every query must select ``person_id``, which each Trust counts patients by.
 - An imaging project's query must also select ``accession_id``, which FLIP uses to fetch each study's images, and
-  return one row per study. Any other query returns one row per patient.
+  return one row per study. Any other query may return one row per patient, or several for a patient's visits.
 - Select your labels as columns where they exist in OMOP. The X-ray tutorial's ``query.sql`` selects its labels this
   way, so it needs no enrichment step.
 

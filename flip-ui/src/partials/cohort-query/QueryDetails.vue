@@ -86,7 +86,7 @@ import AiCard from "@/components/AiCard/AiCard.vue";
 import { usePermissions } from "@/composables/usePermissions";
 import { IProjectQuery } from "@/services/project-service";
 import { useProjectStore } from "@/store/project";
-import { cohortUnit, countWithUnit } from "@/utils/cohort-units";
+import { cohortSizeLabel } from "@/utils/cohort-units";
 
 
 interface IQueryDetails {
@@ -101,11 +101,13 @@ const { isViewer } = usePermissions();
 
 const props = defineProps<IQueryDetails>();
 
-// A cohort row is one study for an imaging project and one patient for a tabular one (FLIP#2582).
+// Studies for an imaging project; patients, and records when they differ, for a tabular one (FLIP#2582).
 const totalCount = computed(() => {
     const total = props.queryDetails?.totalCohort;
 
-    return total === undefined ? "Unknown" : countWithUnit(total, cohortUnit(projectStore.project?.has_imaging));
+    return total === undefined
+        ? "Unknown"
+        : cohortSizeLabel(total, props.queryDetails?.totalSubjects, projectStore.project?.has_imaging);
 });
 
 const openCohortQuery = () => {
