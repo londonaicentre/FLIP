@@ -174,9 +174,9 @@ What is backend-specific:
   tutorial transform chains and this service's own `df["accession_id"]` see the same names on both
   backends. A name that is not entirely upper case came from a *quoted* identifier and is left alone,
   which is what PostgreSQL does too.
-- **Age in whole years.** `/cohort`'s age histogram is raw SQL that never passes through
-  `validate_query`, and PostgreSQL's `AGE()` does not exist on Snowflake. The expression comes from the
-  backend and both forms return the same integer, so the decade buckets agree.
+- **Age.** `/cohort`'s age chart is this year less `person.year_of_birth`, spelled the same on both
+  backends. The CDM requires that field and leaves `birth_datetime` optional, so the chart never reads
+  the latter. The age reads one too high until the birthday.
 
 **Authentication: never a password.** There is no password setting. Two modes, resolved at connect time:
 

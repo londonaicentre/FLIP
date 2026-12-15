@@ -1596,10 +1596,57 @@ def test_get_age_distribution_with_person_id(mock_get_records):
     query_sql = str(call_kwargs["query"])
     assert "person_ids" in query_sql
     assert "omop.person" in query_sql
-    assert "birth_datetime" in query_sql
+    assert "year_of_birth" in query_sql
+    # Optional in the CDM: a trust without the column must still get its chart.
+    assert "birth_datetime" not in query_sql
     assert call_kwargs["params"] == {"person_ids": [1, 2, 3]}
     # Ensure raw interpolation of IDs into the SQL text is not used
     assert "1, 2, 3" not in query_sql
+
+
+@patch("data_access_api.services.cohort.get_records")
+def test_get_age_distribution_counts_a_person_with_no_birth_year_as_not_recorded(mock_get_records):
+    """A NULL group is a bucket of its own, so the chart still adds up to the cohort."""
+    mock_get_records.return_value = pd.DataFrame({"age_group": [30.0, None], "count": [12, 11]})
+
+    result = get_age_distribution(pd.DataFrame({"person_id": range(23)}))
+
+    assert result["results"] == [{"value": "30-39", "count": 12}, {"value": "Not recorded", "count": 11}]
+
+
+@pytest.mark.parametrize(
+    ("column", "failed"),
+    [("year_of_birth", "Age Distribution"), ("gender_source_value", "Sex Distribution")],
+)
+@patch("data_access_api.services.cohort.get_records")
+def test_get_statistics_survives_a_failed_person_lookup(mock_get_records, column, failed):
+    """A person table without the column loses that chart, not the whole response."""
+
+    def lookups(query=None, params=None, **kwargs):
+        text = str(query)
+        if column in text:
+            raise RuntimeError("column does not exist")
+        if "year_of_birth" in text:
+            return pd.DataFrame({"age_group": [30.0], "count": [30]})
+        if "gender_source_value" in text:
+            return pd.DataFrame({"sex": ["F"], "count": [30]})
+        return pd.DataFrame()
+
+    mock_get_records.side_effect = lookups
+    query_input = CohortQueryInput(
+        encrypted_project_id="my_project",
+        query_id="1",
+        query_name="failed_lookup",
+        query="SELECT person_id FROM omop.person",
+        trust_id="mock_trust",
+    )
+
+    result = get_statistics(pd.DataFrame({"person_id": range(30)}), query_input, threshold=10)
+
+    assert result.record_count == 30
+    series = {item["name"]: item["results"] for item in result.data}
+    assert series[failed] == []
+    assert series[({"Age Distribution", "Sex Distribution"} - {failed}).pop()] != []
 
 
 # Tests for make_other_category
@@ -1885,7 +1932,7 @@ def test_get_statistics_with_person_id_column(mock_read_sql):
     # Configure mocks to return different data based on query
     def read_sql_side_effect(query, *args, **kwargs):
         query_str = str(query)
-        if "birth_datetime" in query_str:
+        if "year_of_birth" in query_str:
             return mock_age_data
         elif "gender_source_value" in query_str:
             return mock_sex_data
@@ -1974,7 +2021,7 @@ def test_get_statistics_with_person_id_and_low_count_categories(mock_read_sql):
 
     def read_sql_side_effect(query, *args, **kwargs):
         query_str = str(query)
-        if "birth_datetime" in query_str:
+        if "year_of_birth" in query_str:
             return mock_age_data
         elif "gender_source_value" in query_str:
             return mock_sex_data

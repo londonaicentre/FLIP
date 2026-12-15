@@ -114,21 +114,6 @@ class OmopBackend(BaseSettings, ABC):
             one of those two diagnostics, else None (the caller answers an opaque category).
         """
 
-    @abstractmethod
-    def age_years_sql(self, column: str) -> str:
-        """SQL for a person's age in whole years, in this backend's dialect.
-
-        OMOP's CDM holds a birth datetime, not an age, and the engines spell the difference
-        differently. Every form must yield the SAME integer so ``/cohort`` statistics are
-        backend-independent in value as well as shape.
-
-        Args:
-            column (str): The birth-datetime column reference, e.g. ``p.birth_datetime``.
-
-        Returns:
-            str: An expression evaluating to completed years of age.
-        """
-
     # ── Identifiers: one folding rule, and the catalog the backend pins ──────────────────
 
     def fold(self, name: str) -> str:
@@ -361,10 +346,6 @@ class PostgresOmopBackend(OmopBackend):
             return ("column", extract_missing_identifier(message, r'column "([^"]+)" does not exist'))
         return None
 
-    def age_years_sql(self, column: str) -> str:
-        """``AGE()`` in whole years — the historical expression, kept byte for byte."""
-        return f"DATE_PART('year', AGE(CURRENT_DATE, {column}))"
-
 
 # Session defaults sent in the connection's startup packet, which makes them the values
 # ``DISCARD ALL`` returns a session to.
@@ -564,21 +545,6 @@ class SnowflakeOmopBackend(OmopBackend):
         if errno == _SNOWFLAKE_INVALID_IDENTIFIER or re.search(_INVALID_IDENTIFIER_PATTERN, message):
             return ("column", extract_missing_identifier(message, _INVALID_IDENTIFIER_PATTERN))
         return None
-
-    def age_years_sql(self, column: str) -> str:
-        """Completed years of age, matching PostgreSQL's ``AGE()`` value exactly.
-
-        ``DATEDIFF('year', ...)`` on Snowflake counts calendar-year boundaries, so it reads
-        one too high until the birthday has passed; the CASE subtracts that year back off.
-        The result is completed years, the same integer ``DATE_PART('year', AGE(...))``
-        returns on PostgreSQL, so the decade buckets on ``/cohort`` agree across backends.
-        """
-        return (
-            f"(DATEDIFF('year', {column}, CURRENT_DATE) - CASE WHEN "
-            f"(MONTH(CURRENT_DATE) < MONTH({column})) OR "
-            f"(MONTH(CURRENT_DATE) = MONTH({column}) AND DAY(CURRENT_DATE) < DAY({column})) "
-            "THEN 1 ELSE 0 END)"
-        )
 
 
 # Snowflake driver error numbers for the two diagnostics worth echoing back. Kept as plain

@@ -461,7 +461,7 @@ FLIP's own SQL reads these columns, whatever the cohort queries read on top:
    * - Table
      - Columns
    * - ``person``
-     - ``person_id`` (integer), ``gender_concept_id``, ``gender_source_value``, ``birth_datetime``
+     - ``person_id`` (integer), ``gender_concept_id``, ``gender_source_value``, ``year_of_birth``
    * - ``image_occurrence``
      - ``image_occurrence_id``, ``person_id``, ``accession_id``, ``modality_concept_id``
    * - ``concept``

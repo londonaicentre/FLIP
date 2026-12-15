@@ -537,26 +537,6 @@ def test_postgres_column_names_are_untouched():
     assert list(PostgresOmopBackend().normalise_columns(df).columns) == ["accession_id", "Image date"]
 
 
-# ── Age in whole years, equal on both backends ───────────────────────────────────────
-
-
-def test_postgres_age_expression_is_the_historical_one():
-    assert PostgresOmopBackend().age_years_sql("p.birth_datetime") == (
-        "DATE_PART('year', AGE(CURRENT_DATE, p.birth_datetime))"
-    )
-
-
-def test_the_snowflake_age_expression_avoids_the_nonexistent_age_function(snowflake_backend):
-    backend = snowflake_backend
-    expression = backend.age_years_sql("p.birth_datetime")
-
-    assert "AGE(" not in expression
-    assert "DATEDIFF('year'" in expression
-    # The CASE is what turns Snowflake's calendar-year difference into COMPLETED years, so the
-    # decade buckets match Postgres exactly rather than approximately.
-    assert "CASE WHEN" in expression
-
-
 # ── The catalog rule ─────────────────────────────────────────────────────────────────
 
 
