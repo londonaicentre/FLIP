@@ -246,13 +246,20 @@ class ISchedulerStatus(BaseModel):
 
     net: str
     status: NetStatus
+    # The net is BUSY only with a job that was stopped, whose run may still be going: its abort failed.
+    stopping: bool = False
+
+    @property
+    def has_run_to_finish(self) -> bool:
+        """Whether a redeploy would kill a run that should finish."""
+        return self.status == NetStatus.BUSY and not self.stopping
 
 
 class IQuiesceStatus(BaseModel):
     """Platform quiesce state consumed by the deploy pre-flight (FLIP#770)."""
 
     deployment_mode: bool
-    # True when no net's scheduler is BUSY — i.e. no training run is in flight.
+    # True when no net has a run to finish. A net still stopping does not count: a redeploy ends its run.
     fl_quiesced: bool
     schedulers: list[ISchedulerStatus]
 

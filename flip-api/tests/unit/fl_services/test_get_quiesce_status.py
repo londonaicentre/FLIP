@@ -15,7 +15,7 @@ from uuid import uuid4
 
 import pytest
 
-from flip_api.domain.schemas.status import NetStatus
+from flip_api.domain.schemas.status import JobStatus, NetStatus
 from flip_api.fl_services.get_quiesce_status import get_quiesce_status
 
 
@@ -32,15 +32,11 @@ def deployment_mode_disabled():
         yield mock_enabled
 
 
-def _scheduler_row(status: NetStatus) -> MagicMock:
-    return MagicMock(status=status)
-
-
 def test_quiesce_status_all_available(mock_db, deployment_mode_disabled):
     """No BUSY scheduler → fl_quiesced True; deployment_mode passed through as False."""
     mock_db.exec.return_value.all.return_value = [
-        (_scheduler_row(NetStatus.AVAILABLE), "net-1"),
-        (_scheduler_row(NetStatus.AVAILABLE), "net-2"),
+        ("net-1", NetStatus.AVAILABLE, None),
+        ("net-2", NetStatus.AVAILABLE, None),
     ]
 
     result = get_quiesce_status(mock_db, user_id=uuid4())
@@ -55,8 +51,8 @@ def test_quiesce_status_busy_net_blocks_quiesce(mock_db, deployment_mode_disable
     """Any BUSY scheduler → fl_quiesced False, even with deployment mode enabled."""
     deployment_mode_disabled.return_value = True
     mock_db.exec.return_value.all.return_value = [
-        (_scheduler_row(NetStatus.AVAILABLE), "net-1"),
-        (_scheduler_row(NetStatus.BUSY), "net-2"),
+        ("net-1", NetStatus.AVAILABLE, None),
+        ("net-2", NetStatus.BUSY, JobStatus.IN_PROGRESS),
     ]
 
     result = get_quiesce_status(mock_db, user_id=uuid4())
@@ -70,7 +66,7 @@ def test_quiesce_status_busy_net_blocks_quiesce(mock_db, deployment_mode_disable
 def test_quiesce_status_ready_to_deploy(mock_db, deployment_mode_disabled):
     """Deployment mode on + nothing BUSY → both flags true (the deploy pre-flight condition)."""
     deployment_mode_disabled.return_value = True
-    mock_db.exec.return_value.all.return_value = [(_scheduler_row(NetStatus.AVAILABLE), "net-1")]
+    mock_db.exec.return_value.all.return_value = [("net-1", NetStatus.AVAILABLE, None)]
 
     result = get_quiesce_status(mock_db, user_id=uuid4())
 

@@ -36,6 +36,9 @@ def _recover_stale_busy_schedulers(db: Session) -> int:
     BUSY schedulers with no associated job, or whose job has been deleted,
     are unrecoverable unless cleaned up here. This prevents a single crash
     from permanently starving a net of new training jobs.
+
+    A net BUSY with a DELETED job that was submitted is left to the job watchdog
+    (``watch_jobs``): the abort failed, so its run may still be going.
     """
     stmt = text(
         """
@@ -44,7 +47,8 @@ def _recover_stale_busy_schedulers(db: Session) -> int:
         WHERE status = :busy
           AND (job_id IS NULL
                OR job_id NOT IN (SELECT id FROM fl_job
-                                 WHERE status NOT IN (:completed, :deleted)))
+                                 WHERE status NOT IN (:completed, :deleted)
+                                    OR (status = :deleted AND fl_backend_job_id IS NOT NULL)))
         """
     )
     result = db.execute(
@@ -112,7 +116,7 @@ def run_jobs_core(db: Session) -> None:
 
         started = prepare_and_start_training(job.model_id, job.id, job.trust_ids, db)
 
-        message = "Training started successfully! 🚀" if started else "Job not submitted this pass; net released. 🛑"
+        message = "Training started successfully! 🚀" if started else "Job not started this pass; net released. 🛑"
         logger.info({"message": message, "net": scheduler.netId, "job": job.id, "model": job.model_id})
 
     except Exception as e:
