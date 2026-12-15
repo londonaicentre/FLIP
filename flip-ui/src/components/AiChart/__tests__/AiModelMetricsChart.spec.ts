@@ -22,6 +22,7 @@ import { CHART_SERIES_COLORS, chartToolbox } from "@/components/AiChart/chartThe
 const setOption = vi.fn();
 const resize = vi.fn();
 const on = vi.fn();
+const dispose = vi.fn();
 
 vi.mock("echarts/core", () => ({
     init: vi.fn(() => ({
@@ -29,6 +30,7 @@ vi.mock("echarts/core", () => ({
         resize,
         on
     })),
+    getInstanceByDom: vi.fn(() => ({ dispose })),
     use: vi.fn()
 }));
 
@@ -106,6 +108,7 @@ describe("AiModelMetricsChart", () => {
         setOption.mockReset();
         resize.mockReset();
         on.mockReset();
+        dispose.mockReset();
         vi.useFakeTimers();
     });
 
@@ -120,6 +123,15 @@ describe("AiModelMetricsChart", () => {
 
         expect(wrapper.exists()).toBe(true);
         expect(setOption).toHaveBeenCalled();
+    });
+
+    it("disposes of its echarts instance when it goes", async () => {
+        const wrapper = mountChart();
+        await nextTick();
+
+        wrapper.unmount();
+
+        expect(dispose).toHaveBeenCalledOnce();
     });
 
     it("titles the x-axis with props.data.xLabel instead of a hardcoded label", async () => {

@@ -106,19 +106,28 @@ const isShown = (trustId: string): boolean => props.included.includes(trustId);
 // away and bring it back (redrawing every chart twice) before showing it alone.
 const DOUBLE_CLICK_MS = 250;
 
-let pending: ReturnType<typeof setTimeout> | undefined;
+// One waiting click per chip, so a quick click on another chip does not cancel this one's.
+const pending = new Map<string, ReturnType<typeof setTimeout>>();
 
-const cancelPending = () => {
-    clearTimeout(pending);
-    pending = undefined;
+const cancelPending = (trustId?: string) => {
+    for (const [id, timer] of pending) {
+        if (trustId === undefined || id === trustId) {
+            clearTimeout(timer);
+            pending.delete(id);
+        }
+    }
+};
+
+// Showing one trust alone settles every other chip too, so the clicks still waiting are dropped rather than undoing it.
+const showOnly = (trustId: string) => {
+    cancelPending();
+    emit("showOnly", trustId);
 };
 
 // A click takes the trust away or brings it back. Shift+click (Shift+Enter from the keyboard) shows it alone at once.
 const onClick = (trustId: string, event: MouseEvent) => {
-    cancelPending();
-
     if (event.shiftKey) {
-        emit("showOnly", trustId);
+        showOnly(trustId);
 
         return;
     }
@@ -126,18 +135,16 @@ const onClick = (trustId: string, event: MouseEvent) => {
     // The second click of a double-click lands here too: event.detail counts it, and the dblclick handler answers.
     if (event.detail > 1) return;
 
-    pending = setTimeout(() => {
-        pending = undefined;
+    cancelPending(trustId);
+    pending.set(trustId, setTimeout(() => {
+        pending.delete(trustId);
         emit("toggle", trustId);
-    }, DOUBLE_CLICK_MS);
+    }, DOUBLE_CLICK_MS));
 };
 
-const onDoubleClick = (trustId: string) => {
-    cancelPending();
-    emit("showOnly", trustId);
-};
+const onDoubleClick = (trustId: string) => showOnly(trustId);
 
-onBeforeUnmount(cancelPending);
+onBeforeUnmount(() => cancelPending());
 
 const hasOtherTrusts = computed(() => props.trusts.some(trust => trust.slot === null));
 

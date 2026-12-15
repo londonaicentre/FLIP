@@ -130,6 +130,21 @@ describe("segmentsFor", () => {
         });
     });
 
+    it("draws a lone trust past the eighth as its own segment, named, in the neutral colour", () => {
+        const alone = segmentsFor(trusts, new Set(["t9"]), false);
+        const withOthers = segmentsFor(trusts, new Set(["t0", "t8"]), true);
+
+        expect(alone).toEqual([{
+            id: "t9",
+            code: "T9",
+            name: "Trust 9",
+            color: OTHER_TRUSTS_COLOR.light,
+            trustIds: ["t9"]
+        }]);
+        expect(withOthers.map(s => s.id)).toEqual(["t0", "t8"]);
+        expect(withOthers[1].color).toBe(OTHER_TRUSTS_COLOR.dark);
+    });
+
     it("draws no Other trusts segment when every trust past the eighth is unticked", () => {
         const segments = segmentsFor(trusts, new Set(["t0", "t1"]), false);
 
@@ -189,5 +204,13 @@ describe("orderCategories", () => {
 
         expect(orderCategories(eth, new Set(["a"]))).toEqual(["White", "Other", "Unknown"]);
         expect(orderCategories(ages, new Set(["a"]))).toEqual(["20-29", "30-39", "Other"]);
+    });
+
+    it("puts the trust's grouped and not-recorded buckets last, so years keep number order", () => {
+        const years = chart("Study Year Distribution", [
+            ["a", "A", [["Not recorded", 90], ["2024", 3], ["Other (grouped)", 40], ["2023", 1]]]
+        ]);
+
+        expect(orderCategories(years, new Set(["a"]))).toEqual(["2023", "2024", "Other (grouped)", "Not recorded"]);
     });
 });

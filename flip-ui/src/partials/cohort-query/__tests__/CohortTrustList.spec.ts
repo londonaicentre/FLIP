@@ -127,6 +127,34 @@ describe("CohortTrustList", () => {
         vi.useRealTimers();
     });
 
+    it("keeps both of two quick clicks on different chips", async () => {
+        vi.useFakeTimers();
+        const wrapper = mountList();
+
+        await chips(wrapper)[0].trigger("click", { detail: 1 });
+        vi.advanceTimersByTime(150);
+        await chips(wrapper)[1].trigger("click", { detail: 1 });
+        vi.advanceTimersByTime(250);
+
+        expect(wrapper.emitted("toggle")).toEqual([["t1"], ["t2"]]);
+        vi.useRealTimers();
+    });
+
+    it("drops a click still waiting on another chip when one is shown alone", async () => {
+        vi.useFakeTimers();
+        const wrapper = mountList();
+
+        await chips(wrapper)[0].trigger("click", { detail: 1 });
+        await chips(wrapper)[1].trigger("click", { detail: 1 });
+        await chips(wrapper)[1].trigger("click", { detail: 2 });
+        await chips(wrapper)[1].trigger("dblclick");
+        vi.advanceTimersByTime(1000);
+
+        expect(wrapper.emitted("showOnly")).toEqual([["t2"]]);
+        expect(wrapper.emitted("toggle")).toBeUndefined();
+        vi.useRealTimers();
+    });
+
     it("asks to show a trust alone on a double-click, without taking it away first", async () => {
         vi.useFakeTimers();
         const wrapper = mountList();

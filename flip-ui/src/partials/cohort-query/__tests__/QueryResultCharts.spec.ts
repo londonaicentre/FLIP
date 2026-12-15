@@ -365,6 +365,69 @@ describe("QueryResultCharts", () => {
         expect(wrapper.find("[data-test='trusts-included']").text()).toBe("2 of 2 shown");
     });
 
+    test("draws the charts in reading order, the patients before their studies, whatever order they came in", async () => {
+        const chart = (name: string) => ({
+            name,
+            results: [{
+                trustId: "t1",
+                trustName: "T1",
+                data: [{
+                    value: "x",
+                    count: 10
+                }]
+            }]
+        });
+        const names = ["Body Site Distribution", "Age Distribution", "Some New Distribution", "Sex Distribution",
+            "Condition Distribution", "Ethnicity Distribution", "Modality Distribution"];
+        const wrapper = mountCharts({
+            data: {
+                ...RESULTS_WITH_PLOTS,
+                trustsResults: names.map(chart)
+            }
+        });
+        await flushPromises();
+
+        expect(wrapper.findAllComponents(AiChartStub).map(c => c.props("data").name)).toEqual([
+            "Age Distribution",
+            "Sex Distribution",
+            "Ethnicity Distribution",
+            "Condition Distribution",
+            "Modality Distribution",
+            "Body Site Distribution",
+            "Some New Distribution"
+        ]);
+    });
+
+    test("names a chart no trust has a group for, instead of drawing it empty", async () => {
+        const wrapper = mountCharts({
+            data: {
+                ...RESULTS_WITH_PLOTS,
+                trustsResults: [
+                    ...RESULTS_WITH_PLOTS.trustsResults,
+                    {
+                        name: "Condition Distribution",
+                        results: [{
+                            trustId: "t1",
+                            trustName: "T1",
+                            data: []
+                        }]
+                    }
+                ]
+            }
+        });
+        await flushPromises();
+
+        expect(wrapper.findAllComponents(AiChartStub).map(c => c.props("data").name)).toEqual(["Age Distribution"]);
+        expect(wrapper.find("[data-test='empty-charts-message']").text()).toContain("condition distribution");
+    });
+
+    test("adds no empty-chart note when every chart has something to draw", async () => {
+        const wrapper = mountCharts({ data: RESULTS_WITH_PLOTS });
+        await flushPromises();
+
+        expect(wrapper.find("[data-test='empty-charts-message']").exists()).toBe(false);
+    });
+
     test("takes a trust's short code from the trust store", async () => {
         const wrapper = mountCharts({
             data: RESULTS_WITH_PLOTS,

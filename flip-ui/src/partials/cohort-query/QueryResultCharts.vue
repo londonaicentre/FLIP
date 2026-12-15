@@ -50,7 +50,7 @@
                     class="grid gap-x-10 gap-y-10 grid-cols-[repeat(auto-fill,minmax(min(100%,420px),1fr))]"
                 >
                     <div
-                        v-for="chartResults in results.trustsResults"
+                        v-for="chartResults in charts"
                         :key="chartResults.name"
                         data-test="chart-card"
                         class="h-[340px] min-w-0"
@@ -64,6 +64,16 @@
                         />
                     </div>
                 </div>
+                <!-- A chart no trust has a group for: every group was below the trusts' disclosure threshold, or no
+                trust records it (conditions on a trust without its vocabulary). Named here rather than drawn empty. -->
+                <p
+                    v-if="emptyCharts.length"
+                    data-test="empty-charts-message"
+                    class="text-sm text-gray-500 dark:text-gray-300"
+                >
+                    Nothing to show for {{ emptyCharts.join(", ") }}: no group is large enough to share, or no trust
+                    records it.
+                </p>
             </div>
             <div v-else data-test="no-results-message">
                 <div class="py-4">
@@ -107,7 +117,7 @@ import AiChart from "@/components/AiChart/AiCohortChart.vue";
 import { orderTrusts } from "@/components/AiChart/cohortTrusts";
 import AiLoader from "@/components/AiLoader/AiLoader.vue";
 import { apiPath } from "@/services/api-path";
-import { getOMOPResults, IOmopCohortResults } from "@/services/cohort-query-service";
+import { getOMOPResults, IOmopCohortResults, IResults } from "@/services/cohort-query-service";
 import { useProjectStore } from "@/store/project";
 import { useTrustStore } from "@/store/trusts";
 
@@ -130,6 +140,37 @@ const trustStore = useTrustStore();
 const trusts = computed(() => results.value
     ? orderTrusts(results.value, trustId => trustStore.trusts.find(trust => trust.id === trustId))
     : []);
+
+// The order the charts read in: the patients, then their studies. A chart not listed follows, by name.
+const CHART_ORDER = [
+    "Age Distribution",
+    "Sex Distribution",
+    "Ethnicity Distribution",
+    "Condition Distribution",
+    "Modality Distribution",
+    "Body Site Distribution",
+    "Study Year Distribution",
+    "Studies Per Patient Distribution"
+];
+
+const rank = (name: string): number => {
+    const index = CHART_ORDER.indexOf(name);
+
+    return index < 0 ? CHART_ORDER.length : index;
+};
+
+const hasData = (chart: IResults): boolean => chart.results.some(trust => trust.data.length > 0);
+
+const sortedCharts = computed(() => [...(results.value?.trustsResults ?? [])]
+    .sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name)));
+
+// The charts with something to draw, in reading order.
+const charts = computed(() => sortedCharts.value.filter(hasData));
+
+// The charts every trust answered with nothing, by name, for the note under the charts.
+const emptyCharts = computed(() => sortedCharts.value
+    .filter(chart => !hasData(chart))
+    .map(chart => chart.name.toLowerCase()));
 
 // The trusts taken out of every chart. Every trust starts in.
 const hidden = ref<Set<string>>(new Set());

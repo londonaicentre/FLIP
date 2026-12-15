@@ -107,6 +107,9 @@ export const trustColor = (trust: Pick<ICohortTrust, "slot">, darkMode: boolean)
 /**
  * The segments of every bar, bottom first: one per included trust with a colour, then one for the rest.
  *
+ * A single trust past the eighth is drawn as its own segment, in the neutral colour but under its own name, so a
+ * trust shown alone is never labelled "Other trusts (1)" and pointing at it picks out its chip.
+ *
  * Args:
  *     trusts (ICohortTrust[]): every trust, as orderTrusts gives them.
  *     included (ReadonlySet<string>): the ids of the trusts still ticked.
@@ -122,7 +125,8 @@ export const segmentsFor = (
 ): ICohortSegment[] => {
     const shown = trusts.filter(trust => included.has(trust.id));
     const rest = shown.filter(trust => trust.slot === null);
-    const segments: ICohortSegment[] = shown.filter(trust => trust.slot !== null).map(trust => ({
+    const own = rest.length === 1 ? shown : shown.filter(trust => trust.slot !== null);
+    const segments: ICohortSegment[] = own.map(trust => ({
         id: trust.id,
         code: trust.code,
         name: trust.name,
@@ -130,7 +134,7 @@ export const segmentsFor = (
         trustIds: [trust.id]
     }));
 
-    if (rest.length) {
+    if (rest.length > 1) {
         segments.push({
             id: OTHER_TRUSTS_ID,
             code: "Other",
@@ -150,8 +154,9 @@ export const countOf = (chart: IResults, trustIds: string[], category: string): 
     .filter(point => point.value === category)
     .reduce((total, point) => total + point.count, 0);
 
-// The groups that close every chart, whatever their size.
-const TAIL = ["Other", "Unknown"];
+// The groups that close every chart, whatever their size: the trust's grouped small buckets and its missing values,
+// under their labels now and those of a trust not yet upgraded.
+const TAIL = ["Other (grouped)", "Other", "Not recorded", "Unknown"];
 
 // Age bands, years and counts read in number order; a bucket such as "<18" or "80+" still starts with one.
 const ORDINAL = /^[<>≤≥]?\s*\d/;
@@ -164,7 +169,7 @@ const naturalOrder = new Intl.Collator(undefined, { numeric: true });
  *
  * Numbered categories (age bands, years, studies per patient) keep their number order; named ones (sex, ethnicity,
  * condition, modality, body site) run largest first over every trust with results, not only those shown, so taking a
- * trust out changes the bars' heights and never their order. "Other" and "Unknown" come last.
+ * trust out changes the bars' heights and never their order. The grouped and not-recorded buckets come last.
  *
  * Args:
  *     chart (IResults): one chart's results.

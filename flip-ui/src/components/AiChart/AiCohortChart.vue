@@ -32,7 +32,7 @@ import { AriaComponent,
     TooltipComponentOption } from "echarts/components";
 import * as echarts from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import { chartChrome, chartToolbox } from "@/components/AiChart/chartTheme";
 import { countOf,
@@ -87,9 +87,15 @@ const THIN_SEGMENT = 0.012;
 // The other trusts fade to this while one is picked out.
 const FADED = 0.28;
 
+// Charts whose categories overlap: one patient counts in several condition categories, so a trust's counts add up to
+// more than its patients, and a category's share of that sum is a share of nothing in particular.
+const OVERLAPPING_CHARTS = new Set(["Condition Distribution"]);
+
 
 const containerRef = ref<HTMLDivElement>();
 const width = ref(480);
+
+let instance: echarts.ECharts | undefined;
 
 type ECOption = echarts.ComposeOption<
 BarSeriesOption
@@ -161,7 +167,9 @@ const tooltip = (params: ITooltipParams): string => {
     return header
         + `<div style="display:flex;align-items:center;margin-bottom:2px">${swatch(segment.color)}`
         + `${escapeHtml(segment.name)}<strong style="margin-left:auto;padding-left:16px">${fmt(n)}</strong></div>`
-        + row(`Share of ${escapeHtml(segment.code)} in this chart`, pct(ofSegment))
+        + (OVERLAPPING_CHARTS.has(props.data.name)
+            ? ""
+            : row(`Share of ${escapeHtml(segment.code)} in this chart`, pct(ofSegment)))
         + row("Share of this bar", pct(all ? n / all * 100 : 0))
         + row("All included trusts", fmt(all));
 };
@@ -300,6 +308,7 @@ onMounted(() => {
 
     width.value = containerRef.value.clientWidth || width.value;
     const chart = echarts.init(containerRef.value);
+    instance = chart;
 
     // Picks out the active trust: every other segment fades, here as in every other chart.
     const highlight = () => {
@@ -313,7 +322,8 @@ onMounted(() => {
         }
     };
 
-    // The trust under the pointer, for the page to pick out everywhere; "Other trusts" names none.
+    // The trust under the pointer, for the page to pick out everywhere; "Other trusts" names none (a lone trust
+    // past the eighth is drawn as its own segment, and named).
     const trustOf = (seriesId?: string): string | null =>
         seriesId && seriesId !== OTHER_TRUSTS_ID ? seriesId : null;
 
@@ -330,6 +340,7 @@ onMounted(() => {
 
     useResizeObserver(containerRef,
         useDebounceFn(() => {
+            if (chart.isDisposed()) return;
             width.value = containerRef.value?.clientWidth || width.value;
             chart.resize();
         }, 300)
@@ -337,5 +348,12 @@ onMounted(() => {
 
     watch(chartOptions, draw);
     watch(() => props.active, highlight);
+});
+
+// An echarts instance holds its canvas, listeners and animation loop until it is disposed, and every re-run of the
+// query mounts a fresh set of charts.
+onBeforeUnmount(() => {
+    instance?.dispose();
+    instance = undefined;
 });
 </script>

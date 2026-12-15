@@ -27,13 +27,16 @@ const setOption = vi.fn();
 const resize = vi.fn();
 const on = vi.fn();
 const dispatchAction = vi.fn();
+const dispose = vi.fn();
 
 vi.mock("echarts/core", () => ({
     init: vi.fn(() => ({
         setOption,
         resize,
         on,
-        dispatchAction
+        dispatchAction,
+        dispose,
+        isDisposed: () => false
     })),
     use: vi.fn()
 }));
@@ -155,6 +158,7 @@ describe("AiCohortChart", () => {
         resize.mockReset();
         on.mockReset();
         dispatchAction.mockReset();
+        dispose.mockReset();
     });
 
     it("stacks one bar series per trust, largest first, each in its own colour and named by its code", async () => {
@@ -240,6 +244,37 @@ describe("AiCohortChart", () => {
         expect(other.data[0].value).toBe(10);
     });
 
+    it("draws a lone trust past the eighth as its own segment, named, in the neutral colour", async () => {
+        const many = Array.from({ length: 10 }, (_, k) => trust(`t${k}`, k < 8 ? k : null, 100 - k));
+        const { wrapper, opts } = await lastOption({
+            trusts: many,
+            included: ["t9"],
+            data: {
+                name: "Sex Distribution",
+                results: many.map(t => ({
+                    trustId: t.id,
+                    trustName: t.name,
+                    data: [{
+                        value: "F",
+                        count: 5
+                    }]
+                }))
+            }
+        });
+
+        expect(opts.series).toHaveLength(1);
+        expect(opts.series[0].id).toBe("t9");
+        expect(opts.series[0].name).toBe("T9");
+        expect(opts.series[0].itemStyle.color).toBe(OTHER_TRUSTS_COLOR.light);
+        expect(opts.tooltip.formatter({
+            seriesId: "t9",
+            dataIndex: 0
+        })).toContain("Trust t9");
+
+        handler("mouseover")({ seriesId: "t9" });
+        expect(wrapper.emitted("hover")).toEqual([["t9"]]);
+    });
+
     it("orders numbered categories by number, so 20-29 comes before 100-109", async () => {
         const buckets = ["110-119", "20-29", "100-109", "10-19"];
         const { opts } = await lastOption({
@@ -304,6 +339,30 @@ describe("AiCohortChart", () => {
         expect(html).toContain("45%");
         expect(html).toContain("24%");
         expect(html).toContain(">37<");
+    });
+
+    it("leaves out the trust's share of an overlapping chart, whose counts add up to more than its patients", async () => {
+        const { opts } = await lastOption({
+            data: {
+                ...DATA,
+                name: "Condition Distribution"
+            }
+        });
+        const html: string = opts.tooltip.formatter({
+            seriesId: "t2",
+            dataIndex: 0
+        });
+
+        expect(html).not.toContain("in this chart");
+        expect(html).toContain("Share of this bar");
+    });
+
+    it("disposes of its echarts instance when it goes", async () => {
+        const { wrapper } = await lastOption();
+
+        wrapper.unmount();
+
+        expect(dispose).toHaveBeenCalledOnce();
     });
 
     it("escapes a category or trust name before it goes into the tooltip", async () => {
