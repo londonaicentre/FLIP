@@ -43,12 +43,18 @@ vi.mock("@/router", () => ({ default: { push: (...args: unknown[]) => mockRouter
 
 const mockSendQuery = vi.fn();
 
+// The partial renders the real CohortAggregateCard and PerTrustResponse, which fetch the query's
+// results through useCohortResults as soon as the project has a query. Answered here with null (the
+// hub's "still waiting" reply), so no test sends a real request to the test page's localhost:3000.
+const mockGetOMOPResults = vi.fn().mockResolvedValue(null);
+
 vi.mock("@/services/cohort-query-service", async (importOriginal) => {
     const actual = await importOriginal<typeof import("@/services/cohort-query-service")>();
 
     return {
         ...actual,
-        sendQuery: (...args: unknown[]) => mockSendQuery(...args)
+        sendQuery: (...args: unknown[]) => mockSendQuery(...args),
+        getOMOPResults: (...args: unknown[]) => mockGetOMOPResults(...args)
     };
 });
 
@@ -210,6 +216,13 @@ describe("CohortQuery", () => {
 
             expect(wrapper.find("[data-test='loader']").exists()).toBe(true);
             expect(wrapper.find("form").exists()).toBe(false);
+        });
+
+        it("fetches the query's results through the mocked service, not the network", () => {
+            // A query id no other test uses: swrv's cache is module-level, so a shared key could be a cache hit.
+            mountCohortQuery({ project: withQuery({ id: "query-fetch-check" }) });
+
+            expect(mockGetOMOPResults).toHaveBeenCalledWith("/cohort/query-fetch-check");
         });
 
         it("shows the form when project is loaded", () => {
