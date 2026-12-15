@@ -329,9 +329,10 @@ Update a hub user's XNAT profile (`PUT /users`). Creating a project creates its 
 
 #### Imaging follows the approved cohort
 
-A patient who leaves a project's approved cohort (the national data opt-out, a removal from OMOP) stops being served
-by data-access-api at once (FLIP#857). Their imaging follows (FLIP#1860), from the same list: the accessions
-data-access-api serves for the project now (`/cohort/accession-ids`).
+A patient who has left a project's approved cohort (the national data opt-out, a removal from OMOP) stops being served
+by data-access-api when training next reads the cohort from OMOP, at most every `COHORT_REFRESH_DAYS` (FLIP#2594).
+Their imaging follows (FLIP#1860), from the same list: the accessions data-access-api serves for the project
+(`/cohort/accession-ids`). The times below run from then.
 
 | What | When | How |
 | --- | --- | --- |
@@ -339,8 +340,9 @@ data-access-api serves for the project now (`/cohort/accession-ids`).
 | The cached copy | Within `COHORT_RECONCILE_MINUTES` (15) | `<net_id>/<central_hub_project_id>/<accession_id>/` is removed in every net's folder. |
 | XNAT | After `COHORT_REMOVAL_GRACE_HOURS` (24) off the list | The session is deleted from the project's archive and prearchive with its files, then the subject when none of their studies is left. The log names the project and the accession when it is first seen off the list, and again at each removal. |
 
-- **Why XNAT waits.** A cached copy is downloaded again on demand, but only a new pull from the PACS refills XNAT,
-  and the list is short for a while whenever a trust reloads its OMOP tables. An accession that is back on the list
+- **Why XNAT waits, and asks.** A cached copy is downloaded again on demand, but only a new pull from the PACS refills
+  XNAT, and a list made while a trust reloads its OMOP tables is short. So when the wait ends data-access-api is asked
+  for a list checked in OMOP then, and only an accession off that one too is removed. An accession that is back on the list
   before the wait ends is kept, and the wait starts again if it leaves again. The count is held in memory, so a
   restart of imaging-api starts it again: a removal can come late, never early.
 - **When nothing is removed.** While data-access-api cannot answer, or refuses the whole list (`403`): a refusal does

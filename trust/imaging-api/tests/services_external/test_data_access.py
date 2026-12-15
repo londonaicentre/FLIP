@@ -43,6 +43,7 @@ class TestGetAccessionIds:
         assert call_kwargs["json"] == {
             "encrypted_project_id": "encrypted-proj-id",
             "query": "SELECT * FROM cohort",
+            "fresh": False,
         }
         # Endpoint must be the projected accession-ids one, not the raw dataframe one.
         assert mock_client.post.call_args.args[0].endswith("/cohort/accession-ids")

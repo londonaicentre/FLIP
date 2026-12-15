@@ -195,15 +195,19 @@ against the national opt-out register, so patients who have opted out are remove
 the dataset FLIP is able to see.
 
 Because FLIP queries only what that database contains, an opt-out applied there
-propagates automatically: to every subsequent cohort query, every project, and every
-model trained thereafter. There is no separate platform-side list to keep in step, and no
+propagates automatically: to every subsequent cohort query and project approval, and to the
+training of projects already approved within 10 days, when the trust next reads their data
+(``COHORT_REFRESH_DAYS``, set by each trust). There is no separate platform-side list to keep in step, and no
 route by which a project can reach data the extract has excluded.
 
-Two points an information governance function will want to record explicitly:
+Three points an information governance function will want to record explicitly:
 
 - **Reconciliation is periodic, not per-query.** The control question is therefore the
-  reconciliation interval. It should be agreed with each trust and documented alongside
-  the data flow.
+  reconciliation interval, plus the 10 days above for a project already approved. Both
+  should be agreed with each trust and documented alongside the data flow.
+- **An approved project's cohort rows are saved on the trust's node** for those 10 days, so
+  that training does not query the database every round (:doc:`components/component-trust-apis`).
+  A trust can set the interval to 0, which saves nothing.
 - **The platform inherits the decision rather than enforcing it.** FLIP holds no
   independent view of opt-out status. Its guarantee is the narrower one that it can only
   ever see what the OMOP extract contains. This is a deliberate separation of concerns:
@@ -291,9 +295,10 @@ records. Model files and training outputs are a separate matter (see *Hub-side a
 below).
 
 **Each approving trust keeps a record of the approved cohort.** At approval, the trust
-records the approved query and the patient and imaging-study identifiers it returned (no
-clinical values), so that training is limited to that cohort. The record stays on the
-trust and is not deleted at project end today.
+records the approved query and the patient and imaging-study identifiers it returned, so that
+training is limited to that cohort. The record stays on the trust and is not deleted at
+project end today. The rows the query returned are saved beside it and deleted after 10 days
+(``COHORT_REFRESH_DAYS``); the next training run reads them again.
 
 **Imaging pulled for a project stays in the trust's XNAT, deliberately.** Closing or
 deleting a project on the hub does **not** destroy the trust-side imaging. This is a
@@ -889,7 +894,7 @@ of FLIP's strongest governance material.
      - The retention position is stated plainly in *Retention and deletion* above:
 
        - on the hub, cohorts are held as queries, not extracts; each approving trust
-         keeps the approved query and cohort identifiers;
+         keeps the approved query and cohort identifiers, and the cohort's rows for 10 days;
        - trust-side imaging outlives the project by design;
        - hub-side artefacts persist until removed.
 

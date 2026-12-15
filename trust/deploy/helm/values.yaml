@@ -365,6 +365,9 @@ dataAccessApi:
   # The trust's minimum-cohort disclosure floor (COHORT_QUERY_THRESHOLD). sync-kit writes the
   # kit's value here; the governance document may raise it but never lower it.
   cohortQueryThreshold: 10
+  # How old, in days, the saved rows of an approved cohort may be before training reads OMOP again
+  # (COHORT_REFRESH_DAYS, FLIP#2594). 0 saves no rows.
+  cohortRefreshDays: 10
   image:
     repository: ghcr.io/londonaicentre/data-access-api
     tag: stag
@@ -405,8 +408,8 @@ dataAccessApi:
     OMOP_DB_SERVICE_NAME: "omop-db"
     OMOP_POSTGRES_DB: "trustomopdb"
     DATA_ACCESS_POSTGRES_USER: "data_analyst_reader"
-  # Approved-cohort membership store (FLIP#857): one small JSON record per approved project
-  # (the query of record + the approved person/accession ids, no clinical values). Back the
+  # Approved-cohort store (FLIP#857): one small JSON record per approved project (the query of
+  # record + the approved person/accession ids) and, for cohortRefreshDays, its rows. Back the
   # PV up — losing it refuses every approved project until the hub re-queues its snapshot
   # (POST /projects/{id}/cohort-snapshots?include_frozen=true, or the backfill's
   # --include-frozen), which re-freezes from live OMOP. Serving is

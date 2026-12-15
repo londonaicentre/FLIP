@@ -12,13 +12,15 @@
 
 """Keeps each project's imaging to its approved cohort as it stands now (FLIP#1860).
 
-data-access-api serves a project's frozen membership that still resolves in OMOP (FLIP#857), so a patient who leaves
-the cohort stops being served at once. Their imaging follows here, from the same list:
+data-access-api serves a project's frozen membership (FLIP#857) as it last found it in OMOP: the list is saved, and
+made again when training next reads the cohort afresh (FLIP#2594). A patient who has left OMOP is off it from then,
+and their imaging follows here, from the same list:
 
 - a download is refused (404) for an accession the list does not hold (``is_served``);
 - ``reconcile`` removes such an accession's cached copies at once, and its XNAT session once it has been off the list
   for ``COHORT_REMOVAL_GRACE_HOURS``. A cached copy is downloaded again on demand, but only a new pull from the PACS
-  refills XNAT, and the list is short for a while whenever the trust reloads its OMOP tables: hence the wait.
+  refills XNAT, and a list made while the trust reloads its OMOP tables is short: hence the wait, and a question to
+  OMOP itself before anything goes.
 
 Nothing is removed while data-access-api cannot answer, or refuses the whole list: a refusal does not say whether the
 cohort fell below the trust's threshold or its lookup failed.
@@ -42,8 +44,7 @@ from imaging_api.utils.exceptions import CohortBelowThresholdError, XnatFetchErr
 from imaging_api.utils.logger import logger
 from imaging_api.utils.xnat_url import XNAT_REQUEST_TIMEOUT, xnat_url
 
-# How long a download trusts the list it last read. A training round asks once per study, and each read of the list
-# is two scans of omop.image_occurrence.
+# How long a download trusts the list it last read. A training round asks once per study.
 SERVED_MAX_AGE_SECONDS = 60
 
 # Module snapshot, as in download.py: tests patch this name.
@@ -62,13 +63,14 @@ _emptied: dict[str, set[str]] = {}
 
 
 async def served_accessions(
-    central_hub_project_id: str, max_age: float = SERVED_MAX_AGE_SECONDS
+    central_hub_project_id: str, max_age: float = SERVED_MAX_AGE_SECONDS, fresh: bool = False
 ) -> frozenset[str] | None:
-    """The accessions data-access-api serves for the project now.
+    """The accessions data-access-api serves for the project.
 
     Args:
         central_hub_project_id (str): The hub's project id, which the approved cohort is stored under.
         max_age (float): Seconds a list already read may be reused for; 0 reads it again.
+        fresh (bool): Whether the list read again is checked in OMOP now, rather than the one data-access-api saved.
 
     Returns:
         frozenset[str] | None: The accessions, or None when data-access-api refuses to release any (the cohort is
@@ -83,7 +85,7 @@ async def served_accessions(
     encrypted_project_id = encrypt(central_hub_project_id, context=PROJECT_ID_CONTEXT)
     try:
         # No SQL to send: data-access-api serves the approved cohort whatever the caller's query says.
-        served = frozenset(await get_accession_ids(encrypted_project_id, ""))
+        served = frozenset(await get_accession_ids(encrypted_project_id, "", fresh=fresh))
     except CohortBelowThresholdError:
         served = None
     _served[central_hub_project_id] = (time.monotonic(), served)
@@ -229,6 +231,11 @@ async def _reconcile_project(project: Project, headers: dict[str, str], grace_se
                 f"its XNAT session is removed if it stays off for {grace_seconds / 3600:g} h"
             )
     due = [accession for accession in left if now - _left_at[project.ID, accession] >= grace_seconds]
+    if due:
+        # The list can have been saved while the trust's OMOP was half loaded, and stands until training next reads
+        # the cohort. Only a PACS pull undoes a removal, so OMOP is asked first; its answer is the list from now on.
+        served = await served_accessions(hub_id, max_age=0, fresh=True)
+        due = [accession for accession in due if served is not None and accession not in served]
     if due:
         await run_in_threadpool(_remove_from_xnat, project, due, sessions, prearchive, headers)
 

@@ -356,6 +356,7 @@ def _data_access_api(kit: dict[str, str], names: Names, digests: dict[str, str])
         "SNOWFLAKE_STATEMENT_TIMEOUT_SECONDS": kit.get("SNOWFLAKE_STATEMENT_TIMEOUT_SECONDS", "300"),
         # The trust's own disclosure floor, not a hub setting.
         "COHORT_QUERY_THRESHOLD": kit.get("COHORT_QUERY_THRESHOLD", "10"),
+        "COHORT_REFRESH_DAYS": kit.get("COHORT_REFRESH_DAYS", "10"),
         "COHORT_SNAPSHOT_DIR": "/snapshots",
     }
     volume_mounts = [

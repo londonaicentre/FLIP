@@ -250,14 +250,16 @@ What this means for training code:
 Imaging follows the approved cohort
 ===================================
 
-A patient who leaves a project's approved cohort after approval, for example through the national data opt-out,
-stops being served by ``data-access-api`` at once. ``imaging-api`` keeps the project's imaging to the same list:
+A patient who has left a project's approved cohort, for example through the national data opt-out, stops being served
+by ``data-access-api`` when training next reads the cohort from OMOP (``COHORT_REFRESH_DAYS``, below). From then
+``imaging-api`` keeps the project's imaging to the same list:
 
 - **Downloads** of that patient's studies are refused within a minute.
 - **The cached copy** on the Trust host is removed within 15 minutes.
 - **The study in XNAT** is deleted once it has been off the list for 24 hours, and the patient's XNAT subject
   with it when none of their studies is left. The wait is there because a Trust that reloads its OMOP tables
-  serves a shorter list for a while, and only a new pull from the PACS brings a deleted study back. Each removal
+  can give a shorter list for a while, and only a new pull from the PACS brings a deleted study back; OMOP is asked
+  once more before anything is deleted. Each removal
   is logged at the Trust with the project and the accession number.
 
 Nothing is removed while ``data-access-api`` cannot say what the list is. Both times are settings of the Trust
@@ -349,19 +351,28 @@ Approved cohort membership
 ==========================
 
 The row-level endpoints serve only the cohort **as it stood at project approval**. At approval, each Trust runs the
-approved query once (the ``persist_cohort`` task) and records which patients and studies it returned; it stores
-identifiers only, not their data. Recording or deleting a cohort (``/cohort/snapshot`` and
+approved query once (the ``persist_cohort`` task), records which patients and studies it returned, and saves the
+rows. Recording or deleting a cohort (``/cohort/snapshot`` and
 ``/cohort/snapshot/delete``) takes the Trust-internal key, which the FL client never holds, so training code cannot
 change the recorded cohort. After that:
 
-- ``/cohort/dataframe`` re-runs the approved query and keeps only the approved patients and studies.
-- ``/cohort/accession-ids`` serves the approved studies that are still in OMOP.
+- ``/cohort/dataframe`` serves the saved rows to every model and every round of training. Once they are 10 days old
+  (``COHORT_REFRESH_DAYS``), the next training read runs the approved query again, keeps only the approved patients
+  and studies, and saves the result in their place.
+- ``/cohort/accession-ids`` serves the approved studies that were in OMOP when the rows were last read.
 - Both ignore any SQL the caller sends, and refuse a project with no recorded membership.
 
 So a cohort can **shrink but never grow**. A patient removed from OMOP, for example after an opt-out, drops out
-on the next request; no new patient or study can join. Only the membership is fixed, not the records: a new
-measurement, visit or condition added later for an approved patient is served. The national data opt-out works
-per patient, so it acts on membership. The Trust keeps no copy of the records outside OMOP.
+when the rows are next read; no new patient or study can join. Only the membership is fixed, not the records: a new
+measurement, visit or condition added later for an approved patient is served from then on. The national data
+opt-out works per patient, so it acts on membership.
+
+**The saved rows are patient data on the Trust's node.** They hold only the columns the approved query returns, only
+the Data Access API's own user can read the file, and it is deleted when it is 10 days old, whether or not the project
+still exists on the hub. FLIP does not encrypt it, because the key would be on the same node: keep
+``COHORT_SNAPSHOT_STORAGE_DIR`` on an encrypted disk. A Trust that wants no copy sets ``COHORT_REFRESH_DAYS=0``, and
+every training read then queries OMOP: twice a round on Flower, once a job on NVIDIA FLARE. To make a removal from OMOP
+take effect at once, delete the project's ``rows.json`` and ``imaging.json`` in that directory.
 
 Query cache
 ===========
@@ -371,8 +382,7 @@ against OMOP each time. By default an entry lasts up to 60 days, the cache holds
 over 50,000 rows are never cached. The cache is per container and is lost on restart.
 
 The cache is never invalidated by changes in OMOP: re-running the same statistics query within 60 days can
-return the earlier result. The approval-time snapshot and the row-level endpoints always bypass it and read live
-OMOP. The schema that queries run against is on :doc:`component-omop-database`.
+return the earlier result. The approval-time snapshot and the row-level endpoints always bypass it. The schema that queries run against is on :doc:`component-omop-database`.
 
 *************
 Observability

@@ -22,6 +22,7 @@ from data_access_api.policy import Policy, load_policy
 # The shipped disclosure floor. Referenced by both the field default and the empty-string
 # coercion validator below, so the two cannot drift apart.
 DEFAULT_COHORT_QUERY_THRESHOLD = 10
+DEFAULT_COHORT_REFRESH_DAYS = 10
 DEFAULT_SNAPSHOT_MAX_BYTES = 536_870_912  # 512 MiB
 
 # The OMOP backends this service can read. ``postgres`` is the shipped default and the
@@ -108,8 +109,20 @@ class Settings(BaseSettings):
     # can be released until the store is fixed — deliberately fail-closed.
     COHORT_SNAPSHOT_DIR: str = ""
 
-    # Hard cap on one serialized membership record. Over the cap it is REFUSED, never
-    # truncated — a partial membership would silently drop patients from training.
+    # How old a project's saved cohort rows may be (FLIP#2594, services/cohort_rows.py). Training is served
+    # the saved rows until then; the next read queries OMOP again, so a patient who has left OMOP reaches
+    # training within this many days. 0 saves nothing: every read queries OMOP.
+    COHORT_REFRESH_DAYS: int = Field(default=DEFAULT_COHORT_REFRESH_DAYS, ge=0)
+
+    @field_validator("COHORT_REFRESH_DAYS", mode="before")
+    @classmethod
+    def coerce_empty_cohort_refresh_days(cls, v: object) -> object:
+        """Treat an empty-string interval as the default (same kit-file gotcha as the threshold)."""
+        return DEFAULT_COHORT_REFRESH_DAYS if v is None or v == "" else v
+
+    # Hard cap on one serialized membership record, and on one file of the saved copy. A membership over
+    # the cap is REFUSED, never truncated — a partial one would silently drop patients from training. A
+    # copy over it is not saved, and is served from OMOP.
     SNAPSHOT_MAX_BYTES: PositiveInt = DEFAULT_SNAPSHOT_MAX_BYTES
 
     @field_validator("SNAPSHOT_MAX_BYTES", mode="before")

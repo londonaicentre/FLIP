@@ -868,8 +868,11 @@ def render_override(
     # The trust's own disclosure floor. The chart passed none before, so every chart-deployed
     # trust ran at the default 10 while check-governance validated against the kit's value.
     threshold = kit.get("COHORT_QUERY_THRESHOLD", "").strip()
-    if threshold:
-        lines += ["", "dataAccessApi:", f"  cohortQueryThreshold: {threshold}"]
+    refresh_days = kit.get("COHORT_REFRESH_DAYS", "").strip()
+    if threshold or refresh_days:
+        lines += ["", "dataAccessApi:"]
+        lines += [f"  cohortQueryThreshold: {threshold}"] if threshold else []
+        lines += [f"  cohortRefreshDays: {refresh_days}"] if refresh_days else []
 
     # FL-server egress (FLIP#593 pt.3): the default-deny egress NetworkPolicy
     # drops the fl-client's outbound connection to the FL server unless its dial port

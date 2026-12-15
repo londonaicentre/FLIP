@@ -339,3 +339,10 @@ def test_data_access_api_runs_at_the_kits_disclosure_floor() -> None:
 
     assert _env(default, "COHORT_QUERY_THRESHOLD") == "10"
     assert _env(raised, "COHORT_QUERY_THRESHOLD") == "25"
+
+
+def test_data_access_api_gets_the_cohort_refresh_interval() -> None:
+    off = _container(_pods(_render("--set", "dataAccessApi.cohortRefreshDays=0"))["data-access-api"], "data-access-api")
+
+    assert _env(_container(_pods(_render())["data-access-api"], "data-access-api"), "COHORT_REFRESH_DAYS") == "10"
+    assert _env(off, "COHORT_REFRESH_DAYS") == "0"
