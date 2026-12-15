@@ -418,7 +418,7 @@ dataAccessApi:
       warehouse: ""
       database: ""
       # The schema the site's OMOP views are in. Cohort SQL calls it omop either way.
-      schema: "omop"
+      schema: "OMOP"
       role: ""
       user: ""
       # The Secret in the release namespace holding the user's unencrypted PKCS#8 PEM private key

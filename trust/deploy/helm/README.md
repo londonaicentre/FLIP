@@ -595,7 +595,7 @@ kit's `SNOWFLAKE_*` lines:
 | ----------- | --------- | ------------- |
 | `dataAccessApi.omop.backend` | `postgres` | `snowflake`: cohort queries run in the site's own Snowflake account |
 | `dataAccessApi.omop.snowflake.account`, `.warehouse`, `.database`, `.role`, `.user` | `""` | Required on that backend; the render fails naming the one that is empty |
-| `dataAccessApi.omop.snowflake.schema` | `omop` | The schema the OMOP views are in (kit: `SNOWFLAKE_SCHEMA`). Cohort SQL calls it `omop` either way |
+| `dataAccessApi.omop.snowflake.schema` | `OMOP` | The schema the OMOP views are in (kit: `SNOWFLAKE_SCHEMA`). Cohort SQL calls it `omop` either way |
 | `dataAccessApi.omop.snowflake.keySecretName` | `<release>-flip-trust-snowflake-key` | Secret holding the unencrypted PKCS#8 PEM key under `private-key` |
 
 On that backend the chart renders no `omop-db` (StatefulSet, Service or `omopDb.external` alias), no

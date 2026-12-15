@@ -426,7 +426,7 @@ class SnowflakeOmopBackend(OmopBackend):
     account: Required
     warehouse: Required
     database: Required
-    schema_name: SchemaName = Field("omop", validation_alias="SNOWFLAKE_SCHEMA")
+    schema_name: SchemaName = Field("OMOP", validation_alias="SNOWFLAKE_SCHEMA")
     role: Required
     user: str | None = None
     private_key_file: FilePath | None = None

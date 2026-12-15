@@ -70,7 +70,7 @@ Key environment variables. Most come from the trust kit file — template at [`.
 | `SNOWFLAKE_HOST` | Hostname SPCS injects inside a container service; unset off SPCS |
 | `SNOWFLAKE_WAREHOUSE` | Warehouse the cohort query runs on |
 | `SNOWFLAKE_DATABASE` | Database holding the OMOP schema (`FLIP_TRUST_<CODE>`) |
-| `SNOWFLAKE_SCHEMA` | Schema holding the OMOP views (default `omop`, which Snowflake shows as `OMOP`). Cohort SQL calls it `omop` whatever it is |
+| `SNOWFLAKE_SCHEMA` | Schema holding the OMOP views (default `OMOP`). Cohort SQL calls it `omop` whatever it is |
 | `SNOWFLAKE_ROLE` | Read-only role to run as (`FLIP_<CODE>_OMOP_READER`) |
 | `SNOWFLAKE_USER` | Service user for key-pair auth; unset on SPCS, where the token carries the identity |
 | `SNOWFLAKE_PRIVATE_KEY_FILE` | Unencrypted PKCS#8 PEM private key for key-pair auth, as a path in the container; when set, the service signs in with it, otherwise with the SPCS token. In a kit file it is the key's path on the trust host (Compose) or on the machine that runs the deploy (Helm), and the deployment mounts it. Unset on SPCS |
@@ -102,7 +102,7 @@ setting's name; the engine itself is built on first use. The connector reads the
 file itself, on every new session, so a token SPCS rotates is picked up without a restart.
 
 Cohort SQL always names the OMOP schema `omop`, so the hub's one query string serves every trust. Its real
-name is the backend's `POSTGRES_SCHEMA` (default `omop`) or `SNOWFLAKE_SCHEMA` (default `omop`): the
+name is the backend's `POSTGRES_SCHEMA` (default `omop`) or `SNOWFLAKE_SCHEMA` (default `OMOP`): the
 validator admits `omop` only, then points every table and column reference at the real schema before it
 emits the SQL, and FLIP's own statistics SQL is rewritten the same way (`_omop_sql`). A query that names the
 real schema directly is refused, so there is one name to check and one to grant. A worked example, and the

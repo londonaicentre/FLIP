@@ -373,7 +373,7 @@ never written by ``register-trust``:
    SNOWFLAKE_ACCOUNT=<account locator>
    SNOWFLAKE_WAREHOUSE=FLIP_<CODE>_WH
    SNOWFLAKE_DATABASE=FLIP_TRUST_<CODE>
-   SNOWFLAKE_SCHEMA=omop   # optional: the schema the OMOP views are in
+   SNOWFLAKE_SCHEMA=OMOP   # optional: the schema the OMOP views are in
    SNOWFLAKE_ROLE=FLIP_<CODE>_OMOP_READER
    # Key-pair auth only (off Snowpark Container Services):
    SNOWFLAKE_USER=<service user>
@@ -444,9 +444,9 @@ What the Trust's Snowflake administrator provides:
   :gh:`trust/data-access-api/sql/snowflake_readonly_grants.sql` (section 5 creates the user and its network
   policy). You make the key pair and send only the public half (:ref:`omop-snowflake-key`). Give FLIP a small warehouse of its own with a credit limit: the script
   sets a statement timeout on the warehouse, and a warehouse of its own shows what FLIP costs.
-- **A schema of OMOP views**, ``omop`` (``OMOP`` as Snowflake shows it) unless the kit's ``SNOWFLAKE_SCHEMA`` names
-  another. Cohort queries still call it ``omop`` (:ref:`omop-schema-mapping`), and a Trust whose tables are named
-  or keyed differently builds views with the OMOP names there.
+- **A schema of OMOP views**, ``OMOP`` unless the kit's ``SNOWFLAKE_SCHEMA`` names another. Cohort queries
+  still call it ``omop`` (:ref:`omop-schema-mapping`), and a Trust whose tables are named or keyed differently
+  builds views with the OMOP names there.
 - **A route from the node to the account**: the hosts under *Network* above, and the node's outbound address in
   the account's network policy if it has one.
 

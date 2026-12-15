@@ -554,7 +554,7 @@ def test_snowflake_emission_pins_the_catalog_too(snowflake):
     """``DB.SCHEMA.TABLE`` is Snowflake's ordinary form, and the database is a session property."""
     emitted = validate_query("SELECT person_id FROM person")
 
-    assert "FLIP_TRUST_GSTT.omop.person" in emitted
+    assert "FLIP_TRUST_GSTT.OMOP.person" in emitted
 
 
 def test_snowflake_leaves_unquoted_names_unquoted(snowflake):
@@ -636,15 +636,15 @@ def test_a_quoted_name_snowflake_resolves_elsewhere_is_refused(snowflake, query)
 @pytest.mark.parametrize(
     ("query", "emitted"),
     [
-        pytest.param('SELECT * FROM "OMOP".person', "SELECT * FROM omop.person", id="quoted-schema"),
+        pytest.param('SELECT * FROM "OMOP".person', "SELECT * FROM OMOP.person", id="quoted-schema"),
         pytest.param(
             'SELECT * FROM "FLIP_TRUST_GSTT"."OMOP".person',
-            'SELECT * FROM "FLIP_TRUST_GSTT".omop.person',
+            'SELECT * FROM "FLIP_TRUST_GSTT".OMOP.person',
             id="quoted-database-and-schema",
         ),
         pytest.param(
             "SELECT * FROM Flip_Trust_Gstt.Omop.person",
-            "SELECT * FROM flip_trust_gstt.omop.person",
+            "SELECT * FROM flip_trust_gstt.OMOP.person",
             id="unquoted-any-case",
         ),
     ],
