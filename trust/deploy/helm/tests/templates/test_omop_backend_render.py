@@ -143,6 +143,20 @@ def test_the_private_key_is_a_read_only_file_from_its_own_secret():
     assert "SNOWFLAKE_PRIVATE_KEY_PASSPHRASE" not in env
 
 
+def test_a_changed_data_access_config_rolls_the_pod():
+    """data-access-api reads its ConfigMap at start, so a changed value must change the pod template."""
+
+    def checksum(*sets: str) -> str:
+        (deployment,) = [d for d in _component(_docs(*sets), "data-access-api") if d["kind"] == "Deployment"]
+        return deployment["spec"]["template"]["metadata"]["annotations"]["checksum/config"]
+
+    external = ("omopDb.enabled=false", "omopDb.external.host=omop.example.org")
+    base = checksum(*external)
+    assert checksum(*external) == base, "the same values roll nothing"
+    assert checksum(*external, "omopDb.external.schema=cdm") != base, "a new schema rolls it"
+    assert checksum(*external, "omopDb.external.port=6543") != base, "a new port rolls it"
+
+
 def test_a_site_can_name_its_own_key_secret():
     pod, env = _data_access(_docs(*SNOWFLAKE, "dataAccessApi.omop.snowflake.keySecretName=site-key"))
     (volume,) = [v for v in pod["volumes"] if v["name"] == "snowflake-key"]

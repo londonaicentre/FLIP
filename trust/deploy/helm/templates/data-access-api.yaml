@@ -20,38 +20,6 @@ metadata:
     {{- include "flip-trust.labels" . | nindent 4 }}
     app.kubernetes.io/component: data-access-api
 ---
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: {{ include "flip-trust.fullname" . }}-data-access-api
-  namespace: {{ include "flip-trust.namespace" . }}
-  labels:
-    {{- include "flip-trust.labels" . | nindent 4 }}
-    app.kubernetes.io/component: data-access-api
-data:
-  {{- if ne (include "flip-trust.omopBackend" .) "snowflake" }}
-  {{- if .Values.omopDb.enabled }}
-  POSTGRES_HOST: omop-db
-  {{- else }}
-  # An external OMOP is dialled directly, so its own port: the omop-db ExternalName Service is a
-  # DNS alias and maps no port.
-  POSTGRES_HOST: {{ .Values.omopDb.external.host | quote }}
-  POSTGRES_PORT: {{ .Values.omopDb.external.port | quote }}
-  {{- with .Values.omopDb.external.schema }}
-  POSTGRES_SCHEMA: {{ . | quote }}
-  {{- end }}
-  {{- end }}
-  POSTGRES_DB: {{ .Values.dataAccessApi.env.OMOP_POSTGRES_DB | quote }}
-  POSTGRES_USER: {{ .Values.dataAccessApi.env.DATA_ACCESS_POSTGRES_USER | quote }}
-  {{- end }}
-  ENV: {{ .Values.environment | quote }}
-  LOG_LEVEL: {{ .Values.logLevel | quote }}
-  {{- if .Values.dataAccessApi.snapshots.enabled }}
-  # Approved-cohort membership store (FLIP#857) — the PVC mount below. Row-level serving is
-  # fail-closed without it.
-  COHORT_SNAPSHOT_DIR: "/snapshots"
-  {{- end }}
----
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -74,14 +42,17 @@ spec:
       app.kubernetes.io/component: data-access-api
   template:
     metadata:
-      {{- if .Values.governance.document }}
       annotations:
+        # data-access-api reads its ConfigMap once, at start: a changed value (the OMOP host, port or
+        # schema among them) must roll the pod, or it keeps the old one while the deploy succeeds.
+        checksum/config: {{ include (print $.Template.BasePath "/data-access-api-configmap.yaml") . | sha256sum }}
+        {{- if .Values.governance.document }}
         # Editing the governance document must roll this pod: a ConfigMap content change
         # restarts nothing by itself, so without this hash data-access-api would keep
         # serving the rules it read at container start. (templates/fl-client.yaml keeps
         # FL_SITE_PRIVACY_* in the pod template for the same reason.)
         checksum/governance: {{ include (print $.Template.BasePath "/governance-configmap.yaml") . | sha256sum }}
-      {{- end }}
+        {{- end }}
       labels:
         {{- include "flip-trust.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: data-access-api
