@@ -148,8 +148,8 @@ const trustStore = useTrustStore();
 
 // Suppressed trusts render a "suppressed" chip instead of a literal 0 that would read as
 // "no data available" (#519). A trust also suppresses a cohort it cannot count per patient, so the
-// tooltip names that cause too (FLIP#1219); a query whose SELECT list plainly lacks both columns is
-// refused instead, and shows as an error with the trust's reason.
+// tooltip names that cause too (FLIP#1219); a query whose SELECT list plainly lacks person_id is
+// refused instead (FLIP#2582), and shows as an error with the trust's reason.
 const SUPPRESSED_TITLE = "The matching cohort is below the privacy threshold, so the trust suppressed the exact count "
     + "(which may be zero). A query whose results have neither a person_id nor an accession_id column cannot be "
     + "counted, and is suppressed the same way.";

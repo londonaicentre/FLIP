@@ -166,7 +166,8 @@ def test_body_site_counts_studies_and_labels_a_missing_site_not_recorded(mock_re
 
     sql = _executed_sql(mock_read_sql)
     assert "anatomic_site_concept_id" in sql
-    assert "COUNT(DISTINCT image_occurrence_id)" in sql
+    # One study is one accession, however many series it has (FLIP#2582).
+    assert "COUNT(DISTINCT accession_id)" in sql
     assert mock_read_sql.call_args.kwargs["params"]["not_recorded"] == NOT_RECORDED_LABEL
     # A trust missing its vocabulary still gets an answer, labelled with the raw id (FLIP#967).
     assert "LEFT JOIN omop.concept" in sql

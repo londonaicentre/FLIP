@@ -618,6 +618,31 @@ describe("Projects Page", () => {
         expect(imaging.classes()).toContain("text-gray-800");
     });
 
+    test("a grid card counts a tabular cohort in patients, with its records beside (FLIP#2582)", async () => {
+        setProject({
+            ...makeProject("APPROVED", []),
+            has_imaging: false,
+            query: {
+                id: "q-1",
+                name: "q",
+                query: "",
+                queriedTrustIds: [],
+                pendingTrustIds: [],
+                cancelledTrustIds: [],
+                respondedTrustIds: [],
+                erroredTrustIds: [],
+                emptyTrustIds: [],
+                totalCohort: 36,
+                totalSubjects: 12
+            }
+        });
+        const wrapper = mountPage();
+        await wrapper.vm.$nextTick();
+        await wrapper.find("[data-test='view-mode-grid']").trigger("click");
+
+        expect(wrapper.find("[data-test='project-cohort-size']").text()).toBe("12 patients (36 records)");
+    });
+
     test("grid cards carry the type icons beside the status pill", async () => {
         setProject({
             ...makeProject("APPROVED", []),

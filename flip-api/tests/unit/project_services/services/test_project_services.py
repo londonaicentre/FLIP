@@ -46,6 +46,7 @@ from flip_api.domain.schemas.status import (
 from flip_api.project_services.services.project_services import (
     InvalidTrustDecisionsError,
     ProjectNotStagedError,
+    cohort_totals_from_stats,
     create_project,
     delete_project,
     edit_project_service,
@@ -820,6 +821,8 @@ class TestGetProject:
         assert result.query.pending_trust_ids == [trust_pending]
         assert result.query.cancelled_trust_ids == [trust_cancelled]
         assert result.query.total_cohort == 100
+        # Stats from before trusts reported patients: the patient total is not known.
+        assert result.query.total_subjects is None
         assert result.query.created_by == "Alex Triay"
 
     def test_get_project_not_found(self, mock_db_session: MagicMock):
@@ -1149,3 +1152,24 @@ class TestUnstageWarnsOnZeroDeletes:
             mock_logger.warn.assert_called_once()
             mock_update_status.assert_called_once()
             mock_audit.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("stats", "expected"),
+    [
+        pytest.param({"record_count": 36, "subject_count": 12}, (36, 12), id="both"),
+        pytest.param({"record_count": 36, "subject_count": None}, (36, None), id="patients-unknown"),
+        pytest.param({"record_count": 36}, (36, None), id="stored-before-the-count"),
+        pytest.param({"TotalCount": 42}, (42, None), id="legacy-key"),
+        pytest.param({"record_count": 0, "subject_count": 0}, (0, 0), id="zero"),
+    ],
+)
+def test_cohort_totals_from_stats(stats, expected):
+    """The row and patient totals the project list and detail both show (FLIP#2582)."""
+    assert cohort_totals_from_stats(stats) == expected
+
+
+@pytest.mark.parametrize("stats", [[1, 2], {"record_count": "many"}], ids=["not-an-object", "not-a-count"])
+def test_cohort_totals_from_stats_raises_what_its_callers_catch(stats):
+    with pytest.raises((ValueError, TypeError, AttributeError)):
+        cohort_totals_from_stats(stats)
