@@ -233,6 +233,29 @@ describe("ProjectStaging — arriving from the cohort query page", () => {
         expect(wrapper.find("[data-test=project-staging-card]").attributes("data-highlighted")).toBeUndefined();
     });
 
+    it("scrolls into view and is outlined when highlighted is switched on after mounting", async () => {
+        const scrollIntoView = vi.fn();
+        Element.prototype.scrollIntoView = scrollIntoView;
+
+        try {
+            const wrapper = mountStaging([trustA.id], [trustA]);
+            const card = () => wrapper.find("[data-test=project-staging-card]");
+            expect(card().attributes("data-highlighted")).toBeUndefined();
+
+            await wrapper.setProps({ highlighted: true });
+
+            expect(scrollIntoView).toHaveBeenCalledWith({
+                behavior: "smooth",
+                block: "nearest"
+            });
+            expect(card().attributes("data-highlighted")).toBe("true");
+        }
+        finally {
+            // @ts-expect-error -- jsdom has no scrollIntoView; remove the one this test added.
+            delete Element.prototype.scrollIntoView;
+        }
+    });
+
     it("scrolls into view and is outlined for a few seconds when highlighted", async () => {
         vi.useFakeTimers();
         const scrollIntoView = vi.fn();

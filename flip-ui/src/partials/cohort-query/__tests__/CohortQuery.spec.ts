@@ -375,6 +375,29 @@ describe("CohortQuery", () => {
             expect(wrapper.find(CohortQueryPage.runCohortQueryButton).text()).toContain("Re-run query");
         });
 
+        // A hub response without queriedTrustIds (an older hub) has no "of M" to show.
+        it.each([
+            {
+                queriedTrustIds: undefined,
+                respondedTrustIds: ["trust-1"],
+                expected: "1 trust ready"
+            },
+            {
+                queriedTrustIds: [],
+                respondedTrustIds: ["trust-1", "trust-2"],
+                expected: "2 trusts ready"
+            }
+        ])("says \"$expected\" when the queried trusts are not known", ({ queriedTrustIds, respondedTrustIds, expected }) => {
+            const wrapper = mountCohortQueryPage({
+                project: withQuery({
+                    queriedTrustIds: queriedTrustIds as unknown as string[],
+                    respondedTrustIds
+                })
+            });
+
+            expect(wrapper.find(readyStatus).text()).toBe(expected);
+        });
+
         it("does not count errored or empty trusts as ready", () => {
             const wrapper = mountCohortQueryPage({
                 project: withQuery({
