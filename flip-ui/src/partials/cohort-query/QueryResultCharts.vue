@@ -41,8 +41,9 @@
                     :included="included"
                     :active="activeTrust"
                     @toggle="toggleTrust"
+                    @show-only="showOnly"
                     @hover="activeTrust = $event"
-                    @include-all="excluded = new Set()"
+                    @show-all="hidden = new Set()"
                 />
                 <div
                     data-test="chart-grid"
@@ -130,17 +131,17 @@ const trusts = computed(() => results.value
     ? orderTrusts(results.value, trustId => trustStore.trusts.find(trust => trust.id === trustId))
     : []);
 
-// The trusts left out of every chart.
-const excluded = ref<Set<string>>(new Set());
+// The trusts taken out of every chart. Every trust starts in.
+const hidden = ref<Set<string>>(new Set());
 
-const included = computed(() => trusts.value.filter(trust => !excluded.value.has(trust.id)).map(trust => trust.id));
+const included = computed(() => trusts.value.filter(trust => !hidden.value.has(trust.id)).map(trust => trust.id));
 
 // The trust picked out in every chart: the one under the pointer, over a chart or in the list.
 const activeTrust = ref<string | null>(null);
 
-// Leaves a trust out of every chart, or brings it back. The last trust in stays.
+// Takes a trust out of every chart, or brings it back. The last trust in stays: the charts need one.
 const toggleTrust = (trustId: string) => {
-    const next = new Set(excluded.value);
+    const next = new Set(hidden.value);
 
     if (next.has(trustId)) {
         next.delete(trustId);
@@ -149,7 +150,14 @@ const toggleTrust = (trustId: string) => {
         next.add(trustId);
     }
 
-    excluded.value = next;
+    hidden.value = next;
+};
+
+// Shows that trust alone; asked again of the trust already alone, shows every trust.
+const showOnly = (trustId: string) => {
+    const alone = included.value.length === 1 && included.value[0] === trustId;
+
+    hidden.value = alone ? new Set() : new Set(trusts.value.map(trust => trust.id).filter(id => id !== trustId));
 };
 
 
@@ -194,7 +202,7 @@ watch(() => projectStore.project?.query?.id, (newId, oldId) => {
     if (newId !== oldId) {
         results.value = undefined;
         // A new query can have other trusts: start again from all of them.
-        excluded.value = new Set();
+        hidden.value = new Set();
         activeTrust.value = null;
     }
 });

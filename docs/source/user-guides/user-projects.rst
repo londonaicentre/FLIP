@@ -207,8 +207,9 @@ Trust's colour, with the largest Trust at the bottom. The Trusts are listed abov
 
 - **Point at a Trust**, in the list or at its part of a bar, to pick it out in every chart; the other Trusts fade.
   The tooltip gives its count, its share of that bar, and its share of its own records in the chart.
-- **Click a Trust** in the list to leave it out of every chart, and click it again to bring it back. **Include all**
-  brings every Trust back.
+- **Click a Trust** in the list to take it out of every chart, and click it again to bring it back.
+- **Double-click a Trust** (or Shift+click it) to show that Trust alone, then click others to add them. Double-click
+  it again, or click **Show all trusts**, to bring every Trust back.
 - The page icon at the top right of a chart shows its numbers as a table.
 
 The first eight Trusts, by number of records, have a colour each; any more share one grey segment.

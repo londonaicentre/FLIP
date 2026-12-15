@@ -362,7 +362,7 @@ describe("QueryResultCharts", () => {
         expect(chart.props("trusts").map(t => t.id)).toEqual(["t2", "t1"]);
         expect(chart.props("included")).toEqual(["t2", "t1"]);
         expect(chart.props("active")).toBeNull();
-        expect(wrapper.find("[data-test='trusts-included']").text()).toBe("2 of 2 included");
+        expect(wrapper.find("[data-test='trusts-included']").text()).toBe("2 of 2 shown");
     });
 
     test("takes a trust's short code from the trust store", async () => {
@@ -379,29 +379,57 @@ describe("QueryResultCharts", () => {
         expect(wrapper.findComponent(AiChartStub).props("trusts")[0].code).toBe("TT");
     });
 
-    test("leaves a trust out of every chart when its chip is clicked, and brings it back on a second click", async () => {
+    test("takes a trust out of every chart when its chip is clicked, and brings it back on a second click", async () => {
+        vi.useFakeTimers();
         const wrapper = mountCharts({ data: RESULTS_WITH_PLOTS });
         await flushPromises();
+        const click = async (n: number) => {
+            await wrapper.findAll("[data-test='cohort-trust-chip']")[n].trigger("click");
+            vi.advanceTimersByTime(250);
+            await nextTick();
+        };
 
-        const chips = wrapper.findAll("[data-test='cohort-trust-chip']");
-        await chips[0].trigger("click");
+        await click(0);
         expect(wrapper.findComponent(AiChartStub).props("included")).toEqual(["t1"]);
-        expect(wrapper.find("[data-test='trusts-included']").text()).toBe("1 of 2 included");
+        expect(wrapper.find("[data-test='trusts-included']").text()).toBe("1 of 2 shown");
 
         // The last trust stays in.
-        await chips[1].trigger("click");
+        await click(1);
         expect(wrapper.findComponent(AiChartStub).props("included")).toEqual(["t1"]);
 
-        await chips[0].trigger("click");
+        await click(0);
         expect(wrapper.findComponent(AiChartStub).props("included")).toEqual(["t2", "t1"]);
+        vi.useRealTimers();
     });
 
-    test("brings every trust back with Include all", async () => {
+    test("shows a trust alone on a double-click, adds others back by clicking, and shows all on a second", async () => {
+        vi.useFakeTimers();
+        const wrapper = mountCharts({ data: RESULTS_WITH_PLOTS });
+        await flushPromises();
+        const chips = () => wrapper.findAll("[data-test='cohort-trust-chip']");
+        const included = () => wrapper.findComponent(AiChartStub).props("included");
+
+        await chips()[1].trigger("dblclick");
+        expect(included()).toEqual(["t1"]);
+
+        await chips()[0].trigger("click");
+        vi.advanceTimersByTime(250);
+        await nextTick();
+        expect(included()).toEqual(["t2", "t1"]);
+
+        await chips()[1].trigger("dblclick");
+        await chips()[1].trigger("dblclick");
+        expect(included()).toEqual(["t2", "t1"]);
+        vi.useRealTimers();
+    });
+
+    test("brings every trust back with Show all trusts", async () => {
         const wrapper = mountCharts({ data: RESULTS_WITH_PLOTS });
         await flushPromises();
 
-        await wrapper.findAll("[data-test='cohort-trust-chip']")[1].trigger("click");
-        await wrapper.find("[data-test='include-all-trusts']").trigger("click");
+        await wrapper.findAll("[data-test='cohort-trust-chip']")[1].trigger("click", { shiftKey: true });
+        expect(wrapper.findComponent(AiChartStub).props("included")).toEqual(["t1"]);
+        await wrapper.find("[data-test='show-all-trusts']").trigger("click");
         expect(wrapper.findComponent(AiChartStub).props("included")).toEqual(["t2", "t1"]);
     });
 
@@ -427,7 +455,7 @@ describe("QueryResultCharts", () => {
         const wrapper = mountCharts({ data: RESULTS_WITH_PLOTS });
         await flushPromises();
 
-        await wrapper.findAll("[data-test='cohort-trust-chip']")[0].trigger("click");
+        await wrapper.findAll("[data-test='cohort-trust-chip']")[0].trigger("click", { shiftKey: true });
         await wrapper.findAll("[data-test='cohort-trust-chip']")[1].trigger("mouseenter");
 
         useProjectStore().project!.query!.id = "q-2";

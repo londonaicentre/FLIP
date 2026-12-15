@@ -88,18 +88,18 @@ describe("CohortTrustList", () => {
         expect(chips(wrapper)[2].text().match(/Westmoor/g)).toHaveLength(1);
     });
 
-    it("says how many trusts are included, and offers to include all only when some are not", async () => {
+    it("says how many trusts are shown, and offers to show all only when some are not", async () => {
         const wrapper = mountList();
-        expect(wrapper.find("[data-test='trusts-included']").text()).toBe("3 of 3 included");
-        expect(wrapper.find("[data-test='include-all-trusts']").exists()).toBe(false);
+        expect(wrapper.find("[data-test='trusts-included']").text()).toBe("3 of 3 shown");
+        expect(wrapper.find("[data-test='show-all-trusts']").exists()).toBe(false);
 
         await wrapper.setProps({ included: ["t1"] });
-        expect(wrapper.find("[data-test='trusts-included']").text()).toBe("1 of 3 included");
-        await wrapper.find("[data-test='include-all-trusts']").trigger("click");
-        expect(wrapper.emitted("includeAll")).toHaveLength(1);
+        expect(wrapper.find("[data-test='trusts-included']").text()).toBe("1 of 3 shown");
+        await wrapper.find("[data-test='show-all-trusts']").trigger("click");
+        expect(wrapper.emitted("showAll")).toHaveLength(1);
     });
 
-    it("presses the chips of the included trusts, and draws a left-out trust's colour as an outline", () => {
+    it("presses the chips of the trusts shown, and draws a taken-away trust's colour as an outline", () => {
         const wrapper = mountList({ included: ["t1", "t3"] });
 
         expect(chips(wrapper).map(c => c.attributes("aria-pressed"))).toEqual(["true", "false", "true"]);
@@ -109,21 +109,54 @@ describe("CohortTrustList", () => {
         expect(swatch).not.toContain("background");
     });
 
-    it("asks to leave a trust out, or bring it back, when its chip is clicked", async () => {
+    it("asks to take a trust away, or bring it back, a moment after its chip is clicked", async () => {
+        vi.useFakeTimers();
         const wrapper = mountList({ included: ["t1", "t3"] });
 
         await chips(wrapper)[0].trigger("click");
+        // It waits in case the click is the first of a double-click.
+        expect(wrapper.emitted("toggle")).toBeUndefined();
+        vi.advanceTimersByTime(250);
         await chips(wrapper)[1].trigger("click");
+        vi.advanceTimersByTime(250);
+
         expect(wrapper.emitted("toggle")).toEqual([["t1"], ["t2"]]);
+        vi.useRealTimers();
     });
 
-    it("will not leave out the last trust in the charts", async () => {
-        const wrapper = mountList({ included: ["t2"] });
+    it("asks to show a trust alone on a double-click, without taking it away first", async () => {
+        vi.useFakeTimers();
+        const wrapper = mountList();
 
-        expect(chips(wrapper)[1].attributes("aria-disabled")).toBe("true");
-        expect(chips(wrapper)[0].attributes("aria-disabled")).toBe("false");
-        await chips(wrapper)[1].trigger("click");
+        // A double-click arrives as two clicks (the second with detail 2), then the dblclick.
+        await chips(wrapper)[1].trigger("click", { detail: 1 });
+        await chips(wrapper)[1].trigger("click", { detail: 2 });
+        await chips(wrapper)[1].trigger("dblclick");
+        vi.advanceTimersByTime(1000);
+
+        expect(wrapper.emitted("showOnly")).toEqual([["t2"]]);
         expect(wrapper.emitted("toggle")).toBeUndefined();
+        vi.useRealTimers();
+    });
+
+    it("asks to show a trust alone on Shift+click, at once", async () => {
+        const wrapper = mountList();
+
+        await chips(wrapper)[2].trigger("click", { shiftKey: true });
+
+        expect(wrapper.emitted("showOnly")).toEqual([["t3"]]);
+    });
+
+    it("drops a click still waiting when the list goes", async () => {
+        vi.useFakeTimers();
+        const wrapper = mountList();
+
+        await chips(wrapper)[0].trigger("click");
+        wrapper.unmount();
+        vi.advanceTimersByTime(1000);
+
+        expect(wrapper.emitted("toggle")).toBeUndefined();
+        vi.useRealTimers();
     });
 
     it("reports the trust under the pointer or keyboard focus, and marks the active chip", async () => {
