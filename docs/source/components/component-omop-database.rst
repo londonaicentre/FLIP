@@ -417,8 +417,9 @@ A Docker Compose or Kubernetes node on Snowflake
 ================================================
 
 With ``OMOP_BACKEND=snowflake`` in the kit, the node's services stay where they are and only the cohort queries
-leave it, for the Trust's own Snowflake account. No patient row is copied onto the node, and a patient removed
-from the Trust's OMOP is gone from the next query.
+leave it, for the Trust's own Snowflake account. No copy of the OMOP database is made. The node does save the rows
+of an approved project's cohort, for up to 10 days, so that training does not query Snowflake every round; a patient
+removed from the Trust's OMOP is gone from them when they are next read (:doc:`component-trust-apis`).
 
 What changes on the node:
 
@@ -468,9 +469,10 @@ FLIP's own SQL reads these columns, whatever the cohort queries read on top:
    * - ``concept_ancestor``
      - Not empty: cohort queries are refused when it is
 
-**Cost.** Every query runs on the Trust's warehouse. Cohort statistics are cached, but the list of a cohort's
-accession numbers is not: the imaging status of an open project page asks for it about every ten seconds, which
-can keep a warehouse from suspending. A warehouse of FLIP's own, with a credit limit, bounds that.
+**Cost.** Every query runs on the Trust's warehouse. Cohort statistics are cached. An approved project's cohort is
+read once at approval and again when training finds it more than 10 days old (``COHORT_REFRESH_DAYS``); training
+rounds and the project page are served from the saved copy. Give FLIP a warehouse of its own with a
+credit limit, and a short ``AUTO_SUSPEND`` (60 seconds): the default keeps it running for 10 minutes after each query.
 
 .. _omop-snowflake-key:
 

@@ -138,6 +138,8 @@ spec:
             # what check-governance checked — before this, every chart-deployed trust ran at 10.
             - name: COHORT_QUERY_THRESHOLD
               value: {{ .Values.dataAccessApi.cohortQueryThreshold | quote }}
+            - name: COHORT_REFRESH_DAYS
+              value: {{ .Values.dataAccessApi.cohortRefreshDays | quote }}
             {{- if .Values.governance.document }}
             # The trust's governance document (FLIP#1259), mounted read-only below. Present
             # only when governance.document is set: unset leaves this service on the
@@ -208,8 +210,8 @@ spec:
       {{- end }}
 {{- if .Values.dataAccessApi.snapshots.enabled }}
 ---
-# Approved-cohort membership store (FLIP#857): one record per approved project UUID (the query
-# of record + person/accession ids, no clinical values) — back this PV up with the OMOP volume.
+# Approved-cohort store (FLIP#857): one record per approved project UUID (the query of record +
+# person/accession ids) and its saved rows (FLIP#2594) — back this PV up with the OMOP volume.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

@@ -406,6 +406,16 @@ def test_render_override_passes_the_kits_disclosure_floor_to_the_chart():
     assert "\ndataAccessApi:\n  cohortQueryThreshold: 15\n" in out
 
 
+def test_render_override_passes_the_kits_cohort_refresh_interval_to_the_chart():
+    kit = {**_FL_KIT, "COHORT_QUERY_THRESHOLD": "15", "COHORT_REFRESH_DAYS": "5"}
+
+    both = sync_k8s_kit.render_override(kit, "Trust_K8s", "eu-west-2")
+    alone = sync_k8s_kit.render_override({**kit, "COHORT_QUERY_THRESHOLD": ""}, "Trust_K8s", "eu-west-2")
+
+    assert "\ndataAccessApi:\n  cohortQueryThreshold: 15\n  cohortRefreshDays: 5\n" in both
+    assert "\ndataAccessApi:\n  cohortRefreshDays: 5\n" in alone
+
+
 def test_the_fl_client_checksum_tracks_its_section_only(tmp_path):
     """An [access]-only edit must not roll the fl-client (it interrupts a running job); an edit
     to its own section must."""

@@ -60,6 +60,15 @@ class DataframeQuery(BaseModel):
     )
 
 
+class AccessionIdsQuery(DataframeQuery):
+    """Input for ``POST /cohort/accession-ids``."""
+
+    fresh: bool = Field(
+        default=False,
+        description="Ask OMOP which approved accessions are imaging studies now, rather than read the saved list",
+    )
+
+
 class StatisticsResponse(BaseModel):
     """Represents the response for a statistics query."""
 

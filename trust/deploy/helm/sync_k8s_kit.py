@@ -906,7 +906,10 @@ def render_override(
     # trust ran at the default 10 while check-governance validated against the kit's value.
     # Where OMOP lives travels in the same block: for Snowflake the chart then runs no omop-db.
     threshold = kit.get("COHORT_QUERY_THRESHOLD", "").strip()
-    data_access = ([f"  cohortQueryThreshold: {threshold}"] if threshold else []) + omop_values(kit)
+    refresh_days = kit.get("COHORT_REFRESH_DAYS", "").strip()
+    data_access = [f"  cohortQueryThreshold: {threshold}"] if threshold else []
+    data_access += [f"  cohortRefreshDays: {refresh_days}"] if refresh_days else []
+    data_access += omop_values(kit)
     if data_access:
         lines += ["", "dataAccessApi:", *data_access]
 
