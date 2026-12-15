@@ -38,7 +38,7 @@ whose images it builds**, so most of them are elsewhere.
 | Run/change the **Central Hub** container stack | `deploy/compose/compose.*.yml` (run with `--project-directory deploy`, as the Makefiles do: their relative paths are from `deploy/`) |
 | Run/change the **trust** container stack | [`trust/deploy/`](../trust/deploy/README.md) |
 | Run/change **XNAT** (a Compose project per trust) | `trust/xnat/docker-compose-stack*.yml` |
-| Build/populate the mock **OMOP** database | `trust/omop-db/compose.yml` |
+| Build the **OMOP** database image or load its sample data | [`trust/omop-db/`](../trust/omop-db/README.md) |
 | Run the **FL** services standalone | `fl-services/<backend>/compose*.yml` |
 | Provision **AWS** (the hub: ECS, RDS, the SSM bastion; a trust node is `trust/deploy/terraform/aws/`) | [`deploy/aws/`](aws/README.md) |
 | Provision an **Azure** trust (VM or AKS) | [`trust/deploy/terraform/azure/`](../trust/deploy/terraform/azure/README.md) |

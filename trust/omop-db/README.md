@@ -228,13 +228,14 @@ indices → read-only users) plus the seed-time helpers
 (`load_core_vocab.sh`, `constraints.sql`) into `postgres:17` — **no
 vocabulary, no data**, so the build needs no credentials and is published by
 CI (`docker_build_omop_db.yml`, test-gated like the other services). FK
-constraints are deliberately **not** applied at init — data must load first
-(see `apply-constraints` below).
+constraints are deliberately **not** applied at init — data must load first;
+`make load-omop-vocab` applies them after the core vocabulary.
 
 ```sh
-cp .env.build.example .env.build   # local build credentials (gitignored)
 make build                         # plain docker build — no data inputs
 ```
+
+A trust stack started with `make up BUILD=true` builds it the same way.
 
 ### The core vocabulary bundle
 
@@ -263,7 +264,7 @@ FLIP's cohort queries and the licensing-relevant ones are:
 | OMOP structural vocabularies (Domain, Concept Class, Type Concept, Visit, ...) | — | Apache 2.0 (OHDSI) |
 
 Because of the licensed entries the bundle is **never tracked in git**, never
-part of the published image, and not fetchable in CI. You do not need it to build the image. You do need it to populate fresh datasets and to run the one-time `make load-omop-vocab` on any stack (see "Using the database (dev trust stacks)" above, including what happens if you skip it). Two ways to obtain it:
+part of the published image, and not fetchable in CI. You do not need it to build the image. You do need it for the one-time `make load-omop-vocab` on any stack (see "Using the database (dev trust stacks)" above, including what happens if you skip it). Two ways to obtain it:
 
 1. **AI Centre developers** — `AWS_PROFILE=dev make fetch-vocab-core`:
    downloads `s3://flip-lza-stag-aicentre/vocab/vocab_aicentre_core_20240916.zip`
@@ -288,8 +289,8 @@ on the node (chart README, "OMOP core vocabulary").
 
 ### The DICOM vocabulary bundle
 
-`vocab_dicom_paulnagy_20260109` (loaded at populate time by
-`load_dicom_vocab.py`) is an exact, byte-for-byte copy of four files from the
+`vocab_dicom_paulnagy_20260109` (loaded by `make load-dicom-vocab`, which `seed-omop` runs first,
+through `load_dicom_vocab.py`) is an exact, byte-for-byte copy of four files from the
 Apache-2.0 [DICOM2OMOP](https://github.com/paulnagy/DICOM2OMOP) project's
 `files/OMOP CDM Staging/` directory as of upstream commit `1ef3354`
 (2026-01-08, "Update notebook with new numbering and regenerate tables"):
@@ -300,7 +301,7 @@ published to the Hugging Face dataset, so the loader deserialises no pickles.
 It is NEMA PS3-derived and freely redistributable; `make fetch-vocab-dicom`
 fetches it anonymously.
 
-## Populating (the canonical dataset and N-trust splitting)
+## The canonical dataset and N-trust splitting
 
 The synthetic mock rows live as **one canonical CSV dataset** on the public
 Hugging Face dataset at `omop-csv/<project>/` — one copy, read at the data-version
@@ -317,29 +318,8 @@ standing up N trusts is a deterministic split (`src/omop_db_tools/dataset.py`):
 - `modulo`: partition by `person_id % NUM_TRUSTS` — for a dataset that carries
   no partition column, and only then: it ignores whatever the generator decided.
 
-```sh
-uv sync
-make up-build                        # builds if needed, then starts the two build DBs
-make populate                        # core vocab + DICOM vocab + each trust's dataset slice
-make apply-constraints               # FK constraints go on AFTER the load
-```
+`seed-omop` and its siblings all run one loader, `omop_db_tools.import_tables`:
 
-`up-build` creates the bind-mount sources (`volumes/Trust_<N>/db_data`) as the invoking user
-before starting anything: left to Docker, a missing source is created by the daemon as root, and
-the invoking user can then neither reuse nor remove it. A `volumes/` you cannot write to fails that target loudly,
-with the `chown` to run.
-
-Populating runs from the host and needs `psql`/`pg_isready`
-(postgresql-client). The shipped build stack is **two-trust**: `NUM_TRUSTS` /
-`PARTITION` thread through to the split tooling, but standing up more than two
-trusts additionally needs an `omop-db-trust<N>` service in `compose.yml` and
-an `OMOP_DB_PORT_TRUST_<N>` in `.env.build` — `make populate NUM_TRUSTS=3
-PARTITION=modulo` fails fast until they exist (and `modulo` implies
-regenerating the matching imaging data).
-
-`populate` and `seed-omop` are the same loader (`omop_db_tools.import_tables`) with different defaults:
-
-- `populate` passes `--clean all` (empty build databases).
 - `seed-omop` uses the default `--clean projects`. `CLEAN=all` overrides it. You need that once when a project is re-cut and all its person ids change (e.g. spleen at the FLIP#1221 cut), because `projects` deletes by the *new* ids and would leave the old rows behind.
 - `seed-omop` fetches the published tables at the pinned tag (`fetch-dataset --projects $(PROJECTS)`). `CANONICAL_DIR=<dir>` loads a local canonical tree instead (`<dir>/<project>/<table>.csv`, what `omop_db_tools.dataset build` writes). This is how a project is proven on a running trust before its data version is tagged (`make -C fl-tutorials seed-brain-mri KIT=<CODE>`).
 - `unseed-omop` (`import_tables --remove-only`) is the surgical reverse: it deletes the listed projects' rows by the person ids in the given tables and loads nothing. Point it at the cut the trust actually holds, e.g. `HF_TRUST_DATA_REVISION=20260911`.
@@ -363,10 +343,9 @@ The previous version's bytes remain at the previous tag; nothing is copied or re
 
 | Target | What it does |
 | --- | --- |
-| `make fetch-dataset` | Download the canonical OMOP tables (`omop_db_tools.dataset fetch`) at `HF_TRUST_DATA_REVISION` into `data/canonical/`. A prerequisite of both `populate` and `seed-omop`; run it alone to prime the cache or to inspect the tables. |
-| `make down-build` | `docker compose down --remove-orphans` on the two build databases started by `up-build`. Leaves `volumes/Trust_<N>/db_data` in place. |
+| `make fetch-dataset` | Download the canonical OMOP tables (`omop_db_tools.dataset fetch`) at `HF_TRUST_DATA_REVISION` into `data/canonical/`. A prerequisite of `seed-omop`; run it alone to prime the cache or to inspect the tables. |
 | `make shell` | `docker exec -it` a `/bin/bash` in the running `omop-db` container, found by `docker ps -qf "name=omop-db"`. That filter is a substring match with no project scoping, so it only works while exactly one container matches: with two dev trusts up it substitutes both IDs and `docker exec` fails. Use `docker exec -it trust<N>-omop-db-1 /bin/bash` (the compose-project name) on a multi-trust host. |
-| `make lint` / `make mypy` | Ruff and mypy over the populate tooling (aliases for `local_lint` / `local_mypy`). |
+| `make lint` / `make mypy` | Ruff and mypy over the loaders (aliases for `local_lint` / `local_mypy`). |
 | `make test` / `make unit_test` / `make local_test` | All three are the same target: ruff + mypy + the pytest suite with coverage + `tests/test_load_core_vocab.sh` (bash, driving `files/load_core_vocab.sh` against a stubbed `psql`). No Postgres, no Docker. |
 
 ## Further Reading
