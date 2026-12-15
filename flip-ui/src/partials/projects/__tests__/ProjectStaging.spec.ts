@@ -215,6 +215,42 @@ describe("ProjectStaging — trust selection schema", () => {
     });
 });
 
+describe("ProjectStaging — staging", () => {
+    beforeEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it("emits the switched-on trusts when Stage Project is clicked", async () => {
+        const wrapper = mountStaging([trustA.id, trustB.id], [trustA, trustB]);
+        await flushPromises();
+
+        await wrapper.find(`[data-test="${trustB.name}-selector"]`).trigger("click");
+        await wrapper.find("form").trigger("submit");
+
+        // vee-validate validates asynchronously, past a single flushPromises.
+        await vi.waitFor(() => expect(wrapper.emitted("staged")).toEqual([[[trustB.id]]]));
+    });
+
+    it("does not emit when no trust is switched on", async () => {
+        const wrapper = mountStaging([trustA.id], [trustA]);
+        await flushPromises();
+
+        await wrapper.find("form").trigger("submit");
+
+        await vi.waitFor(() => expect(wrapper.text()).toContain("You must select a minimum of one trust when staging."));
+        expect(wrapper.emitted("staged")).toBeUndefined();
+    });
+
+    it("ignores an empty selection that reaches the submit handler", () => {
+        // The schema refuses an empty selection before the handler runs; this is the handler's own guard.
+        const wrapper = mountStaging([trustA.id], [trustA]);
+
+        (wrapper.vm as unknown as { stageProject: (v: unknown) => void }).stageProject({ trusts: [] });
+
+        expect(wrapper.emitted("staged")).toBeUndefined();
+    });
+});
+
 describe("ProjectStaging — arriving from the cohort query page", () => {
     beforeEach(() => {
         vi.restoreAllMocks();

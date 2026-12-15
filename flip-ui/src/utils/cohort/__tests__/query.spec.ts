@@ -56,6 +56,12 @@ describe("Query", () => {
             })).toEqual(["a"]);
         });
 
+        it("treats missing id lists as empty", () => {
+            const partial = {} as Parameters<typeof stageableTrustIds>[0];
+            expect(stageableTrustIds(partial)).toEqual([]);
+            expect(stageableTrustIds({ respondedTrustIds: ["a"] } as Parameters<typeof stageableTrustIds>[0])).toEqual(["a"]);
+        });
+
         it("is empty, not undefined, when the query has no usable response yet", () => {
             expect(stageableTrustIds({
                 respondedTrustIds: [],
