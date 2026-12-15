@@ -73,7 +73,9 @@ data and reports back.
 Step 4 — Stage the project for approval
 ***************************************
 
-Choose the Trusts you want to take part, then click **Stage Project**. Staging locks the project details and query.
+Once a Trust has returned a cohort, click **Next: stage project** on the cohort query page; you do not have to wait
+for every Trust. Choose the Trusts you want to take part, then click **Stage Project**. Staging locks the project
+details and query.
 
 Each Trust approves or declines in its own time, and the project is approved as soon as one Trust approves it. For an
 imaging project, each approving Trust then imports the cohort's images into its XNAT; follow the progress under

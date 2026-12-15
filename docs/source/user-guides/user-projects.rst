@@ -200,6 +200,9 @@ The query must return a column each Trust can count patients by:
 3. Click **Run on all trusts**. The query is saved and sent to each Trust.
 4. View the results from each Trust as they come back. A Trust that could not run the query at all shows **failed**:
    ask your FLIP administrator to check that Trust, then run the query again.
+5. As soon as one Trust has returned a cohort, **Run on all trusts** becomes **Re-run query** and a **Next: stage
+   project** button appears beside it. Click it to go to :ref:`stage-project`. You do not have to wait for every
+   Trust: one that is still running, or never answers, is simply not offered for staging.
 
 Below the query, the charts describe the cohort: age, sex, ethnicity, conditions by body system, modality, body site,
 study year and studies per patient. Each bar is the count over every Trust, split into one segment per Trust in that
@@ -254,7 +257,8 @@ Stage a project
 Staging asks the Trusts to approve your project. You can stage once the project has a saved cohort query.
 
 1. On the project page, use the switch next to each Trust to include or exclude it. Included Trusts are asked for
-   approval and take part in training.
+   approval and take part in training. Only Trusts that returned a cohort are listed. **Next: stage project** on the
+   cohort query page brings you straight here.
 2. Click **Stage Project**.
 
 .. figure:: ../assets/generated/gifs/flip/stage-project.gif
