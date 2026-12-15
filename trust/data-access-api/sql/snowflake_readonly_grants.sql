@@ -140,6 +140,18 @@ GRANT SELECT ON FUTURE VIEWS IN SCHEMA IDENTIFIER($omop_schema) TO ROLE IDENTIFI
 --   COMMENT = 'FLIP data-access-api, key-pair auth, read-only OMOP';
 -- GRANT ROLE FLIP_GSTT_OMOP_READER TO USER FLIP_GSTT_DATA_ACCESS_USER;
 --
+-- Admit the user from the trust node's outbound address only, so a stolen key is no use
+-- anywhere else. A policy on a user takes precedence over the account's.
+--
+-- USE ROLE SECURITYADMIN;
+-- CREATE NETWORK POLICY IF NOT EXISTS FLIP_GSTT_DATA_ACCESS_POLICY
+--   ALLOWED_IP_LIST = ('203.0.113.10/32')   -- the node's outbound address
+--   COMMENT = 'FLIP data-access-api: the trust node only';
+-- ALTER USER FLIP_GSTT_DATA_ACCESS_USER SET NETWORK_POLICY = FLIP_GSTT_DATA_ACCESS_POLICY;
+--
+-- Making the key pair, keeping it and rotating it (RSA_PUBLIC_KEY_2):
+-- docs/source/components/component-omop-database.rst, "Making and keeping the key".
+--
 -- Then in the trust kit file (trust/.env.<CODE>.<env>), Trust-local credentials section:
 --   OMOP_BACKEND=snowflake
 --   SNOWFLAKE_ACCOUNT=<account locator>
@@ -147,7 +159,8 @@ GRANT SELECT ON FUTURE VIEWS IN SCHEMA IDENTIFIER($omop_schema) TO ROLE IDENTIFI
 --   SNOWFLAKE_ROLE=FLIP_GSTT_OMOP_READER
 --   SNOWFLAKE_WAREHOUSE=FLIP_GSTT_WH
 --   SNOWFLAKE_DATABASE=FLIP_TRUST_GSTT
---   SNOWFLAKE_PRIVATE_KEY_FILE=/run/secrets/snowflake_key.pem
+--   SNOWFLAKE_SCHEMA=OMOP                                   -- optional, OMOP by default
+--   SNOWFLAKE_PRIVATE_KEY_FILE=/etc/flip/snowflake_key.p8   -- the key's path on the host, not in the container
 
 -- ── 6. Verify ────────────────────────────────────────────────────────────────────────
 -- SHOW GRANTS TO ROLE FLIP_GSTT_OMOP_READER;

@@ -407,8 +407,8 @@ directory is left as it is.
 What the Trust's Snowflake administrator provides:
 
 - **A service user, the read-only role and a warehouse**, with
-  :gh:`trust/data-access-api/sql/snowflake_readonly_grants.sql` (section 5 creates the user). Make the key pair on
-  the node and send only the public half. Give FLIP a small warehouse of its own with a credit limit: the script
+  :gh:`trust/data-access-api/sql/snowflake_readonly_grants.sql` (section 5 creates the user and its network
+  policy). You make the key pair and send only the public half (:ref:`omop-snowflake-key`). Give FLIP a small warehouse of its own with a credit limit: the script
   sets a statement timeout on the warehouse, and a warehouse of its own shows what FLIP costs.
 - **A schema of OMOP views**, ``OMOP`` unless the kit's ``SNOWFLAKE_SCHEMA`` names another. Cohort queries
   still call it ``omop``: the Data Access API points every reference at the configured schema, and refuses one
@@ -437,6 +437,56 @@ FLIP's own SQL reads these columns, whatever the cohort queries read on top:
 **Cost.** Every query runs on the Trust's warehouse. Cohort statistics are cached, but the list of a cohort's
 accession numbers is not: the imaging status of an open project page asks for it about every ten seconds, which
 can keep a warehouse from suspending. A warehouse of FLIP's own, with a credit limit, bounds that.
+
+.. _omop-snowflake-key:
+
+Making and keeping the key
+--------------------------
+
+Make the key pair where the private key will be kept, and send only the public half. On Docker Compose that is
+the Trust host; on Kubernetes, the machine you deploy from.
+
+.. code-block:: shell
+
+   openssl genrsa 2048 | openssl pkcs8 -topk8 -nocrypt -out snowflake_key.p8   # the private key
+   chmod 600 snowflake_key.p8
+   openssl rsa -in snowflake_key.p8 -pubout | grep -v -- '-----' | tr -d '\n'   # the public key, on one line
+
+The last command prints the value the Snowflake administrator sets as the user's ``RSA_PUBLIC_KEY``. To check
+that the account holds the matching key, compare the ``RSA_PUBLIC_KEY_FP`` of ``DESC USER <user>`` with
+``SHA256:`` followed by the output of
+``openssl rsa -in snowflake_key.p8 -pubout -outform DER | openssl dgst -sha256 -binary | openssl enc -base64``.
+
+**Keep one copy, and no backup.** A lost key is replaced with a new pair, as in a rotation below, so a copy
+anywhere else only adds a place it can leak from. It never travels by email, chat or a shared drive.
+
+- **On Docker Compose** the key stays on the Trust host, outside the repository, at the kit's
+  ``SNOWFLAKE_PRIVATE_KEY_FILE``. It is owned by the Data Access API's user (``FLIP_UID``, else 1000), mode
+  ``600``.
+- **On Kubernetes** it stays on the machine you deploy from, outside the repository, mode ``600``: every deploy
+  reads it again into the ``<release>-flip-trust-snowflake-key`` Secret. In the cluster, whoever can read Secrets
+  in the namespace can read the key. Ask the cluster's administrator whether Secrets are encrypted at rest, and
+  check who can read them with ``kubectl auth can-i get secrets -n <namespace> --as=<user>``.
+
+**Make a stolen key useless elsewhere.** Ask the Snowflake administrator for a network policy on the user that
+admits only the node's outbound address (section 5 of the grant script). A policy on a user takes precedence over
+the account's.
+
+**Rotating the key**, with no downtime:
+
+#. Make a new pair as above, in a new file.
+#. The Snowflake administrator adds the new public key in the user's second slot:
+   ``ALTER USER <user> SET RSA_PUBLIC_KEY_2 = '<new public key>';``. Both keys now sign in.
+#. Put the new key in place.
+
+   - Docker Compose: copy it over the old file, ``cp <new file> <SNOWFLAKE_PRIVATE_KEY_FILE>``, which keeps the
+     file the container mounts, then restart the Data Access API container.
+   - Kubernetes: replace the file at the kit's path, then
+     ``make -C trust/deploy/helm snowflake-key-secret KIT=<CODE>`` and
+     ``kubectl rollout restart deployment/<release>-flip-trust-data-access-api -n <namespace>``.
+
+#. Once the Trust's OMOP status is healthy again, the administrator removes the old key:
+   ``ALTER USER <user> UNSET RSA_PUBLIC_KEY;``. The next rotation uses the first slot.
 
 **************
 Access control
