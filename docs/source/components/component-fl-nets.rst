@@ -257,5 +257,6 @@ switch the hub into **deployment mode**:
   switched off;
 - running jobs finish and free their nets.
 
-``GET /api/fl/quiesce`` reports the mode and whether any net is still ``BUSY``. When no net is busy, it is safe to
-redeploy. The admin workflow is in :ref:`deployment-mode`.
+``GET /api/fl/quiesce`` reports the mode and whether any run still has to finish (``fl_quiesced``). When none has, it
+is safe to redeploy. A net that is ``BUSY`` only with a stopped job whose abort failed (``stopping``) does not count: the
+redeploy ends that run. The admin workflow is in :ref:`deployment-mode`.

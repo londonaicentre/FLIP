@@ -78,7 +78,7 @@ def abort_mocks():
     job = uuid4()
     with (
         patch(f"{svc}.get_submitted_job") as job_id,
-        patch(f"{svc}._lock_newest_job", return_value=(job, None)) as newest,
+        patch(f"{svc}._newest_job", return_value=(job, None)) as newest,
         patch(f"{svc}.fetch_server_status") as server,
         patch(f"{svc}.abort_job") as abort,
         patch(f"{sch}.get_net_by_job_id") as net,

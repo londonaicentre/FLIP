@@ -15,11 +15,10 @@ import os
 import secrets
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 from uuid import UUID
 
 import httpx
-from sqlalchemy import Column
 from sqlmodel import Session, col, select
 
 from flip_api.auth.job_callback import hash_job_credential
@@ -454,15 +453,35 @@ def upload_app(model_id: UUID, training_details: IStartTrainingBody, endpoint: s
     return response
 
 
+def _newest_job(model_id: UUID, session: Session, lock: bool = False) -> tuple[UUID, str | None] | None:
+    """
+    Get the id and the FL backend job ID of the model's newest job, its current training attempt.
+
+    A re-queued model (STOPPED → INITIATED, #787) keeps its earlier DELETED job rows. Deliberately no
+    status filter: a Stop retried after its abort request failed finds the current job already DELETED,
+    and that job's backend id is exactly the one to abort.
+
+    Args:
+        model_id (UUID): The ID of the model.
+        session (Session): SQLModel session object.
+        lock (bool): Lock the job until the session commits or rolls back.
+
+    Returns:
+        tuple[UUID, str | None] | None: The job's id and its FL backend job ID, which is None until the
+            job is submitted. None if the model has no job.
+    """
+    statement = (
+        select(FLJob.id, FLJob.fl_backend_job_id)
+        .where(FLJob.model_id == model_id)
+        .order_by(col(FLJob.created).desc())
+        .limit(1)
+    )
+    return session.exec(statement.with_for_update() if lock else statement).first()
+
+
 def get_submitted_job(model_id: UUID, session: Session) -> tuple[UUID, str]:
     """
     Get the model's newest job and the FL backend job ID it was submitted under.
-
-    A re-queued model (STOPPED → INITIATED, #787) keeps its earlier DELETED job rows, so the
-    lookup reads only the newest job by ``created`` — the current training attempt (mirrors
-    ``update_fl_scheduler``). Deliberately no status filter: a Stop retried after its abort request
-    failed finds the current job already DELETED, and that job's backend id is exactly the one to
-    abort.
 
     Args:
         model_id (UUID): The ID of the model
@@ -475,14 +494,7 @@ def get_submitted_job(model_id: UUID, session: Session) -> tuple[UUID, str]:
         ValueError: If the model has no job, or its newest job was never submitted to the FL
             backend (``fl_backend_job_id`` still NULL).
     """
-    statement = (
-        select(FLJob.id, FLJob.fl_backend_job_id)
-        .where(FLJob.model_id == model_id)
-        .order_by(cast(Column, FLJob.created).desc())
-        .limit(1)
-    )
-    job = session.exec(statement).first()
-
+    job = _newest_job(model_id, session)
     if job is None or job[1] is None:
         raise ValueError(f"No backend job ID found for model_id {model_id}")
 
@@ -1639,30 +1651,6 @@ def _run_may_be_live(model_id: UUID, session: Session) -> bool:
     return not ended or bool(reporting_jobs(model_id, session))
 
 
-def _lock_newest_job(model_id: UUID, session: Session) -> tuple[UUID, str | None] | None:
-    """
-    Lock the model's newest job and re-read whether it was submitted.
-
-    The lock is held until the caller's dequeue commits, so a submit that returns in between
-    waits to write its backend job id, and its gate in ``start_training`` then sees the job DELETED.
-
-    Args:
-        model_id (UUID): The ID of the model.
-        session (Session): The database session.
-
-    Returns:
-        tuple[UUID, str | None] | None: The job's id and its backend job id, or None if the model has no job.
-    """
-    statement = (
-        select(FLJob.id, FLJob.fl_backend_job_id)
-        .where(FLJob.model_id == model_id)
-        .order_by(col(FLJob.created).desc())
-        .limit(1)
-        .with_for_update()
-    )
-    return session.exec(statement).first()
-
-
 def abort_model_training(model_id: UUID, session: Session) -> None:
     """
     Check if the model is currently running training, and if it is, send an abort request to the FL server.
@@ -1704,7 +1692,10 @@ def abort_model_training(model_id: UUID, session: Session) -> None:
         # net pinned to the newest job (NotFoundError: not picked up yet, or the net was released
         # or took another job). There is no FL server this call can ask; a run the in-flight
         # submit creates is aborted by start_training's gate (#2553).
-        newest = _lock_newest_job(model_id, session)
+        #
+        # Locked until the dequeue commits: a submit that returns meanwhile waits to write its backend
+        # job id, and that gate then sees the job DELETED.
+        newest = _newest_job(model_id, session, lock=True)
         if isinstance(e, ValueError) and newest is not None and newest[1] is not None:
             # The submit returned between the lookup and the lock, so its gate may have passed
             # already: abort as for any submitted job.
