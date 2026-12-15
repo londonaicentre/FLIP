@@ -293,6 +293,40 @@ Two consequences:
    Trust's real OMOP schema (``POSTGRES_SCHEMA`` or ``SNOWFLAKE_SCHEMA``; ``omop`` unless the Trust sets it). See :ref:`create-cohort-query` for
    the user workflow.
 
+.. _omop-schema-mapping:
+
+Where ``omop`` points at each Trust
+===================================
+
+A cohort query names its tables ``omop.<table>``, and the same query goes to every Trust. Each Trust's Data Access
+API rewrites ``omop`` to wherever that Trust keeps its OMOP tables, from its kit, before it runs the query:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 35 35
+
+   * - The query says
+     - A Trust on PostgreSQL runs
+     - A Trust on Snowflake with ``SNOWFLAKE_SCHEMA=CDM`` runs
+   * - ``FROM omop.person``
+     - ``FROM omop.person`` in the database ``OMOP_POSTGRES_DB`` (``POSTGRES_SCHEMA`` changes the schema)
+     - ``FROM FLIP_TRUST_GSTT.CDM.person`` (the database is ``SNOWFLAKE_DATABASE``)
+
+FLIP's own statistics SQL is rewritten the same way. A query that names the Trust's real schema, or any schema but
+``omop``, is refused.
+
+The table and column names are OMOP's. A Trust whose tables are named or keyed differently creates views with the
+OMOP names, in the schema FLIP reads, over its own tables:
+
+.. code-block:: sql
+
+   CREATE VIEW CDM.PERSON AS
+   SELECT patient_id AS person_id, sex_concept_id AS gender_concept_id, …
+   FROM PROD.EHR.PATIENTS;
+
+That keeps one query meaning the same thing at every Trust, and FLIP's read-only role sees only what the Trust put
+in those views.
+
 .. _omop-backends:
 
 ******************************
@@ -410,10 +444,9 @@ What the Trust's Snowflake administrator provides:
   :gh:`trust/data-access-api/sql/snowflake_readonly_grants.sql` (section 5 creates the user and its network
   policy). You make the key pair and send only the public half (:ref:`omop-snowflake-key`). Give FLIP a small warehouse of its own with a credit limit: the script
   sets a statement timeout on the warehouse, and a warehouse of its own shows what FLIP costs.
-- **A schema of OMOP views**, ``omop`` (``OMOP`` as Snowflake shows it) unless the kit's ``SNOWFLAKE_SCHEMA`` names another. Cohort queries
-  still call it ``omop``: the Data Access API points every reference at the configured schema, and refuses one
-  that names any other. A Trust whose tables are named or keyed differently builds a layer of views in that
-  schema from its own model, which also limits what FLIP can read to what the Trust chose to put there.
+- **A schema of OMOP views**, ``omop`` (``OMOP`` as Snowflake shows it) unless the kit's ``SNOWFLAKE_SCHEMA`` names
+  another. Cohort queries still call it ``omop`` (:ref:`omop-schema-mapping`), and a Trust whose tables are named
+  or keyed differently builds views with the OMOP names there.
 - **A route from the node to the account**: the hosts under *Network* above, and the node's outbound address in
   the account's network policy if it has one.
 

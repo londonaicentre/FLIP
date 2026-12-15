@@ -105,7 +105,9 @@ Cohort SQL always names the OMOP schema `omop`, so the hub's one query string se
 name is the backend's `POSTGRES_SCHEMA` (default `omop`) or `SNOWFLAKE_SCHEMA` (default `omop`): the
 validator admits `omop` only, then points every table and column reference at the real schema before it
 emits the SQL, and FLIP's own statistics SQL is rewritten the same way (`_omop_sql`). A query that names the
-real schema directly is refused, so there is one name to check and one to grant.
+real schema directly is refused, so there is one name to check and one to grant. A worked example, and the
+views a trust with differently named tables creates, are in `docs/source/components/component-omop-database.rst`
+("Where `omop` points at each Trust").
 
 Every node shape sets it from the kit. The SPCS service spec (`trust/deploy/snowflake/spec_templates.py`)
 derives it and the `SNOWFLAKE_*` variables from the trust's object names. On Compose, `trust/Makefile` adds
