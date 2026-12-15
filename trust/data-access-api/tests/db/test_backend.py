@@ -19,15 +19,16 @@ column names back to lower case. The dialect/validation half of the seam is pure
 is covered in ``tests/services/test_cohort_dialects.py``.
 """
 
+from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
 import sqlglot
 from pydantic import ValidationError
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import DisconnectionError
+from sqlalchemy.exc import DisconnectionError, SQLAlchemyError
 from sqlalchemy.pool import QueuePool
 from sqlglot import exp
 
@@ -158,16 +159,73 @@ def test_the_postgres_url_escapes_the_operator_password(password):
     assert make_url(url).password == password
 
 
-def test_the_snowflake_engine_pre_pings_and_recycles(snowflake_backend):
-    """A warehouse that auto-suspends drops idle sessions, so a pooled connection goes stale."""
-    with patch.object(backend_module, "create_engine") as create:
-        snowflake_backend.create_engine()
+def test_the_snowflake_engine_recycles_and_logs_no_sql(snowflake_backend):
+    """The hourly recycle also signs in again, so a revoked key shows within the hour."""
+    engine = snowflake_backend.create_engine()
 
-    kwargs = create.call_args.kwargs
-    assert kwargs["pool_pre_ping"] is True
-    assert kwargs["pool_recycle"] > 0
-    assert kwargs["echo"] is False
-    assert kwargs["connect_args"] == snowflake_backend.connect_args()
+    assert 0 < engine.pool._recycle <= 3600
+    assert engine.echo is False
+
+
+@contextmanager
+def _snowflake_engine(*sessions: MagicMock):
+    """The Snowflake engine over fake driver connections, handed out in order.
+
+    ``initialize`` is the dialect's first-connect introspection, which needs a real session.
+    """
+    engine = make_snowflake().create_engine()
+    with (
+        patch.object(engine.dialect, "connect", side_effect=list(sessions)),
+        patch.object(engine.dialect, "initialize"),
+    ):
+        yield engine
+
+
+def _session(valid: bool = True) -> MagicMock:
+    """A fake driver connection whose heartbeat answers ``valid``."""
+    return MagicMock(**{"is_valid.return_value": valid})
+
+
+def test_opening_a_snowflake_connection_sends_no_sql():
+    """The health probe does this every 30 s: a statement each time could keep the billed warehouse running."""
+    session = _session()
+    with _snowflake_engine(session) as engine:
+        engine.connect().close()  # SQLAlchemy's set-up on the first connection does, once per start
+        session.reset_mock()
+        for _ in range(2):
+            engine.connect().close()
+
+    assert session.is_valid.call_count == 2, "each checkout sends the driver's heartbeat"
+    session.cursor.assert_not_called()
+    session.rollback.assert_not_called()
+
+
+def test_a_dead_pooled_snowflake_session_is_replaced():
+    """Snowflake drops idle sessions, so a pooled connection can be stale when it is next needed."""
+    dead, live = _session(), _session()
+    with _snowflake_engine(dead, live) as engine:
+        engine.connect().close()
+        dead.is_valid.return_value = False
+        with engine.connect() as connection:
+            assert connection.connection.dbapi_connection is live
+
+
+def test_a_snowflake_that_answers_no_heartbeat_is_an_error():
+    with _snowflake_engine(*(_session(valid=False) for _ in range(5))) as engine:
+        with pytest.raises(SQLAlchemyError):
+            engine.connect()
+
+
+def test_a_snowflake_query_still_rolls_back():
+    """The pool's own rollback is off; the one SQLAlchemy sends after a query is what ends its transaction."""
+    session = _session()
+    with _snowflake_engine(session) as engine:
+        engine.connect().close()
+        session.reset_mock()
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+
+    session.rollback.assert_called_once()
 
 
 def test_the_postgres_engine_opens_read_only_sessions_and_resets_them():

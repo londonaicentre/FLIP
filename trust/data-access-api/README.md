@@ -119,7 +119,7 @@ its own (`make -C trust/deploy/helm snowflake-key-secret`) on Kubernetes.
 | `OMOP_BACKEND` | Where OMOP is | Notes |
 | --- | --- | --- |
 | `postgres` (default) | The trust node's PostgreSQL `omop-db`, or any PostgreSQL it can reach | Dev/CI default. Behaviourally unchanged by the seam: same URL, same `create_engine(echo=False)`, same psycopg2 diagnostics, same emitted SQL |
-| `snowflake` | The trust's own Snowflake warehouse | Reached over outbound HTTPS 443. `pool_pre_ping` + `pool_recycle`, because an auto-suspending warehouse drops idle sessions |
+| `snowflake` | The trust's own Snowflake warehouse | Reached over outbound HTTPS 443. Snowflake drops idle sessions, so the pool checks each connection with the driver's heartbeat (no SQL) and replaces it after an hour |
 
 **One query string, every backend.** The hub fans out a single cohort query, authored in PostgreSQL
 dialect (every `query.sql` in this repo is). `validate_query` always **parses and identifier-folds as

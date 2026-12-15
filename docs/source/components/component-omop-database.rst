@@ -406,7 +406,8 @@ and certificates are checked against OCSP hosts on port 80), so take the list fr
 No inbound rule, and no change to the claim that Trust systems accept no inbound connections. A Trust that
 egresses through a proxy needs that proxy configured for the connector.
 
-**Health.** ``data-access-api`` exposes ``/health/omop``, which opens a session and reports what happened; the
+**Health.** ``data-access-api`` exposes ``/health/omop``, which opens a session and reports what happened (on
+Snowflake with the driver's heartbeat, which runs no query: the Trust API asks every 30 seconds); the
 Trust API uses it instead of the TCP port probe whenever the backend is not ``postgres``, so a Snowflake Trust
 reports a truthful OMOP status rather than a permanently red port.
 

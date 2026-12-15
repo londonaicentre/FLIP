@@ -377,6 +377,16 @@ class PostgresOmopBackend(OmopBackend):
 _POSTGRES_SESSION_OPTIONS = "-c default_transaction_read_only=on -c standard_conforming_strings=on"
 
 
+def _snowflake_check_session(dbapi_connection: Any, _connection_record: object, _connection_proxy: object) -> None:
+    """SQLAlchemy ``checkout`` hook: hand out a live session, checked by the driver's heartbeat.
+
+    Raises:
+        DisconnectionError: If the session no longer answers; the pool then connects again.
+    """
+    if not dbapi_connection.is_valid():
+        raise DisconnectionError("The Snowflake session no longer answers.")
+
+
 def _postgres_reset_session(dbapi_connection: Any, _connection_record: object, _connection_proxy: object) -> None:
     """SQLAlchemy ``checkout`` hook: hand out a session that carries nothing from its last use.
 
@@ -506,20 +516,24 @@ class SnowflakeOmopBackend(OmopBackend):
         return {**args, "authenticator": "oauth", "token_file_path": str(self.token_file)}
 
     def create_engine(self) -> Engine:
-        """Build the Snowflake engine with auto-suspend-aware pooling.
+        """Build the Snowflake engine, whose pool checks and returns connections without SQL.
 
-        ``pool_pre_ping`` and a bounded ``pool_recycle`` are load-bearing: a warehouse that
-        auto-suspends drops idle sessions, so a pooled connection handed out after an idle period
-        is dead and the first cohort query of the day would fail on a stale socket. Everything
-        the connector needs is in ``connect_args``; the URL only names the dialect.
+        Snowflake drops idle sessions, so a pooled connection is checked each time one is handed
+        out, and replaced after an hour. The check is the driver's heartbeat, not
+        ``pool_pre_ping``, whose ``SELECT 1`` could keep the billed warehouse from suspending:
+        ``/health/omop`` opens a connection every 30 s. The pool's rollback on return is off for
+        the same reason; after a query SQLAlchemy's ``Connection`` sends its own. Everything the
+        connector needs is in ``connect_args``; the URL only names the dialect.
         """
-        return create_engine(
+        engine = create_engine(
             URL.create("snowflake"),
             echo=False,
             connect_args=self.connect_args(),
-            pool_pre_ping=True,
             pool_recycle=3600,
+            pool_reset_on_return=None,
         )
+        event.listen(engine, "checkout", _snowflake_check_session)
+        return engine
 
     def pinned_catalog(self) -> str | None:
         """This trust's OMOP database: on Snowflake ``DB.SCHEMA.TABLE`` is the normal form."""
