@@ -787,6 +787,8 @@ jobs:
       # names (POSTGRES_*, SNOWFLAKE_*), so a change to both is tested together, not against :stag.
       - name: Build data-access-api into the cluster
         run: |
+          # The shared logging package, copied into the build context as the image's own build does.
+          cp -r trust/observability/log_config trust/data-access-api/log_config
           docker build -q --build-arg UID=1000 --build-arg GID=1000 --build-arg UNAME=flip \
             -t flip-ci/data-access-api:ci trust/data-access-api
           kind load docker-image flip-ci/data-access-api:ci --name flip-helm-test
@@ -846,5 +848,7 @@ jobs:
         run: |
           kubectl describe pods -n flip-trust
           kubectl logs -n flip-trust -l app.kubernetes.io/component=trust-api --tail=50
+          kubectl logs -n flip-trust -l app.kubernetes.io/component=data-access-api --tail=50 --previous || \
+            kubectl logs -n flip-trust -l app.kubernetes.io/component=data-access-api --tail=50 || true
           # A failed trust-seed hook keeps its Job (only a succeeded one is deleted).
           kubectl logs -n flip-trust job/trust-release-flip-trust-trust-seed --tail=100 || true
