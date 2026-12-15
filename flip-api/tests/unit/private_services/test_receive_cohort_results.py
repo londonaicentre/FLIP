@@ -452,6 +452,30 @@ class TestAggregateAndSaveResults:
         assert saved["record_count"] == 30
         assert [series["name"] for series in saved["trusts_results"]] == ["Modality Distribution"]
 
+    def test_aggregate_keeps_every_chart_the_trust_computes(self, mock_db_session: MagicMock, query_id_for_agg: UUID):
+        """Every series data-access-api's ``get_statistics`` emits is on the list, so none is dropped."""
+        names = [
+            "Age Distribution",
+            "Sex Distribution",
+            "Ethnicity Distribution",
+            "Condition Distribution",
+            "Modality Distribution",
+            "Body Site Distribution",
+            "Study Year Distribution",
+            "Studies Per Patient Distribution",
+        ]
+        trust_data = TrustSpecificData(
+            record_count=30, data=[OmopData(name=name, results=[Results(value="x", count=30)]) for name in names]
+        ).model_dump_json()
+        existing_stats_mock = MagicMock()
+        mock_db_session.exec.return_value.all.return_value = [("Trust A", uuid.uuid4(), trust_data)]
+        mock_db_session.exec.return_value.first.return_value = existing_stats_mock
+
+        _aggregate_and_save_results(mock_db_session, query_id_for_agg)
+
+        saved = json.loads(existing_stats_mock.stats)
+        assert [series["name"] for series in saved["trusts_results"]] == sorted(names)
+
     def test_aggregate_flags_suppressed_trusts(self, mock_db_session: MagicMock, query_id_for_agg: UUID):
         """A privacy-suppressed trust still counts as "responded" (count 0 in
         trust_record_counts) but is also listed in ``trust_suppressed`` so the UI
