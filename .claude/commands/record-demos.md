@@ -27,7 +27,7 @@ command below on the host where the stack runs.
    first when `flip-ui/package*.json` changed. Never `--remove-orphans`. Recreate trust services through the
    trust Makefile (a helper target that runs `$(ensure_snapshot_dir)` before its `up`), never with bare compose
    from a fresh checkout: otherwise Docker creates the cohort membership store
-   (`trust/data-access-api/.snapshots/Trust_N`) owned by root, every approval's freeze fails ("Cohort snapshot
+   (`trust/data/<CODE>/cohort-snapshots`) owned by root, every approval's freeze fails ("Cohort snapshot
    store write failed"), and the take waits forever on an import that reads 0/0.
    After moving the hub past FLIP#857 (cohort snapshots), freeze the projects approved before it:
    `make -C flip-api backfill_cohort_snapshots EXTRA_ARGS="--dry-run"`, then without `--dry-run`.

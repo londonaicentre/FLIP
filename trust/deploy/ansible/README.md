@@ -189,7 +189,7 @@ make provision-local-trust KIT=<CODE> HUB=<stag|prod>
 >   `<checkout>/trust/xnat/xnat-data`. If the kit omits it, the default is `<FLIP_DATA_ROOT>/xnat` when the
 >   kit sets `FLIP_DATA_ROOT` (FLIP#2113), else per-slot:
 >   `/opt/flip/xnat-trust$(TRUST_NUM)` under `HUB=stag|prod` (`TRUST_NUM` = the kit's
->   `FL_KIT_SLOT_NUMBER`), `./xnat-data-trust<N>` in dev. This keeps two trusts on one host isolated.
+>   `FL_KIT_SLOT_NUMBER`), `trust/data/<CODE>/xnat` in dev. This keeps two trusts on one host isolated.
 > - **What to chown:** the kit's `XNAT_DATA_DIR` itself, to `1001:1001`. The live tree under it is
 >   `xnat-data/{tomcat_logs,archive,build,cache,prearchive,tls}` plus `xnat-db-data`. Compose, `xnat-reset` and the ownership check all
 >   read the same variable. Set `XNAT_DATA_DIR` explicitly in the kit if you want one fixed path.

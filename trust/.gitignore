@@ -38,6 +38,9 @@ imaging-api/experiments.csv
 imaging-api/app/routers/example_get_experiment_response.json
 
 # Trust
+# Development trusts' data, one folder per trust code: patient-shaped, and scans.
+/data/
+# Where it was before: a kit file from then still names these.
 orthanc/orthanc-storage-*
 # Seed markers releases before FLIP#2111 wrote beside each storage dir; nothing reads them now.
 orthanc/.orthanc-storage-*.seeded

@@ -344,12 +344,10 @@ In development (when `HUB` is not set), `make up` also mounts the local `xnat/pl
 > can reach. Either way the containers it spawns run on the *host*, so they need XNAT's data through
 > host paths — the data directories (`archive`, `build`, `cache`, `prearchive`, `tomcat_logs`) must therefore be
 > bind-mounted rather than using named volumes. Per-instance isolation comes from `XNAT_DATA_DIR`,
-> which the kit file's Host-local profile sets and every shipped kit carries (`./xnat-data` in
-> `trust/.env.example`, hence in anything `make new-trust` scaffolds; `./xnat-data-GSTT` /
-> `./xnat-data-KCH` in the dev examples) — a relative value resolves against `trust/xnat/`. Only
-> when the kit omits the key does `Makefile` fall back: to `<FLIP_DATA_ROOT>/xnat` when the kit sets
-> `FLIP_DATA_ROOT` (FLIP#2113), else to a per-slot default derived from `TRUST_NUM` (= `FL_KIT_SLOT_NUMBER`): `/opt/flip/xnat-trust<N>` under `HUB=stag|prod`,
-> `./xnat-data-trust<N>` in development. See `docker-compose-stack.development.yml` for the full
+> which the kit file's Host-local profile can set (a relative value resolves against `trust/xnat/`).
+> No shipped kit does. The `Makefile` then uses `<FLIP_DATA_ROOT>/xnat` (FLIP#2113), which in
+> development is `trust/data/<CODE>/xnat`, or `/opt/flip/xnat-trust<N>` for a deployed kit that sets
+> no root. See `docker-compose-stack.development.yml` for the full
 > volume configuration.
 
 If successful, you will be able to log in to XNAT with the service account credentials (specified in the trust's kit file, `trust/.env.<CODE>.<env>`) and see the registered PACS in the DICOM Query-Retrieve plugin.

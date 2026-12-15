@@ -55,6 +55,7 @@ $(error MONAI_LABEL_PUBLIC_URL is $(strip $(MONAI_LABEL_PUBLIC_URL)), but web-pr
 endif
 endif
 include ../deploy/data_root.mk
+FLIP_DATA_ROOT := $(or $(FLIP_DATA_ROOT),$(dev_data_root))
 
 # The fl-client runs researcher code, so it never holds the trust-internal key: it gets this
 # one-way derivative, which opens only its job's data routes. Must match fl_client_key() in
@@ -143,11 +144,10 @@ OMOP_DB_CMD=make -C ./omop-db
 ORTHANC_CMD=make -C ./orthanc
 
 # Images bind-source base for this kit: the kit's BASE_IMAGES_DOWNLOAD_DIR, else images/ under
-# FLIP_DATA_ROOT, else this environment's compose default — the prod composes fall back to
-# /opt/flip/data/trust-<slot> (see compose_trust.prod.yml), dev to ./data/<KIT>.
+# FLIP_DATA_ROOT, else the prod composes' default, /opt/flip/data/trust-<slot> (compose_trust.prod.yml).
 # Must mirror what compose mounts exactly (TRUST_VARS hands it this path when FLIP_DATA_ROOT is
 # set): pre-creating any other path leaves the real mount source for Docker to root-create.
-IMAGES_BASE = $(or $(BASE_IMAGES_DOWNLOAD_DIR),$(call data_root_or,images,$(if $(IS_DEPLOYED),/opt/flip/data/trust-$(TRUST_NUM),./data/$(KIT))))
+IMAGES_BASE = $(or $(BASE_IMAGES_DOWNLOAD_DIR),$(call data_root_or,images,/opt/flip/data/trust-$(TRUST_NUM)))
 
 include ../deploy/portable.mk
 
@@ -225,7 +225,7 @@ define ensure_fl_kit_owner
 	fi
 endef
 # --project-directory . keeps relative paths inside the compose files (./trust-api,
-# ./observability/, ./omop-db/volumes/, …) resolving from trust/ even though the compose
+# ./observability/, ./xnat/, …) resolving from trust/ even though the compose
 # files now live in trust/deploy/. Avoids having to rewrite every ./X to ../X.
 # --env-file <kit> hands compose the kit file so ${POLL_INTERVAL_SECONDS},
 # ${OMOP_POSTGRES_*}, etc. (all the kit's Trust-local creds +
@@ -284,7 +284,7 @@ TRUST_NUM := $(FL_KIT_SLOT_NUMBER)
 # share a store (records are keyed by project alone). data-access-api runs as uid 1000 in the
 # production image (or the kit's FLIP_UID, FLIP#1731) and as the host user under the dev compose,
 # so that is who must own it.
-COHORT_SNAPSHOT_DIR_HOST := $(or $(COHORT_SNAPSHOT_STORAGE_DIR),$(call data_root_or,cohort-snapshots,$(if $(filter prod,$(__DCKR_SUFFIX)),/opt/flip/cohort-snapshots/trust-$(TRUST_NUM),./data-access-api/.snapshots/Trust_$(TRUST_NUM))))
+COHORT_SNAPSHOT_DIR_HOST := $(or $(COHORT_SNAPSHOT_STORAGE_DIR),$(call data_root_or,cohort-snapshots,/opt/flip/cohort-snapshots/trust-$(TRUST_NUM)))
 COHORT_SNAPSHOT_OWNER := $(if $(filter prod,$(__DCKR_SUFFIX)),$(API_UID):$(API_GID),$(shell id -u):$(shell id -g))
 # Dev only: expose this trust's APIs on the host. The override binds a single
 # fixed host-port set, so only the trust assigned slot Trust_1 claims it. A deployed
@@ -337,7 +337,7 @@ MONAILABEL_OVERRIDE := $(if $(filter true,$(strip $(MONAI_LABEL))),-f deploy/com
 # relative value at xnat/ — abspath'ing it from trust/ would silently resolve one level
 # too high and mount a non-existent directory. Keeps the default in step with
 # trust/xnat/Makefile's XNAT_DATA_DIR.
-__MONAI_LABEL_XNAT_DIR := $(or $(strip $(XNAT_DATA_DIR)),$(call data_root_or,xnat,$(if $(IS_DEPLOYED),/opt/flip/xnat-trust$(TRUST_NUM),./xnat-data-trust$(TRUST_NUM))))
+__MONAI_LABEL_XNAT_DIR := $(or $(strip $(XNAT_DATA_DIR)),$(call data_root_or,xnat,/opt/flip/xnat-trust$(TRUST_NUM)))
 MONAI_LABEL_XNAT_ARCHIVE_DIR := $(abspath $(if $(filter /%,$(__MONAI_LABEL_XNAT_DIR)),$(__MONAI_LABEL_XNAT_DIR),xnat/$(__MONAI_LABEL_XNAT_DIR)))/xnat-data/archive
 export MONAI_LABEL_XNAT_ARCHIVE_DIR
 
@@ -389,11 +389,12 @@ MONAI_LABEL_STATUS_MSG :=$(if $(MONAILABEL_OVERRIDE),🧠 MONAI Label on — ser
 # quotes and does not expand ~), so passing make's reading could move a live site's mount.
 # Under FLIP_DATA_ROOT the stores' paths exist only here (the composes fall back to the defaults the kits
 # had before), so compose is handed each one, resolved like the dirs the recipes prepare (FLIP#2113).
-TRUST_DATA_DIR_VARS = $(if $(FLIP_DATA_ROOT),\
+# A target with no kit (build) is handed none.
+TRUST_DATA_DIR_VARS = $(if $(KIT),$(if $(FLIP_DATA_ROOT),\
 	OMOP_DATA_DIR="$(OMOP_DATA_ABS)" ORTHANC_STORAGE_DIR="$(ORTHANC_STORAGE_ABS)" \
 	BASE_IMAGES_DOWNLOAD_DIR="$(abspath $(IMAGES_BASE))",\
-	$(if $(KIT),$(if $(OMOP_DATA_DIR),,OMOP_DATA_DIR="$(OMOP_DATA_ABS)")) \
-	$(if $(KIT),$(if $(ORTHANC_STORAGE_DIR),,ORTHANC_STORAGE_DIR="$(ORTHANC_STORAGE_ABS)")))
+	$(if $(OMOP_DATA_DIR),,OMOP_DATA_DIR="$(OMOP_DATA_ABS)") \
+	$(if $(ORTHANC_STORAGE_DIR),,ORTHANC_STORAGE_DIR="$(ORTHANC_STORAGE_ABS)")))
 
 TRUST_VARS = \
 	TRUST_NETWORK_NAME=$(TRUST_NETWORK) \
@@ -406,9 +407,9 @@ TRUST_VARS = \
 # Non-KIT targets such as `make build` do not load a trust kit, but Docker
 # Compose still validates bind mounts while building images.
 TRUST_BUILD_VARS = \
-	BASE_IMAGES_DOWNLOAD_DIR=$(or $(BASE_IMAGES_DOWNLOAD_DIR),./data/trust) \
-	ORTHANC_STORAGE_DIR=$(or $(ORTHANC_STORAGE_DIR),./orthanc/orthanc-storage-trust1) \
-	COHORT_SNAPSHOT_STORAGE_DIR=$(or $(COHORT_SNAPSHOT_STORAGE_DIR),./data-access-api/.snapshots/trust) \
+	BASE_IMAGES_DOWNLOAD_DIR=$(or $(BASE_IMAGES_DOWNLOAD_DIR),./data/trust/images) \
+	ORTHANC_STORAGE_DIR=$(or $(ORTHANC_STORAGE_DIR),./data/trust/orthanc) \
+	COHORT_SNAPSHOT_STORAGE_DIR=$(or $(COHORT_SNAPSHOT_STORAGE_DIR),./data/trust/cohort-snapshots) \
 	FL_KIT_SLOT=$(or $(FL_KIT_SLOT),Trust_1) \
 	FL_KIT_SLOT_NUMBER=$(or $(FL_KIT_SLOT_NUMBER),1)
 
@@ -1241,14 +1242,14 @@ down-fl-clients-kit:
 
 # The two data bind sources, resolved to what the compose file mounts, as absolute paths:
 # the sub-makes in omop-db/ and orthanc/ run from their own directories, so a relative
-# kit value (./omop-db/volumes/Trust_1/db_data) would resolve one level too deep there.
+# kit value (./my-omop/db_data) would resolve one level too deep there.
 # ONE default each, handed to compose in TRUST_VARS when the kit leaves the line unset, so the
 # directory prepared and owned here is the one compose mounts (FLIP#2047). The deployed defaults are the prod
 # compose's own fallbacks, which a site that never set the line already mounts: never move them.
 # They are not per slot, so two trusts on one host must each set the line (the onboarding
 # checklist fails a kit that leaves it unset) or FLIP_DATA_ROOT.
-OMOP_DATA_ABS = $(abspath $(or $(OMOP_DATA_DIR),$(call data_root_or,omop,$(if $(IS_DEPLOYED),/opt/flip/omop/db_data,./omop-db/volumes/Trust_$(TRUST_NUM)/db_data))))
-ORTHANC_STORAGE_ABS = $(abspath $(or $(ORTHANC_STORAGE_DIR),$(call data_root_or,orthanc,$(if $(IS_DEPLOYED),/opt/flip/orthanc/orthanc-storage,./orthanc/orthanc-storage-trust$(TRUST_NUM)))))
+OMOP_DATA_ABS = $(abspath $(or $(OMOP_DATA_DIR),$(call data_root_or,omop,/opt/flip/omop/db_data)))
+ORTHANC_STORAGE_ABS = $(abspath $(or $(ORTHANC_STORAGE_DIR),$(call data_root_or,orthanc,/opt/flip/orthanc/orthanc-storage)))
 
 # The containers are found by their compose labels rather than by name, so this works
 # on a second FLIP_INSTANCE too (container names are never set, see AGENTS.md).

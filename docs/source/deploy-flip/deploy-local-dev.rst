@@ -143,6 +143,29 @@ You do **not** need to create the Trust files by hand. ``make up`` copies
 to ``trust/.env.<CODE>.development`` on the first run and fills in each
 Trust's credentials when it registers it with the hub.
 
+Each Trust keeps its data in one folder of your checkout, laid out as a deployed
+Trust's is and ignored by git:
+
+.. code-block:: text
+
+   trust/data/<CODE>/
+   ├── omop/               the OMOP database
+   ├── orthanc/            the mock PACS's studies
+   ├── xnat/               XNAT's archive and database
+   ├── images/             the studies cached for training
+   └── cohort-snapshots/   each approved project's cohort
+
+To keep it elsewhere, set ``FLIP_DATA_ROOT`` in the Trust's kit file to an
+absolute path. Never point two Trusts, or two checkouts, at the same folder.
+
+.. note::
+
+   A kit file made before this layout names each folder itself and keeps using
+   them. To move it over, run ``make reset``, delete its ``OMOP_DATA_DIR``,
+   ``ORTHANC_STORAGE_DIR``, ``XNAT_DATA_DIR``, ``BASE_IMAGES_DOWNLOAD_DIR`` and
+   ``COHORT_SNAPSHOT_STORAGE_DIR`` lines, all of them, and run ``make up``: the
+   sample data loads again.
+
 *******************************************************
 Step 3 — (Optional) Set up AWS SSO for the vocabulary
 *******************************************************
@@ -354,7 +377,7 @@ is off in development. The realm behind sign-in is described in
    Add ``-L 8105:localhost:8105 -L 8107:localhost:8107`` to view the Trusts'
    XNAT in the browser, at ``https://localhost:8105`` and ``https://localhost:8107``. Each
    Trust's XNAT has a self-signed certificate under a CA of its own,
-   ``trust/xnat/xnat-data-trust<N>/xnat-data/tls/ca.crt``: import it into the browser to
+   ``trust/data/<CODE>/xnat/xnat-data/tls/ca.crt``: import it into the browser to
    stop the warning. FLIP's XNAT administrator is ``flipAdmin``, and each Trust's
    password is ``XNAT_ADMIN_PASSWORD`` in its kit (``trust/.env.GSTT.development``,
    ``trust/.env.KCH.development``), minted by ``make register-trusts``.
@@ -470,7 +493,7 @@ The UI loads but sign-in fails
 
       make down
       cd trust
-      sudo chown -R "$(id -u):$(id -g)" omop-db/volumes orthanc/orthanc-storage-trust* xnat/xnat-data-*
+      sudo chown -R "$(id -u):$(id -g)" data
       printf 'FLIP_UID=%s\nFLIP_GID=%s\n' "$(id -u)" "$(id -g)" | tee -a .env.GSTT.development .env.KCH.development
       cd .. && make up
 
