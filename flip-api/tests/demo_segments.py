@@ -180,7 +180,9 @@ def create_project(
     rec.pause(2800)
 
     rec.caption("Staging the project at the trusts that returned a cohort", 800)
-    page.goto(f"/project/{project_id}")
+    # The cohort page offers "Next: stage project" once one trust has a usable cohort; it opens the staging card.
+    rec.click(by_test(page, "next-stage-project-btn"))
+    by_test(page, "stage-project-btn").wait_for(timeout=30000)
     click_each(rec, page.locator('[data-test$="-selector"]'), 60000)
     rec.click(by_test(page, "stage-project-btn"))
     # The staging panel disappears once the project is STAGED.
