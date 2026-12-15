@@ -143,8 +143,8 @@ const hasOtherTrusts = computed(() => props.trusts.some(trust => trust.slot === 
 
 // Each state keeps its light and dark text ink on one line, so the dark-mode contrast guard reads them together.
 const CHIP = {
-    hidden: "border-dashed border-gray-300 dark:border-dark-border-strong text-gray-500 dark:text-gray-300 line-through",
-    shown: "border-gray-200 dark:border-dark-border text-gray-700 dark:text-gray-200"
+    hidden: "border-gray-200 dark:border-dark-border text-gray-500 dark:text-gray-300",
+    shown: "border-gray-200 dark:border-dark-border text-gray-800 dark:text-gray-100"
 };
 
 const chipClass = (trustId: string): string => {

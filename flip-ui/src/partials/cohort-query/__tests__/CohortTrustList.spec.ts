@@ -103,7 +103,10 @@ describe("CohortTrustList", () => {
         const wrapper = mountList({ included: ["t1", "t3"] });
 
         expect(chips(wrapper).map(c => c.attributes("aria-pressed"))).toEqual(["true", "false", "true"]);
-        expect(chips(wrapper)[1].classes()).toContain("line-through");
+        // Only the square changes: no strike-through or dashed border.
+        expect(chips(wrapper)[1].classes()).not.toContain("line-through");
+        expect(chips(wrapper)[1].classes()).not.toContain("border-dashed");
+        expect(chips(wrapper)[1].classes()).toContain("text-gray-500");
         const swatch = wrapper.findAll("[data-test='cohort-trust-swatch']")[1].attributes("style");
         expect(swatch).toContain("border");
         expect(swatch).not.toContain("background");
