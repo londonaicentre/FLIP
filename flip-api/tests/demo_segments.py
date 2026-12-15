@@ -154,15 +154,12 @@ def create_project(
 
     rec.caption("Defining the patient cohort with an OMOP SQL query", 600)
     rec.click(by_test(page, "create-query-btn"))
-    # Write the query in a few sweeps so it reads as authoring, not pasting.
+    # Show the editor empty first, then paste the query in, so the viewer sees where it comes from.
     editor = page.locator(".CodeMirror")
     editor.wait_for(timeout=30000)
-    lines = strip_licence_header(query_sql).split("\n")
-    chunks = 4
-    per_chunk = -(-len(lines) // chunks)
-    for chunk in range(1, chunks + 1):
-        editor.evaluate(SET_EDITOR_JS, "\n".join(lines[: chunk * per_chunk]))
-        rec.pause(400)
+    editor.evaluate(SET_EDITOR_JS, "")
+    rec.pause(1500)
+    editor.evaluate(SET_EDITOR_JS, strip_licence_header(query_sql))
 
     rec.pause(1000)
     rec.caption("The query runs inside each NHS trust — only aggregate counts leave the hospital", 800)
@@ -474,6 +471,8 @@ def create_model_and_train(
 
     rec.caption(f"Uploading {backend_label} application bundle", 1000)
     rec.scroll_to(by_test(page, "upload-file-btn"), 0)
+    # Hold on the empty file list, so the upload reads as a step rather than files already there.
+    rec.pause(1500)
     # The visible control is a drop zone over a hidden <input type=file multiple>.
     by_test(page, "upload-file-input").set_input_files(app_files)
     # Each file does the presigned POST, the scan grace and the processing before it completes.
