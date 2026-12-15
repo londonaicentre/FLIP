@@ -91,8 +91,8 @@ export const useSiteDetailsStore = defineStore("siteDetails", {
             }
             catch {
                 Snackbar.error({
-                    title: "Banner Not Updated",
-                    text: "The banner has not been updated."
+                    title: "Deployment Mode Not Updated",
+                    text: "The deployment mode has not been updated."
                 });
             }
 
