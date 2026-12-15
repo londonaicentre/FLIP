@@ -377,12 +377,15 @@ kit-secret: ## Put this trust's FL kit in a Secret for flClient.kit.source=secre
 # the one form data-access-api opens. deploy-release runs this for such a kit. After replacing the key,
 # run it and restart data-access-api
 # ($(KUBECTL) -n $(NAMESPACE) rollout restart deploy/$(RELEASE_NAME)-flip-trust-data-access-api).
+# The first line of an unencrypted PKCS#8 PEM key; an encrypted one reads ENCRYPTED PRIVATE KEY. No space
+# before the comment: make would keep it in the value.
+PKCS8_KEY_HEADER := -----BEGIN PRIVATE KEY-----# pragma: allowlist secret
 snowflake-key-secret: ## Put the Snowflake service user's private key in a Secret (a kit with OMOP_BACKEND=snowflake)
 	@[ -n "$(KIT)" ] || { echo "❌ KIT=<CODE> is required: the key is the one its SNOWFLAKE_PRIVATE_KEY_FILE names"; exit 1; }
 	@[ -n "$(KIT_SNOWFLAKE_KEY_FILE)" ] || { echo "❌ $(KIT_FILE) sets no SNOWFLAKE_PRIVATE_KEY_FILE"; exit 1; }
-	@cd '$(REPO_ROOT)/trust' && grep -qs -e '-----BEGIN PRIVATE KEY-----' '$(KIT_SNOWFLAKE_KEY_FILE)' || { \
+	@cd '$(REPO_ROOT)/trust' && grep -qsF -e '$(PKCS8_KEY_HEADER)' '$(KIT_SNOWFLAKE_KEY_FILE)' || { \
 		echo "❌ $(KIT_SNOWFLAKE_KEY_FILE) is not an unencrypted PKCS#8 PEM key (or cannot be read)."; \
-		echo "   Convert one with: openssl pkcs8 -topk8 -nocrypt -in <key> -out <file>"; exit 1; }  # pragma: allowlist secret
+		echo "   Convert one with: openssl pkcs8 -topk8 -nocrypt -in <key> -out <file>"; exit 1; }
 	$(ENSURE_NAMESPACE)
 	cd '$(REPO_ROOT)/trust' && $(KUBECTL) -n $(NAMESPACE) create secret generic $(RELEASE_NAME)-flip-trust-snowflake-key \
 		--from-file=private-key='$(KIT_SNOWFLAKE_KEY_FILE)' --dry-run=client -o yaml | $(KUBECTL) apply -f -

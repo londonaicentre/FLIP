@@ -148,7 +148,8 @@ NOT_APPLICABLE = {
             "OMOP_VOCAB_DIR FLIP_DATA_ROOT"
         ),
         "derived on SPCS from the trust's object names": (
-            "OMOP_BACKEND SNOWFLAKE_WAREHOUSE SNOWFLAKE_DATABASE SNOWFLAKE_ROLE DATA_ACCESS_API_URL IMAGING_API_URL"
+            "OMOP_BACKEND SNOWFLAKE_WAREHOUSE SNOWFLAKE_DATABASE SNOWFLAKE_SCHEMA SNOWFLAKE_ROLE DATA_ACCESS_API_URL "
+            "IMAGING_API_URL"
         ),
         "container uid; SPCS runs the image's user": "FLIP_UID FLIP_GID",
         "no omop-db container; OMOP is the Snowflake database": (
