@@ -273,6 +273,28 @@ def build_death_rows(death: pd.DataFrame, person_ids: set[int]) -> pd.DataFrame:
 # The tables this loader writes besides person; each is cleared and filled by person_id.
 _CHILD_TABLES = ("visit_occurrence", "condition_occurrence", "observation", "measurement", "death")
 
+# Foreign keys onto visit_occurrence that the CDM DDL leaves unindexed. Deleting a visit makes Postgres
+# look for rows still pointing at it, a full scan of the referencing table per deleted visit without
+# an index: a reload that clears a million visits never finishes.
+_UNINDEXED_VISIT_REFERENCES = (
+    ("visit_occurrence", "preceding_visit_occurrence_id"),
+    ("image_occurrence", "visit_occurrence_id"),
+)
+
+
+def index_visit_references(conn: Connection) -> None:
+    """Index the foreign keys onto ``visit_occurrence`` that the CDM DDL leaves unindexed.
+
+    Postgres only, and only for the tables the trust has (``image_occurrence`` is the imaging extension's).
+    Runs inside the load's transaction, before ``clean_reserved_band`` deletes the previous visits.
+    """
+    if conn.dialect.name != "postgresql":
+        return
+    for table, column in _UNINDEXED_VISIT_REFERENCES:
+        if conn.execute(text("SELECT to_regclass(:name)"), {"name": f"omop.{table}"}).scalar() is None:
+            continue
+        conn.execute(text(f"CREATE INDEX IF NOT EXISTS idx_{table}_{column} ON omop.{table} ({column})"))
+
 
 def clean_reserved_band(conn: Connection) -> None:
     """Delete any previously loaded Synthea rows, identified by provenance — makes reloads idempotent.
@@ -328,6 +350,7 @@ def load_synthea_ehr(engine: Engine, tables: dict[str, pd.DataFrame], num_trusts
     }
 
     with engine.begin() as conn:
+        index_visit_references(conn)
         clean_reserved_band(conn)
         # person first (parents), then the child tables — correct whether or not FK constraints exist.
         for table, rows in {"person": person_rows, **child_rows}.items():

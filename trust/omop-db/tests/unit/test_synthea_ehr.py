@@ -44,6 +44,7 @@ from omop_db_tools.synthea_ehr import (
     build_person_rows,
     build_visit_rows,
     fetch_source_tables,
+    index_visit_references,
     load_synthea_ehr,
     main,
     parse_args,
@@ -444,6 +445,48 @@ def _write_cache(cache_dir: Path, tables: dict[str, pd.DataFrame]) -> None:
     cache_dir.mkdir(parents=True, exist_ok=True)
     for name, frame in tables.items():
         frame.to_csv(cache_dir / f"{name}.csv", index=False)
+
+
+class _RecordingConnection:
+    """Stands in for a Postgres connection: records each statement, and has only the tables given."""
+
+    def __init__(self, dialect: str, tables: set[str]):
+        self.dialect = type("Dialect", (), {"name": dialect})()
+        self.tables = tables
+        self.statements: list[str] = []
+
+    def execute(self, statement, params=None):
+        sql = str(statement)
+        self.statements.append(sql)
+        name = (params or {}).get("name")
+        return type("Result", (), {"scalar": lambda _self: name if name in self.tables else None})()
+
+
+def test_index_visit_references_indexes_both_unindexed_foreign_keys():
+    conn = _RecordingConnection("postgresql", {"omop.visit_occurrence", "omop.image_occurrence"})
+    index_visit_references(conn)
+    created = [s for s in conn.statements if s.startswith("CREATE INDEX")]
+    assert created == [
+        "CREATE INDEX IF NOT EXISTS idx_visit_occurrence_preceding_visit_occurrence_id"
+        " ON omop.visit_occurrence (preceding_visit_occurrence_id)",
+        "CREATE INDEX IF NOT EXISTS idx_image_occurrence_visit_occurrence_id"
+        " ON omop.image_occurrence (visit_occurrence_id)",
+    ]
+
+
+def test_index_visit_references_skips_a_table_the_trust_lacks():
+    conn = _RecordingConnection("postgresql", {"omop.visit_occurrence"})
+    index_visit_references(conn)
+    assert [s for s in conn.statements if s.startswith("CREATE INDEX")] == [
+        "CREATE INDEX IF NOT EXISTS idx_visit_occurrence_preceding_visit_occurrence_id"
+        " ON omop.visit_occurrence (preceding_visit_occurrence_id)"
+    ]
+
+
+def test_index_visit_references_does_nothing_off_postgres():
+    conn = _RecordingConnection("sqlite", {"omop.visit_occurrence", "omop.image_occurrence"})
+    index_visit_references(conn)
+    assert conn.statements == []
 
 
 class _FakeResponse:
