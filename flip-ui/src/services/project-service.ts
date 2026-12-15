@@ -62,6 +62,8 @@ export interface IProjectQuery {
     // excludes these: there's no cohort to build an imaging project against.
     emptyTrustIds: string[];
     totalCohort: number;
+    // Distinct patients behind totalCohort (FLIP#2582); null when not known.
+    totalSubjects?: number | null;
     created?: string | null;
     createdBy?: string | null;
 }

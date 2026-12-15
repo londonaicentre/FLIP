@@ -43,6 +43,7 @@ import { countOf,
     segmentsFor } from "@/components/AiChart/cohortTrusts";
 import { IResults } from "@/services/cohort-query-service";
 import { useSiteSettings } from "@/store/siteSettingsStore";
+import { chartUnit } from "@/utils/cohort-units";
 import { capatilizeString } from "@/utils/helpers";
 
 interface IAiCohortChartProps {
@@ -174,6 +175,13 @@ const tooltip = (params: ITooltipParams): string => {
         + row("All included trusts", fmt(all));
 };
 
+// Says what one count is: a patient for the patient charts, a study for the imaging ones (FLIP#2582).
+const subtitle = computed(() => {
+    const unit = chartUnit(props.data.name);
+
+    return unit ? `${capatilizeString(unit)} by trust` : "Count by trust";
+});
+
 const chartOptions = computed<ECOption>(() => {
     const dark = darkMode.value;
     const chrome = chartChrome(dark);
@@ -228,7 +236,7 @@ const chartOptions = computed<ECOption>(() => {
         aria: { enabled: true },
         title: {
             text: capatilizeString(props.data.name),
-            subtext: "Count by trust",
+            subtext: subtitle.value,
             left: 0,
             itemGap: 4,
             textStyle: {

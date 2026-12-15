@@ -601,7 +601,7 @@ sends, so adding a chart is a change on both sides.
 | Age Distribution, Sex Distribution | the cohort projects `person_id` | distinct subjects |
 | Ethnicity Distribution (`person.race_concept_id`) | the cohort projects `person_id` | distinct subjects |
 | Condition Distribution (body-system categories) | the cohort projects `person_id` | distinct subjects per category |
-| Modality Distribution, Body Site Distribution, Study Year Distribution | the cohort projects `accession_id` | distinct studies |
+| Modality Distribution, Body Site Distribution, Study Year Distribution | the cohort projects `accession_id` | distinct studies (accessions, not series) |
 | Studies Per Patient Distribution (`1`, `2-4`, `5-9`, `10+`) | the cohort projects `accession_id` | distinct subjects |
 
 There is no series per column of the query's result, and no column name of the result appears in
@@ -610,7 +610,8 @@ count of whatever the query computed, labelled with text the query chose. The re
 record count and the charts above, nothing else.
 
 Modality is counted in studies rather than people on purpose: it is a property of an imaging study,
-so one patient contributing a CT and an MR is one row in the age and sex charts and two here. The
+so one patient contributing a CT and an MR is one row in the age and sex charts and two here. It
+counts distinct accessions, so a three-series MR study is one MR, not three (FLIP#2582). The
 concept lookup is a LEFT JOIN falling back to the raw `modality_concept_id`, so a trust missing its
 OMOP vocabulary (FLIP#967) still gets an answer, just an unlabelled one. Every distribution but the
 condition chart passes through `make_other_category`, so buckets below the threshold group into
@@ -655,20 +656,33 @@ failing a response the route has already agreed to give.
 
 `/cohort` returns the cohort's record count and the fixed charts in [Cohort charts](#cohort-charts).
 A cohort covering fewer distinct subjects than `COHORT_QUERY_THRESHOLD`, including a genuine zero,
-is answered with `record_count=0`, no charts and `suppressed=true`, so the response cannot reveal
-that at least one patient matched. Above the floor the record count is exact, and each chart groups
-its own buckets below the floor into "Other (grouped)" (see [Cohort charts](#cohort-charts) for the
-secondary suppression that keeps them from being worked out by subtraction).
+is answered with `record_count=0`, `subject_count=0`, no charts and `suppressed=true`, so the
+response cannot reveal that at least one patient matched. Above the floor the record count is exact,
+`subject_count` is the number of distinct patients behind it (FLIP#2582; the age and sex charts
+already sum to it), and each chart groups its own buckets below the floor into "Other (grouped)"
+(see [Cohort charts](#cohort-charts) for the secondary suppression that keeps them from being worked
+out by subtraction).
 
-A query whose SELECT list provably exposes neither `person_id` nor `accession_id` can never be
-counted per subject, so it is refused before it runs, as an invalid query whose reason names the
-column to add (FLIP#1219). The hub shows that reason on the trust's row instead of a privacy
-refusal. It is decided from the query text alone (`require_subject_column`), never from the rows,
-so it answers the same for a query matching nothing as for one matching thousands, and the same
-whether or not a policy rule denies the project. Only a SELECT list of aliases and bare columns is
-judged: a star, or an item Postgres names itself (a cast, a function call, a scalar subquery),
-passes, and if the result then has no subject column the cohort is suppressed like a small one.
-That suppression is the backstop, and it also covers a count that could not be taken.
+Every cohort query returns `person_id` (FLIP#2582), beside `accession_id` for an imaging cohort. A
+query whose SELECT list provably has no `person_id` is refused before it runs, as an invalid query
+whose reason names the column to add (FLIP#1219). The hub shows that reason on the trust's row
+instead of a privacy refusal. It is decided from the query text alone (`require_subject_column`),
+never from the rows, so it answers the same for a query matching nothing as for one matching
+thousands, and the same whether or not a policy rule denies the project. Only a SELECT list of
+aliases and bare columns is judged: a star, or an item Postgres names itself (a cast, a function
+call, a scalar subquery), passes, and the result is then counted from `person_id`, else from
+`accession_id`, and suppressed like a small cohort when it has neither. That suppression is the
+backstop, and it also covers a count that could not be taken.
+
+An imaging cohort, one with `accession_id`, has one row per study (FLIP#2582). One that clears the
+threshold with an `accession_id` on more than one row is refused as an invalid query whose reason
+says how to collapse the series rows (`require_one_row_per_study`), so its record count is the study
+count the import pulls. A cohort without `accession_id` may repeat a `person_id`, one row per visit
+or measurement for a longitudinal cohort; its patients are `subject_count`, and the hub shows both.
+This check reads the rows, so it runs only once the cohort has cleared the threshold: a suppressed
+cohort is answered as suppressed whatever its shape, and the refusal says nothing about a cohort
+below the floor. A row with no accession is not judged. The snapshot route does not apply it: an
+approved cohort is frozen as it was approved.
 
 The route runs the submitted query before any approval, so its outputs are what bounds it: the
 record count, the charts, and a fixed error category. The record count and the charts still depend

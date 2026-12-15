@@ -45,6 +45,7 @@ from data_access_api.services.cohort import (
     get_records,
     get_statistics,
     keep_imaging_accessions,
+    require_one_row_per_study,
     require_subject_column,
     validate_query,
 )
@@ -320,10 +321,12 @@ def receive_cohort_query(query_input: CohortQueryInput) -> StatisticsResponse:
     Below-threshold results are privacy-suppressed: any count below the threshold —
     including a genuine zero — comes back as a normal ``StatisticsResponse`` with
     ``record_count=0``, empty ``data`` and ``suppressed=True``, *not* an HTTP error.
-    The threshold counts distinct subjects. A query whose SELECT list provably exposes neither
-    ``person_id`` nor ``accession_id`` is refused from its text before it runs, as an invalid query
-    naming the column to add (FLIP#1219); any other cohort whose subjects cannot be established is
-    suppressed like a small one. A true zero and a small below-threshold count are deliberately
+    The threshold counts distinct subjects. A query whose SELECT list provably has no ``person_id``
+    is refused from its text before it runs, as an invalid query naming the column to add
+    (FLIP#1219, FLIP#2582); any other cohort whose subjects cannot be established is suppressed like
+    a small one. A cohort that clears the threshold with more than one row per ``accession_id`` (or,
+    without that column, per ``person_id``) is refused as an invalid query too, so the record count
+    is a study or a patient count (FLIP#2582). A true zero and a small below-threshold count are deliberately
     indistinguishable so the response can't reveal that >=1 patient matched; the ``suppressed``
     flag only tells the hub/UI to show a "below-threshold" chip rather than a bare 0 (issue #519).
 
@@ -335,8 +338,8 @@ def receive_cohort_query(query_input: CohortQueryInput) -> StatisticsResponse:
         when the count is below ``COHORT_QUERY_THRESHOLD``.
 
     Raises:
-        HTTPException: 400 if the query is invalid or its SELECT list exposes no subject column, or
-            if there is an error during the execution of the query.
+        HTTPException: 400 if the query is invalid, its SELECT list has no ``person_id``, it repeats
+            a study or patient across rows, or if there is an error during the execution of the query.
     """
     logger.info("Received cohort query")
 
@@ -394,6 +397,11 @@ def receive_cohort_query(query_input: CohortQueryInput) -> StatisticsResponse:
         # The log names the class alone for the same reason.
         logger.error(f"Cohort statistics aggregation failed ({type(e).__name__})")
         raise HTTPException(status_code=500, detail="Statistics aggregation failed.")
+
+    if not results.suppressed:
+        # Only here, past the threshold: a refusal that read the rows of a small cohort would be the
+        # membership oracle suppression exists to close (#519). A suppressed cohort is not judged.
+        require_one_row_per_study(df)
 
     if results.suppressed:
         # A suppressed result is not kept, a zero and a small count alike. A cached zero would hide

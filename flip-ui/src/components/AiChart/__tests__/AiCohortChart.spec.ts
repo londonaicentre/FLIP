@@ -441,7 +441,7 @@ describe("AiCohortChart", () => {
         const { opts } = await lastOption();
 
         expect(opts.title.text).toBe("Sex Distribution");
-        expect(opts.title.subtext).toBe("Count by trust");
+        expect(opts.title.subtext).toBe("Patients by trust");
         expect(opts.xAxis.name).toBeUndefined();
     });
 

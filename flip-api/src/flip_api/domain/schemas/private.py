@@ -58,6 +58,10 @@ class OmopCohortResults(BaseModel):
     trust_id: UUID
     created: str
     record_count: int
+    # Distinct patients behind record_count (FLIP#2582); 0 when suppressed. None from a trust that
+    # predates the field. The two differ for an imaging cohort (one row per study) and a tabular
+    # cohort with one row per visit.
+    subject_count: int | None = None
     data: list[OmopData]
     # Populated by trust-api when the cohort query fails (data-access-api error,
     # decryption failure, etc.). When set, the hub records the trust as errored
@@ -230,6 +234,8 @@ class TrainingLog(BaseModel):
 
 class TrustSpecificData(BaseModel):  # Parsed from query_result.data JSON string
     record_count: int
+    # See OmopCohortResults.subject_count; None in a row stored before it existed.
+    subject_count: int | None = None
     data: list[OmopData]
     error: str | None = None
     # Kept for an ``invalid_query`` error only; see OmopCohortResults.error_detail.
@@ -252,6 +258,10 @@ class AggregatedFieldResult(BaseModel):
 
 class AggregatedCohortStats(BaseModel):  # Stored as JSON in query_stats.stats
     record_count: int
+    # Distinct patients across the trusts that answered (FLIP#2582). None when a trust that
+    # answered with rows did not report its patient count (it predates the field), since a sum
+    # missing that trust would undercount.
+    subject_count: int | None = None
     trusts_results: list[AggregatedFieldResult]
     # trust_id (str) -> record_count for trusts that responded successfully.
     # Distinguishes "responded with 0 (privacy-suppressed)" from "never

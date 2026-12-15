@@ -50,7 +50,11 @@ observation_value AS (
     GROUP BY
         fo.image_occurrence_id
 )
+-- One row per study. person_id is what gives the project page its age and sex charts: a trust
+-- draws them only for a cohort that returns it (the app ignores the column).
 SELECT
+    -- subject
+    io.person_id,
     -- image occurrence
     io.accession_id,
     io.image_occurrence_date AS "Image date",
