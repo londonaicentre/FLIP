@@ -17,6 +17,7 @@ from fastapi import FastAPI
 from log_config import LoggingMiddleware
 
 from data_access_api.config import get_policy, get_settings
+from data_access_api.db.backend import get_backend
 from data_access_api.policy import describe_policy
 from data_access_api.routers.cohort import read_router as cohort_read_router
 from data_access_api.routers.cohort import write_router as cohort_write_router
@@ -32,6 +33,10 @@ from data_access_api.utils.logger import logger
 # INFO so a trust running at TRUST_LOG_LEVEL=WARNING still prints it — without it
 # reload-governance would report an image that ignores the document.
 logger.warning(describe_policy(get_policy(), floor=get_settings().COHORT_QUERY_THRESHOLD))
+
+# Read and validate the OMOP backend's settings now, so a kit missing one stops the service at
+# start-up, naming the setting, rather than failing the first cohort query.
+get_backend()
 
 
 @asynccontextmanager

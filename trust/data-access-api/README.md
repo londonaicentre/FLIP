@@ -55,7 +55,7 @@ It requires the [OMOP database](../omop-db/) to be running and populated with da
 
 ## Configuration
 
-Key environment variables. Most come from the trust kit file — template at [`../.env.example`](../.env.example), copied per trust to `trust/.env.<CODE>.<env>` — but `OMOP_DB_SERVICE_NAME` is an internal-topology constant with a default in `data_access_api/config.py` (`"omop-db"`); it is deliberately absent from the kit template and must not be injected.
+Key environment variables. Most come from the trust kit file — template at [`../.env.example`](../.env.example), copied per trust to `trust/.env.<CODE>.<env>` — but `OMOP_DB_SERVICE_NAME` is an internal-topology constant with a default in `data_access_api/db/backend.py` (`"omop-db"`); it is deliberately absent from the kit template and must not be injected.
 
 | Variable | Description |
 | --- | --- |
@@ -69,11 +69,9 @@ Key environment variables. Most come from the trust kit file — template at [`.
 | `SNOWFLAKE_HOST` | Hostname SPCS injects inside a container service; unset off SPCS |
 | `SNOWFLAKE_WAREHOUSE` | Warehouse the cohort query runs on |
 | `SNOWFLAKE_DATABASE` | Database holding the OMOP schema (`FLIP_TRUST_<CODE>`) |
-| `SNOWFLAKE_SCHEMA` | Schema holding the OMOP CDM tables (default `OMOP`) |
 | `SNOWFLAKE_ROLE` | Read-only role to run as (`FLIP_<CODE>_OMOP_READER`) |
 | `SNOWFLAKE_USER` | Service user for key-pair auth; unset on SPCS, where the token carries the identity |
-| `SNOWFLAKE_PRIVATE_KEY_FILE` | PKCS#8 PEM private key for key-pair auth, as a path in the container. In a kit file it is the key's path on the trust host (Compose) or on the machine that runs the deploy (Helm), and the deployment mounts it. Unset on SPCS |
-| `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE` | Passphrase for an encrypted private key. Optional |
+| `SNOWFLAKE_PRIVATE_KEY_FILE` | Unencrypted PKCS#8 PEM private key for key-pair auth, as a path in the container; when set, the service signs in with it, otherwise with the SPCS token. In a kit file it is the key's path on the trust host (Compose) or on the machine that runs the deploy (Helm), and the deployment mounts it. Unset on SPCS |
 | `SNOWFLAKE_TOKEN_FILE` | SPCS OAuth token path (default `/snowflake/session/token`) |
 | `AES_KEY_BASE64` | AES-256 key shared with the hub, used to open the AES-256-GCM-enveloped project identifiers the FL client forwards (FLIP#1179). Must be byte-identical to the hub's and to trust-api's; a mismatch fails closed |
 | `TRUST_INTERNAL_SERVICE_KEY_HEADER` | Header name for trust-internal service auth (default `X-Trust-Internal-Service-Key`) |
@@ -90,8 +88,12 @@ Key environment variables. Most come from the trust kit file — template at [`.
 ### OMOP backends (FLIP#13)
 
 A trust's OMOP is read through one configured backend (`data_access_api/db/backend.py`), selected by the
-`OMOP_BACKEND` environment variable of this service; the hub is not involved. The engine is built on
-**first use**, not at import, so the backend is a deployment decision rather than an import-time one.
+`OMOP_BACKEND` environment variable of this service; the hub is not involved. Each backend is a settings
+model that reads its own variables from the table above (`*POSTGRES*` and `OMOP_DB_*`, or `SNOWFLAKE_*`).
+The service builds it once at start-up, so a missing or empty setting stops the service with that setting's
+name; the engine itself is built on first use. Snowflake tables are always read from the schema `OMOP`,
+the one name the cohort validator admits. The connector reads the key file or the SPCS token file itself,
+on every new session, so a token SPCS rotates is picked up without a restart.
 
 Every node shape sets it from the kit. The SPCS service spec (`trust/deploy/snowflake/spec_templates.py`)
 derives it and the `SNOWFLAKE_*` variables from the trust's object names. On Compose, `trust/Makefile` adds

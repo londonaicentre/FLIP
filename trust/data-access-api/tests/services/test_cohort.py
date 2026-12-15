@@ -23,8 +23,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlglot import exp
 
-from data_access_api.db import backend as backend_module
-from data_access_api.db.backend import SnowflakeOmopBackend, get_backend
+from data_access_api.db.backend import get_backend
 from data_access_api.routers.schema import CohortQueryInput
 from data_access_api.services.cohort import (
     _ALLOWED_FUNCTION_NODES,
@@ -49,7 +48,7 @@ from data_access_api.services.cohort import (
     verify_cardinality,
 )
 from data_access_api.services.query_cache import clear_cache
-from tests.db.test_backend import snowflake_settings
+from tests.db.test_backend import make_snowflake
 
 
 @pytest.fixture(autouse=True)
@@ -1324,15 +1323,14 @@ def test_validate_query_refuses_what_the_generator_drops():
 def test_a_translated_emit_is_checked_by_its_tokens():
     """Where the emit is a translation, a string that left its quotes changes the token stream."""
     tree = sqlglot.parse_one("SELECT person_id FROM omop.person WHERE person_source_value = 'a'", read="postgres")
-    with patch.object(backend_module, "get_settings", return_value=snowflake_settings()):
-        backend = SnowflakeOmopBackend()
-        _check_emitted(tree, "SELECT person_id FROM omop.person WHERE person_source_value = 'a'", backend)
-        with pytest.raises(HTTPException, match="Could not validate query"):
-            _check_emitted(
-                tree,
-                "SELECT person_id FROM omop.person WHERE person_source_value = 'a' OR 1 = (SELECT 1) OR '' = ''",
-                backend,
-            )
+    backend = make_snowflake()
+    _check_emitted(tree, "SELECT person_id FROM omop.person WHERE person_source_value = 'a'", backend)
+    with pytest.raises(HTTPException, match="Could not validate query"):
+        _check_emitted(
+            tree,
+            "SELECT person_id FROM omop.person WHERE person_source_value = 'a' OR 1 = (SELECT 1) OR '' = ''",
+            backend,
+        )
 
 
 # Type allowlist: every type a query names is an ordinary scalar.

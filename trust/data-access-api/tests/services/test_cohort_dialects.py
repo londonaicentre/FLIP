@@ -32,11 +32,10 @@ from sqlalchemy.exc import DBAPIError
 from sqlglot.dialects.postgres import Postgres
 from sqlglot.tokens import TokenType
 
-from data_access_api.db import backend as backend_module
-from data_access_api.db.backend import PostgresOmopBackend, SnowflakeOmopBackend
+from data_access_api.db.backend import PostgresOmopBackend
 from data_access_api.services import cohort as cohort_service
 from data_access_api.services.cohort import validate_query
-from tests.db.test_backend import snowflake_settings
+from tests.db.test_backend import make_snowflake
 
 BACKENDS = ["postgres", "snowflake"]
 
@@ -49,8 +48,7 @@ def backend(request):
             yield request.param
         return
     with (
-        patch.object(backend_module, "get_settings", return_value=snowflake_settings()),
-        patch.object(cohort_service, "get_backend", return_value=SnowflakeOmopBackend()),
+        patch.object(cohort_service, "get_backend", return_value=make_snowflake()),
     ):
         yield request.param
 
@@ -59,8 +57,7 @@ def backend(request):
 def snowflake():
     """Run the test body on the Snowflake backend only."""
     with (
-        patch.object(backend_module, "get_settings", return_value=snowflake_settings()),
-        patch.object(cohort_service, "get_backend", return_value=SnowflakeOmopBackend()),
+        patch.object(cohort_service, "get_backend", return_value=make_snowflake()),
     ):
         yield
 
@@ -153,8 +150,7 @@ def test_only_survives_on_postgres_and_is_refused_where_it_cannot_be_read_back()
     with patch.object(cohort_service, "get_backend", return_value=PostgresOmopBackend()):
         assert validate_query(query) == query
     with (
-        patch.object(backend_module, "get_settings", return_value=snowflake_settings()),
-        patch.object(cohort_service, "get_backend", return_value=SnowflakeOmopBackend()),
+        patch.object(cohort_service, "get_backend", return_value=make_snowflake()),
     ):
         with pytest.raises(HTTPException, match="Could not validate query"):
             validate_query(query)

@@ -147,7 +147,6 @@ GRANT SELECT ON FUTURE VIEWS IN SCHEMA IDENTIFIER($omop_schema) TO ROLE IDENTIFI
 --   SNOWFLAKE_ROLE=FLIP_GSTT_OMOP_READER
 --   SNOWFLAKE_WAREHOUSE=FLIP_GSTT_WH
 --   SNOWFLAKE_DATABASE=FLIP_TRUST_GSTT
---   SNOWFLAKE_SCHEMA=OMOP
 --   SNOWFLAKE_PRIVATE_KEY_FILE=/run/secrets/snowflake_key.pem
 
 -- ── 6. Verify ────────────────────────────────────────────────────────────────────────
