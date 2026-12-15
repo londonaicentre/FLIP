@@ -46,6 +46,8 @@ MAIN_USER_PROFILES = {
     DEMO_TRUST_ADMIN_EMAIL: ("Demo Trust Admin", "London AI Centre"),
 }
 
+DEMO_EMAILS = frozenset({DEMO_RESEARCHER_EMAIL, DEMO_ADMIN_EMAIL, DEMO_TRUST_ADMIN_EMAIL})
+
 
 def ensure_user_and_role(
     idp: IdentityProvider,
@@ -75,7 +77,9 @@ def ensure_user_and_role(
     try:
         user = idp.get_user(email=email)
     except UserNotFoundError:
-        logger.warning(
+        # The demo identities exist only where create_demo_users.py made them, so their absence is normal.
+        log = logger.info if email in DEMO_EMAILS else logger.warning
+        log(
             "Skipping seed user %s with role %s because the user does not exist in the identity provider.",
             email,
             role_ref.name,

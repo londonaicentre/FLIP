@@ -97,7 +97,7 @@ class EmailTemplateTester:
             # Cognito placeholders
             "{username}": self.test_user.username,
             "{####}": self.test_user.verification_code,
-            "{flip_alb_subdomain}": self.test_user.subdomain,
+            "{hub_domain}": self.test_user.subdomain,
             "{reset_link}": self.test_user.reset_link,
             # Cognito link-based placeholder: {## Link Text ##} becomes <a href="reset-url">Link Text</a>
             "{## Reset Password ##}": (

@@ -90,19 +90,19 @@ its Control API (`SUPERLINK_ADDRESS`, port 8000), and returns:
 - `{"status": "RUNNING"}` when it answers 200
 - `{"status": "STOPPED"}` otherwise
 
-The register node endpoint accepts a JSON body `{"name": "<trust_name>", "node_id": "<flower_node_id>"}`
-and stores the mapping in memory. SuperNodes call this at startup so that `check_client_status`
-can resolve Flower node IDs to human-readable trust names.
+fl-api keeps a Flower node ID → trust name map in memory, taken from the supervisor's reply to each reset
+(each registered slot's node ID), so that `check_client_status` can resolve node IDs to trust names. An
+unsupervised net (`FLOWER_SUPERVISOR_DISABLED=1`) has no map, and reports no trust as connected.
 
 The client status endpoint queries the SuperLink Control API via
-`flwr federation list --federation @none/default local --format json` and uses the
-registered node mappings to return one item per trust:
+`flwr federation list --federation @none/default local --format json` and uses that map to return one
+item per trust:
 
 - `{"name": "<target>", "status": "CONNECTED"}` when the node is online
 - `{"name": "<target>", "status": "DISCONNECTED"}` otherwise
 - `{"name": "<target>", "status": "NOT_IN_RUN"}` during a run, for a trust the run did not select
 
-If `targets` are omitted, all registered trust names are returned.
+If `targets` are omitted, every trust in the map is returned (and, during a run, every trust the run did not select).
 
 ## Environment variables
 

@@ -125,7 +125,7 @@ The trust goes onto the cluster from the hub admin's kit tarball (see [Joining a
 ```bash
 make join       TARBALL=<flip-trust-kit-…tar.gz> KIT=<CODE> HUB=<env>   # MOCK_PACS=1 on a test node
 make selftest
-make deploy     KIT=<CODE> HUB=<env>      # redeploy or upgrade from the installed kit
+make deploy     KIT=<CODE> HUB=<env>      # redeploy from the installed kit (release upgrades: trust/deploy/helm upgrade-trust-k8s)
 make clear-jobs                            # delete dcm2niix Jobs created before the conversion cap (asks first)
 ```
 

@@ -7,6 +7,7 @@ built on the templates in `fl-apps/`; the images they run on are built from
 | Path | Purpose |
 |------|---------|
 | `nvflare/image_*` | FLARE imaging tutorials — all Client-API apps |
+| `nvflare/image_inference/totalsegmentator_inference` | FLARE-only tutorial of the `inference` job type: TotalSegmentator on CT, masks stored on each scan. No checkpoint and no labels. Runs in the flip-utils environment with the `segmentation` extra, on weights staged by `make download-weights` |
 | `nvflare/tabular_classification` | FLARE tabular (OMOP-only) EHR risk-prediction tutorial |
 | `nvflare/tabular_causal_discovery` | FLARE tabular (OMOP-only) biomarker causal-discovery tutorial: bootstrapped FCI federated through the ordinary FedAvg job (`federated_fci.py` — pooled sufficient statistics, or FedPC-style layer voting); the cohort is real ADNI data the user obtains under their own licence and converts with `datasets/ad_biomarkers/make_adni_cohort.py` (`convert-adni-cohort`) — ADNI is access-controlled, so the repo ships the converter, never rows |
 | `flower/{image_classification/xray_classification,image_segmentation/{3d_spleen_segmentation,3d_prostate_segmentation},image_evaluation/3d_spleen_segmentation_evaluation}` | Flower imaging tutorials (prostate: nnU-Net-planned DynUNet on PI-CAI, three scans per study, masks as enrichment — `prepare-prostate-local-data` for the simulator) |
@@ -52,15 +53,15 @@ the simulator, and `sim-tutorial` is an alias for `run-tutorial`. On Flower that
 a local SuperLink flwr starts itself (`flower/sim-tutorial.sh`: no SuperLink container, no
 SuperNodes, no fl-api, no Docker). On both backends the FL images, the fl-api submit path and
 SuperNode registration are exercised by `make e2e_smoke` on the dev stack (FLIP#1435);
-`fl-services/flower`'s `make up` / `make submit` runs the Flower containers by hand. The app code is identical either way — site identity comes from
-`context.node_config`'s `partition-id`, falling back to the `SUPERNODE_NAME` a container sets
+`fl-services/flower`'s `make up` / `make submit` runs the Flower containers by hand. The app code is identical either way — site identity is the
+`SUPERNODE_NAME` a container sets, falling back to `context.node_config`'s `partition-id`
 (`flip.flower.identity`). Under `LOCAL_DEV` both paths hand every client the same
 `DEV_DATAFRAME`, so `partition_cohort` slices it per site; deployed, each trust's
 data-access-api already serves its own cohort and no partitioning happens. The one thing the
 Flower simulator supplies in place of fl-api's submit step is the evaluation tutorial's
 checkpoint: `sim-tutorial.sh` passes `--run-config` pointing `flip-job-dir` at
 `fl-tutorials/data/model_checkpoints` (fetched by `download-spleen-checkpoint`, part of
-`download-spleen-data`) and `checkpoint` at `model.pt`, so
+`download-spleen-data`) and `checkpoint` at `model.safetensors`, so
 `make -C fl-tutorials sim-tutorial TUTORIAL=3d_spleen_segmentation_evaluation FL_BACKEND=flower`
 runs unchanged app code too. The wrapper's exit status is the **run's** — it reads the run id off
 the stream and asks the SuperLink (`flwr ls`) for the terminal status, because `flwr run --stream`
@@ -115,7 +116,7 @@ make -C fl-tutorials download-brain-mri-msd-raw     # brain_mri: the same chain,
 chain from a public MSD download; their DICOM sets are **regenerated locally and never
 published** (MSD is open data) — the converters are deterministic (`datasets/utils/dicom_writer.py`,
 every UID and identity a function of the case id), so the regenerated tree reproduces byte-for-byte
-and only the OMOP tables + `source/dicom_metadata.csv` go to `aicentreflip/trust-data`; a trust is
+and only the OMOP tables + `source/dicom_metadata.csv` go to `londonaicentre/trust-data`; a trust is
 seeded from the local tree (`seed-<dataset> KIT=`, both halves local, which also lets a pull be proven
 before a data version is tagged). **cxr carries only the OMOP conversion** — the synthetic chest X-rays,
 their DICOM write and their metadata extraction live in the private `londonaicentre/xraycat` repo, so
@@ -125,7 +126,7 @@ as a seedable project: its metadata table is built from the downloaded DICOMs an
 is published with three required tags filled (`prepare-arkplus-dicom`), and `source_trust` is the
 dataset's own site (`site1` → 1, `site2` → 2), a non-IID split by design — see `datasets/arkplus/README.md`.
 
-See `fl-tutorials/datasets/README.md` ("OMOP mock-data generation") for all three chains, the shared
+See `fl-tutorials/datasets/README.md` ("OMOP mock-data generation") for every chain, the shared
 contract in `datasets/utils/`, and the `download-<dataset>-msd-raw` regeneration-path first step.
 
 ## End-to-end on the platform

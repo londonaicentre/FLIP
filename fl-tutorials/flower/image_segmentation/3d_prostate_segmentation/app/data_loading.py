@@ -18,10 +18,10 @@ from logging import INFO, WARNING
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import torch
 from flip import FLIP
 from flip.constants import ResourceType
+from flip.flower.identity import SPLIT_NAMES, accession_key, cohort_splits
 from flip.studies import StudyFetcher
 from flwr.common import log
 from monai.data import Dataset
@@ -134,6 +134,11 @@ class FLIP_BASE:
     ) -> list[dict[str, Any]] | tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """Return train/val (or test) datalists of `{IMAGE_KEY, WHOLE_GLAND_KEY, PZ_TZ_KEY}` paths.
 
+        Every accession's split is fixed before anything is fetched, by patient
+        (`flip.flower.identity.cohort_splits`); a skipped study is dropped from its own split.
+        Splitting the cases that survived the fetch would let one skipped study move other cases,
+        and a test case could be trained on (FLIP#1407).
+
         Args:
             modality: Which of the study's three scans (`t2w`, `adc`, `hbv`) to train on. query.sql
                 returns one row per series under one shared `accession_id`, so each study is pulled
@@ -148,7 +153,9 @@ class FLIP_BASE:
         if self.dataframe is None:
             raise RuntimeError("FLIP_BASE.dataframe not populated; call fetch_dataframe() first.")
 
-        datalist = []
+        split_of = cohort_splits(self.dataframe, val_split, test_split, seed=SEED)
+        datalists: dict[str, list[dict[str, Any]]] = {name: [] for name in SPLIT_NAMES}
+        usable: set[str] = set()
         # We only skip a study when the problem is with that study: imaging-api returns 404 for it
         # (StudyFetcher), it has no input NIfTI, or its masks are missing. Any other error (wrong trust
         # key, a 5xx, a timeout, a full disk) is raised as is, so the user sees the real cause.
@@ -178,7 +185,8 @@ class FLIP_BASE:
                 first_skip = first_skip or FileNotFoundError(f"missing masks for {accession_id}: {missing}")
                 continue
 
-            datalist.append(
+            usable.add(accession_key(accession_id))
+            datalists[split_of[accession_key(accession_id)]].append(
                 {
                     IMAGE_KEY: image_path,
                     WHOLE_GLAND_KEY: whole_gland_path,
@@ -189,8 +197,18 @@ class FLIP_BASE:
 
         self.fetcher.check()
         counts = ", ".join(f"{len(ids)} {reason}" for reason, ids in skipped.items() if ids) or "none"
-        log(INFO, f"Dataset ready: {len(datalist)} of {len(accession_ids)} case(s); skipped: {counts}")
-        if not datalist:
+        skipped_in = {
+            name: sum(1 for accession, split in split_of.items() if split == name and accession not in usable)
+            for name in SPLIT_NAMES
+        }
+        per_split = ", ".join(f"{name}={len(datalists[name])}" for name in SPLIT_NAMES)
+        skipped_per_split = ", ".join(f"{name}={skipped_in[name]}" for name in SPLIT_NAMES)
+        log(
+            INFO,
+            f"Dataset ready: {len(usable)} of {len(accession_ids)} case(s) ({per_split}); "
+            f"skipped: {counts} ({skipped_per_split})",
+        )
+        if not usable:
             hints = []
             if skipped["not_found"]:
                 hints.append(f"{len(skipped['not_found'])} not found in XNAT — has the image pull finished?")
@@ -207,21 +225,9 @@ class FLIP_BASE:
                 f"No usable cases across {len(accession_ids)} accession(s): " + " ".join(hints)
             ) from first_skip
 
-        n_total = len(datalist)
-        n_test = int(test_split * n_total)
-        n_val = int(val_split * n_total)
-        n_train = n_total - n_val - n_test
-
-        rng = np.random.default_rng(seed=SEED)
-        rng.shuffle(datalist)
-
-        train_datalist = datalist[:n_train]
-        val_datalist = datalist[n_train : n_train + n_val]
-        test_datalist = datalist[n_train + n_val :]
-
         if is_test:
-            return test_datalist
-        return train_datalist, val_datalist
+            return datalists["test"]
+        return datalists["train"], datalists["val"]
 
 
 def build_dataset(

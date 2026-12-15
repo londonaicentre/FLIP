@@ -27,7 +27,7 @@ import m1Config from "./data/m1_config.json";
 import m1Files from "./data/m1_files.json";
 import m1Logs from "./data/m1_logs.json";
 import m1Metrics from "./data/m1_metrics.json";
-import m1Step from "./data/m1_step.json";
+import m1Model from "./data/m1_model.json";
 import models from "./data/models.json";
 import project from "./data/project.json";
 
@@ -40,8 +40,8 @@ export const EHR_RISK: DemoProject = {
     cohortSnapshots,
     imageStatus,
     modelFixtures: {
-        [m1Step.modelId]: {
-            step: m1Step,
+        [m1Model.modelId]: {
+            model: m1Model,
             config: m1Config,
             metrics: m1Metrics,
             logs: m1Logs,

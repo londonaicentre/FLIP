@@ -34,7 +34,18 @@ class Results(BaseModel):
 # when a result is received, aggregated or read, so a series named after a column of the query's
 # result, from a trust on an older release or a row stored by one, is not shown. Adding a chart
 # means adding its name here and at the trust.
-COHORT_SERIES_NAMES: frozenset[str] = frozenset({"Age Distribution", "Sex Distribution", "Modality Distribution"})
+COHORT_SERIES_NAMES: frozenset[str] = frozenset(
+    {
+        "Age Distribution",
+        "Sex Distribution",
+        "Ethnicity Distribution",
+        "Condition Distribution",
+        "Modality Distribution",
+        "Body Site Distribution",
+        "Study Year Distribution",
+        "Studies Per Patient Distribution",
+    }
+)
 
 
 class OmopData(BaseModel):
@@ -254,13 +265,6 @@ class AggregatedCohortStats(BaseModel):  # Stored as JSON in query_stats.stats
     # list tells the UI to render a "suppressed" chip instead of a literal 0 that
     # would read as "no data available". See issue #519.
     trust_suppressed: list[str] = Field(default_factory=list)
-
-
-# Helper structure for data fetched from DB for aggregation
-class FetchedAggregationData(BaseModel):
-    trust_name: list[str]
-    trust_id: list[str]
-    data: list[str]  # List of JSON strings, each is a TrustSpecificData
 
 
 class TrustTaskResponse(BaseModel):

@@ -220,9 +220,13 @@ Fetching the FLIP DataFrame
 ===========================
 
 Fetch the cohort DataFrame once, before the round loop, with ``flip.get_dataframe``. The call runs the project's
-saved cohort query (see :ref:`create-cohort-query`) and returns a pandas ``DataFrame`` with at least an
-``accession_id`` column, plus whatever other columns your SQL ``SELECT`` returns. The X-ray tutorial's
-``query.sql`` returns its OMOP labels this way.
+saved cohort query (see :ref:`create-cohort-query`) and returns a pandas ``DataFrame`` with the columns your SQL
+``SELECT`` returns. Which identifier it must include depends on the project:
+
+- **Imaging project**: ``accession_id``, one row per study, which you then use to fetch the images (below). The
+  X-ray tutorial's ``query.sql`` returns its OMOP labels beside it this way.
+- **Health-records project** (imaging turned off): ``person_id``, one row per person, with your features and label
+  as columns. The type 2 diabetes tutorial (:doc:`health-records-quickstart`) works this way and fetches no images.
 
 .. code-block:: python
 
@@ -233,6 +237,18 @@ saved cohort query (see :ref:`create-cohort-query`) and returns a pandas ``DataF
    dataframe = flip.get_dataframe(args.project_id, load_query())
    if "accession_id" not in dataframe.columns:
        raise ValueError("The dataframe must contain 'accession_id' column.")
+
+For a health-records project, check for ``person_id`` and your own columns instead, and train on the rows
+themselves:
+
+.. code-block:: python
+
+   dataframe = flip.get_dataframe(args.project_id, load_query())
+   missing = {"person_id", *config["FEATURES"], config["LABEL_COLUMN"]} - set(dataframe.columns)
+   if missing:
+       raise ValueError(f"The cohort query did not return {sorted(missing)}.")
+   features = dataframe[config["FEATURES"]]
+   labels = dataframe[config["LABEL_COLUMN"]]
 
 ``FLIP()`` picks up its connection details from the Trust's environment, so no configuration is needed. In local
 development (``LOCAL_DEV``) the call ignores ``project_id`` and ``query`` and reads the CSV named by
@@ -717,9 +733,16 @@ API shape and change only what the script returns:
   differs. Upload the same three files.
 - ``evaluation`` — no training. Upload ``evaluator.py``, ``models.py`` and ``config.json``, and list the checkpoints
   to evaluate under ``models`` in ``config.json`` (each entry names a ``checkpoint`` file you upload with the app).
-  The script handles ``flare.is_evaluate()`` only and returns aggregate metrics with
+  Prefer ``.safetensors`` for those files, which loading cannot run code from; a PyTorch file (``.pt``) is loaded
+  weights-only. The script handles ``flare.is_evaluate()`` only and returns aggregate metrics with
   ``flare.send(flare.FLModel(metrics={...}))`` — never per-patient values. Reference:
   ``fl-tutorials/nvflare/image_evaluation/3d_spleen_segmentation_evaluation/``.
+- ``inference`` — no training and no labels. Upload ``inference.py`` and ``config.json``; there is no
+  ``models.py``. A ``models`` entry in ``config.json`` may be empty (``{}``) when the Trust's FL client image
+  already holds the model. The script handles ``flare.is_evaluate()`` only and replies with aggregate metrics,
+  such as counts. The job is built with the inference recipe (``FlipInferenceRecipe``). Reference:
+  ``fl-tutorials/nvflare/image_inference/totalsegmentator_inference/``. It imports TotalSegmentator inside the
+  function that uses it, because FLARE also loads app files on the server, whose image does not have it.
 
 :ref:`fl-required-files` is the authoritative list of required files per job type.
 
@@ -742,7 +765,7 @@ Common pitfalls
 - ``BEST_MODEL_METRIC`` **with one round.** Selection skips round 0, so FLIP refuses the job at Initiate Training
   (after your files have uploaded cleanly). Use ``GLOBAL_ROUNDS >= 2``, or drop the key.
 - **Missing** ``ResourceType`` **or labels.** If a Trust lacks the requested resource type for an accession,
-  ``get_by_accession_number`` raises — skip that accession. If *no* accession yields a sample, raise an error that
+  ``StudyFetcher.fetch`` returns ``None`` — skip that accession. If *no* accession yields a sample, raise an error that
   points at the data-enrichment step rather than letting the DataLoader fail on ``num_samples=0``.
 - **Uploading FLARE config files.** ``config_fed_server.json``, ``config_fed_client.json`` and ``job.py`` are
   ignored on the platform; the template's copies are used. Only the files in ``app_files/`` matter. The exception is

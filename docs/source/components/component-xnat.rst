@@ -236,10 +236,11 @@ The images do not need dates, times or patient characteristics, because OMOP hol
 its OMOP row through the accession number it asked the imaging API for, never through the DICOM headers.
 
 **Archived file names.** XNAT's default file name starts with the original Study Instance UID, read from the header
-before anonymisation, and the FL client receives those names. FLIP instead names each file from the series number,
-the instance number and a hash of the SOP Class and Instance UIDs. So
-``<original Study Instance UID>-602172-1-1a8m7ai.dcm`` is archived as ``602172-1-1a8m7ai.dcm``. Files archived before
-FLIP changed the naming keep their old names.
+before anonymisation, and the FL client receives those names. FLIP instead names each file from two hashes over the
+SOP Instance UID, one with the Instance Number and one with the SOP Class UID, so no header text reaches a file name:
+``<original Study Instance UID>-602172-1-1a8m7ai.dcm`` is archived as, for example, ``1uowqvu-1fvsllr.dcm``. Files
+archived under an earlier naming keep their names until their study is sent again: XNAT matches each instance by SOP
+Instance UID and replaces the file under the new name.
 
 Limits of the profile
 ^^^^^^^^^^^^^^^^^^^^^
@@ -336,8 +337,8 @@ from the repo root on the trust host:
 
 .. code-block:: shell
 
-   make -C trust reconvert-nifti KIT=<CODE>             # report what would be converted
-   make -C trust reconvert-nifti KIT=<CODE> LAUNCH=1    # convert them
+   make -C trust reconvert-nifti KIT=<CODE> HUB=<env>             # report what would be converted
+   make -C trust reconvert-nifti KIT=<CODE> HUB=<env> LAUNCH=1    # convert them
 
 See :ref:`ts-k8s-nifti-backlog` for what it selects and its options.
 
@@ -380,9 +381,6 @@ handle one of its rows. Setup uses these XNAT endpoints:
     * - Method
       - Endpoint
       - Description
-    * - GET
-      - ``/xapi/anonymize/default``
-      - Gets XNAT's stock anonymisation script
     * - PUT
       - ``/xapi/anonymize/site``
       - Sets the site-wide anonymisation script

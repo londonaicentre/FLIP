@@ -128,7 +128,7 @@ def test_list_projects_returns_only_undeleted(session, project_payload, user_fac
 
     delete_project(deleted_id, creator_id, session)
 
-    live = session.exec(select(Projects).where(Projects.deleted.is_(False))).all()  # type: ignore[attr-defined]
+    live = session.exec(select(Projects).where(Projects.deleted.is_(False))).all()
     live_names = {p.name for p in live}
     assert project_payload.name in live_names
     assert "ToDelete" not in live_names

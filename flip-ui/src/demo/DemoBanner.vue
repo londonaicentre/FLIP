@@ -49,4 +49,3 @@ const captureWindow = EARLIEST_CAPTURE_DATE === LATEST_CAPTURE_DATE
     ? asDate(LATEST_CAPTURE_DATE)
     : `between ${asDate(EARLIEST_CAPTURE_DATE)} and ${asDate(LATEST_CAPTURE_DATE)}`;
 </script>
-

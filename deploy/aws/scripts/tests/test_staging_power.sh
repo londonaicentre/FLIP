@@ -666,7 +666,7 @@ unset WAIT_SECONDS
 export WAIT_POLL_SECONDS=0
 
 # A describe that fails part way through a wait ends the run at once. Inside
-# `if probe`, `set -e` is off, so it used to read as "not ready" and poll on to
+# `if probe`, `set -e` is off, so it would read as "not ready" and poll on to
 # the deadline.
 up_world
 stag_env
@@ -752,8 +752,8 @@ unset STUB_FAIL_ON
 # ---------------------------------------------------------------------------
 section "the stop summary reports what actually happened"
 # ---------------------------------------------------------------------------
-# It used to hard-code one row per resource reading "stopped", so a stop that
-# left RDS up still rendered a fully stopped estate.
+# A summary that hard-coded one row per resource reading "stopped" would render a
+# stop that left RDS up as a fully stopped estate.
 summary_run() {
     AWS_CALL_LOG="${TEST_ROOT}/calls-summary-${RANDOM}.log"
     export AWS_CALL_LOG

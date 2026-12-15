@@ -50,10 +50,10 @@ from kitfile import is_placeholder
 from naming import Names, fl_client_image
 
 #: Secret object -> container environment variable, per service. This is the contract's
-#: least-privilege map, and the spec guards assert it exactly: the fl-client gets the
-#: trust-internal key and nothing else, because holding AES_KEY_BASE64 would let
-#: researcher training code pass data-access-api's cohort-admin gate and rewrite or
-#: delete an approved cohort (trust/AGENTS.md, FLIP#857).
+#: least-privilege map, and the spec guards assert it exactly: the fl-client runs
+#: researcher training code, so it gets only the derived fl-client key, which opens its
+#: job's routes and not the snapshot routes that define an approved cohort, and no
+#: AES_KEY_BASE64 (trust/AGENTS.md, FLIP#857).
 SECRET_MAP: dict[str, dict[str, str]] = {
     "trust-api": {
         "TRUST_API_KEY": "TRUST_API_KEY",  # pragma: allowlist secret
@@ -70,7 +70,7 @@ SECRET_MAP: dict[str, dict[str, str]] = {
         "XNAT_SERVICE_PASSWORD": "XNAT_SERVICE_PASSWORD",  # pragma: allowlist secret
     },
     "fl-client": {
-        "TRUST_INTERNAL_SERVICE_KEY": "TRUST_INTERNAL_SERVICE_KEY",  # pragma: allowlist secret
+        "TRUST_FL_CLIENT_KEY": "TRUST_INTERNAL_SERVICE_KEY",  # pragma: allowlist secret
     },
     "xnat-web": {
         "XNAT_ADMIN_PASSWORD": "XNAT_ADMIN_PASSWORD",  # pragma: allowlist secret
@@ -124,13 +124,7 @@ SECRET_MAP: dict[str, dict[str, str]] = {
 #: of its own and no stage to fetch anything from.
 SCRIPTS_DIR = Path(__file__).resolve().parent / "scripts"
 
-#: Services allowed a block volume. Everything else shares a file tree on a stage, so a
-#: second instance (or a redeploy) sees the same files. Only the two databases need the
-#: POSIX semantics a block volume provides; a Postgres data directory on a stage volume
-#: is not a supported shape.
-BLOCK_VOLUME_SERVICES = frozenset({"xnat-db", "orthanc"})
-
-#: Health endpoint of the FLIP APIs. XNAT, Orthanc, nginx and the converter have no
+#: Health endpoint of the FLIP APIs. XNAT, Orthanc and the converter have no
 #: ``/health`` route, so they carry no probe (see README, "Assumptions pending spikes").
 HEALTH_PATH = "/health"
 
@@ -495,8 +489,8 @@ def _fl_client(kit: dict[str, str], names: Names, digests: dict[str, str], net: 
     * The images mount is sliced to ``net-<N>``. imaging-api's returned paths all live
       under ``<IMAGES_DIR>/<NET_ID>/``; mounting the whole tree would let researcher
       training code read every other net's cached studies.
-    * The kit is mounted read-only and the client receives no AES key, so it cannot pass
-      data-access-api's cohort-admin gate.
+    * The kit is mounted read-only and the client receives only the derived fl-client key
+      and no AES key, so it cannot reach the routes that define an approved cohort.
     """
     net_id = f"net-{net}"
     backend = (kit.get("FL_BACKEND", "").strip() or "nvflare").lower()
@@ -686,9 +680,8 @@ def _xnat_web(kit: dict[str, str], names: Names, digests: dict[str, str]) -> Ren
         "XNAT_DATASOURCE_URL": f"jdbc:postgresql://{names.dns('xnat-db')}:5432/{db_name}",
         "XNAT_DATASOURCE_NAME": db_name,
         "XNAT_DATASOURCE_USERNAME": kit.get("XNAT_DATASOURCE_USERNAME", "xnat"),
-        # The entrypoint's wait used to be hardcoded to the compose name `xnat-db`, which
-        # resolves nowhere here. It now reads the JDBC URL above, and this makes the host
-        # explicit so the spec says out loud which database the service waits for (FLIP#1583).
+        # The entrypoint's wait reads the JDBC URL above; this makes the host explicit, so the
+        # spec says which database the service waits for (FLIP#1583).
         "XNAT_DB_HOST": names.dns("xnat-db"),
         "XNAT_DB_PORT": "5432",
         # make-xnat-config.sh's convenience copy of the rendered configuration. Its default

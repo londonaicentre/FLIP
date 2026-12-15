@@ -25,11 +25,12 @@ cooldown** on dependency installs:
 
 The policy is enforced through native package-manager configuration:
 
-- **uv (Python)** — every `pyproject.toml` sets `tool.uv.exclude-newer = "3 days"`, so `uv lock` and `uv add` never
+- **uv (Python)** — every locked uv project (`UV_PROJECTS` in the root `Makefile`) sets
+  `tool.uv.exclude-newer = "3 days"` in its `pyproject.toml`, so `uv lock` and `uv add` never
   resolve a release younger than 72 hours (the `uv.lock` records this as a rolling `exclude-newer-span`). The
   **Dependency Cooldown Check** job in [`secret-scanning.yml`](../../.github/workflows/secret-scanning.yml) runs
-  `uv lock --check` on every project, failing CI if a lockfile drifts from its manifest or was generated under a
-  wider `exclude-newer` window than the committed manifest allows.
+  `uv lock --check` on each of those projects, failing CI if a lockfile drifts from its manifest or was generated
+  under a wider `exclude-newer` window than the committed manifest allows.
 - **npm (JavaScript)** — `flip-ui/.npmrc` sets `min-release-age=3`, so `npm install` refuses to resolve a release
   younger than 72 hours. This key was introduced in npm 11.10, so `flip-ui/Dockerfile` and the `test_flip_ui.yml`
   workflow use Node 24 LTS (which ships npm >= 11.10); Node 22 LTS bundles npm 10.x and silently ignores the key.
@@ -78,7 +79,8 @@ that `uv lock` fails instead. When you fix an alert:
   `trust/xnat/export-mask`. A transitive Python fix goes in `constraint-dependencies` with the advisory IDs beside it;
   a transitive npm fix goes in `overrides`.
 - **Leave dev and docs tooling lock-only** (`docs/`, `deploy/aws/`, dev-only groups) unless the first rule
-  applies. None of it ships.
+  applies. None of it ships: the four API images (`flip-api`, `trust-api`, `imaging-api`, `data-access-api`) and
+  both FL API images (`fl-api` for NVFLARE and Flower) are built without their dev groups (FLIP#2276).
 
 `constraint-dependencies` is read only by uv. Every service and FL image installs from its uv lockfile (the Flower
 `fl-base` through `uv export`), so a floor reaches those images through the lock. `trust/monailabel` is not a uv

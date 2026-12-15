@@ -214,13 +214,13 @@ def upload_application(model_id: str, body: UploadAppRequest, upload_dir: str) -
     # If the job directory already exists, we remove it to avoid conflicts with previous uploads.
     if job_dir.exists():
         logger.warning(f"Job directory {job_dir} already exists, removing it...")
-        shutil.rmtree(job_dir, ignore_errors=True)
+        shutil.rmtree(job_dir)
 
     # Clear any previously-staged server-side checkpoints for this model on the shared volume.
     checkpoint_dir = safe_join(_server_checkpoint_root(), model_id)
     if checkpoint_dir.exists():
         logger.warning(f"Server-checkpoint directory {checkpoint_dir} already exists, removing it...")
-        shutil.rmtree(checkpoint_dir, ignore_errors=True)
+        shutil.rmtree(checkpoint_dir)
 
     # Create default app folder (some bundles may only populate 'app')
     (job_dir / "app").mkdir(parents=True, exist_ok=True)

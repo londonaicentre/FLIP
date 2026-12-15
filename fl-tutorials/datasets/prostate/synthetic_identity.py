@@ -61,14 +61,20 @@ def referring_physician_name(patient_id: str, study_id: str) -> str:
     )
 
 
+def age_in_years(patient_age: str) -> int | None:
+    """PatientAge (0010,1010) as whole years — ``"073Y"`` → 73 — or ``None`` when absent or not in years."""
+    if len(patient_age) == 4 and patient_age.endswith("Y") and patient_age[:3].isdigit():
+        return int(patient_age[:3])
+    return None
+
+
 def birth_date(study_date: date, age_years: int, patient_id: str) -> date:
     """A birth date on which the patient was exactly ``age_years`` old on ``study_date``.
 
     The birthday (month and day) is fixed by the id, so a patient scanned twice keeps one birthday;
     the year is whichever makes the recorded age exact on this study's date — ``study_date.year -
-    age_years`` when the birthday has already passed that year, one earlier otherwise. That is also
-    the ``year_of_birth`` the OMOP export derives from the marksheet age, up to the same one-year
-    ambiguity any age in whole years carries.
+    age_years`` when the birthday has already passed that year, one earlier otherwise. The OMOP
+    export gives each person the same date (``omop_convert_prostate.py``), so PACS and OMOP agree.
 
     Args:
         study_date: The acquisition date from the ``.mha`` header.

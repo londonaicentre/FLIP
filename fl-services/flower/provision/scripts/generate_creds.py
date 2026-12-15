@@ -169,7 +169,7 @@ def write_supernode_key(number: int) -> None:
     # Generate ECDSA key (P-384 to match -b 384)
     private_key = ec.generate_private_key(ec.SECP384R1())
 
-    # Both halves in OpenSSH format, as the ssh-keygen this replaced wrote them.
+    # Both halves in OpenSSH format, as ssh-keygen writes them.
     private_bytes = private_key.private_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PrivateFormat.OpenSSH,

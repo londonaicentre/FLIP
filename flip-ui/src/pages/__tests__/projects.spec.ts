@@ -144,8 +144,8 @@ describe("Projects Page", () => {
     });
 
     test("a staged-but-unapproved trust still shows as a chip on the card", async () => {
-        // Regression: trusts were filtered to approved=true, so a freshly
-        // staged trust vanished and the card claimed "No trusts staged".
+        // Filtering trusts to approved=true would hide a freshly staged
+        // trust, and the card would claim "No trusts staged".
         setProject(makeProject("STAGED", [trust("t1", "KCH", "PENDING")]));
         const wrapper = mountPage();
         await wrapper.vm.$nextTick();
@@ -515,6 +515,18 @@ describe("Projects Page", () => {
         expect(capturedKey?.()).toContain("search=cancer");
     });
 
+    test("a search term with URL syntax stays one search value", async () => {
+        vi.useFakeTimers();
+        setProject(makeProject("STAGED", []));
+        const wrapper = mountPage();
+
+        await wrapper.find("[data-test='project-search']").setValue("R&D #1");
+        await vi.advanceTimersByTimeAsync(500);
+
+        const query = new URL(`https://hub.example${capturedKey?.()}`).searchParams;
+        expect(query.get("search")).toBe("R&D #1");
+    });
+
     test("trust chips truncate stripped names longer than 16 chars to 14 + ellipsis", async () => {
         setProject(makeProject("STAGED", [
             // Stripping leaves "Very Long Hospital Name Here" — 28 chars → truncated.
@@ -581,7 +593,7 @@ describe("Projects Page", () => {
         tracks.forEach(track => expect(track).toMatch(/^(minmax\(0,[\d.]+fr\)|[\d.]+rem)$/));
     });
 
-    test("every row carries a project-type chip: 'OMOP only' for has_imaging=false, 'Imaging + OMOP' otherwise", async () => {
+    test("the Type column says 'Tabular' for has_imaging=false and 'Imaging' otherwise", async () => {
         mockSwrvData.value = {
             data: [
                 {
@@ -597,13 +609,12 @@ describe("Projects Page", () => {
         const wrapper = mountPage();
         await wrapper.vm.$nextTick();
 
-        const omop = wrapper.find("[data-test='projects-list-view'] [data-test='project-type-chip-omop-only']");
-        const imaging = wrapper.find("[data-test='projects-list-view'] [data-test='project-type-chip-imaging']");
-        expect(omop.text()).toBe("OMOP only");
-        expect(imaging.text()).toBe("Imaging + OMOP");
-        // Icons only on screen; the name stays for screen readers and the tooltip.
-        expect(omop.attributes("title")).toBe("OMOP only");
-        expect(omop.classes()).toContain("text-gray-800");
+        // makeProject leaves has_imaging unset, as a hub predating the flag does: that means imaging.
+        const tabular = wrapper.find("[data-test='projects-list-view'] [data-test='project-type-omop-only']");
+        const imaging = wrapper.find("[data-test='projects-list-view'] [data-test='project-type-imaging']");
+        expect(tabular.text()).toBe("Tabular");
+        expect(imaging.text()).toBe("Imaging");
+        expect(tabular.classes()).toContain("text-gray-800");
         expect(imaging.classes()).toContain("text-gray-800");
     });
 

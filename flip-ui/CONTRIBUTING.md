@@ -49,28 +49,25 @@ This compiles the application and starts a local dev server with hot-reload. A `
 environment variables currently in scope (docker-compose populates these from `.env.development`).
 `public/js/window.js` is gitignored; `public/js/window.js.example` documents the expected shape.
 
-Configure the backend URL via `.env.development`:
+Run outside Docker against the dev stack, it needs in its environment the values the dev compose passes the UI container
+(`deploy/compose/compose.development.yml`): the dev hub signs in with Keycloak, and flip-api is on `API_PORT`.
 
 ```dotenv
-AWS_COGNITO_USER_POOL_ID="<A_VALID_COGNITO_USER_POOL>"
-AWS_COGNITO_APP_CLIENT_ID="<A_VALID_COGNITO_CLIENT_ID>"
-AWS_REGION="eu-west-2"
-CENTRAL_HUB_API_URL="http://localhost:8000/api"
-VITE_LOCAL=false
+AUTH_BACKEND=keycloak
+KEYCLOAK_PUBLIC_URL=http://localhost:8180
+KEYCLOAK_REALM=flip
+KEYCLOAK_CLIENT_ID=flip-ui
+CENTRAL_HUB_API_URL=http://localhost:8080/api
 ```
 
-These are the same names the backend services read — no `VITE_AWS_*` duplication.
+These are the same names the backend services read — no `VITE_AWS_*` duplication. A Cognito hub takes
+`AUTH_BACKEND=cognito` with `AWS_COGNITO_USER_POOL_ID` and `AWS_COGNITO_APP_CLIENT_ID` instead (see the README).
 
-Set `VITE_LOCAL=true` to enable local mock mode (bypasses Cognito authentication, useful for UI development without
-a running backend).
+Stop the UI container first (`make ui-off`): the dev server must listen on `UI_PORT`, the one port besides
+44350–44359 that the realm registers as a browser origin (`npm run dev -- --port $UI_PORT` if you changed it).
 
-> **`VITE_LOCAL=true` must never appear in CI or any production-style build.** Vite inlines the flag at build time,
-> so a bundle built with it short-circuits the Cognito session check in
-> [`src/utils/auth.ts`](src/utils/auth.ts) and enables the MirageJS mock in [`src/main.ts`](src/main.ts) — every
-> guarded route becomes reachable without authentication. `npm run build` and `npm run build:deploy` will refuse
-> to start when `VITE_LOCAL=true` is set in the environment (see
-> [`scripts/check-build-flags.mjs`](scripts/check-build-flags.mjs)). The Cypress / unit-test CI workflows already
-> set `VITE_LOCAL=false`; do not change that. Use the flag only with `npm run dev`.
+To work on the UI without a running backend, use the public demo (`npm run demo`, see the README): an offline,
+read-only copy of the app on a mocked API.
 
 ### Build for production
 

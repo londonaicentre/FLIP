@@ -101,17 +101,8 @@ Prerequisites
 
    If your profile names differ, set ``STAG_AWS_PROFILE`` or ``PROD_AWS_PROFILE`` to them, in the env file or on the
    ``make`` command line.
-7. For the hub's SSM bastion:
-
-   - an **SSH key pair** at ``~/.ssh/host-aws``. Terraform uploads the public key as the EC2 key pair, and you use
-     it for SSH over SSM:
-
-     .. code-block:: shell
-
-        ssh-keygen -t ed25519 -f ~/.ssh/host-aws -C "<your email>"
-
-   - the **AWS Session Manager plugin**, needed for ``ssh flip``. See
-     "Remote Access via SSM Session Manager" in :gh:`deploy/aws/README.md`.
+7. The **AWS Session Manager plugin**, for a shell on the hub's SSM bastion (``make bastion-shell``). The bastion has
+   no SSH key pair. See "Remote Access via SSM Session Manager" in :gh:`deploy/aws/README.md`.
 
 **Choose the hub with** ``HUB``, which every target in ``deploy/aws`` requires:
 
@@ -149,7 +140,7 @@ the same ground:
      - Needed for
      - Managed policy
    * - EC2
-     - Instances, security groups and key pairs, and reads of the platform's VPC and subnets
+     - Instances and security groups, and reads of the platform's VPC and subnets
      - ``AmazonEC2FullAccess``
    * - ECS and Fargate
      - The cluster, task definitions and services. Task images come through the account's ECR pull-through cache
@@ -241,10 +232,9 @@ one-off task inside it.
 A trust's **kit file**, ``trust/.env.<CODE>.<hub>``, is its identity and its configuration: ``HUB=prod`` reads
 ``trust/.env.<CODE>.prod``, ``HUB=stag`` ``trust/.env.<CODE>.stag``.
 
-This section is the command-line route. A site on a Docker Compose host can instead be added with **Add Trust** on
-the Connection Status page and download its own kit from the FLIP UI, with no kit file on your workstation:
-:ref:`onboarding-kit-from-ui`. Use the command line for Kubernetes, AWS EC2 and Azure nodes, and for nodes the hub
-team runs.
+This section is the command-line route. A site can instead be added with **Add Trust** on the Connection Status
+page and download its own kit from the FLIP UI, with no kit file on your workstation:
+:ref:`onboarding-kit-from-ui`. Use the command line for nodes the hub team runs.
 
 1. **Create the kit file.** From the repository root:
 
@@ -289,11 +279,11 @@ file are kept.
 If registration fails
 =====================
 
-- **The error is printed for you.** The command collects the ``ERROR`` and ``WARNING`` lines from the task's log
-  and prints them before cleaning up. That is where the remedy is, for example that the FL kit slots have run out.
+- **The error is printed for you.** The command prints the last lines of the task's log before cleaning up. That
+  is where the remedy is, for example that the FL kit slots have run out.
 - **A run over several kits tries every kit** and exits non-zero if any failed, so one bad kit never blocks the
   rest and a partial failure never looks like success.
-- **"No trust/.env.*.<hub> kits found"** means no kit file exists for this environment (``.example`` templates
+- **"No trust/.env.<CODE>.<hub> kits found"** means no kit file exists for this environment (``.example`` templates
   do not count). Run ``make new-trust`` first. This is only a warning, so a ``full-deploy`` carries on past it.
 
 .. _deploy-central-hub-kit-slots:
@@ -323,6 +313,22 @@ the kits in S3 at every registration, so the next ``register-trusts`` can claim 
 restart. Every complete kit in S3 can be claimed, so delete a kit there rather than keep one that should not be
 handed out; a trust that already holds that slot keeps it. On Flower, delete only the private key: the public key
 keeps the number from being used again, and the hub's log then lists that slot as not claimable.
+
+Deleting a trust (``make -C deploy/aws delete-trust``) retires its slot. The slot's FL kit was issued to that trust,
+which may still hold a copy, so the hub never gives the slot to another trust and each deletion uses one up. A trust
+in a queued or running job is not deleted: stop the training of the models ``delete-trust`` names, or let it finish,
+first. Slots freed before the hub retired them are retired when its database is upgraded: every free slot below the
+highest one a trust holds, and one more above it for each trust ever deleted, so a few spare kits may be retired
+with them.
+
+On NVFLARE the hub also tells the FL server to refuse the retired name, and ``delete-trust`` warns when it could not;
+the hub repeats it before each job. An FL server whose kit's policy does not grant ``disable_client`` yet refuses
+that command, so every deletion warns until the server kit is updated, as :gh:`fl-services/nvflare/README.md` ("Site
+authorization policy") describes; the trusts' kits do not need it. The FL server refuses the name until it is
+replaced, so after restoring the hub database to a point before a deletion, start a new deployment of the FL server.
+
+On Flower nothing refuses a retired slot: its SuperNode key can still connect to an idle SuperLink. Each run's
+SuperLink admits only the keys of the trusts taking part, so that SuperNode is never sent a run.
 
 .. warning::
 
@@ -360,9 +366,9 @@ keeps the number from being used again, and the hub's log then lists that slot a
 Rotating keys
 *************
 
-*Who: FLIP admin, with AWS access to the hub's account.* For a site on a Docker Compose host, the trust's Trust Admin
-or a FLIP admin can do this from **Trust settings** on its My Trust page instead, with **Issue new keys** ("Later — issue new keys" on
-:doc:`onboarding-a-trust`). That route is always an immediate cutover, like ``REVOKE_OLD=1`` below, and also drops
+*Who: FLIP admin, with AWS access to the hub's account.* For a site on a Docker Compose host or Kubernetes, the
+trust's Trust Admin or a FLIP admin can do this from **Trust settings** on its My Trust page instead, with **Issue new
+keys** ("Later — issue new keys" on :doc:`onboarding-a-trust`). That route is always an immediate cutover, like ``REVOKE_OLD=1`` below, and also drops
 any key a command-line rotation had staged; the points under "Two more things to plan for" apply to both routes. From the command line, a trust's API key and
 trust-internal service key are reissued in place, without re-registering it:
 
@@ -432,6 +438,11 @@ Two more things to plan for:
   caveat: Postgres applies ``XNAT_DATASOURCE_*`` only at the first initdb of the ``xnat-db`` volume, so a rotated value
   must also be applied to the live database. See ``make generate-xnat-credentials FORCE=1`` and the
   ``ALTER ROLE`` commands it prints.
+- **The FL kit does not rotate with it.** The trust keeps its slot, and with it the same NVFLARE client key or Flower
+  SuperNode key, which stays valid. If that key was exposed too, the only way to give the trust a new one today is
+  to delete the trust and register it again: the deletion retires the slot and the new registration takes one that
+  has never been issued. On Flower the old key can still connect to an idle SuperLink, though it is never sent a run. That also deletes the trust's records on the hub (:ref:`admin-backup-and-restore`), so
+  do it only for an FL key known to be exposed.
 
 Rotating a trust that has no FL kit slot fails rather than minting keys the trust could not use: reclaiming a slot
 is a separate operation.
@@ -442,8 +453,8 @@ is a separate operation.
 Deploying and rolling back the hub
 **********************************
 
-*Who: FLIP admin.* This redeploys the hub's three services (``flip-api``, ``fl-api-net-1``, ``fl-server-net-1``)
-and publishes the UI. Every deploy pins an immutable image tag.
+*Who: FLIP admin.* This redeploys the hub's services (``flip-api``, ``fl-api-net-1``, ``fl-server-net-1``, and on a
+Flower hub ``fl-serverapp-net-1``) and publishes the UI. Every deploy pins an immutable image tag.
 
 1. **Pause FL activity.** Replacing the FL server kills any training run in progress and leaves its model stuck at
    ``RUNNING``. Enable Deployment Mode (*Admin → Deployments*): queued jobs hold, and only a running job
@@ -456,18 +467,29 @@ and publishes the UI. Every deploy pins an immutable image tag.
       make -C deploy/aws deploy-centralhub HUB=<hub>
 
    This deploys the build of the tip of ``origin/main`` (``HUB=prod``) or ``origin/develop`` (``HUB=stag``), tagged
-   ``sha-<short7>``. It checks that every service has an image at that tag **before** changing anything, so a
-   missing image deploys nothing (the check is skipped when the registry is the account's ECR pull-through cache).
+   ``sha-<short7>``. On a hub that pulls straight from GHCR, it first checks that every service has an image at that
+   tag with an ARM64 build (the hub's services run on ARM64), so a missing image deploys nothing. **On an LZA
+   estate**, which pulls through the account's ECR cache, nothing is checked first: a missing or x86-only image shows
+   up as ``Services did not stabilise``. Roll back (below), publish the image and deploy again.
    With ``HUB=prod`` it asks you to confirm first. It finishes by building the UI from your working tree and
    publishing it.
 
 3. **Resume.** Disable Deployment Mode.
 
-To deploy a specific build, pass ``TAG=sha-<short7>`` or a release tag, ``TAG=v<X.Y.Z>``. To deploy a feature
+**Merging also deploys.** CI applies Terraform on every push to ``develop`` (staging) and ``main`` (production). An
+apply that changes a service's task definition puts that service on the commit's own image. When the plan would
+disrupt FL, the run waits for approval on the ``fl-quiesce-stag`` or ``fl-quiesce-prod`` GitHub environment, and
+approving it says FL is quiet: turn on Deployment Mode and wait for ``GET /fl/quiesce`` as in step 1 before you
+approve, and turn it off once the apply is done. Where the repository variable ``FL_QUIESCE_AUTO_STAG`` or
+``FL_QUIESCE_AUTO_PROD`` is ``true``, the apply does that itself: staging then asks no one, and production's
+approval is consent only. See :gh:`deploy/aws/README.md <deploy/aws/README.md#terraform-ci-plan-on-pr-apply-on-merge>`.
+
+To deploy a specific build, pass ``TAG=sha-<short7>`` or a release tag, ``TAG=v<X.Y.Z>``. A tag built before the
+hub moved to ARM64 has no ARM64 image and will not start. To deploy a feature
 branch, first build its images with ``gh workflow run <workflow>.yml --ref <branch>``, wait for the run to pass,
 then deploy its ``sha-`` tag.
 
-**If the deploy stops on a missing image**, the build for that commit has not been published. The image builds only
+**If the deploy stops on a missing image** (a GHCR registry only), the build for that commit has not been published. The image builds only
 run for the services a merge touched, and the ``flip-api`` build waits for its tests, so right after a merge an image
 may be missing or still building. The message names the workflow: run it with ``gh workflow run`` as above, then
 deploy again. If the message reports a registry error rather than a missing image (an outage, or an authentication
@@ -599,10 +621,10 @@ Sending from your own domain
 
 Mail sent from an address on a domain you do not control (a webmail address, say) fails the receiving server's DMARC
 check and is often junked or dropped. So FLIP also creates an SES identity for the hub's own domain
-(``ALB_SUBDOMAIN``), and you move the sender onto it in steps. Until you do, nothing changes: FLIP sends from
+(``HUB_DOMAIN``), and you move the sender onto it in steps. Until you do, nothing changes: FLIP sends from
 ``SES_VERIFIED_EMAIL``, and access-request notifications go to that same address.
 
-1. **Publish the DNS records** in the zone that serves ``ALB_SUBDOMAIN``. The three DKIM tokens are the
+1. **Publish the DNS records** in the zone that serves ``HUB_DOMAIN``. The three DKIM tokens are the
    ``SesDkimTokens`` Terraform output, available after the first apply:
 
    .. list-table::
@@ -612,16 +634,16 @@ check and is often junked or dropped. So FLIP also creates an SES identity for t
       * - Name
         - Type
         - Value
-      * - ``<token>._domainkey.<ALB_SUBDOMAIN>`` (one per token)
+      * - ``<token>._domainkey.<HUB_DOMAIN>`` (one per token)
         - CNAME
         - ``<token>.dkim.amazonses.com``
-      * - ``mail.<ALB_SUBDOMAIN>``
+      * - ``mail.<HUB_DOMAIN>``
         - MX
         - ``10 feedback-smtp.<region>.amazonses.com``
-      * - ``mail.<ALB_SUBDOMAIN>``
+      * - ``mail.<HUB_DOMAIN>``
         - TXT
         - ``v=spf1 include:amazonses.com ~all``
-      * - ``_dmarc.<ALB_SUBDOMAIN>``
+      * - ``_dmarc.<HUB_DOMAIN>``
         - TXT
         - ``v=DMARC1; p=quarantine``
 
@@ -631,7 +653,7 @@ check and is often junked or dropped. So FLIP also creates an SES identity for t
    more step: once the records resolve, open the domain identity in the SES console and choose **Retry DKIM
    verification**, then **Retry configuring MAIL FROM domain**. Both keep the same tokens, so the published records
    stay valid.
-3. **Set** ``SES_SENDER_EMAIL=no-reply@<ALB_SUBDOMAIN>`` in the hub env file and apply. FLIP's own emails now come from
+3. **Set** ``SES_SENDER_EMAIL=no-reply@<HUB_DOMAIN>`` in the hub env file and apply. FLIP's own emails now come from
    that address. ``SES_VERIFIED_EMAIL`` stays the address access-request notifications are sent to, so keep it a
    mailbox somebody reads.
 4. **Request SES production access** for the account, if it is still in the sandbox.
@@ -659,7 +681,7 @@ Email address*).
   invite again.
 
 In the mail client's view of the original message (*Show original* in Gmail), SPF, DKIM and DMARC should all show
-**PASS**, with DKIM signed for ``ALB_SUBDOMAIN``.
+**PASS**, with DKIM signed for ``HUB_DOMAIN``.
 
 .. note::
 

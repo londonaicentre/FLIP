@@ -167,8 +167,10 @@ def test_a_job_pod_gets_what_the_client_container_has():
     assert job["imagePullPolicy"] == client["imagePullPolicy"]
     assert job["envFrom"] == client["envFrom"]
     env = _env(job)
-    for name in ("TRUST_INTERNAL_SERVICE_KEY_HEADER", "TRUST_INTERNAL_SERVICE_KEY"):
-        assert env[name] == _env(client)[name]
+    assert env["TRUST_INTERNAL_SERVICE_KEY_HEADER"] == _env(client)["TRUST_INTERNAL_SERVICE_KEY_HEADER"]
+    # Researcher code runs here, so the job gets the derived key, and the parent that launches it holds no more.
+    keys = [e["TRUST_INTERNAL_SERVICE_KEY"]["valueFrom"]["secretKeyRef"]["key"] for e in (env, _env(client))]
+    assert keys == ["trust-fl-client-key", "trust-fl-client-key"]
     client_spec = _client(docs)["spec"]["template"]["spec"]
     volumes = {v["name"]: v for v in pod["spec"]["volumes"]}
     assert volumes["dshm"]["emptyDir"]["medium"] == "Memory"
@@ -348,12 +350,11 @@ def test_job_pods_take_the_gpu_pool_placement_settings():
     assert spec["nodeSelector"] == {"pool": "gpu"}
 
 
-def test_the_bucket_reaches_job_pods_when_set():
+def test_a_stored_bucket_value_reaches_no_job_pod():
+    """The bucket is flip-api's alone; a site's stored values may still name it (test_fl_client_bucket_env.py)."""
     docs = _enabled("--set", "uploadedFederatedDataBucket=s3://example-bucket")
 
-    assert _env(_job_pod(docs)["spec"]["containers"][0])["UPLOADED_FEDERATED_DATA_BUCKET"]["value"] == (
-        "s3://example-bucket"
-    )
+    assert "UPLOADED_FEDERATED_DATA_BUCKET" not in _env(_job_pod(docs)["spec"]["containers"][0])
 
 
 def test_job_pods_are_refused_on_flower():

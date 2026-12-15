@@ -29,7 +29,7 @@ from pathlib import Path
 
 import SimpleITK as sitk
 from pydicom.uid import generate_uid
-from synthetic_identity import STUDY_DESCRIPTION, birth_date, patient_name, referring_physician_name
+from synthetic_identity import STUDY_DESCRIPTION, age_in_years, birth_date, patient_name, referring_physician_name
 from tqdm import tqdm
 
 # PI-CAI has no acquisition time, so we use a fixed one. This keeps the output the same on every run.
@@ -125,13 +125,6 @@ def load_study_dates(marksheet_path: Path) -> dict[tuple[str, str], str]:
         }
 
 
-def _age_in_years(patient_age: str) -> int | None:
-    """PatientAge (0010,1010) as whole years — ``"073Y"`` → 73 — or ``None`` when absent or not in years."""
-    if len(patient_age) == 4 and patient_age.endswith("Y") and patient_age[:3].isdigit():
-        return int(patient_age[:3])
-    return None
-
-
 def write_dicom_series(
     image: sitk.Image,
     out_dir: Path,
@@ -205,7 +198,7 @@ def write_dicom_series(
     series_tag_values["0010|0010"] = patient_name(patient_id)
     series_tag_values["0008|0090"] = referring_physician_name(patient_id, study_id)
     series_tag_values["0008|1030"] = STUDY_DESCRIPTION
-    age_years = _age_in_years(source_tags.get("0010|1010", ""))
+    age_years = age_in_years(source_tags.get("0010|1010", ""))
     if age_years is not None:
         parsed = time.strptime(study_date, "%Y%m%d")
         dob = birth_date(date(parsed.tm_year, parsed.tm_mon, parsed.tm_mday), age_years, patient_id)

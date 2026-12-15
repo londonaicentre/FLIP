@@ -146,12 +146,41 @@ FLIP emails the user a one-time password for their :ref:`initial-login`.
 
    Registering a new user.
 
+View and edit a user
+^^^^^^^^^^^^^^^^^^^^
+
+Selecting a user in the user list shows them read-only: their name, organisation and email, their role, and the
+projects they own or are a member of, six to a page, with a count. Each project links to its page.
+
+Nothing on that view can be changed. Click **Edit User** to open the edit panel, which holds the name, organisation
+and role, the user's projects and the **Danger Zone**. Name, organisation and role are saved together when you click
+**Update User**; **Close** discards them. Removing the user from a project and the **Danger Zone** actions each ask
+for confirmation and apply straight away.
+
+Remove a user from a project
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+A project's own **Edit Project** panel can only change its members while the project is a draft. To take someone
+off a project at any stage:
+
+1. Select the user in the user list and click **Edit User**.
+2. Under **Projects**, click **Remove** beside the project and confirm.
+
+The user loses access to the project on FLIP at once. Its models and history stay. A project's owner cannot be
+removed from it, so an owned project shows **Owner** in place of **Remove**.
+
+.. warning::
+
+   For an approved project with imaging, each trust added the project's members to its XNAT project when the project
+   was approved. Removing a user here does **not** take them out of those XNAT projects, and the confirmation says
+   so. Ask each trust to remove them there, or disable the user, which also blocks their XNAT sign-in.
+
 Disable, enable or delete a user
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 To revoke access, disable the account; re-enable it to restore access.
 
-1. Select the user in the user list.
+1. Select the user in the user list and click **Edit User**.
 2. In the **Danger Zone**, click **Disable User**. Re-enabling works the same way.
 
 Deleting is a second step and cannot be undone. **Delete User** stays greyed out until the account is disabled. Once
@@ -168,9 +197,10 @@ Manage role
 
 You can change a user's role at any time.
 
-1. Select the user in the user list.
-2. Choose the new role (``admin``, ``researcher``, ``viewer`` or ``trust admin``).
-3. Click **Save User**.
+1. Select the user in the user list and click **Edit User**.
+2. Open the **Role** dropdown and choose the new role (``admin``, ``researcher``, ``viewer`` or ``trust admin``).
+   Each option says what the role allows.
+3. Click **Update User**.
 
 .. figure:: ../assets/generated/gifs/admin/role-assignment.gif
    :align: center
@@ -186,10 +216,13 @@ A Trust Admin approves or declines projects for **one** trust, on its behalf, an
 ``researcher`` (see :ref:`rbac-roles`). Appoint one when a trust wants to decide on its own projects rather than
 pass its decisions to the hub.
 
-1. Select the user in the user list (register them first if needed).
-2. Choose ``trust admin``.
-3. In the **Administers** dropdown inside the card, choose the trust.
-4. Click **Save User**. The button stays disabled until a trust is chosen.
+1. Select the user in the user list (register them first if needed) and click **Edit User**.
+2. In the **Role** dropdown, choose ``trust admin``.
+3. In the dropdown that appears beside it, after **administers**, choose the trust.
+4. Click **Update User**. The button stays disabled until a trust is chosen.
+5. Check the confirmation, which shows the user's organisation and email beside the trust, and click **Make Trust
+   Admin**. FLIP does not check that a user's organisation matches the trust: organisation is free text, so this
+   check is yours.
 
 From then on, only that trust's Trust Admins decide its projects, including any not decided yet; the hub no longer
 can. To hand the trust's decisions back to the hub, move its last Trust Admin to another role.
@@ -209,9 +242,8 @@ Reset password
 
    Users can reset their own password with :ref:`forgot-password` on the login page.
 
-1. Select the user in the user list.
-2. Click **...**.
-3. Click **Reset Password**.
+1. Select the user in the user list and click **Edit User**.
+2. In the **Danger Zone**, click **Reset Password** and confirm.
 
 The user is emailed a code to set a new password. A user who never completed their first sign-in is sent
 their invitation again instead, with a new temporary password.
@@ -227,9 +259,8 @@ Reset user MFA
 Use this when a user has lost their authenticator device. The reset clears their authenticator (TOTP) setting and
 signs them out everywhere. At their next sign-in they are taken to the MFA enrolment page to register a new one.
 
-1. Select the user in the user list.
-2. Click **...**.
-3. Click **Reset MFA** and confirm.
+1. Select the user in the user list and click **Edit User**.
+2. In the **Danger Zone**, click **Reset MFA** and confirm.
 
 .. figure:: ../assets/generated/gifs/admin/reset-mfa.gif
    :align: center

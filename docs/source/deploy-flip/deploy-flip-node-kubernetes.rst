@@ -68,9 +68,12 @@ What gets deployed
    * - ``orthanc``
      - DICOM PACS (mocked)
      - Yes
-   * - ``xnat.web``, ``xnat.db``, ``xnat.nginx``
-     - XNAT, its database and its reverse proxy
-     - Yes (web, db)
+   * - ``xnat.web``, ``xnat.db``
+     - XNAT and its database
+     - Yes
+   * - ``webProxy``
+     - The HTTPS proxy in front of the web UIs: XNAT, Orthanc and MONAI Label
+     - Yes (the generated CA)
    * - ``observability.loki``, ``.alloy``, ``.grafana``
      - Log storage, log collection (a DaemonSet) and dashboards
      - Yes (Loki, Grafana)
@@ -100,6 +103,14 @@ Cluster
 =======
 
 - **Kubernetes 1.28 or newer** (EKS, AKS or on-prem).
+- **Room for the chart's resource requests: about 7 CPU and 14 GiB with the defaults.** The FL client alone requests
+  4 CPU and 8 GiB, so on a smaller node it stays ``Pending``. On a single 4-CPU, 16 GiB node, add
+  ``values-small-node.yaml`` (``K8S_PLATFORM_VALUES`` in the kit, or ``PLATFORM_VALUES=``): it lowers the requests and
+  keeps the limits.
+- **Synchronised clocks on every node**: ``chrony`` or ``systemd-timesyncd`` with a time server the node can reach,
+  so that ``timedatectl`` on the node shows ``System clock synchronized: yes``. A Flower hub refuses a trust whose
+  clock is more than **5 seconds** ahead of its own, and the FL client's log does not say why
+  (:ref:`ts-fl-clock-ahead`).
 - **A default StorageClass.** Without one, every PersistentVolumeClaim stays ``Pending``. Default sizes are below;
   change any with ``<block>.persistence.size`` and pick a class with ``<block>.persistence.storageClassName``.
 - **A CNI that enforces NetworkPolicy** (Calico, Cilium, Antrea and similar). On one that ignores them, such as
@@ -152,6 +163,9 @@ Cluster
 
 Every volume is ``ReadWriteOnce`` by default. On a **multi-node** cluster, see `Known limitations`_.
 
+These sizes are requests. k3s's default ``local-path`` class neither sets the space aside nor enforces it: the volumes
+share the free space of the node's disk, so size that disk for the data the trust will hold.
+
 GPUs
 ====
 
@@ -171,6 +185,12 @@ use NVFLARE job pods (``flClient.nvflare.jobPods``, with ``maxGpus`` set to the 
 README's "NVFLARE job pods" section.
 With job pods, each project's job gets its NVFLARE study entry (its job image, and the mount of its own studies) when
 it starts at this trust: there is nothing to run after an approval or an upgrade.
+
+Job pods are NVFLARE only, and the chart refuses them with ``flBackend: flower``. Before a trust that uses them
+switches to Flower (``FL_BACKEND=flower`` in its kit), give the GPU to the client in the values file that turns them on
+(usually the one its kit names in ``K8S_PLATFORM_VALUES``): ``flClient.nvflare.jobPods.enabled: false``, with
+``flClient.gpu.enabled: true`` and ``flClient.gpu.count: 1`` as above. Otherwise ``upgrade-trust-k8s`` stops at the
+preflight, which prints the chart's error.
 
 Extra network egress
 ====================
@@ -292,9 +312,11 @@ The kit holds the per-trust keys. The chart's other secrets (OMOP, XNAT, Orthanc
 
    python3 trust/deploy/helm/scripts/generate_values.py \
      --env-file trust/.env.<CODE>.<env> \
-     --output-dir trust/deploy/helm
+     --output-dir build --secrets-file trust/deploy/helm/values-secrets.yaml
 
-This writes ``trust/deploy/helm/values-secrets.yaml`` (mode ``0600``). It builds ``orthanc-registered-users`` from
+This writes ``trust/deploy/helm/values-secrets.yaml`` (mode ``0600``). The other file it writes,
+``values-override.yaml``, goes to the gitignored ``build/``: the deploy does not read it, and the chart's own copy is
+tracked, so writing over it would stop the next upgrade's ``git checkout``. It builds ``orthanc-registered-users`` from
 the kit's ``ORTHANC_USERNAME`` and ``ORTHANC_PASSWORD``, as Compose does; Orthanc will not start without it.
 
 .. warning::
@@ -319,6 +341,13 @@ refuses the account's API calls, which would stop every deploy.
 migrates it the same way: it creates ``flipAdmin`` with that password and disables ``admin``. Nothing changes in
 the kit.
 
+**A kit whose** ``XNAT_ADMIN_PASSWORD`` **is still** ``admin``, the value the kit template used to ship, gives
+every site the same password. Put a new value in the kit, generate the secrets file again and deploy: the
+``xnat-init`` job signs in with ``admin`` once, sets the kit's new password and carries on. This works only while
+XNAT still holds ``admin``. Any other password is changed in XNAT first, as below. Do the same for
+``XNAT_SERVICE_PASSWORD`` if it is still ``flip``. Every deploy sets the service account's password to the kit's, so
+changing only the kit is enough there.
+
 **People use their own accounts.** ``flipAdmin`` is FLIP's account for configuring XNAT. It is not for people
 to sign in with. FLIP creates an XNAT account for each member of an approved project. An administrator who needs
 one signs in as ``flipAdmin`` once, creates a personal account with the roles they need, and uses that account
@@ -329,7 +358,8 @@ put the same value in the kit's ``XNAT_ADMIN_PASSWORD``, generate the secrets fi
 
 .. warning::
 
-   Do not change only the kit. XNAT then accepts the password for neither account, the ``xnat-init`` job
+   Do not change only the kit, unless XNAT still holds ``admin`` (above). XNAT then accepts the password for
+   neither account, the ``xnat-init`` job
    fails, and every retry counts towards XNAT locking the account after about 20 failed sign-ins.
 
 *************************************
@@ -410,7 +440,8 @@ with ``flClient.kit.source=secret``:
   ``deploy``, ``deploy-trust-k8s`` and ``upgrade-trust-k8s`` with that ``KIT`` then applies it. A run without it
   moves PGDATA back to the volume root (both databases crash-loop) and looks for the kit on the node (the FL client
   stays ``Pending``).
-- On EKS the overlay is ``values-eks.yaml`` (the same settings, for the EBS CSI default class). The
+- On EKS the overlay is ``values-eks.yaml`` (the same settings, for the EBS CSI default class, plus XNAT's archive
+  on the ``ReadWriteMany`` ``xnat-efs`` class). The
   :doc:`EKS root <deploy-flip-node-aws-eks>` creates the cluster and runs both steps for you with
   ``make -C trust/deploy/terraform/aws/eks join``; the :doc:`AKS root <deploy-flip-node-azure-aks>` does the same
   with ``make -C trust/deploy/terraform/azure/aks join``.
@@ -443,7 +474,8 @@ This runs, in order:
 #. **Preflight.** Checks tools and versions, cluster access, a default StorageClass, the chart files and the kit, and
    runs ``helm lint``. A failed required check stops the deploy; a missing default StorageClass is only a warning.
 #. **Install.** ``helm upgrade --install`` of release ``trust-release`` into namespace ``flip-trust``, with the
-   chart's ``values.yaml``, ``values-secrets.yaml`` and the override, in that order.
+   chart's ``values.yaml``, ``values-secrets.yaml`` and the override, in that order. It then waits for the core
+   workloads to roll out and runs the ``xnat-init`` job (see the wait budget below).
 #. **Keys.** Patches the kit's per-trust keys into the release Secret and restarts trust-api, imaging-api and
    data-access-api. This runs even if the install step failed, so trust-api never polls with a stale key; the
    command still exits with the install's status.
@@ -559,6 +591,12 @@ shares, the same one as the VM node self-test, against the deployed release:
    * - declared endpoints reachable
      - Only with ``HUB_CHECK=1``: the hub API answers trust-api's pod, and the FL server answers the FL client's
        (through the pod's proxy on Flower, as the client's own traffic goes).
+   * - clock matches hub
+     - Only with ``HUB_CHECK=1``: the clock of trust-api's pod, which is its node's, compared with the hub's, read
+       from the ``Date`` header of the hub's ``/health`` answer to within about a second. A Flower hub refuses a trust
+       more than 5 seconds ahead or 305 behind (:ref:`ts-fl-clock-ahead`), so either fails the row. A reading too
+       close to the 5 second limit to tell, or more than 60 seconds behind, is a **warning**. On a cluster with
+       several nodes, the FL client's node is not asked if it is another one.
    * - undeclared destinations blocked
      - Two hosts no trust needs (``example.com``, ``www.wikipedia.org``) do not answer on 443 from the trust-api and
        FL client pods. One that answers is a **warning** that names it and does not fail the self-test: what your
@@ -750,8 +788,31 @@ Connect a real PACS
 By default XNAT retrieves from the chart's mocked Orthanc over the cluster network. For the trust's own PACS, set
 ``pacs.host``, ``pacs.aeTitle`` and ``pacs.qrPort``, expose the DICOM receiver with ``xnat.web.dicomService.type``
 (``NodePort`` with ``xnat.web.dicomNodePort``, or ``LoadBalancer``), and open both directions in
-``networkPolicies``. The chart refuses to render a real PACS without both the egress and the ingress rule, and keeps
-the XNAT web console on ``ClusterIP``; reach it with ``kubectl port-forward``.
+``networkPolicies``. The chart refuses to render a real PACS without both the egress and the ingress rule.
+
+Give clinicians the web UIs
+===========================
+
+Browsers reach XNAT, Orthanc's UI and MONAI Label only through ``web-proxy``, over HTTPS. Its listeners have no
+address outside the cluster by default, and the apps' own Services must stay ``ClusterIP``. An operator reaches a UI
+with ``kubectl port-forward svc/web-proxy-xnat 18443:443``. To give clinicians a UI, expose its listener on a fixed
+node port with the ranges they browse from, and name the address they type, so the certificate covers it:
+
+.. code-block:: yaml
+
+   webProxy:
+     tls:
+       hostnames: ["<node name or address>"]
+     listeners:
+       xnat:
+         service: {type: NodePort, nodePort: 30443}
+         allowedCIDRs: ["<clinicians' range>"]
+
+Unless ``webProxy.tls.existingSecret`` names the site's certificate, the proxy makes one under a CA of its own, to
+install on the clinicians' machines. The chart README, "Opening the trust web UIs", has the command that prints it.
+
+The trust's own firewall must also let those ranges reach the node on that port: request the rule with the
+others in :ref:`deploy-trust-node-internal-rules`.
 
 .. seealso::
 
@@ -828,6 +889,18 @@ What survives is the namespace, the FL kit staged on the node, and the StatefulS
 XNAT database and Loki. A later deploy therefore comes back with the OMOP and XNAT databases but an empty PACS and
 an empty XNAT archive, so the XNAT database points at files that no longer exist. Delete those StatefulSet volume
 claims yourself for a clean slate.
+
+Two Secrets also survive, because FLIP applies them with ``kubectl`` rather than through the release. Delete them when
+the trust leaves FLIP:
+
+- ``trust-release-flip-trust-fl-kit``, when the kit is held in a Secret (``flClient.kit.source=secret``): the FL
+  kit, with the trust's FL private key.
+- ``trust-release-flip-trust-secrets``, on a trust with automatic upgrades: every password of the node and its hub
+  API key.
+
+.. code-block:: shell
+
+   kubectl delete secret -n flip-trust trust-release-flip-trust-fl-kit trust-release-flip-trust-secrets
 
 ***************
 Troubleshooting

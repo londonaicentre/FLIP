@@ -52,6 +52,7 @@ from flip_api.utils.constants import (
     IMAGING_PROJECT_ACCESS_TEMPLATE_NAME,
 )
 from flip_api.utils.encryption import XNAT_SETUP_PATH_CONTEXT, encrypt
+from tests.integration.conftest import imaging_payload
 
 # ---------------------------------------------------------------------------
 # POST /api/users/access  (access_request)
@@ -113,7 +114,6 @@ def _seed_completed_imaging_task(session, trust_id: UUID, project_id: UUID) -> T
     encrypted_setup_path = encrypt(
         "/app/template/XDATScreen_UpdateUser.vm?a=alias&s=secret", context=XNAT_SETUP_PATH_CONTEXT
     )
-    payload = {"project_id": str(project_id)}
     # The result schema is the trust-side ``ICreatedImagingProject``, which the
     # parser deserialises with ``ID`` -> ``imaging_project_id``. Both
     # ``created_users`` and ``added_users`` need a structured user shape with
@@ -137,7 +137,7 @@ def _seed_completed_imaging_task(session, trust_id: UUID, project_id: UUID) -> T
         trust_id=trust_id,
         task_type=TaskType.CREATE_IMAGING,
         status=TaskStatus.COMPLETED,
-        payload=json.dumps(payload),
+        payload=imaging_payload(project_id, trust_id, "newbie@example.com", "existing@example.com"),
         result=json.dumps(result),
     )
     session.add(task)
@@ -213,7 +213,7 @@ def test_handle_imaging_task_no_users_skips_email_path(session, ses_send_email_r
         trust_id=trust.id,
         task_type=TaskType.CREATE_IMAGING,
         status=TaskStatus.COMPLETED,
-        payload=json.dumps({"project_id": str(project.id)}),
+        payload=imaging_payload(project.id, trust.id),
         result=json.dumps(
             {
                 "ID": str(uuid4()),

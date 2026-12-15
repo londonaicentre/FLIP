@@ -60,11 +60,9 @@ HUB_HOST_PORTS = (
     "UI_PORT",
     "API_PORT",
     "DB_PORT",
-    "API_DEBUG_PORT",
     "PGADMIN_PORT",
     "FL_API_PORT",
     "FL_SERVER_PORT",
-    "FL_API_DEBUG_PORT",
     "KEYCLOAK_PORT",
     "OBJECT_STORE_PORT",
     "OBJECT_STORE_CONSOLE_PORT",
@@ -76,9 +74,6 @@ TRUST_HOST_PORTS = (
     "XNAT_PORT",
     "XNAT_WEB_PORT",
     "MONAI_LABEL_PORT",
-    "TRUST_DEBUG_PORT",
-    "IMAGING_DEBUG_PORT",
-    "DATA_ACCESS_DEBUG_PORT",
     "GRAFANA_PORT",
     "LOKI_PORT",
     # Published only by the Trust_1 slot (trust/deploy/compose_trust-1_override.yml).
@@ -95,6 +90,10 @@ def _mint() -> dict[str, str]:
         "AES_KEY_BASE64": base64.b64encode(secrets.token_bytes(32)).decode(),
         "ADMIN_USER_PASSWORD": secrets.token_urlsafe(18),
         "FL_API_KEY": secrets.token_urlsafe(32),
+        # Compose refuses every command without these, and the unit gate runs flip-ui through Compose before `make up`
+        # would mint them.
+        "KEYCLOAK_ADMIN_PASSWORD": secrets.token_urlsafe(32),
+        "KEYCLOAK_ADMIN_CLIENT_SECRET": secrets.token_urlsafe(32),
     }
 
 

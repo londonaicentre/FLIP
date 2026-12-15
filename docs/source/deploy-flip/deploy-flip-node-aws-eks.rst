@@ -60,8 +60,11 @@ Network and security
 - **Nothing inbound.** The nodes sit in a private subnet with no public IP. Without ``SUBNET_IDS`` the
   root creates a VPC that leaves through its own NAT gateway, whose Elastic IP is destroyed with the
   stack. With ``SUBNET_IDS`` (two or more, in different zones) the cluster uses the site's subnets and
-  routes, and the root creates no network. The hub admits a trust by its API key and the credentials
-  in its FL kit, never by IP, so no fixed address is needed.
+  routes, and the root creates no network. The hub identifies a trust by its API key and the
+  credentials in its FL kit, but its FL edge admits only declared trust addresses: give the FLIP team
+  the address the cluster's traffic leaves from, and again whenever it changes
+  (:ref:`deploy-trust-node-network`). Without ``SUBNET_IDS`` that is the NAT gateway's Elastic IP, which a
+  rebuild replaces.
 - **The API endpoint admits the operator only.** The public endpoint takes the address ``make plan``
   looks up (``OPERATOR_IP=`` overrides it), as a ``/32``; the root refuses any range wider than a
   ``/24``, IPv6 and non-canonical ranges such as ``10.0.0.1/8``; the nodes reach the API server
@@ -125,7 +128,7 @@ Prerequisites
 - An AWS account with internet egress. The hub's own Landing Zone Accelerator accounts have none by
   design, so the node cannot run there.
 - AWS credentials for that account (``AWS_PROFILE``) and an S3 bucket for the cluster's Terraform state.
-- Terraform >= 1.13, the AWS CLI, ``kubectl``, Helm 3.16 or newer and ``python3``.
+- Terraform >= 1.13, the AWS CLI, ``kubectl``, Helm 3.16 or newer, ``python3`` and ``uv``.
 
 *****************
 Build the cluster
@@ -154,6 +157,12 @@ Then, on the site's side:
 ************
 Join the hub
 ************
+
+.. important::
+
+   ``join`` deploys straight away, and the chart loads FLIP's synthetic patients into the OMOP database unless the kit
+   says ``TRUST_DATA_SEED=false``. For a trust that will hold real patient data, ask the hub admin to add that line to
+   the kit file before packaging the tarball: a kit downloaded from the UI is deployed as it comes.
 
 .. code-block:: bash
 
@@ -188,11 +197,15 @@ hub's *Trusts* page shows it online, or when its heartbeat is answered:
 
    kubectl --context flip-<env>-<code> -n flip-trust logs deploy/trust-release-flip-trust-trust-api | grep heartbeat   # 200 OK
 
-To redeploy or upgrade from the installed kit:
+To redeploy from the installed kit:
 
 .. code-block:: bash
 
    make deploy KIT=$KIT HUB=$HUB
+
+To move the trust to a release, check out its tag and run ``make -C trust/deploy/helm upgrade-trust-k8s KIT=$KIT
+HUB=$HUB KUBE_CONTEXT=flip-<env>-<code>`` from the repo root (:doc:`/sys-admin/admin-upgrading-sites`). The overlays
+the kit file records still apply.
 
 ******
 Remove

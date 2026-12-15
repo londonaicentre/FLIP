@@ -14,7 +14,7 @@ from unittest.mock import MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
-from fastapi import HTTPException, Request, status
+from fastapi import HTTPException, status
 from pydantic import ValidationError
 
 from flip_api.db.models.main_models import Trust
@@ -51,13 +51,6 @@ def mock_db(client1):
 @pytest.fixture
 def model_id():
     return uuid4()
-
-
-@pytest.fixture
-def fake_request():
-    req = MagicMock(spec=Request)
-    req.scope = {"request_id": "req-id"}
-    return req
 
 
 @pytest.fixture(autouse=True)
@@ -128,7 +121,6 @@ def mock_log_queue_positions():
 
 def test_initiate_training_success(
     model_id,
-    fake_request,
     mock_db,
     client1,
     mock_can_modify_model,
@@ -138,7 +130,7 @@ def test_initiate_training_success(
     mock_log_queue_positions,
 ):
     payload = IInitiateTrainingInputPayload(trust_ids=[client1.id])
-    response = initiate_training(model_id, payload, fake_request, mock_db, user_id="user123")
+    response = initiate_training(model_id, payload, mock_db, user_id="user123")
     assert response is None  # Expecting no content response
 
     mock_add_fl_job.assert_called_once()
@@ -158,14 +150,14 @@ def test_initiate_training_success(
 
 
 def test_initiate_training_passes_full_trust_rows_to_add_fl_job(
-    model_id, fake_request, mock_db, mock_can_modify_model, mock_add_fl_job, mock_update_model_status, mock_add_log
+    model_id, mock_db, mock_can_modify_model, mock_add_fl_job, mock_update_model_status, mock_add_log
 ):
     trust_1 = _trust("Trust_1")
     trust_2 = _trust("Trust_2")
     mock_db.exec.return_value.all.side_effect = lambda: [trust_1, trust_2]
 
     payload = IInitiateTrainingInputPayload(trust_ids=[trust_1.id, trust_2.id])
-    initiate_training(model_id, payload, fake_request, mock_db, user_id="user123")
+    initiate_training(model_id, payload, mock_db, user_id="user123")
 
     _, called_trusts, _ = mock_add_fl_job.call_args.args
     # Same Trust instances the DB returned — endpoint must not project to names/ids before
@@ -173,58 +165,58 @@ def test_initiate_training_passes_full_trust_rows_to_add_fl_job(
     assert called_trusts == [trust_1, trust_2]
 
 
-def test_initiate_training_forbidden(model_id, fake_request, mock_db, mock_can_modify_model):
+def test_initiate_training_forbidden(model_id, mock_db, mock_can_modify_model):
     mock_can_modify_model.return_value = False
     payload = IInitiateTrainingInputPayload(trust_ids=[uuid4()])
 
     with pytest.raises(HTTPException) as exc_info:
-        initiate_training(model_id, payload, fake_request, mock_db, user_id="user123")
+        initiate_training(model_id, payload, mock_db, user_id="user123")
     assert exc_info.value.status_code == status.HTTP_403_FORBIDDEN
 
 
 def test_initiate_training_refuses_a_deleted_model_or_project(
-    model_id, fake_request, mock_db, client1, mock_can_modify_model, mock_is_model_live, mock_add_fl_job
+    model_id, mock_db, client1, mock_can_modify_model, mock_is_model_live, mock_add_fl_job
 ):
     """Deleting a project or model is how access to it is withdrawn, so neither may be queued again."""
     mock_is_model_live.return_value = False
     payload = IInitiateTrainingInputPayload(trust_ids=[client1.id])
 
     with pytest.raises(HTTPException) as exc_info:
-        initiate_training(model_id, payload, fake_request, mock_db, user_id="user123")
+        initiate_training(model_id, payload, mock_db, user_id="user123")
 
     assert exc_info.value.status_code == status.HTTP_404_NOT_FOUND
     mock_add_fl_job.assert_not_called()
 
 
 def test_initiate_training_refuses_a_model_that_already_has_a_job_queued_or_running(
-    model_id, fake_request, mock_db, client1, mock_can_modify_model, mock_has_active_fl_job, mock_add_fl_job
+    model_id, mock_db, client1, mock_can_modify_model, mock_has_active_fl_job, mock_add_fl_job
 ):
     """A second job for the same model leaves the first one in progress for ever and its net busy."""
     mock_has_active_fl_job.return_value = True
     payload = IInitiateTrainingInputPayload(trust_ids=[client1.id])
 
     with pytest.raises(HTTPException) as exc_info:
-        initiate_training(model_id, payload, fake_request, mock_db, user_id="user123")
+        initiate_training(model_id, payload, mock_db, user_id="user123")
 
     assert exc_info.value.status_code == status.HTTP_409_CONFLICT
     mock_add_fl_job.assert_not_called()
 
 
 def test_initiate_training_model_not_found(
-    model_id, fake_request, mock_db, client1, mock_can_modify_model, mock_add_fl_job, mock_add_log
+    model_id, mock_db, client1, mock_can_modify_model, mock_add_fl_job, mock_add_log
 ):
     with patch("flip_api.fl_services.initiate_training.update_model_status", return_value=False):
         payload = IInitiateTrainingInputPayload(trust_ids=[client1.id])
         with pytest.raises(HTTPException) as exc_info:
-            initiate_training(model_id, payload, fake_request, mock_db, user_id="user123")
+            initiate_training(model_id, payload, mock_db, user_id="user123")
         assert exc_info.value.status_code == status.HTTP_404_NOT_FOUND
 
 
-def test_initiate_training_failure(model_id, fake_request, mock_db, client1, mock_can_modify_model):
+def test_initiate_training_failure(model_id, mock_db, client1, mock_can_modify_model):
     with patch("flip_api.fl_services.initiate_training.add_fl_job", side_effect=Exception("Unexpected error")):
         payload = IInitiateTrainingInputPayload(trust_ids=[client1.id])
         with pytest.raises(HTTPException) as exc_info:
-            initiate_training(model_id, payload, fake_request, mock_db, user_id="user123")
+            initiate_training(model_id, payload, mock_db, user_id="user123")
         assert exc_info.value.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
         # The underlying exception text must stay in the log, not the response body — it can carry
         # connection strings and other internals, and this endpoint is reachable by any researcher
@@ -234,29 +226,27 @@ def test_initiate_training_failure(model_id, fake_request, mock_db, client1, moc
 
 
 def test_initiate_training_unavailable_in_deployment_mode(
-    model_id, fake_request, mock_db, client1, deployment_mode_disabled, mock_can_modify_model, mock_add_fl_job
+    model_id, mock_db, client1, deployment_mode_disabled, mock_can_modify_model, mock_add_fl_job
 ):
     """Deployment mode enabled → 503, and nothing is queued."""
     deployment_mode_disabled.return_value = True
     payload = IInitiateTrainingInputPayload(trust_ids=[client1.id])
 
     with pytest.raises(HTTPException) as exc_info:
-        initiate_training(model_id, payload, fake_request, mock_db, user_id="user123")
+        initiate_training(model_id, payload, mock_db, user_id="user123")
 
     assert exc_info.value.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     assert exc_info.value.detail == SERVICE_UNAVAILABLE_MESSAGE
     mock_add_fl_job.assert_not_called()
 
 
-def test_initiate_training_rejects_unknown_trusts(
-    model_id, fake_request, mock_db, client1, mock_can_modify_model, mock_add_fl_job
-):
+def test_initiate_training_rejects_unknown_trusts(model_id, mock_db, client1, mock_can_modify_model, mock_add_fl_job):
     # The DB resolves only `client1`; the payload also references an id with no Trust row.
     ghost_id = uuid4()
     payload = IInitiateTrainingInputPayload(trust_ids=[client1.id, ghost_id])
 
     with pytest.raises(HTTPException) as exc_info:
-        initiate_training(model_id, payload, fake_request, mock_db, user_id="user123")
+        initiate_training(model_id, payload, mock_db, user_id="user123")
 
     assert exc_info.value.status_code == status.HTTP_400_BAD_REQUEST
     assert str(ghost_id) in exc_info.value.detail
@@ -264,7 +254,7 @@ def test_initiate_training_rejects_unknown_trusts(
 
 
 def test_initiate_training_rejects_trusts_not_approved_for_the_model(
-    model_id, fake_request, mock_db, client1, mock_can_modify_model, mock_add_fl_job, mock_validate_trust_ids
+    model_id, mock_db, client1, mock_can_modify_model, mock_add_fl_job, mock_validate_trust_ids
 ):
     """A trust that exists but is not approved for this model must be refused at the boundary.
 
@@ -276,7 +266,7 @@ def test_initiate_training_rejects_trusts_not_approved_for_the_model(
     payload = IInitiateTrainingInputPayload(trust_ids=[client1.id])
 
     with pytest.raises(HTTPException) as exc_info:
-        initiate_training(model_id, payload, fake_request, mock_db, user_id="user123")
+        initiate_training(model_id, payload, mock_db, user_id="user123")
 
     assert exc_info.value.status_code == status.HTTP_400_BAD_REQUEST
     assert "not approved" in exc_info.value.detail
@@ -342,7 +332,6 @@ class TestGpuOverride:
     def test_the_override_is_stored_with_the_job_and_logged(
         self,
         model_id,
-        fake_request,
         mock_db,
         client1,
         mock_can_modify_model,
@@ -354,7 +343,7 @@ class TestGpuOverride:
         resources = IJobResources(num_gpus=2)
         payload = IInitiateTrainingInputPayload(trust_ids=[client1.id], resources=resources)
 
-        initiate_training(model_id, payload, fake_request, mock_db, user_id="user123")
+        initiate_training(model_id, payload, mock_db, user_id="user123")
 
         assert mock_add_fl_job.call_args.kwargs["resources"] == resources
         logged = [c.args[1] for c in mock_add_log.call_args_list]
@@ -363,7 +352,6 @@ class TestGpuOverride:
     def test_without_an_override_nothing_extra_is_logged(
         self,
         model_id,
-        fake_request,
         mock_db,
         client1,
         mock_can_modify_model,
@@ -372,7 +360,7 @@ class TestGpuOverride:
         mock_add_log,
         mock_log_queue_positions,
     ):
-        initiate_training(model_id, IInitiateTrainingInputPayload(trust_ids=[client1.id]), fake_request, mock_db, "u")
+        initiate_training(model_id, IInitiateTrainingInputPayload(trust_ids=[client1.id]), mock_db, "u")
 
         assert mock_add_fl_job.call_args.kwargs["resources"] is None
         assert mock_add_log.call_count == 1

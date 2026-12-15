@@ -169,10 +169,10 @@ import { flClientLabel,
     PILL_CLASSES,
     ServiceKey,
     STATE_LABELS } from "@/utils/connection-health";
-// MDI, not Phosphor: XNAT wanted mdi:radiology-box-outline (the one medical-imaging
-// glyph across the sets in use — Phosphor has no radiology icon, and ph:images read
-// as a generic photo gallery). MDI ships no duotone style, so the whole row moved to
-// MDI's outline variants rather than leaving one flat icon in a duotone lineup.
+// MDI, not Phosphor: XNAT needs mdi:radiology-box-outline, the one medical-imaging
+// glyph across the sets in use (Phosphor has no radiology icon, and ph:images reads
+// as a generic photo gallery). MDI ships no duotone style, so the whole row uses
+// MDI's outline variants rather than mixing one flat icon into a duotone lineup.
 import IconCube from "~icons/mdi/cube-outline";
 import IconDatabase from "~icons/mdi/database-outline";
 import IconHub from "~icons/mdi/hub-outline";

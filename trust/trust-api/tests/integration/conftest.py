@@ -53,8 +53,6 @@ _COMPOSE_DIR = Path(__file__).resolve().parents[3] / "deploy" / "compose"
 _COMPOSE_FILE = "compose.test.yml"
 _DATA_ACCESS_SERVICE = "data-access-api-test"
 _DATA_ACCESS_INTERNAL_PORT = 8000
-# Must match AES_KEY_BASE64 of data-access-api-test in compose.test.yml.
-_DATA_ACCESS_AES_KEY = "QgZ+TBA0lUxcuCiRPLneFe/JjMaUEUJWHACHHGz2gGA="  # pragma: allowlist secret
 
 
 @pytest.fixture(scope="session")
@@ -199,7 +197,4 @@ def _patch_endpoints(
     hub_host = str(stub_hub_server.server_address[0])
     hub_port = stub_hub_server.server_address[1]
     monkeypatch.setattr(task_handlers, "DATA_ACCESS_API_URL", data_access_api_url)
-    # data-access-api's statistics and snapshot routes want proof of the AES key the CONTAINER
-    # runs with (compose.test.yml), not the placeholder the trust-api conftest set.
-    monkeypatch.setattr(task_handlers, "AES_KEY_BASE64", _DATA_ACCESS_AES_KEY)
     monkeypatch.setattr(task_handlers, "CENTRAL_HUB_API_URL", f"http://{hub_host}:{hub_port}")

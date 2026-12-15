@@ -24,7 +24,7 @@
 #        so the networking account registers them once, with no sync
 #        machinery.
 #   Web: CloudFront + WAF → relay NLB (networking account) → firewall → TGW
-#        → the SAME internal NLB below on :{ALB_HTTPS_PORT} → flip-api ECS task.
+#        → the SAME internal NLB below on :{WEB_LISTENER_PORT} → flip-api ECS task.
 #        There is no ALB: ALB IPs rotate, which forced the networking account
 #        to run a target-sync Lambda per environment; the NLB's assigned IPs do
 #        not, so the relay registers them once — the FL leg's contract, shared
@@ -92,7 +92,7 @@ locals {
 data "aws_acm_certificate" "web_listener" {
   count = var.manage_dns ? 0 : 1
 
-  domain      = var.flip_alb_subdomain
+  domain      = var.hub_domain
   statuses    = ["ISSUED"]
   most_recent = true
 }
@@ -108,16 +108,18 @@ module "fl_internal_nlb_security_group" {
   # (a standalone apply) means no rules, since the module refuses a rule without a source.
   ingress_rules = length(var.networking_ingress_cidrs) == 0 ? [] : [
     {
-      # The edge-NLB → firewall → TGW path. Trust VPN CIDRs, when the VPN lands, go on this
-      # rule alone (concat here), never into networking_ingress_cidrs, which the web rule shares.
+      # The edge-NLB → firewall → TGW path, and a site-to-site VPN's. A VPN trust sends its
+      # API polling through the tunnel too, so the range its traffic arrives from belongs in
+      # networking_ingress_cidrs, which both rules share.
       port        = var.FL_SERVER_PORT
       description = "FL TCP from the networking-account edge NLB path"
       cidr_blocks = var.networking_ingress_cidrs
     },
     {
       # Web leg: the networking-account relay NLB (CloudFront VPC origin →
-      # relay → firewall → TGW) dials the internal NLB's web listener.
-      port        = var.ALB_HTTPS_PORT
+      # relay → firewall → TGW) dials the internal NLB's web listener, as does a
+      # VPN trust's trust-api through the tunnel.
+      port        = var.WEB_LISTENER_PORT
       description = "Web from the networking-account relay NLB path"
       cidr_blocks = var.networking_ingress_cidrs
     }
@@ -162,6 +164,13 @@ module "fl_server_internal_nlb" {
 
   create_security_group = false
   security_groups       = [module.fl_internal_nlb_security_group.security_group.id]
+
+  # Stag only (s3_logging.tf). The bucket is read off the bucket policy so the policy that lets the
+  # NLB write is in place first: AWS checks it when logging is turned on.
+  access_logs = local.nlb_access_logs ? {
+    bucket = aws_s3_bucket_policy.flip_access_logs_https_only.bucket
+    prefix = local.nlb_access_logs_prefix
+  } : null
   # Security Hub ELB.6 (FLIP#1796). The networking account registers this NLB's static IPs, so a
   # change that would replace it fails the apply instead; turn this off first to replace or destroy it.
   enable_deletion_protection = true
@@ -181,11 +190,13 @@ module "fl_server_internal_nlb" {
     # Web leg (FLIP#749): CloudFront's relay dials this listener. TLS
     # (FLIP#1797): the relay passes it through, so the client is CloudFront's
     # VPC origin, which must be https-only (aicentre-lza-iac ingress_web.tf,
-    # origin_tls). The policy keeps TLS 1.2, which is what that origin is
-    # configured to offer. TLS ends here: the hop to the task stays HTTP, like
-    # fl-server's job callbacks on the same port.
+    # origin_tls). Its origin_ssl_protocols names a minimum, TLS 1.2, and
+    # CloudFront negotiates TLS 1.3 with an origin that offers it, so the policy
+    # offers both. A -PQ- policy (FLIP#2519): on TLS 1.3 it prefers the hybrid
+    # post-quantum key exchange X25519MLKEM768. TLS ends here: the hop to the
+    # task stays HTTP, like fl-server's job callbacks on the same port.
     "web-listener" = {
-      port            = var.ALB_HTTPS_PORT
+      port            = var.WEB_LISTENER_PORT
       protocol        = "TLS"
       certificate_arn = local.web_listener_certificate_arn
       ssl_policy      = "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"
@@ -230,7 +241,7 @@ resource "aws_ssm_parameter" "lza_web_port" {
   name        = "/flip/networking/web_port"
   description = "Workload-side web ingress port (the internal NLB's TLS web listener) - the relay NLB's target port on the networking side"
   type        = "String"
-  value       = tostring(var.ALB_HTTPS_PORT)
+  value       = tostring(var.WEB_LISTENER_PORT)
 }
 
 # Task-side admission for the internal NLB: without it the fl-server task admits
@@ -294,51 +305,4 @@ resource "aws_route53_record" "fl_server_bare_name_apex" {
   type    = "A"
   ttl     = 60
   records = local.lza_fl_nlb_private_ips
-}
-
-# FLIP#1479: unconditional now that LZA is the only network, so each address loses
-# its [0]. Safe to remove once both LZA states have been applied.
-moved {
-  from = module.fl_internal_nlb_security_group[0]
-  to   = module.fl_internal_nlb_security_group
-}
-
-moved {
-  from = aws_ssm_parameter.lza_fl_nlb_private_ips[0]
-  to   = aws_ssm_parameter.lza_fl_nlb_private_ips
-}
-
-moved {
-  from = aws_ssm_parameter.lza_fl_port[0]
-  to   = aws_ssm_parameter.lza_fl_port
-}
-
-moved {
-  from = aws_ssm_parameter.lza_web_nlb_dns_name[0]
-  to   = aws_ssm_parameter.lza_web_nlb_dns_name
-}
-
-moved {
-  from = aws_ssm_parameter.lza_web_port[0]
-  to   = aws_ssm_parameter.lza_web_port
-}
-
-moved {
-  from = aws_security_group_rule.ecs_fl_server_ingress_internal_nlb[0]
-  to   = aws_security_group_rule.ecs_fl_server_ingress_internal_nlb
-}
-
-moved {
-  from = aws_security_group_rule.ecs_flip_api_ingress_internal_nlb[0]
-  to   = aws_security_group_rule.ecs_flip_api_ingress_internal_nlb
-}
-
-moved {
-  from = aws_route53_zone.fl_server_bare_name[0]
-  to   = aws_route53_zone.fl_server_bare_name
-}
-
-moved {
-  from = aws_route53_record.fl_server_bare_name_apex[0]
-  to   = aws_route53_record.fl_server_bare_name_apex
 }

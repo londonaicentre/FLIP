@@ -25,8 +25,7 @@
  *
  * It is not hypothetical: a cold CI cache on develop failed the docs-GIF
  * workflow this way, on "Failed to fetch dynamically imported module:
- * .../src/pages/admin/users.vue", with `date-fns` optimized mid-spec. That run
- * discovered five batches late and reloaded on two of them. Nothing else can
+ * .../src/pages/admin/users.vue", with a dependency optimized mid-spec. Nothing else can
  * catch this — the entries resolve, the app builds, and every other suite
  * passes — so the list is pinned here.
  */
@@ -39,17 +38,14 @@ import { describe, expect, it } from "vitest";
 
 const UI_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
-// Every specifier the cold-cache CI run optimized after startup, exactly as Vite
-// named it. Removing one puts that batch back into the middle of a Cypress run.
+// Every specifier, still a dependency, that the cold-cache CI run optimized after
+// startup, exactly as Vite named it. Removing one puts that batch back into the
+// middle of a Cypress run.
 const LATE_DISCOVERED = [
     "codemirror-editor-vue3",
     "codemirror/mode/sql/sql.js",
-    "date-fns",
-    "highlight.js/lib/core",
-    "highlight.js/lib/languages/json",
     "jszip",
-    "mime",
-    "underscore"
+    "mime"
 ];
 
 const readIncludeList = (): string[] => {

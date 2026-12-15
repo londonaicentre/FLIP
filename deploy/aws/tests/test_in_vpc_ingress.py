@@ -51,9 +51,9 @@ def _ingress_rules_on(security_group: str) -> dict[str, str]:
 def test_every_reference_to_the_two_groups_is_accounted_for() -> None:
     """A rule the discovery above cannot see (another resource type, a local, inline) still fails here."""
     allowed = {
-        # flip-api SG: four ingress rules (one Flower-only), one egress rule, a source for RDS Proxy and fl-api,
-        # one attachment.
-        FLIP_API_SG: 4 + 1 + 2 + 1,
+        # flip-api SG: four ingress rules (one Flower-only), one egress rule, a source for RDS, RDS Proxy and
+        # fl-api, two attachments (the service and the one-shot database role task).
+        FLIP_API_SG: 4 + 1 + 3 + 2,
         # NLB SG: the fl-api rule, the two targets that admit it, its one attachment.
         NLB_SG: 1 + 2 + 1,
     }
@@ -112,12 +112,6 @@ def test_the_callback_rule_is_replaced_without_a_gap() -> None:
     source = _sources()["ecs_sg.tf"]
     rule = hcl_block(source, 'resource "aws_security_group_rule" "ecs_flip_api_ingress_fl_server_http"')
     assert re.search(r"create_before_destroy\s*=\s*true", rule), rule
-    # The FLIP#2168 rename; drop this assertion with the moved block.
-    assert re.search(
-        r"moved\s*\{\s*from\s*=\s*aws_security_group_rule\.ecs_flip_api_ingress_vpc_http\s*"
-        r"to\s*=\s*aws_security_group_rule\.ecs_flip_api_ingress_fl_server_http\s*\}",
-        source,
-    )
 
 
 def test_internal_nlb_cidr_rules_are_the_edge_path_only() -> None:
@@ -126,7 +120,7 @@ def test_internal_nlb_cidr_rules_are_the_edge_path_only() -> None:
     cidr_lines = re.findall(r"cidr_blocks\s*=\s*(.+)$", rules, re.MULTILINE)
     assert cidr_lines == ["var.networking_ingress_cidrs"] * 2, cidr_lines
     ports = re.findall(r"port\s*=\s*(\S+)", rules)
-    assert sorted(ports) == ["var.ALB_HTTPS_PORT", "var.FL_SERVER_PORT"], ports
+    assert sorted(ports) == ["var.FL_SERVER_PORT", "var.WEB_LISTENER_PORT"], ports
     assert "source_security_group_id" not in rules
     assert "prefix_list_ids" not in rules
     # No networking CIDRs (a standalone apply) means no rules, never an empty one the module refuses.

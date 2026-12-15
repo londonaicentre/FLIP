@@ -9,15 +9,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The fl-client sets UPLOADED_FEDERATED_DATA_BUCKET only when a bucket is configured.
+"""The fl-client gets no UPLOADED_FEDERATED_DATA_BUCKET: the bucket is flip-api's alone.
 
-It used to render ``UPLOADED_FEDERATED_DATA_BUCKET: ""`` always. flip-utils validates that
-variable as an ``s3://`` URL, so the empty string crash-looped the client at import, whereas
-leaving it unset takes flip-utils' default.
+A job uploads its results through URLs flip-api presigns, so no FL image reads the variable
+(trust/AGENTS.md). A site's stored Helm values may still hold ``uploadedFederatedDataBucket``:
+the schema leaves the top level open, so the chart still renders, and the value reaches no pod.
 """
 
 import os
-import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -50,11 +49,7 @@ def _fl_client_env(*extra: str) -> str:
 
 
 @pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
-def test_fl_client_omits_bucket_env_when_unset():
-    assert BUCKET_ENV not in _fl_client_env()
-
-
-@pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
-def test_fl_client_passes_bucket_env_when_set():
-    rendered = _fl_client_env("--set", "uploadedFederatedDataBucket=s3://example-bucket")
-    assert re.search(rf"name: {BUCKET_ENV}\s+value: \"s3://example-bucket\"", rendered)
+@pytest.mark.parametrize("backend", ["nvflare", "flower"])
+@pytest.mark.parametrize("stored", [(), ("--set", "uploadedFederatedDataBucket=s3://example-bucket")])
+def test_fl_client_has_no_bucket_env(backend, stored):
+    assert BUCKET_ENV not in _fl_client_env("--set", f"flBackend={backend}", *stored)

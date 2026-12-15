@@ -24,6 +24,15 @@ Projects and cohort queries
 A **project** groups the people, the cohort and the models of one piece of work. This page covers the project from
 creation to the point where the Trusts have approved it and imaging is arriving at each Trust.
 
+Who can do what on a project:
+
+- The **owner**, who created it, or a FLIP administrator edits it, runs and changes its cohort query, stages it and
+  deletes it.
+- **Members** the owner added open it and, with the ``researcher`` role, add and train their own models.
+- Once the project is **staged**, its details, members and cohort query are locked. A FLIP administrator can
+  un-stage it, but only until the first Trust approves. After that it cannot be changed: a different cohort or set of
+  members needs a new project.
+
 .. contents:: On this page
    :local:
    :depth: 1
@@ -36,8 +45,9 @@ After signing in you land on the Projects page. It lists every project you can a
 ones you were added to. Users with the ``admin`` role see all projects.
 
 You can filter the list, for example by owner or by a keyword in the name or description. Each project carries a type
-chip, **Imaging + OMOP** or **OMOP only**, and the type filter (**All types**, **Imaging + OMOP**, **OMOP only**)
-narrows the list to one kind.
+chip, **Imaging + OMOP** or **OMOP only** (its icons, named by the tooltip); on a wide screen the list view's Type column
+names it in one word instead, **Imaging** or **Tabular**. The type filter (**All types**, **Imaging + OMOP**, **OMOP
+only**) narrows the list to one kind.
 
 .. figure:: ../assets/generated/gifs/flip/filter-project.gif
    :width: 600
@@ -90,8 +100,8 @@ Edit a project
 
 .. note::
 
-   You can edit a project until it is staged for approval. After that, ask your FLIP administrator to **un-stage** it
-   so you can edit it again.
+   You can edit a project until it is staged for approval. After that, your FLIP administrator can **un-stage** it so
+   you can edit it again, but only until the first Trust approves it. From then on the project cannot be changed.
 
 ****************
 Delete a project
@@ -154,8 +164,15 @@ imaging tables. See :ref:`the schema reference <omop-schema>` for the tables you
 Create a cohort query
 =====================
 
+The query must return a column each Trust can count patients by:
+
+- **Imaging project**: ``accession_id``, which FLIP also uses to fetch each study's images. A query that names its
+  columns and leaves it out is refused when you submit it.
+- **Health-records project** (created with **Includes imaging data** turned off): ``person_id``, with one row per
+  person and your features and labels as columns. Your app receives these rows as they are.
+
 1. On the project page, click **Create Cohort Query** in the **Cohort Query** card on the left.
-2. Enter the query in SQL, for example:
+2. Enter the query in SQL. For an imaging project, for example:
 
    .. code-block:: sql
 
@@ -164,9 +181,47 @@ Create a cohort query
        JOIN omop.concept c ON p.gender_concept_id = c.concept_id
        WHERE year_of_birth < 1980
 
+   For a health-records project, for example, one row per person born before 1980 with a flag for a recorded type 2
+   diabetes diagnosis (SNOMED ``44054006``):
+
+   .. code-block:: sql
+
+       SELECT p.person_id,
+              2023 - p.year_of_birth AS age,
+              CASE WHEN EXISTS (
+                  SELECT 1 FROM omop.condition_occurrence co
+                  WHERE co.person_id = p.person_id AND co.condition_source_value = '44054006'
+              ) THEN 1 ELSE 0 END AS label_t2dm
+       FROM omop.person p
+       WHERE p.year_of_birth < 1980
+
+   The type 2 diabetes tutorial's ``query.sql`` (:ref:`health-records-quickstart`) is a full example.
+
 3. Click **Run on all trusts**. The query is saved and sent to each Trust.
 4. View the results from each Trust as they come back. A Trust that could not run the query at all shows **failed**:
    ask your FLIP administrator to check that Trust, then run the query again.
+5. As soon as one Trust has returned a cohort, **Run on all trusts** becomes **Re-run query** and a **Next: stage
+   project** button appears beside it. Click it to go to :ref:`stage-project`. You do not have to wait for every
+   Trust: one that is still running, or never answers, is simply not offered for staging.
+
+Below the query, the charts describe the cohort: age, sex, ethnicity, conditions by body system, modality, body site,
+study year and studies per patient. Each bar is the count over every Trust, split into one segment per Trust in that
+Trust's colour, with the largest Trust at the bottom. The Trusts are listed above the charts:
+
+- **Point at a Trust**, in the list or at its part of a bar, to pick it out in every chart; the other Trusts fade.
+  The tooltip gives its count, its share of that bar, and its share of its own records in the chart (not for
+  conditions, where one patient can count in several categories).
+- **Click a Trust** in the list to take it out of every chart, and click it again to bring it back.
+- **Double-click a Trust** (or Shift+click it) to show that Trust alone, then click others to add them. Double-click
+  it again, or click **Show all trusts**, to bring every Trust back.
+- The page icon at the top right of a chart shows its numbers as a table.
+
+The first eight Trusts, by number of records, have a colour each; any more share one grey segment.
+
+Each Trust hides any group smaller than its privacy threshold. Small groups are combined into **Other (grouped)**.
+If those come to less than the threshold, the smallest group shown is combined with them too, so the hidden numbers
+cannot be worked out from the totals. A chart with no group large enough to show is named under the charts instead.
+**Not recorded** counts patients or studies with no value for that chart.
 
 .. figure:: ../assets/generated/gifs/flip/cohort-query.gif
    :width: 600
@@ -187,8 +242,8 @@ Each Trust parses and checks the query itself, rather than matching keywords, so
 Edit a cohort query
 ===================
 
-You can change and re-run the query, for example after a timeout, until the project is staged. After that, ask your
-FLIP administrator to un-stage the project first (see :ref:`stage-project`).
+You can change and re-run the query, for example after a timeout, until the project is staged. After that, your FLIP
+administrator can un-stage the project, until the first Trust approves it (see :ref:`stage-project`).
 
 1. On the project page, click **View Query**.
 2. Change the query and run it again, as in :ref:`create-cohort-query`.
@@ -202,7 +257,8 @@ Stage a project
 Staging asks the Trusts to approve your project. You can stage once the project has a saved cohort query.
 
 1. On the project page, use the switch next to each Trust to include or exclude it. Included Trusts are asked for
-   approval and take part in training.
+   approval and take part in training. Only Trusts that returned a cohort are listed. **Next: stage project** on the
+   cohort query page brings you straight here.
 2. Click **Stage Project**.
 
 .. figure:: ../assets/generated/gifs/flip/stage-project.gif
@@ -213,8 +269,9 @@ Staging asks the Trusts to approve your project. You can stage once the project 
 
 .. warning::
 
-   Staging **locks** the project details and cohort query. To change them afterwards, ask your FLIP administrator to
-   un-stage the project.
+   Staging **locks** the project details, members and cohort query. Until the first Trust approves, your FLIP
+   administrator can un-stage the project so you can change them. Once a Trust has approved, they cannot be changed:
+   a different cohort or set of members needs a new project.
 
 .. _project-approval:
 

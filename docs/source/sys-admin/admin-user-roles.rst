@@ -36,7 +36,8 @@ Roles
      - Read-only access to the projects they have been added to.
    * - ``trust admin``
      - Everything a ``researcher`` can do, plus approving or declining projects for **one trust**, chosen when the
-       role is assigned (see :ref:`assigning-a-trust-admin`), and downloading that trust's kit.
+       role is assigned (see :ref:`assigning-a-trust-admin`), downloading that trust's kit and setting its automatic
+       upgrades.
 
 Researchers
 ===========
@@ -57,9 +58,9 @@ Researchers
 Viewers
 =======
 
-Viewers can see project details, cohort query results, model metrics and training results, and download model
-results. They cannot create or edit projects, run or save cohort queries, create or edit models, upload model files
-or start training.
+Viewers can see project details, cohort query results, model metrics and training results. They cannot download
+model results or model files, create or edit projects, run or save cohort queries, create or edit models, upload
+model files or start training.
 
 Viewers hold no permissions of their own. Their access comes from **project membership**: being added to a project by
 its owner or an admin.
@@ -116,6 +117,11 @@ Permissions
      - No
      - No
      - For their own trust
+   * - Set a trust's automatic upgrades
+     - Yes
+     - No
+     - No
+     - For their own trust
    * - Unstage projects
      - Yes
      - No
@@ -159,10 +165,12 @@ only read. Editing, staging or deleting the project itself stays with the owner 
 .. warning::
 
    **A role change does not remove project ownership.** A user who created a project keeps write access to it
-   (editing, staging, deleting, submitting cohort queries) even after being demoted to Viewer. Demotion only stops
+   (editing, staging, deleting, submitting cohort queries) and can still download its models' results and files
+   through the API, even after being demoted to Viewer. Demotion only stops
    them creating new projects, writing to projects they do not own, and adding members to their own projects.
 
-   To fully remove a former owner's access, transfer the project to another user or delete it.
+   A project cannot be moved to another owner. To remove a former owner's access, disable their account (their
+   projects stay, and admins can still manage them) or delete the project.
 
 .. _disable-or-delete-a-user:
 
@@ -170,7 +178,7 @@ only read. Editing, staging or deleting the project itself stays with the owner 
 Disabling or deleting users
 ***************************
 
-Both are in the user's **Danger Zone** in the Admin Area and need the *Manage users* permission. The hub refuses to
+Both are in the **Danger Zone** of the user's **Edit User** panel in the Admin Area and need the *Manage users* permission. The hub refuses to
 disable, enable or delete your own account. Ask another admin to do it.
 
 .. list-table::
@@ -202,8 +210,8 @@ disable, enable or delete your own account. Ask another admin to do it.
      - Not possible. Register the person again as a new user.
 
 The hub refuses a delete while the user still owns a project that is not deleted, or is a Trust Admin. The refusal
-names the projects and trusts. Transfer or delete those projects, or move the Trust Admin to another role, then delete
-the user.
+names the projects and trusts. Delete those projects, or move the Trust Admin to another role, then delete the user.
+A project cannot be moved to another owner, so to keep a user's projects, leave the account disabled instead.
 
 Each delete is written to the users audit trail, with the admin who made it and the user's name at the time.
 

@@ -20,8 +20,7 @@ redirect: /admin/users # Can be set to any page within the "admin" section
 <template>
     <div class="flex flex-col w-full h-full">
         <!-- Section nav: standalone chips floating on the page background at every
-             breakpoint (replaces the old xl-only sidebar + mobile <select>). Chips
-             that don't fit wrap onto the next line on phone widths. -->
+             breakpoint. Chips that don't fit wrap onto the next line on phone widths. -->
         <nav
             aria-label="Admin sections"
             data-test="admin-tabs"

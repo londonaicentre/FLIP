@@ -18,6 +18,10 @@ adapted from Flower's MONAI quickstart. It trains the same MONAI 3D UNet on CT v
 [Medical Segmentation Decathlon](http://medicaldecathlon.com/); [Data Location](#data-location) says where
 the local data lives, and [data enrichment](#running-on-a-real-flip-project-data-enrichment) covers a real FLIP project.
 
+![One CT slice, the same slice with its reference spleen mask, and with the mask the trained model predicts](docs/ct_reference_and_prediction.png)
+
+*The task: outline the spleen on a CT scan. One slice, its reference mask, and the mask a trained model predicts.*
+
 ## At a glance
 
 | Item | Value |
@@ -44,6 +48,8 @@ the local data lives, and [data enrichment](#running-on-a-real-flip-project-data
 │   ├── config.toml     # run-config overrides fl-api applies on a platform submit
 │   ├── server_app.py   # copy of fl-apps/flower/standard/app/server_app.py
 │   └── strategy.py     # copy of fl-apps/flower/standard/app/strategy.py
+├── docs                # the figure above, and the script that draws it
+├── Makefile            # make prediction-figure: redraw the figure from a run's weights
 ├── pyproject.toml      # flwr app definition + run-config defaults (local simulator only)
 ├── query.sql           # Cohort SQL — verbatim from the FLARE tutorial
 └── README.md
@@ -113,6 +119,19 @@ the compose stack — both of which otherwise hand every client the same `DEV_DA
 only under `LOCAL_DEV`: deployed, each trust's data-access-api already serves that trust its own
 cohort. See that function's docstring for how the buckets are chosen.
 
+**A study that cannot be fetched moves no other case.** The loader is rebuilt on every round and
+again for evaluation, so `flip.flower.identity.cohort_splits` decides each study's split from the
+cohort alone, before any image is fetched:
+
+- The split is by patient (`person_id`, or the accession where the cohort has none), so all of a
+  patient's studies land in one split. `val-split` and `test-split` are fractions of patients.
+- A study that cannot be used is dropped from its own split and logged with a count per split.
+
+The split follows the cohort. If the cohort itself changes between two rounds (a patient opting
+out drops out of the next fetch), one test case can move to validation and up to two validation
+cases to training. Start a run once the image pull has finished, so that the studies a site can
+use are the same on every round.
+
 The first run is slow: `flwr run` builds a per-run environment under `~/.flwr/runtime-envs/` and
 installs the app's dependencies (MONAI, torch) into it. The environment is deleted when the run
 ends, but uv's cache keeps the downloaded wheels, so later runs start faster.
@@ -160,6 +179,35 @@ the compose file and re-running `make up`.
 - `make up` runs the stack `--insecure` (the SuperLink's mode is set by
   `command:`); `make up-secure` runs it with TLS and SuperNode auth after
   `make provision`.
+
+## Expected performance
+
+The figure and the numbers here are from one run on a two-trust development stack with the settings in
+`app/config.toml`: 30 rounds of 5 local epochs, 8 training scans at each trust, 11 labelled scans kept back
+as the two test splits. On one 24 GB GPU shared by both trusts it took between one hour and an hour and a
+half.
+
+- Validation Dice, as the weighted mean of the two trusts, went from 0.03 after round 1 to 0.78 after
+  round 30 and was still rising; it had not plateaued.
+- After three rounds it was 0.07. The simulator's default of 3 rounds of 1 epoch (`pyproject.toml`) shows
+  the loop working, not a trained model.
+- The final-round model scores a mean Dice of 0.75 on the 11 test scans, which is the `test_dice` the run
+  reports. The best-round weights (`best_FL_global_model.pt`) score 0.64 to 0.90, median 0.83, mean 0.81.
+  The run picks its best round by `test_dice`, so the second set of numbers is helped by the test scans.
+- The figure shows the test scan with the median Dice, not the best one.
+
+To redraw the figure and print the Dice of each test scan, download all 41 cases
+(`make -C fl-tutorials download-spleen-data NUM_CASES=41`) and run, in this folder:
+
+```bash
+make prediction-figure WEIGHTS=<path to that run's best_FL_global_model.pt>
+```
+
+The Makefile names the scans of that run's test split. Weights from another run need that run's own test
+scans (`TEST_ACCESSIONS`, `FIGURE_ACCESSION`): a scan one run tested on, another trained on. CT and reference
+masks are from the Medical Segmentation Decathlon (CC BY-SA 4.0).
+
+There is no reference training curve yet.
 
 ## Best-model selection
 
@@ -260,7 +308,7 @@ export XNAT_USER=your-username
 export XNAT_PASS=your-password
 
 make -C fl-tutorials upload-spleen-labels FL_BACKEND=flower FLIP_PROJECT_ID=<project-uuid> \
-  XNAT_URLS="http://127.0.0.1:8105 http://127.0.0.1:8107" DRY_RUN=1
+  XNAT_URLS="http://127.0.0.1:18105 http://127.0.0.1:18107" DRY_RUN=1
 ```
 
 `DRY_RUN=1` reports what would happen without changing anything — do that first, then drop it to upload.
@@ -268,7 +316,7 @@ make -C fl-tutorials upload-spleen-labels FL_BACKEND=flower FLIP_PROJECT_ID=<pro
 One invocation covers every Trust in `XNAT_URLS`, with `XNAT_USER` / `XNAT_PASS` as the credentials;
 `XNAT_HOST` is the single-server fallback when no `XNAT_URLS` is given. List every Trust in the project: each Trust's XNAT holds only its own studies, and a Trust left without labels fails training.
 
-In the example, `XNAT_URLS` is the dev roster: GSTT on 8105 and KCH on 8107. These are the XNAT **web** ports. Ports 8104 and 8106 are the DICOM receivers and will not answer a REST call.
+In the example, `XNAT_URLS` is the dev roster: GSTT on 18105 and KCH on 18107. These are xnat-web's plain-HTTP ports on the host's loopback, each web port + 10000 (the web ports, 8105 and 8107, are HTTPS). Ports 8104 and 8106 are the DICOM receivers and will not answer a REST call.
 
 Enrichment is **backend-agnostic**: the labels live in XNAT, so a project enriched once can be trained by
 either backend. The upload script is a single copy in

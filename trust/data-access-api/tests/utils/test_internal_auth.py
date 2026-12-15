@@ -27,7 +27,7 @@ import pytest
 from fastapi import HTTPException
 
 from data_access_api.config import get_settings
-from data_access_api.utils.internal_auth import authenticate_internal_service
+from data_access_api.utils.internal_auth import authenticate_fl_client, authenticate_internal_service, fl_client_key
 
 VALID_KEY = "trust-internal-key-abc123"
 
@@ -79,3 +79,17 @@ def test_unconfigured_key_rejects_all_callers():
             authenticate_internal_service(api_key=VALID_KEY)
         assert exc_info.value.status_code == 401
         assert "not configured" in exc_info.value.detail.lower()
+
+
+def test_a_key_of_the_other_kind_is_named_in_the_log_and_not_in_the_reply():
+    """A release mismatch (a caller started from another checkout) must not read as a wrong key in the log."""
+    with _patch_key(VALID_KEY), patch("data_access_api.utils.internal_auth.logger") as log:
+        with pytest.raises(HTTPException) as as_fl_client:
+            authenticate_fl_client(api_key=VALID_KEY)
+        with pytest.raises(HTTPException) as as_internal:
+            authenticate_internal_service(api_key=fl_client_key(VALID_KEY))
+    assert [call.args[0].rsplit(": ", 1)[1] for call in log.warning.call_args_list] == [
+        "the caller sent the trust-internal key.",
+        "the caller sent the fl-client's key.",
+    ]
+    assert as_fl_client.value.detail == as_internal.value.detail == "Invalid trust-internal service key."

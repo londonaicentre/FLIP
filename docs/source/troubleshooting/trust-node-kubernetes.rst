@@ -23,6 +23,12 @@ Problems on a trust node deployed with the ``flip-trust`` Helm chart
 them. ``make -C …`` commands run from the repo root on the deployment host; ``<admin-pass>`` is the password of
 FLIP's XNAT administrator, ``flipAdmin`` (``xnat-admin-password`` in the chart's secrets).
 
+**Helm's release record.** A trust deployed with automatic upgrades
+(:doc:`../sys-admin/admin-trust-auto-upgrade`) keeps its release in ConfigMaps, not Secrets. A plain ``helm list``,
+``helm status`` or ``helm history`` then reports no release, although it is there. The ``make -C
+trust/deploy/helm`` verbs find it either way; where this page runs ``helm`` itself, put ``HELM_DRIVER=configmap``
+in front on such a trust.
+
 .. contents:: On this page
    :local:
    :depth: 2
@@ -37,7 +43,7 @@ Quick checks, in order
 
    # 1. Pods and the release
    kubectl get pods -n flip-trust
-   helm list -n flip-trust
+   make -C trust/deploy/helm list
 
    # 2. The chart's own checks: release status, XNAT plugins, smoke tests
    make -C trust/deploy/helm status
@@ -45,7 +51,7 @@ Quick checks, in order
 
    # 3. OMOP data is there
    kubectl exec -n flip-trust trust-release-flip-trust-omop-db-0 -- \
-     psql -U omop -d omop -c "SELECT COUNT(*) FROM omop.image_occurrence;"
+     psql -U postgres -d trustomopdb -c "SELECT COUNT(*) FROM omop.image_occurrence;"
 
    # 4. XNAT's retrieval queue and log
    kubectl exec -n flip-trust trust-release-flip-trust-xnat-db-0 -- psql -U xnat -d xnat -c \
@@ -82,9 +88,10 @@ preflight now refuses that install before Helm runs.
 
 .. code-block:: shell
 
-   helm status trust-release -n flip-trust          # STATUS: pending-install
+   make -C trust/deploy/helm status                 # STATUS: pending-install
    make -C trust/deploy/helm undeploy               # remove the half-made release (asks first)
-   python3 trust/deploy/helm/scripts/generate_values.py --env-file trust/.env.<CODE>.<hub> --output-dir trust/deploy/helm
+   python3 trust/deploy/helm/scripts/generate_values.py --env-file trust/.env.<CODE>.<hub> \
+     --output-dir build --secrets-file trust/deploy/helm/values-secrets.yaml
    make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env>
 
 Removing a release whose pods never started (``kubectl get pods`` shows only ``CreateContainerConfigError``) loses
@@ -231,6 +238,7 @@ than its kit file names stops before it changes anything and prints the line to 
 
 .. code-block:: shell
 
+   # On a trust with automatic upgrades, put HELM_DRIVER=configmap in front of each helm command
    helm history trust-release -n flip-trust | tail -3
    helm get values trust-release -n flip-trust --revision <previous> | grep kitHostPath
    helm get values trust-release -n flip-trust | grep kitHostPath
@@ -411,8 +419,8 @@ Deploy reports ``xnat-init did not complete``
 =============================================
 
 **Symptom.** ``make deploy`` (or ``deploy-trust-k8s`` / ``upgrade-trust-k8s``) prints ``the release is live and
-rolled out, but xnat-init did not complete`` after ``❌  XNAT init failed — check logs:``. A plain ``helm install``
-or ``helm upgrade`` of the chart, which still runs ``xnat-init`` as a hook, reports the same thing as
+rolled out, but xnat-init did not complete`` after ``❌  XNAT init failed (<reason>) — check logs:``. A plain
+``helm install`` or ``helm upgrade`` of the chart, which still runs ``xnat-init`` as a hook, reports the same thing as
 ``resource Job/flip-trust/trust-release-flip-trust-xnat-init not ready``.
 
 **Cause.** The ``xnat-init`` job, which configures XNAT after each install or upgrade, ran longer than the wait
@@ -425,7 +433,7 @@ common failure on a cluster you run yourself.
 .. code-block:: shell
 
    kubectl get job -n flip-trust -w
-   make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env> HELM_TIMEOUT=45m
+   make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env> HELM_TIMEOUT=90m
 
 If the job is wedged rather than slow, run ``make -C trust/deploy/helm xnat-init`` on its own, where its logs are
 easy to read; the release does not need deploying again. "The wait budget" under Step 4
@@ -533,9 +541,6 @@ The targets do not know about the other release, so guard against these:
    * - Both releases mount the FL kit from ``/opt/flip/fl-kit`` on the node by default.
      - Give the second its own ``FL_KIT_DIR`` in its kit file, or deliver its kit as a Secret (``flClient.kit.source: secret``,
        ``make kit-secret``), which puts no file on the node.
-   * - Each release's log collector is a DaemonSet that reads every pod's logs on the node, so each trust's log
-       store would hold the other's logs.
-     - Set ``observability.enabled: false`` on the release that must not hold the other's logs.
    * - With ``flClient.gpu.allocation: runtime``, each FL client takes the node's GPU 0 without a reservation.
      - Enable the GPU on one release only, or accept that two jobs running at once share its memory.
 
@@ -586,7 +591,7 @@ duration:
 
 .. code-block:: shell
 
-   make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env> HELM_TIMEOUT=45m
+   make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env> HELM_TIMEOUT=90m
 
 If a stalled pod from reason 2 is still stuck, delete it (``kubectl -n flip-trust delete pod <pod>``) so the new one
 can take the volume. Then confirm the pod was replaced and send a test study:
@@ -858,7 +863,7 @@ finish; the job controller retries each at most a minute apart.
    kubectl get jobs -n flip-trust -l XNAT_PROJECT -o json | jq -r '.items[]
      | select(.spec.template.spec.containers[0].resources.limits.cpu != null) | .metadata.name'
 
-**Fix.** If the registration still shows ``1000`` / ``1``, run ``helm upgrade`` (it re-runs the ``xnat-init`` hook).
+**Fix.** If the registration still shows ``1000`` / ``1``, run ``make -C trust/deploy/helm xnat-init``.
 Then delete the jobs the last command lists (``... | xargs kubectl delete job -n flip-trust``). The scans they were
 for stay unconverted, so relaunch dcm2niix on them (:ref:`ts-k8s-nifti-backlog`); the cap paces them.
 ``make -C trust/deploy/helm selftest`` checks that a conversion completes.
@@ -946,7 +951,7 @@ are archived a few minutes later.
 The chart refuses to render with a real PACS
 ============================================
 
-With ``pacs.host`` set to the Trust's PACS, ``helm`` stops with a message starting ``pacs.host is <host> but …``.
+With ``pacs.host`` set to the Trust's PACS, ``helm`` stops with a message starting ``pacs.host is <host>``.
 Each message names its fix:
 
 .. list-table::
@@ -958,15 +963,17 @@ Each message names its fix:
    * - ``xnat.web.dicomService.type is ClusterIP``
      - Expose the DICOM receiver: ``NodePort`` with ``xnat.web.dicomNodePort`` (equal to ``xnat.web.dicomPort``), or
        ``LoadBalancer``.
-   * - ``xnat.web.service.type is NodePort`` (or ``LoadBalancer``)
-     - That Service is now the web console only. Move the value to ``xnat.web.dicomService.type`` and set
-       ``xnat.web.service.type`` back to ``ClusterIP``. Reach the console with ``kubectl port-forward``.
    * - ``xnat.web.dicomNodePort is unset``
      - Set it, equal to ``xnat.web.dicomPort``, widening the API server's node-port range if needed.
    * - ``allowedIngressCIDRsWithPorts contains 0.0.0.0/0``
      - Scope the rule to the PACS's own address. Never open the DICOM port to every address.
    * - ``no egress rule reaches its query/retrieve port``
      - Add the PACS to ``networkPolicies.allowedEgressCIDRsWithPorts``.
+
+On any install, mocked PACS or real, ``helm`` also stops with ``xnat.web.service.type is NodePort, but it must stay
+ClusterIP`` (or ``LoadBalancer``). That Service is now the web console only: move the value to
+``xnat.web.dicomService.type`` for the DICOM receiver, set ``xnat.web.service.type`` back to ``ClusterIP``, and
+expose ``webProxy.listeners.xnat`` for clinicians (the chart README, "Opening the trust web UIs").
 
 A trust that worked around the old single Service with its own hand-made Service and NetworkPolicy must delete them
 once the chart manages DICOM exposure. Helm does not own them, so it neither adopts nor removes them:
@@ -1141,10 +1148,10 @@ nothing read back once the TLS handshake starts.
 cluster changes it. Confirm with the ``openssl`` check on :ref:`deploy-trust-node-network`, from a pod or the admin
 host.
 
-**Fix.** Dial 443, the production default: the kit's hub-shared block must carry ``FL_EDGE_PORT=443`` (ask the FLIP
-team to refresh an older kit) and no ``FL_EDGE_PORT_OVERRIDE``. Then redeploy with
-``make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env>``. A trust that must dial another port needs the
-network team to allow the ``ssl`` application to the FL endpoint on it.
+**Fix.** Use production's 443 listener: ask the FLIP team to admit the trust's address on it, set
+``FL_EDGE_PORT_OVERRIDE=443`` in the kit file, then redeploy with
+``make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env>``. Otherwise the network team must allow the
+``ssl`` application to the FL endpoint on the kit's FL port.
 
 **********
 Governance
@@ -1199,7 +1206,8 @@ The file in the pod is the policy actually enforced.
    * - ``[governance]`` line says ``no policy configured``
      - The release has no document. One set with ``--set-file`` is dropped by the next ``deploy-trust-k8s`` or
        ``upgrade-trust-k8s``: set ``ACCESS_POLICY_FILE`` in the kit and deploy through those targets.
-       ``helm get values trust-release -n flip-trust`` shows what the release holds.
+       ``helm get values trust-release -n flip-trust`` shows what the release holds (with ``HELM_DRIVER=configmap``
+       in front on a trust with automatic upgrades).
    * - No ``[governance]`` line at all
      - The image predates governance support and ignores the document. Move the trust to a release that has it.
    * - The line's ``sha256=`` differs from the ConfigMap's
@@ -1247,8 +1255,8 @@ Defaults for the mocked Orthanc; a real PACS overrides them through the values n
      - Answers C-FIND and C-MOVE
 
 XNAT queries the PACS under the receiver's own AE title, so there is no separate AE for imaging-api. The receiver's
-expected settings in XNAT's database are ``ae_title=XNAT, port=8104, direct_archive=t, custom_processing=t,
-identifier=dqrObjectIdentifier``:
+expected settings in XNAT's database are ``ae_title=FLIP_XNAT`` (``xnat.web.dicomAet``), ``port=8104,
+direct_archive=t, custom_processing=t, identifier=dqrObjectIdentifier``:
 
 .. code-block:: shell
 
@@ -1273,7 +1281,7 @@ The chart ships no DICOM test pod. Start a throwaway pod from any image with DCM
    kubectl exec -n flip-trust <dcmtk-pod> -- findscu -aet DCMTK -aec ORTHANC orthanc 4242 \
      -k "QueryRetrieveLevel=STUDY" -k "StudyInstanceUID=" -k "AccessionNumber="
    # Send one study to XNAT
-   kubectl exec -n flip-trust <dcmtk-pod> -- movescu -aet DCMTK -aec ORTHANC -aem XNAT orthanc 4242 \
+   kubectl exec -n flip-trust <dcmtk-pod> -- movescu -aet DCMTK -aec ORTHANC -aem FLIP_XNAT orthanc 4242 \
      -k "QueryRetrieveLevel=STUDY" -k "StudyInstanceUID=<uid>"
 
 Aim C-ECHO at ``xnat-web-dicom``, not ``xnat-web``, which serves the web console only. A passing C-ECHO does not

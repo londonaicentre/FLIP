@@ -85,7 +85,8 @@ Least privilege, with each grant explained where it is declared:
 - **Plan role** ([`iam_plan.tf`](iam_plan.tf)): `ReadOnlyAccess` for configuration, and explicit Denies taking back
   what a plan never reads — S3 objects outside the state bucket, SSM parameter values outside `ssm_parameter_prefix`
   and AWS's public parameters, log contents, queue messages, table items, console output, RDS log files, the Cognito
-  user listing — and every write to the state bucket. Plus a read grant on the one secret a refresh reads.
+  user listing — and every write to the state bucket. Plus a read grant on the secrets a refresh reads (`FLIP_API`,
+  and `flower-hub` on a Flower estate).
 - **Apply role** ([`iam_apply.tf`](iam_apply.tf)): no managed policy. `<service>:*` for the AWS services the FLIP root
   uses (`apply_service_prefixes`), in the account's region and `us-east-1` only; IAM write only on the FLIP root's
   roles and instance profiles, by name (`managed_role_names`, `managed_instance_profile_names`), under the boundary and

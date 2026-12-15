@@ -9,10 +9,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Data utilities for the Ark+ evaluation executor.
+"""Data utilities for the Ark+ evaluation tutorials.
 
-This file defines label constants, data loading, and transforms used by the
-FLIP_EVALUATOR for the DECAF chest X-ray primary evaluation task.
+This file defines label constants, data loading, and transforms used by
+``evaluator.py`` for the DECAF chest X-ray primary evaluation task.
 """
 
 from __future__ import annotations
@@ -155,9 +155,6 @@ class LesionDict:
     def __init__(self, items: Sequence[Lesion]) -> None:
         self.items = list(items)
 
-    def contains(self, element_value: str) -> bool:
-        return any(item.lesion == element_value for item in self.items)
-
     def get_lesion_list(self) -> list[str]:
         return [item.lesion for item in sorted(self.items, key=lambda x: x.id)]
 
@@ -217,8 +214,7 @@ def get_site_data_config(config: dict | None = None, site_name: str | None = Non
     # Per-site data resolution for the in-process Client-API simulator (no Docker mounts). Precedence:
     #   1. SITE{N}_IMAGES_DIR / SITE{N}_DATAFRAME env (mapped from the FLARE site name, "site-1" -> "SITE1")
     #   2. the single-site DEV_* env fallback
-    # The real per-site host paths live in .env.app as SITE{N}_*. (In the legacy executor tutorial this
-    # per-site wiring was done by the testing harness' Docker mounts.) The deployed run (LOCAL_DEV=false)
+    # The real per-site host paths live in .env.app as SITE{N}_*. The deployed run (LOCAL_DEV=false)
     # ignores all of this and pulls data from the trust APIs instead — see _is_local_dev / _load_dataframe.
     site_env = requested_site.replace("-", "").upper() if requested_site else ""  # "site-1" -> "SITE1"
     images_dir = (os.environ.get(f"{site_env}_IMAGES_DIR") if site_env else None) or os.environ.get("DEV_IMAGES_DIR")
@@ -364,15 +360,8 @@ def _dicoms_for_accession(
         # Local test-data path used by SITE{N}_IMAGES_DIR / DEV_IMAGES_DIR (simulator only).
         root_path = images_dir or os.environ.get("DEV_IMAGES_DIR")
         if root_path:
-            root = Path(root_path)
-            accession_dir = root / str(accession_id)
-            candidates = list(accession_dir.rglob("*.dcm")) if accession_dir.exists() else []
-            if not candidates and root.exists():
-                candidates = list(root.rglob(f"*{accession_id}*.dcm"))
-                if not candidates:
-                    all_dicoms = list(root.rglob("*.dcm"))
-                    candidates = all_dicoms if len(all_dicoms) <= 500 else []
-            return sorted(set(candidates))
+            # Each study's DICOMs sit in a folder named after its accession id: <root_path>/<accession_id>/.
+            return sorted((Path(root_path) / str(accession_id)).rglob("*.dcm"))
         return []
 
     # Real FLIP client path (LOCAL_DEV=false): fetch DICOMs from the trust imaging-api; a study it has no
@@ -395,10 +384,10 @@ def study_fetcher(project_id: str, config: dict) -> StudyFetcher:
 
 
 def build_eval_datalist(
+    project_id: str,
+    query: str,
     config: dict | None = None,
     site_name: str | None = None,
-    project_id: str | None = None,
-    query: str | None = None,
     logger: logging.Logger | None = None,
     fetcher: StudyFetcher | None = None,
 ) -> list[dict]:
@@ -408,10 +397,8 @@ def build_eval_datalist(
     lesions = get_lesions(cfg)
     normal_key = cfg.get("LESIONS", {}).get("-1", "Lungs in normal arrangement")
     value_to_numerical = cfg.get("value_to_numerical", {"1": "Yes", "0": "No"})
-    project_id = project_id if project_id is not None else os.environ.get("PROJECT_ID", "")
     if fetcher is None and project_id:
         fetcher = study_fetcher(project_id, cfg)
-    query = query if query is not None else os.environ.get("QUERY", "")
     df = _load_dataframe(site_cfg, project_id=project_id, query=query, config=cfg, logger=logger)
     accession_col = _find_accession_column(df)
 

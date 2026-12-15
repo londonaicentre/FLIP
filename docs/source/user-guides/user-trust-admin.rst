@@ -52,6 +52,18 @@ failed upgrade, or a Trust behind the hub that will not upgrade itself.
 Deciding on a project
 =====================
 
+.. important::
+
+   **Before you approve**, agree the decision with your Trust's information governance team. Approving a project:
+
+   - lets its training and evaluation jobs run at your Trust, on the cohort its query selects, frozen as it stands at
+     approval;
+   - for an imaging project, gives every project member an account on your Trust's XNAT, where they can view the
+     project's images;
+   - agrees to the trained model's release to the research team.
+
+   What leaves your Trust is listed in :ref:`Governance and compliance <what-leaves-a-trust>`.
+
 1. Review the project's card under **Awaiting your decision**. It shows:
 
    - the project's owner and description, and when it was staged
@@ -85,8 +97,8 @@ Your Trust's kit
 ================
 
 The kit is one encrypted file with what your Trust's node needs from the hub: its keys, the hub's settings and its
-federated-learning credentials. It applies to a node on a Docker Compose host; the steps for the person who runs the
-node are on :ref:`onboarding-kit-from-ui`.
+federated-learning credentials. The steps for the person who runs the node, with the command for each platform, are
+on :ref:`onboarding-kit-from-ui`.
 
 - **Download kit** saves the file and shows its passphrase once. FLIP keeps neither, so save the passphrase before
   you close the dialog. The first download creates your Trust's keys; later ones carry no keys and are safe to take

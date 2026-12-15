@@ -14,9 +14,7 @@ from enum import StrEnum
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import Field, StringConstraints
-
-TrimStr = Annotated[str, StringConstraints(min_length=1, strip_whitespace=True)]
+from pydantic import Field
 
 NonEmptyUUIDList = Annotated[list[UUID], Field(min_length=1)]
 

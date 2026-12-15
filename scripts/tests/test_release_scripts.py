@@ -63,6 +63,8 @@ MINTED = {
     "AES_KEY_BASE64": "aes-SECRET",  # pragma: allowlist secret
     "ADMIN_USER_PASSWORD": "admin-SECRET",  # pragma: allowlist secret
     "FL_API_KEY": "flk-SECRET",  # pragma: allowlist secret
+    "KEYCLOAK_ADMIN_PASSWORD": "kc-admin-SECRET",  # pragma: allowlist secret
+    "KEYCLOAK_ADMIN_CLIENT_SECRET": "kc-client-SECRET",  # pragma: allowlist secret
 }
 
 
@@ -106,6 +108,9 @@ class Instance(unittest.TestCase):
 
         assert len(base64.b64decode(env["AES_KEY_BASE64"])) == 32
         assert len(env["FL_API_KEY"]) >= 32
+        # Compose refuses to run without them, and the unit gate runs before `make up` mints them.
+        assert len(env["KEYCLOAK_ADMIN_PASSWORD"]) >= 32
+        assert len(env["KEYCLOAK_ADMIN_CLIENT_SECRET"]) >= 32
 
     def test_unknown_placeholder_is_refused(self):
         refused(instance.hub_env, HUB_EXAMPLE + "\nNEW_SECRET=<fill-me>\n", "x", 10000, MINTED)
@@ -191,13 +196,11 @@ def read_env_text(text: str) -> dict[str, str]:
         Path(f.name).unlink()
 
 
-def container(name: str, image: str, workdir: str | None, service: str = "", stack: bool = False) -> dict:
+def container(name: str, image: str, workdir: str | None, service: str = "", running: bool = True) -> dict:
     labels = {"com.docker.compose.service": service} if service else {}
     if workdir is not None:
         labels["com.docker.compose.project.working_dir"] = workdir
-    if stack:
-        labels["com.docker.stack.namespace"] = name.split("_")[0]
-    return {"Name": f"/{name}", "Config": {"Image": image, "Labels": labels}, "State": {"Running": True}}
+    return {"Name": f"/{name}", "Config": {"Image": image, "Labels": labels}, "State": {"Running": running}}
 
 
 class RunStep(unittest.TestCase):
@@ -285,9 +288,7 @@ class Verify(unittest.TestCase):
                 "/w/flip/trust",
             ),
             container("rel0130-trust1-fl-client-net-1-1", "flare-fl-client:rel0130", "/w/flip/trust"),
-            container(
-                "rel0130-xnat1_xnat-web.1.x", "ghcr.io/londonaicentre/xnat-web:rel0130@sha256:ab", None, stack=True
-            ),
+            container("rel0130-xnat1-xnat-web-1", "ghcr.io/londonaicentre/xnat-web:rel0130", "/w/flip/trust/xnat"),
         ]
         assert verify.check_containers(found, "rel0130", self.REPO) == []
 
@@ -302,17 +303,13 @@ class Verify(unittest.TestCase):
         assert len(problems) == 4, problems
         assert verify.check_containers([], "rel0130", self.REPO)
 
-    def test_services_must_be_replicated_at_the_instance_tag(self):
-        ok = {"Name": "rel0130-xnat1_xnat-web", "Replicas": "1/1", "Image": "ghcr.io/londonaicentre/xnat-web:rel0130"}
-        proxy = {
-            "Name": "rel0130-xnat1_proxy",
-            "Replicas": "1/1",
-            "Image": "ghcr.io/londonaicentre/mirror/tecnativa/docker-socket-proxy:v0.4.2",
-        }
-        assert verify.check_services([ok, proxy], "rel0130") == []
-        stuck = {**ok, "Replicas": "0/1"}
-        pulled = {**ok, "Image": "ghcr.io/londonaicentre/xnat-web:stag"}
-        assert len(verify.check_services([stuck, pulled], "rel0130")) == 2
+    def test_xnat_must_be_running(self):
+        web = container("rel0130-xnat1-xnat-web-1", "xnat-web:rel0130", "/w/flip/trust/xnat", "xnat-web")
+        db = container("rel0130-xnat1-xnat-db-1", "postgres", "/w/flip/trust/xnat", "xnat-db", running=False)
+        api = container("rel0130-trust1-trust-api-1", "trust-api:rel0130", "/w/flip/trust", "trust-api")
+        assert verify.check_xnat([web, api]) == []
+        assert verify.check_xnat([web, db]) == ["rel0130-xnat1-xnat-db-1: not running"]
+        assert verify.check_xnat([api]) == ["no XNAT containers"]
 
 
 class Gates(unittest.TestCase):
@@ -541,14 +538,12 @@ class Gates(unittest.TestCase):
         ps = mock.Mock(stdout="rel0001-flip-db-1\n")
         with (
             mock.patch.object(gates.subprocess, "run", return_value=ps),
-            mock.patch.object(gates.verify_mod, "services", return_value=[{"Name": "rel0001-xnat-1_xnat-web"}]),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             result = gates.run_gate(gates.Gate("teardown", [check]), tmp, {}, {})
         assert result["status"] == "failed"
         log = (tmp / "teardown.log").read_text()
         assert "container rel0001-flip-db-1 remains" in log
-        assert "service rel0001-xnat-1_xnat-web remains" in log
 
     def test_a_failing_check_fails_its_gate(self):
         tmp = Path(tempfile.mkdtemp())
@@ -979,10 +974,6 @@ class AcknowledgementsTest(unittest.TestCase):
         assert acknowledgements.fill(no_heading) == no_heading
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=1)
-
-
 def kit_lines(text: str) -> dict[str, str]:
     return dict(re.findall(r"^([A-Z0-9_]+)=(.*)$", text, re.M))
 
@@ -1099,6 +1090,10 @@ class Preflight(unittest.TestCase):
         assert names <= inputs.keys(), names - inputs.keys()
         assert preflight.dataset_of(next(iter(inputs["xray_classification"]))) == "xrays_mini_300"
 
+    def test_an_output_folder_under_data_is_not_a_required_input(self):
+        paths = preflight.tutorial_inputs()["totalsegmentator_inference"]
+        assert "masks" not in {p.name for p in paths}
+
     def test_the_access_controlled_datasets_come_from_the_simulator_script(self):
         assert preflight.access_controlled() == {"ad_biomarkers"}
 
@@ -1168,6 +1163,12 @@ class Preflight(unittest.TestCase):
             mock.patch.object(preflight, "check_data", return_value=([], [])),
             mock.patch.object(preflight, "gpu_processes", return_value=[]),
             mock.patch.object(preflight, "gpu_driver_error", return_value=mismatch),
+            # The instance and unit gates' other checks ask the host's Docker, ports and sudo: answer for them.
+            mock.patch.object(preflight, "network_probe", return_value=[]),
+            mock.patch.object(preflight, "leftovers", return_value=[]),
+            mock.patch.object(preflight, "busy_ports", return_value=[]),
+            mock.patch.object(preflight, "docker_free_gb", return_value=float("inf")),
+            mock.patch.object(preflight.instance_mod, "own_ids", return_value=None),
         ):
             failures, _, _ = preflight.run(["tutorials-nvflare"], "rel0130", 10000, Path("/nope"))
             assert any(mismatch in f and "reboot" in f for f in failures), failures
@@ -1216,3 +1217,7 @@ class Preflight(unittest.TestCase):
             preflight.run(["tutorials-flower"], "rel0130", 10000, Path("/nope"))
             probe.assert_called_once()
             data.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

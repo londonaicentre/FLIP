@@ -12,6 +12,7 @@
  */
 
 import { _http } from "./api";
+import { apiPath } from "./api-path";
 
 // Wire vocabulary for one probed service inside a trust's health snapshot.
 // Array and union derive from one literal so the runtime guard in
@@ -52,14 +53,6 @@ export interface ITrustResponse {
     services_updated_at?: string | null;
 }
 
-// Bootstrap / picker list. Errors are intentionally swallowed → []: a trust-list
-// failure is not actionable for the user (the surrounding forms already handle
-// "no trusts available" by disabling submit), and throwing would bubble up to a
-// generic SWRV error overlay with no recovery path.
-export async function getTrusts(): Promise<ITrustResponse[]> {
-    return getTrustStatuses().catch(() => []);
-}
-
 /** A trust's latest cohort-query answer for a project, as its Trust Admin sees it (FLIP#1258). */
 export interface ITrustCohortCount {
     recordCount: number | null;
@@ -89,7 +82,7 @@ export interface ITrustDecision {
 }
 
 export async function getTrustDecisions(trustId: string): Promise<ITrustDecision[]> {
-    const response = await _http.get<ITrustDecision[]>(`/trust/${trustId}/decisions`);
+    const response = await _http.get<ITrustDecision[]>(apiPath`/trust/${trustId}/decisions`);
 
     return Array.isArray(response.data) ? response.data : [];
 }
@@ -115,20 +108,20 @@ export interface ITrustKitDownload {
 }
 
 export async function getTrustKitStatus(trustId: string): Promise<ITrustKitStatus> {
-    const response = await _http.get<ITrustKitStatus>(`/trust/${trustId}/kit`);
+    const response = await _http.get<ITrustKitStatus>(apiPath`/trust/${trustId}/kit`);
 
     return response.data;
 }
 
 export async function downloadTrustKit(trustId: string): Promise<ITrustKitDownload> {
-    const response = await _http.post<ITrustKitDownload>(`/trust/${trustId}/kit`);
+    const response = await _http.post<ITrustKitDownload>(apiPath`/trust/${trustId}/kit`);
 
     return response.data;
 }
 
 // Replaces the trust's keys: the kit installed at the site stops working. The hub checks the typed code again.
 export async function rotateTrustKit(trustId: string, confirmCode: string): Promise<ITrustKitDownload> {
-    const response = await _http.post<ITrustKitDownload>(`/trust/${trustId}/kit/rotate`, { confirm_code: confirmCode });
+    const response = await _http.post<ITrustKitDownload>(apiPath`/trust/${trustId}/kit/rotate`, { confirm_code: confirmCode });
 
     return response.data;
 }
@@ -188,6 +181,9 @@ export type AutoUpgradeBlocker =
 /** The auto-upgrade policy and status of one trust, as its Trust Admin sees it. */
 export interface IAutoUpgrade {
     enabled: boolean;
+    // Whether an upgrade agent has ever checked in for this trust. False for a trust that cannot upgrade
+    // itself: one on Docker Compose, or a Kubernetes trust deployed without the agent.
+    agentSeen: boolean;
     // The release the hub runs, i.e. what the trust upgrades to; null until the hub reports one.
     targetRelease: string | null;
     // The release the trust's FL client reports; null when the trust has not reported one.
@@ -227,13 +223,13 @@ export interface IAutoUpgradeSettings {
 }
 
 export async function getAutoUpgrade(trustId: string): Promise<IAutoUpgrade> {
-    const response = await _http.get<IAutoUpgrade>(`/trust/${trustId}/auto-upgrade`);
+    const response = await _http.get<IAutoUpgrade>(apiPath`/trust/${trustId}/auto-upgrade`);
 
     return response.data;
 }
 
 export async function updateAutoUpgrade(trustId: string, settings: IAutoUpgradeSettings): Promise<IAutoUpgrade> {
-    const response = await _http.put<IAutoUpgrade>(`/trust/${trustId}/auto-upgrade`, settings);
+    const response = await _http.put<IAutoUpgrade>(apiPath`/trust/${trustId}/auto-upgrade`, settings);
 
     return response.data;
 }
@@ -259,7 +255,7 @@ export async function getAutoUpgradeFleet(): Promise<IAutoUpgradeFleetRow[]> {
 }
 
 export async function clearAutoUpgradeFailure(trustId: string): Promise<IAutoUpgrade> {
-    const response = await _http.post<IAutoUpgrade>(`/trust/${trustId}/auto-upgrade/clear-failure`);
+    const response = await _http.post<IAutoUpgrade>(apiPath`/trust/${trustId}/auto-upgrade/clear-failure`);
 
     return response.data;
 }

@@ -484,3 +484,51 @@ def test_trust_admin_revision_downgrades_cleanly(empty_db_engine: Engine) -> Non
         decision_type = connection.execute(text("SELECT 1 FROM pg_type WHERE typname = 'decisionmaker'")).first()
     assert "decided_as" not in columns
     assert decision_type is None
+
+
+@pytest.mark.parametrize(
+    ("deletions", "retired"),
+    [(0, ["Trust_1", "Trust_3"]), (1, ["Trust_1", "Trust_3", "Trust_5"])],
+    ids=["below-the-highest-held", "one-above-per-deletion"],
+)
+def test_fl_kit_slot_retired_at_retires_the_free_slots_that_may_have_been_issued(
+    empty_db_engine: Engine, deletions: int, retired: list[str]
+) -> None:
+    """``f2a7c9d41b63`` retires the free slots a deleted trust may still hold a kit for (FLIP#2550).
+
+    Slots are claimed lowest number first, so a free slot below a held one was issued, and above the highest held
+    one each deletion can have freed one more. Trust_2 and Trust_4 are held; Trust_6 is beyond both.
+    """
+    with empty_db_engine.connect() as connection:
+        # pragma: allowlist nextline secret
+        command.upgrade(make_alembic_config(connection), "d4f6b8a1c2e3")
+    with empty_db_engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO trust (id, name, code, created_at) VALUES "
+                "('22222222-2222-2222-2222-222222222222', 'Held Two', 'TWO', now()), "
+                "('44444444-4444-4444-4444-444444444444', 'Held Four', 'FOUR', now())"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO fl_kit_slot (slot_name, slot_number, assigned_to_trust_id) "
+                "SELECT 'Trust_' || n, n, CASE n WHEN 2 THEN '22222222-2222-2222-2222-222222222222'::uuid "
+                "WHEN 4 THEN '44444444-4444-4444-4444-444444444444'::uuid END FROM generate_series(1, 6) AS n"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO trusts_audit (id, trust_id, trust_name, action, audit_date) "
+                "SELECT gen_random_uuid(), gen_random_uuid(), 'past', 'DELETED', now() FROM generate_series(1, :n)"
+            ),
+            {"n": deletions},
+        )
+    with empty_db_engine.connect() as connection:
+        command.upgrade(make_alembic_config(connection), "head")
+
+    with empty_db_engine.connect() as connection:
+        rows = connection.execute(
+            text("SELECT slot_name FROM fl_kit_slot WHERE retired_at IS NOT NULL ORDER BY slot_number")
+        ).scalars()
+        assert list(rows) == retired

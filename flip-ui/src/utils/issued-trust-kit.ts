@@ -14,6 +14,7 @@
 import { ref } from "vue";
 
 import { ITrustKitDownload } from "@/services/trust-service";
+import { saveBlob } from "@/utils/save-blob";
 
 export type IIssuedTrustKit = ITrustKitDownload & { trustLabel: string };
 
@@ -21,15 +22,7 @@ export type IIssuedTrustKit = ITrustKitDownload & { trustLabel: string };
 // the table row that asked for the kit can leave the page before the passphrase is saved.
 export const issuedKit = ref<IIssuedTrustKit | null>(null);
 
-// Same anchor-click approach as the model files zip (ModelUpload.vue).
 export const saveKitFile = ({ file_name, content_base64 }: ITrustKitDownload) => {
     const bytes = Uint8Array.from(atob(content_base64), c => c.charCodeAt(0));
-    const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = file_name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    saveBlob(new Blob([bytes], { type: "application/octet-stream" }), file_name);
 };

@@ -420,6 +420,33 @@ async def test_process_task_dispatches_cohort_query():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("success", "outcome"), [(True, "ok"), (False, "failed")])
+async def test_process_task_logs_one_finished_event_without_the_payload(caplog, success, outcome):
+    """The trust's Grafana builds its activity record from this event (ids and outcome only)."""
+    with (
+        patch("trust_api.services.task_poller.TASK_HANDLERS") as mock_handlers,
+        patch("trust_api.services.task_poller.decrypt", side_effect=lambda x, **kwargs: x),
+        caplog.at_level("INFO"),
+    ):
+        mock_handlers.get.return_value = AsyncMock(return_value={"success": success, "result": {"count": 7}})
+        payload = '{"project_id": "p-1", "query": "SELECT secret_column"}'
+        await _process_task({"id": "task-9", "task_type": "cohort_query", "payload": payload})
+
+    events = [r for r in caplog.records if getattr(r, "event", None) == "task.completed"]
+    assert len(events) == 1
+    event = events[0]
+    assert (event.task_type, event.task_id, event.project_id, event.outcome) == (
+        "cohort_query",
+        "task-9",
+        "p-1",
+        outcome,
+    )
+    assert isinstance(event.duration_ms, int)
+    assert "secret_column" not in event.getMessage()
+    assert not hasattr(event, "payload")
+
+
+@pytest.mark.asyncio
 async def test_process_task_unknown_type():
     """Should return failure for unknown task type."""
     task = {

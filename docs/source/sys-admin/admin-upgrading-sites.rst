@@ -33,7 +33,8 @@ Two rules apply throughout:
 
    **Never use the first-install commands to move a live site.** ``make up-onprem-trust``, ``make -C trust
    up-trust``, ``restart-trust`` and an EC2 node's ``make -C trust/deploy/terraform/aws/ec2 deploy`` **wipe
-   the XNAT archive**. Use only the upgrade commands below.
+   the XNAT archive**. On a site whose XNAT holds data they stop before touching anything; ``RESET_XNAT=1`` is the
+   deliberate wipe. Use only the upgrade commands below.
 
 .. list-table:: Upgrade command per deployment shape
    :header-rows: 1
@@ -108,8 +109,8 @@ trust host, with no FL job running:
    make -C trust down-fl-clients-kit KIT=<CODE> HUB=prod   # so the FL client remounts the new FL files
 
 ``install-kit`` asks for the file's passphrase, then replaces the Hub-shared block and the FL files and keeps the rest
-of your kit file. It leaves ``DOCKER_TAG`` and ``DOCKER_FL_TAG`` alone: the image tags move only with the upgrade
-command in step 4, which also recreates the containers on the new values.
+of your kit file. It leaves ``DOCKER_TAG`` and ``DOCKER_FL_TAG`` alone: the upgrade command in step 4 sets them,
+and recreates the containers on the new values.
 
 On a Kubernetes cluster the one command is ``make -C trust/deploy/helm install-kit FILE=<path to the downloaded file>
 KIT=<CODE> HUB=prod KUBE_CONTEXT=<kube-context>`` (``KIT_SOURCE=secret`` where the kit is in a Secret), then
@@ -123,12 +124,19 @@ step 4's upgrade applies the rest.
    any window set in XNAT's DQR admin page. A window that crosses midnight (``19:00``–``07:00``) is refused: use
    ``19:00``–``24:00`` plus ``00:00``–``07:00``, or whole days.
 
+.. important::
+
+   **A site whose firewall passes container traffic only from named ranges** sets ``TRUST_NETWORK_SUBNET`` in the
+   kit (for example ``172.31.0.0/16``) and has the firewall allow that range, before upgrading to the first release
+   that runs the trust on a bridge network (FLIP#2356). That upgrade recreates the trust's network, and without the
+   setting Docker picks the range itself, usually one from its default pool.
+
 Step 3 — Move your FLIP checkout to the release
 ===============================================
 
 *Who: site operator*
 
-The compose files, Makefiles, XNAT stack files and the upgrade command itself come from your git checkout, not from the
+The compose files, Makefiles, XNAT's compose files and the upgrade command itself come from your git checkout, not from the
 images. The checkout must be at the same tag as the images you are about to run.
 
 .. code-block:: shell
@@ -224,21 +232,36 @@ playbook; see :ref:`onprem-operator-access`):
 #. **Create XNAT's prearchive folder** (``$XNAT_DATA_DIR/xnat-data/prearchive/``) as xnat-web's uid if the site
    lacks it. Older releases kept XNAT's prearchive inside the container, so sessions waiting there when you first
    upgrade from one of them are lost.
-#. **Pull and recreate** only the containers whose image or configuration changed. OMOP, Orthanc and XNAT data stay on
-   their bind mounts.
-#. **Re-apply the OMOP read-only role's grants** in the running ``omop-db``, from the script its new image ships. The
-   database is kept, and its entrypoint provisions that role only when the database is first created, so this is how
-   an existing site receives a change to what the role may do. It changes no data and not the role's password. If it
-   fails, the upgrade continues and prints the command to run it again: ``make -C trust omop-db-roles KIT=<CODE>``.
-#. **Upgrade XNAT in place**:
+#. **Pull** the new images.
+#. **Back up XNAT** while it runs:
 
    - dump ``xnat-db`` with ``pg_dumpall`` into ``$XNAT_DATA_DIR/backups/``, written as xnat-web's uid. Without a complete
      dump the upgrade stops before touching XNAT. An upgrade before this release made ``backups/`` as root; the first
      upgrade after it stops there and prints the one-time ``chown`` to run as root;
    - when the release moves ``xnat-db`` to a newer PostgreSQL major (12 to 16 with FLIP#1812), stop ``xnat-web`` and
      dump the ``xnat`` database beside the running cluster. The new ``xnat-db`` restores it into a fresh cluster on its
-     first start, before XNAT can connect, and leaves the old cluster where it was;
-   - redeploy the XNAT stack on the new image (XNAT migrates its own schema on boot);
+     first start, before XNAT can connect, and leaves the old cluster where it was.
+#. **Move the trust to its current layout**, on a node installed before FLIP#2356. Such a node runs XNAT as a Docker
+   Swarm stack on a swarm overlay network, and after a Docker restart (a reboot, an unattended containerd update) its
+   containers could fail to come back. Its names also carry the FL kit slot (``trust<N>``, ``xnat<N>``,
+   ``deploy_trust-network-<N>``); they become ``flip-trust``, ``flip-xnat`` and ``flip-trust-network``. The upgrade
+   removes the XNAT stack and the trust's containers, replaces the overlay with a bridge network (on the kit's
+   ``TRUST_NETWORK_SUBNET`` when set), copies the Loki and Grafana volumes to the new names (the old ones stay until you
+   remove them), and both come back below on Docker Compose. OMOP, Orthanc and XNAT data are not touched. A container outside the trust still attached to the overlay
+   stops the upgrade before anything is stopped, named: disconnect it (``docker network disconnect``) and run the
+   upgrade again. If the step fails after stopping XNAT, run the same upgrade again with ``XNAT_PREPARED=1``: XNAT was
+   backed up just before, and with XNAT down the backup cannot run again. On a node already on a bridge this step does
+   nothing.
+#. **Recreate** only the containers whose image or configuration changed. OMOP, Orthanc and XNAT data stay on their
+   bind mounts.
+#. **Re-apply the OMOP read-only role's grants** in the running ``omop-db``, from the script its new image ships. The
+   database is kept, and its entrypoint provisions that role only when the database is first created, so this is how
+   an existing site receives a change to what the role may do. It changes no data and not the role's password. If it
+   fails, the upgrade continues and prints the command to run it again: ``make -C trust omop-db-roles KIT=<CODE>
+   HUB=prod``.
+#. **Upgrade XNAT in place**:
+
+   - recreate XNAT's services (Compose project ``flip-xnat``) on the new images (XNAT migrates its own schema on boot);
    - re-apply XNAT's configuration: DICOM receiver, DQR lockdown, PACS registration, PACS availability schedule (from
      the kit, see step 2), Container Service backend and the dcm2niix command.
 #. **Check the node** (``make check-onprem-trust``). On a site with the sample data loaded it sends one sample study
@@ -260,7 +283,10 @@ The upgrade never re-seeds data and never resets XNAT.
 .. note::
 
    **After a PostgreSQL major upgrade** the old XNAT database stays on disk, so going back to the previous release
-   (pin ``XNAT_TAG`` to it) still finds it. Once XNAT is confirmed on the new release, remove it:
+   (pin ``XNAT_TAG`` to it) still finds it. A pin to a release before web-proxy (FLIP#2549) asks for a
+   ``web-proxy`` image that was never published: on Compose the XNAT stack does not start, so roll back the whole
+   checkout instead ("Rolling back to a release before web-proxy"); on Kubernetes web-proxy alone waits to pull,
+   and XNAT runs without its web pages until the pin is removed. Once XNAT is confirmed on the new release, remove it:
 
    .. code-block:: shell
 
@@ -306,8 +332,8 @@ The upgrade never re-seeds data and never resets XNAT.
      - Upgrade completed.
      - Verify (step 5).
    * - 1
-     - The readiness checklist failed.
-     - Fix the rows marked as failing and re-run.
+     - The readiness checklist failed, or the GPU driver check did.
+     - Fix the rows marked as failing, or what the GPU check prints, and re-run.
    * - 2
      - No usable target: the hub did not report a release, the kit has no hub URL, or ``FL_TAG`` is not an image tag.
      - Pass ``TAG=vX.Y.Z`` from the release page.
@@ -473,7 +499,8 @@ Docker context as ``make deploy`` in ``trust/deploy/terraform/aws/ec2``.
 
 It takes the same options as the on-premises upgrade and never re-seeds data. It ends with the node check, as the
 on-premises upgrade does; ``make -C trust/deploy/terraform/aws/ec2 check-node KIT=<CODE> HUB=<env>`` runs it again. ``make deploy`` remains the
-first-install command: it seeds an empty OMOP and Orthanc and resets the XNAT archive.
+first-install command: it seeds an empty OMOP and Orthanc and resets the XNAT archive. On a node whose XNAT holds
+data it stops before touching anything; ``RESET_XNAT=1`` is the deliberate wipe.
 
 .. _upgrade-rolling-back:
 
@@ -485,6 +512,14 @@ Check out the previous release's tag, then run the upgrade with that tag and ``F
 .. code-block:: shell
 
    make upgrade-onprem-trust KIT=<CODE> TAG=vX.Y.Z FORCE=1
+
+**Rolling back to a release before web-proxy (FLIP#2549).** Older releases do not know the ``web-proxy`` container
+and do not remove it, so it keeps ``XNAT_WEB_PORT`` and ``PACS_UI_PORT`` and the rollback stops when Orthanc cannot
+bind its port. Remove it first (``docker ps --filter name=web-proxy`` shows its name), then run the rollback:
+
+.. code-block:: shell
+
+   docker rm -f <xnat-stack>-web-proxy-1
 
 **Rolling back to v0.7.0 or earlier.** Those releases have no ``:vX.Y.Z`` images (the registry check refuses
 ``TAG=v0.7.0``) and their checkouts have no upgrade command. Stay on your current checkout and use the images built from
@@ -512,8 +547,18 @@ pairing at all: those images predate the read-only client kit (FLIP#1570) that t
 .. warning::
 
    **XNAT schema migrations are forward-only.** To roll back across an XNAT version change, stop the stack, restore the
-   dump the upgrade took (``$XNAT_DATA_DIR/backups/xnat-db-<stamp>.sql.gz``) into a fresh ``xnat-db-data`` volume, and
-   redeploy at the old tag.
+   dump the upgrade took (``$XNAT_DATA_DIR/backups/xnat-db-<stamp>.sql.gz``) into a fresh ``xnat-db-data``
+   directory, and redeploy at the old tag.
+
+**On Kubernetes**, check out the previous release's tag (the chart comes from the checkout) and run:
+
+.. code-block:: shell
+
+   make -C trust/deploy/helm upgrade-trust-k8s KIT=<CODE> TAG=vX.Y.Z FORCE=1
+
+FLIP takes no XNAT database dump on Kubernetes, except before a move to a newer PostgreSQL major version. To be able
+to roll back across an XNAT version change, snapshot the volumes with your cluster's tooling before the upgrade
+(:ref:`admin-backup-and-restore`), and restore the XNAT database volume before redeploying at the old tag.
 
 ****************
 The admin's part
@@ -534,7 +579,7 @@ until it is re-keyed. On the admin workstation:
 
       cd deploy/aws
       uv run --no-project --with boto3 python scripts/reconcile_ci_env.py \
-          --env prod --compare ../../../.env.prod
+          --env prod --compare ../../.env.prod
 
 #. **Refresh every local kit's Hub-shared block** from the reconciled env file.
 
@@ -617,6 +662,56 @@ What can go wrong
    A kit written before FLIP#993 sets only ``XNAT_PORT``, which was then the web UI's port and is now the DICOM
    receiver's. Add ``XNAT_WEB_PORT`` to the kit with a free port for the web UI, then re-run. Nothing was changed.
 
+``xnat-web's loopback port for KIT=… is '…'`` or ``XNAT_LOOPBACK_PORT (…) must differ``
+   Since FLIP#2524 the XNAT web UI on ``XNAT_WEB_PORT`` is HTTPS, and xnat-web keeps plain HTTP only on the host's
+   loopback, at ``XNAT_WEB_PORT`` + 10000 unless the kit sets ``XNAT_LOOPBACK_PORT``. Set ``XNAT_LOOPBACK_PORT`` to a
+   free port up to 65535 that differs from the other two, then re-run. Nothing was changed.
+
+XNAT's web UI answers only ``https://`` after the upgrade
+   Expected since FLIP#2524: plain ``http://`` to the same port is redirected. With no ``WEB_TLS_CERT_FILE`` in the kit
+   the certificate is self-signed, so browsers warn until the trust's CA, ``xnat-data/tls/ca.crt`` under the kit's
+   ``XNAT_DATA_DIR``, is installed on clinicians' machines; or set ``WEB_TLS_CERT_FILE`` and ``WEB_TLS_KEY_FILE`` to a
+   certificate from your trust's CA and upgrade again. Since FLIP#2549 Orthanc's UI on ``PACS_UI_PORT``, and MONAI
+   Label on ``MONAI_LABEL_PORT``, are ``https://`` too, under the same certificate; Orthanc's own plain HTTP is on the
+   host's loopback only, at ``PACS_LOOPBACK_PORT``. Orthanc's UI is now bound to ``PACS_UI_BIND_HOST``, loopback
+   unless the kit sets it, rather than ``TRUST_BIND_ADDRESS``: a site whose staff open it from the hospital network
+   sets ``PACS_UI_BIND_HOST`` to the host's address on that network.
+
+``… is not published for every image this site runs`` naming ``web-proxy:<tag>``
+   The kit pins ``XNAT_TAG`` to a release from before FLIP#2549, which has no ``web-proxy`` image. Set ``XNAT_TAG`` to
+   the release you are upgrading to, or remove it, then re-run. Nothing was changed. On Kubernetes the same pin,
+   ``xnat.image.pin``, leaves the web-proxy pod unable to pull its image: raise or remove it and upgrade again.
+
+``MONAI_LABEL_PUBLIC_URL is http://…, but web-proxy serves MONAI Label over https``
+   Since FLIP#2549 ``MONAI_LABEL_PORT`` is web-proxy's HTTPS listener, and the https viewer blocks an http MONAI Label.
+   Change the kit's value to the ``https://`` address the message prints, then re-run. Nothing was changed. On
+   Kubernetes, ``monailabel.publicUrl`` is refused the same way: set it to web-proxy's address,
+   ``https://<node>:<webProxy.listeners.monailabel.service.nodePort>``.
+
+``XNAT_TLS_CERT_FILE is now WEB_TLS_CERT_FILE (FLIP#2549)`` (or ``_KEY_FILE``, ``_HOSTNAMES``)
+   The proxy that serves XNAT's web UI now serves Orthanc's and MONAI Label's too, so its kit keys were renamed. Rename
+   the key in the kit file the message names, keeping its value, then re-run. Nothing was changed.
+
+``xnat.nginx is now webProxy (FLIP#2549)``, or a ``monailabel`` key "is now" or "is gone"
+   On Kubernetes the proxy's values moved to ``webProxy``, and MONAI Label is reached through it rather than on its own
+   NodePort. Move the keys in the site's values file as the message says, then upgrade again. A Service of
+   ``xnat-web``, ``orthanc`` or ``monailabel`` set to anything but ``ClusterIP`` is refused the same way: expose
+   ``webProxy.listeners.<name>`` instead (the chart README, "Opening the trust web UIs").
+
+``orthanc.dicomService.type is … but networkPolicies.allowedIngressCIDRsWithPorts has no entry on port 4242``
+   Orthanc's DICOM port, opened to systems outside the cluster that send it studies, must list their addresses: add an
+   ``allowedIngressCIDRsWithPorts`` entry on port 4242 (never ``0.0.0.0/0``) and, for a ``NodePort``, set
+   ``orthanc.dicomService.nodePort``. Then upgrade again.
+
+``webProxy.listeners.<name>.service.type is … but networkPolicies.enabled is false`` (or ``orthanc.dicomService.type is …``)
+   The allowed ranges are enforced only by NetworkPolicies, so the chart will not expose a web page or Orthanc's
+   DICOM port without them. Turn ``networkPolicies.enabled`` back on, or set the Service back to ``ClusterIP``
+   while they are off. Then upgrade again.
+
+``PACS_LOOPBACK_PORT is '…' (PACS_UI_PORT is '…'), not a port``
+   Orthanc's own HTTP is published on loopback at ``PACS_UI_PORT`` + 10000, which must be a port: set
+   ``PACS_UI_PORT`` below 55536, or ``PACS_LOOPBACK_PORT`` to a free port, in the kit file. Nothing was changed.
+
 *Data dir paths* fails: ``COHORT_SNAPSHOT_STORAGE_DIR (unset, so /opt/flip/cohort-snapshots/trust-<N>; … is not writable)``
    A site installed before approved cohorts were frozen (FLIP#857) has no ``COHORT_SNAPSHOT_STORAGE_DIR`` in its kit,
    and its default under ``/opt/flip`` needs root to create. Either set it in the kit to a directory you can create,
@@ -635,8 +730,9 @@ What can go wrong
    command as that user and re-run.
 
 ``No running …_xnat-db to back up`` / ``The XNAT database dump failed or is incomplete``
-   The upgrade never migrates XNAT without a complete dump. Check the stack with ``docker stack ps <stack>`` and re-run.
-   Nothing was upgraded.
+   The upgrade never migrates XNAT without a complete dump. Check it with ``docker compose -p flip-xnat ps`` and re-run.
+   Nothing was upgraded. The exception is a re-run after the move to a bridge network stopped partway (it says so):
+   XNAT was backed up before it stopped, so add ``XNAT_PREPARED=1`` to the same command.
 
 ``XNAT bind-mount sources … are not all owned by 1001:1001``
    Sites installed before XNAT ran as non-root have a root-owned archive that the new image cannot read. Run the
@@ -645,9 +741,9 @@ What can go wrong
 ``[fl-client-init] cannot write …/local`` after an upgrade
    The kit's ``local/`` directory, or files the old root-running FL client left in it, are owned by root. ``chown``
    them to the kit directory's owner (uid 1000), then re-run the step with ``make -C trust up-fl-clients-kit
-   KIT=<CODE>``, which starts ``fl-client-init`` before the clients. A plain restart of the client does not re-run
-   it, and the client refuses to start on a missing render. ``fl-client-init`` does every write into the kit; the
-   client itself mounts ``local/`` and ``startup/`` read-only (FLIP#1570). On Kubernetes the message is in
+   KIT=<CODE> HUB=prod``, which starts ``fl-client-init`` before the clients. A plain restart of the client does not
+   re-run it, and the client refuses to start on a missing render. ``fl-client-init`` does every write into the kit;
+   the client itself mounts ``local/`` and ``startup/`` read-only (FLIP#1570). On Kubernetes the message is in
    ``kubectl logs <fl-client pod> -c fl-client-init``, and the pod retries the step itself.
 
 .. seealso::

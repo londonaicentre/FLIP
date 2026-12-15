@@ -11,14 +11,10 @@
  * limitations under the License.
  */
 
-import * as dotenv from "dotenv";
-
 export default function (
     on: Cypress.PluginEvents,
     config: Cypress.PluginConfigOptions
 ): void | Cypress.ConfigOptions | Promise<Cypress.ConfigOptions> {
-
-    dotenv.config({ path: "./.env.e2e" });
 
     // No spec reads run configuration: the functional suite mocks auth at the network layer, and
     // the docs suite is fully mocked. Hand Cypress nothing from the shell environment — with

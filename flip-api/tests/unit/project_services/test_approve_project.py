@@ -20,7 +20,7 @@ from pydantic import ValidationError
 from flip_api.db.models.main_models import Projects, Trust
 from flip_api.domain.schemas.projects import ApproveProjectBodyPayload
 from flip_api.domain.schemas.status import DecisionMaker, ProjectStatus
-from flip_api.project_services.approve_project import approve_project_endpoint
+from flip_api.project_services.approve_project import record_project_decisions
 from flip_api.project_services.services.project_services import (
     InvalidTrustDecisionsError,
     ProjectNotStagedError,
@@ -68,7 +68,7 @@ def mock_staged_project():
 @patch("flip_api.project_services.approve_project.get_trusts")
 @patch("flip_api.project_services.approve_project.record_trust_decisions", return_value=APPROVED_OUTCOME)
 @patch("flip_api.project_services.approve_project.decision_maker_for", return_value=DecisionMaker.HUB)
-def test_approve_project_endpoint_success(
+def test_record_project_decisions_success(
     mock_decision_maker_for,
     mock_record_trust_decisions,
     mock_get_trusts,  # This is the get_trusts function
@@ -87,7 +87,7 @@ def test_approve_project_endpoint_success(
     mock_get_trusts.return_value = mock_trust_list
 
     # Act
-    result = approve_project_endpoint(
+    result = record_project_decisions(
         project_id=TEST_PROJECT_ID,
         payload=mock_payload,
         user_id=TEST_USER_ID,
@@ -112,7 +112,7 @@ def test_approve_project_endpoint_success(
 @patch("flip_api.project_services.approve_project.get_trusts")
 @patch("flip_api.project_services.approve_project.record_trust_decisions", return_value=STAGED_OUTCOME)
 @patch("flip_api.project_services.approve_project.decision_maker_for", return_value=DecisionMaker.HUB)
-def test_approve_project_endpoint_returns_no_trusts_while_the_project_stays_staged(
+def test_record_project_decisions_returns_no_trusts_while_the_project_stays_staged(
     mock_decision_maker_for,
     mock_record_trust_decisions,
     mock_get_trusts,
@@ -123,7 +123,7 @@ def test_approve_project_endpoint_returns_no_trusts_while_the_project_stays_stag
     """A trust still pending, or every trust declined → no trusts back, so the caller dispatches no imaging."""
     mock_db_session.get.return_value = mock_staged_project
 
-    result = approve_project_endpoint(
+    result = record_project_decisions(
         project_id=TEST_PROJECT_ID,
         payload=mock_payload,
         user_id=TEST_USER_ID,
@@ -150,7 +150,7 @@ def test_approve_project_endpoint_returns_no_trusts_while_the_project_stays_stag
 )
 @patch("flip_api.project_services.approve_project.get_trusts")
 @patch("flip_api.project_services.approve_project.decision_maker_for", return_value=DecisionMaker.HUB)
-def test_approve_project_endpoint_maps_refused_decisions_to_400(
+def test_record_project_decisions_maps_refused_decisions_to_400(
     mock_decision_maker_for,
     mock_get_trusts,
     mock_db_session,
@@ -165,7 +165,7 @@ def test_approve_project_endpoint_maps_refused_decisions_to_400(
         patch("flip_api.project_services.approve_project.record_trust_decisions", side_effect=error),
         pytest.raises(HTTPException) as exc_info,
     ):
-        approve_project_endpoint(
+        record_project_decisions(
             project_id=TEST_PROJECT_ID,
             payload=mock_payload,
             user_id=TEST_USER_ID,
@@ -183,7 +183,7 @@ def test_approve_project_endpoint_maps_refused_decisions_to_400(
     return_value=TrustDecisionOutcome(project_status=ProjectStatus.APPROVED, activated_trust_ids=[]),
 )
 @patch("flip_api.project_services.approve_project.decision_maker_for", return_value=DecisionMaker.HUB)
-def test_approve_project_endpoint_never_asks_get_trusts_for_an_empty_list(
+def test_record_project_decisions_never_asks_get_trusts_for_an_empty_list(
     mock_decision_maker_for,
     mock_record_trust_decisions,
     mock_get_trusts,
@@ -194,7 +194,7 @@ def test_approve_project_endpoint_never_asks_get_trusts_for_an_empty_list(
     """``get_trusts`` with no ids returns every trust on the hub, which would dispatch imaging to all of them."""
     mock_db_session.get.return_value = mock_staged_project
 
-    result = approve_project_endpoint(
+    result = record_project_decisions(
         project_id=TEST_PROJECT_ID,
         payload=mock_payload,
         user_id=TEST_USER_ID,
@@ -218,13 +218,13 @@ def test_approve_payload_declined_defaults_to_empty():
 
 @patch("flip_api.project_services.approve_project.logger")
 @patch("flip_api.project_services.approve_project.decision_maker_for")
-def test_approve_project_endpoint_no_permission(mock_decision_maker_for, mock_logger, mock_db_session, mock_payload):
+def test_record_project_decisions_no_permission(mock_decision_maker_for, mock_logger, mock_db_session, mock_payload):
     # Arrange
     mock_decision_maker_for.return_value = None
 
     # Act & Assert
     with pytest.raises(HTTPException) as exc_info:
-        approve_project_endpoint(
+        record_project_decisions(
             project_id=TEST_PROJECT_ID,
             payload=mock_payload,
             user_id=TEST_USER_ID,
@@ -274,7 +274,7 @@ def test_partial_authority_approves_nothing(
     mock_decision_maker_for.side_effect = [DecisionMaker.HUB, None]
 
     with pytest.raises(HTTPException) as exc_info:
-        approve_project_endpoint(
+        record_project_decisions(
             project_id=TEST_PROJECT_ID,
             payload=mock_payload,
             user_id=TEST_USER_ID,
@@ -309,7 +309,7 @@ def test_every_named_trust_is_authorised_at_that_trust(
     mock_db_session.get.return_value = mock_staged_project
     mock_get_trusts.return_value = []
 
-    approve_project_endpoint(
+    record_project_decisions(
         project_id=TEST_PROJECT_ID,
         payload=mock_payload,
         user_id=TEST_USER_ID,
@@ -342,7 +342,7 @@ def test_empty_trust_list_denies_rather_than_fails_open(
     empty_payload.declined = []
 
     with pytest.raises(HTTPException) as exc_info:
-        approve_project_endpoint(
+        record_project_decisions(
             project_id=TEST_PROJECT_ID,
             payload=empty_payload,
             user_id=TEST_USER_ID,
@@ -370,7 +370,7 @@ def test_declining_needs_authority_at_the_trust(
     decline_only.declined = [DECLINED_TRUST_ID]
 
     with pytest.raises(HTTPException) as exc_info:
-        approve_project_endpoint(
+        record_project_decisions(
             project_id=TEST_PROJECT_ID,
             payload=decline_only,
             user_id=TEST_USER_ID,
@@ -396,7 +396,7 @@ def test_a_decline_only_call_is_not_refused_as_empty(
     decline_only.trusts = []
     decline_only.declined = [DECLINED_TRUST_ID]
 
-    result = approve_project_endpoint(
+    result = record_project_decisions(
         project_id=TEST_PROJECT_ID,
         payload=decline_only,
         user_id=TEST_USER_ID,
@@ -409,7 +409,7 @@ def test_a_decline_only_call_is_not_refused_as_empty(
 
 @patch("flip_api.project_services.approve_project.logger")
 @patch("flip_api.project_services.approve_project.decision_maker_for", return_value=DecisionMaker.HUB)
-def test_approve_project_endpoint_project_not_found(
+def test_record_project_decisions_project_not_found(
     mock_decision_maker_for,  # Patched with return_value=True
     mock_logger,
     mock_db_session,
@@ -420,7 +420,7 @@ def test_approve_project_endpoint_project_not_found(
 
     # Act & Assert
     with pytest.raises(HTTPException, match="does not exist") as exc_info:
-        approve_project_endpoint(
+        record_project_decisions(
             project_id=TEST_PROJECT_ID,
             payload=mock_payload,
             user_id=TEST_USER_ID,
@@ -435,7 +435,7 @@ def test_approve_project_endpoint_project_not_found(
 
 @patch("flip_api.project_services.approve_project.logger")
 @patch("flip_api.project_services.approve_project.decision_maker_for", return_value=DecisionMaker.HUB)
-def test_approve_project_endpoint_project_not_staged(
+def test_record_project_decisions_project_not_staged(
     mock_decision_maker_for,
     mock_logger,
     mock_db_session,
@@ -448,7 +448,7 @@ def test_approve_project_endpoint_project_not_staged(
 
     # Act & Assert
     with pytest.raises(HTTPException) as exc_info:
-        approve_project_endpoint(
+        record_project_decisions(
             project_id=TEST_PROJECT_ID,
             payload=mock_payload,
             user_id=TEST_USER_ID,
@@ -460,75 +460,3 @@ def test_approve_project_endpoint_project_not_staged(
     mock_logger.error.assert_called_once_with(
         f"Project {TEST_PROJECT_ID} is not staged, cannot record trust decisions."
     )
-
-
-@patch("flip_api.project_services.approve_project.logger")
-@patch("flip_api.project_services.approve_project.get_trusts")
-@patch("flip_api.project_services.approve_project.record_trust_decisions")
-@patch("flip_api.project_services.approve_project.decision_maker_for", return_value=DecisionMaker.HUB)
-def test_approve_project_endpoint_commit_status_fails(
-    mock_decision_maker_for,
-    mock_record_trust_decisions,
-    mock_get_trusts,  # This is the get_trusts function
-    mock_logger,
-    mock_db_session,
-    mock_payload,
-    mock_staged_project,
-):
-    # Arrange
-    mock_db_session.get.return_value = mock_staged_project
-
-    commit_error = Exception("DB Commit Error")
-    mock_record_trust_decisions.side_effect = commit_error
-
-    # Act & Assert
-    with pytest.raises(HTTPException) as exc_info:
-        approve_project_endpoint(
-            project_id=TEST_PROJECT_ID,
-            payload=mock_payload,
-            user_id=TEST_USER_ID,
-            db=mock_db_session,
-        )
-
-    assert exc_info.value.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
-    assert exc_info.value.detail == "Internal server error"
-    assert "DB Commit Error" not in exc_info.value.detail
-
-
-@patch("flip_api.project_services.approve_project.logger")
-@patch("flip_api.project_services.approve_project.get_trusts")
-@patch("flip_api.project_services.approve_project.record_trust_decisions", return_value=APPROVED_OUTCOME)
-@patch("flip_api.project_services.approve_project.decision_maker_for", return_value=DecisionMaker.HUB)
-def test_approve_project_endpoint_fetch_trusts_exec_fails(
-    mock_decision_maker_for,
-    mock_record_trust_decisions,
-    mock_get_trusts,  # This is the get_trusts function
-    mock_logger,
-    mock_db_session,
-    mock_payload,
-    mock_staged_project,
-):
-    # Arrange
-    mock_db_session.get.return_value = mock_staged_project
-
-    trust_exec_error = Exception("Trust exec Error")
-    mock_get_trusts.side_effect = trust_exec_error
-
-    # First commit for project status update is successful
-    mock_db_session.commit.side_effect = [None, Exception("This second commit should not be reached")]
-
-    # Act & Assert
-    with pytest.raises(HTTPException) as exc_info:
-        approve_project_endpoint(
-            project_id=TEST_PROJECT_ID,
-            payload=mock_payload,
-            user_id=TEST_USER_ID,
-            db=mock_db_session,
-        )
-
-    assert exc_info.value.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
-    assert exc_info.value.detail == "Internal server error"
-    assert str(trust_exec_error) not in exc_info.value.detail
-
-    # The traceback (and with it the exception text) goes to the log, not the response body.
-    mock_logger.exception.assert_called_with(f"Unhandled error during project approval for {TEST_PROJECT_ID}")

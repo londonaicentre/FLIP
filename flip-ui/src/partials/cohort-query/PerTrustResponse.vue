@@ -170,7 +170,7 @@ interface IRow {
 }
 
 const rows = computed<IRow[]>(() => {
-    const trusts = Array.isArray(trustStore.getTrusts) ? trustStore.getTrusts : [];
+    const trusts = trustStore.trusts;
     const counts = perTrustCounts.value;
     const errors = perTrustErrors.value;
     const suppressed = perTrustSuppressed.value;
@@ -235,8 +235,7 @@ const rows = computed<IRow[]>(() => {
                 // Only meaningful once the trust has responded (not errored/in-flight).
                 suppressed: responded && suppressed.has(t.id)
             };
-        })
-        .sort((a, b) => a.code.localeCompare(b.code));
+        });
 });
 
 // "Returned" = the trust has a result (success or error), failed, or was skipped.

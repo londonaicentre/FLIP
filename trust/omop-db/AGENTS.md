@@ -18,7 +18,7 @@ Two halves of one pipeline (merged from the retired private `flip-omop-db` repo,
    `volumes/Trust_<N>/db_data` (which `trust/deploy/compose/compose_trust.<env>.yml` mounts) and
    `omop_db_tools.import_tables` then loads this trust's `source_trust` slice of the published
    per-project tables (`omop-csv/<project>/`, fetched anonymously from the public HF dataset
-   `aicentreflip/trust-data` at the tag pinned by `trust/.data_version`). Bring-up downloads no
+   `londonaicentre/trust-data` at the tag pinned by `trust/.data_version`). Bring-up downloads no
    pgdata snapshot — `make -C trust up-trust` runs the seed.
 
 `compose.yml` here is the **standalone build/populate stack** (one empty DB per trust + opt-in pgadmin
@@ -50,12 +50,13 @@ indexes intact, and the table is locked against readers until it commits:
 ## Load-bearing facts
 
 - **`trust/.data_version` is THE pin and must not move**: one value for the OMOP and Orthanc mock
-  data together, a git tag on `aicentreflip/trust-data` (the dataset holds one copy of every artefact
+  data together, a git tag on `londonaicentre/trust-data` (the dataset holds one copy of every artefact
   at an unversioned path; consumers fetch `resolve/<tag>/<path>`). `trust/.data_manifest.json` beside it
   holds the tag's commit and each file's sha256: a fetch at the pin resolves at that commit and refuses
   other bytes. The pin's path is hardcoded in
-  `deploy/aws/Makefile` (→ Ansible `-e trust_data_version=`), `trust/Makefile`, `trust/seed_trust.sh`, this
-  Makefile, `seed_orthanc.py` and the spleen uploader; the Helm chart carries the same value as
+  `trust/deploy/terraform/aws/ec2/Makefile` (→ Ansible `-e trust_data_version=`, which `trust/seed_trust.sh`
+  receives), this Makefile, `seed_orthanc.py`, the spleen uploader and `fl-tutorials/datasets/Makefile`; the
+  Helm chart carries the same value as
   `trustData.version` (`TRUST_DATA_VERSION` in `generate_values.py`). Publish with
   `make -C trust publish-trust-data VERSION=<tag> …`, then bump the pin. Never upload a versioned
   filename or `omop-csv/<v>/` directory again.
@@ -119,15 +120,19 @@ indexes intact, and the table is locked against readers until it commits:
   skipped when present. Everything runs through `snow sql --stdin` as `FLIP_<CODE>_OMOP_LOADER` (role pinned
   by `USE ROLE`); `DRY_RUN=1` prints the SQL and executes nothing. Object names follow the epic #1589
   contract. The loader lives here, not in `trust/deploy/snowflake/` (#1582), so the fetch and the split
-  have one implementation; that Makefile forwards to these targets.
+  have one implementation; a Snowflake node runs these targets directly.
 - **Synthea EHR cohort** (`src/omop_db_tools/synthea_ehr.py`, `make load-synthea-ehr`; on a site's trust
   `make -C trust load-synthea-ehr KIT=<CODE>`, which hands it the kit's OMOP login and port and the
   trust's `SOURCE_TRUST` as `TRUST_INDEX`, FLIP#2107 — this directory's Makefile alone falls back to the
   GSTT dev template's credentials): the populate
   side of the EHR risk-prediction tutorial. The shipped mock OMOP has NO `condition_occurrence`
-  rows, so that tutorial's `query.sql` returns nothing until this loads the public 1k-person
-  Synthea-in-OMOP set (AWS Open Data Registry, anonymous HTTPS, downloaded at run time, never
-  committed) into a running DB. Synthea ids are shifted by `PERSON_ID_OFFSET` so they never collide
+  rows, so that tutorial's `query.sql` returns nothing until this loads the synthetic 29,028-person
+  Synthea cohort (`omop-csv/synthea_ehr_project` on `londonaicentre/trust-data` at the pinned data
+  version, anonymous HTTPS, ~120 MB, downloaded at run time, never committed; six tables: persons,
+  conditions, visits, observations, measurements, deaths) into a running DB, each file checked
+  against the manifest's sha256 like the seeders' (`SYNTHEA_EHR_BASE_URL=` loads from elsewhere,
+  unchecked). Synthea ids are
+  shifted by `PERSON_ID_OFFSET` so they never collide
   with the imaging cohorts' keys at INSERT time (the per-trust split is taken on the raw id before
   the shift, and the raw id is kept in `person_source_value` — never re-derive a trust from a
   shifted id) — but that offset is not what makes reloading safe: imaging `person_id` is
@@ -162,7 +167,7 @@ make load-adni-cohort TRUST_INDEX=1 OMOP_DB_PORT=5434  # biomarker causal-discov
                                     # from `make -C fl-tutorials convert-adni-cohort`) into a LOCAL trust DB —
                                     # nothing downloaded, nothing ADNI-derived may reach a shared trust
 make load-synthea-ehr TRUST_INDEX=1 OMOP_DB_PORT=5434  # EHR risk-prediction tutorial: load public
-                                    # Synthea-in-OMOP conditions/visits/persons into a running trust DB
+                                    # Synthea persons and their records into a running trust DB
                                     # (once per trust; downloads ~5MB from AWS Open Data at run time)
 cp .env.build.example .env.build    # once, before any build-pipeline target
 make build                          # plain docker build — no data inputs, no credentials
@@ -173,13 +178,14 @@ make populate CORE_VOCAB=0          # skip the licensed core vocab (then skip ap
 make seed-omop TRUST_INDEX=2 OMOP_DB_PORT=5436 PROJECTS="…"  # seed a RUNNING trust; normally via `make -C trust seed KIT=…`
 make apply-constraints              # AFTER a full populate
 make push [OMOP_DB_TAG=...]         # manual publish escape hatch (CI publishes normally); confirms first
-make local_test                     # ruff + mypy + pytest tests/unit (no DB needed)
+make local_test                     # ruff + mypy + pytest tests/unit + tests/test_load_core_vocab.sh (no DB needed)
 ```
 
 ## Conventions
 
 - uv project `omop-db-tools` (`src/omop_db_tools/` layout); registered in root `Makefile` `UV_PROJECTS`
-  and the `uv-lock` pre-commit hooks. Tests live in `tests/unit/` only — anything touching a real
+  and the `uv-lock` pre-commit hooks. Tests live in `tests/unit/` (plus the stubbed-psql bash
+  `tests/test_load_core_vocab.sh`) — anything touching a real
   Postgres belongs in `tests/integration/` (none yet).
 - SQL identifiers interpolated into statements must pass `import_tables.validate_identifier`.
 - The vocab/dataset bundles under `data/` and the build env (`.env.build`) are gitignored — keep it

@@ -49,7 +49,7 @@ out. Concretely:
   `docs/make_<what>_figure.py` plus a `make <what>-figure` target, run from the downloaded data, so
   the figure can be regenerated and a mislabelled panel fails loudly rather than ships (that
   script validates every panel against the cohort dataframe before drawing). Commit the PNG under
-  the tutorial's `docs/`, under 1000 KB (the pre-commit large-file limit); downscale rather than
+  the tutorial's `docs/`, under 2000 KB (the pre-commit large-file limit); downscale rather than
   split the limit. Say which split the panels come from.
 - Where the figure reads pixels through pydicom/nibabel directly rather than the app's transform
   chain, say so in the script docstring and the README: it is a picture of the data, not of what
@@ -59,10 +59,10 @@ out. Concretely:
   sentences (the Ark+ fine-tune's "full model at round 0, then only the head is averaged"). Labels in
   plain words, never class names,
   which mean nothing to a researcher and go stale at the next rename. An evaluation-only job gets
-  none — "the server sends the model, each trust scores it" is a sentence. A Mermaid block renders
-  on GitHub without an asset; the generic job-type figure already lives in the docs
+  none — "the server sends the model, each trust scores it" is a sentence. Draw it as a FLIP-themed
+  SVG in the tutorial's `docs/`, from `docs/scripts/figures.py`, never as a Mermaid block
+  (`docs/AGENTS.md`, "Figures"). The generic job-type figure already lives in the docs
   (`docs/source/assets/fl/job_types.svg`), so do not redraw that.
-- Link the **demo video** (below) once it has a published home.
 
 Place the figure in the "Data" / "The use case" section, with a one-line caption that states the
 task in plain words.
@@ -79,7 +79,7 @@ A reader's first simulator run ends with numbers and no way to judge them, so th
   event files in the simulator workspace (`/tmp/nvflare/<short>/` by default); on Flower the
   template `server_app.py` writes the cross-validation results JSON (per-round aggregated and
   per-client metrics) under `WORKING_DIR`. Same rules as the data figure: a committed PNG under
-  `docs/`, a committed `docs/make_training_curve.py` that reads those artefacts, under 1000 KB.
+  `docs/`, a committed `docs/make_training_curve.py` that reads those artefacts, under 2000 KB.
   No tutorial has one yet; the first one written should be generic enough to move to
   `fl-tutorials/datasets/` or `scripts/` and be shared. A statistical tutorial has no curve: its
   reference is a table of agreement between runs.
@@ -127,6 +127,5 @@ Segmentation tutorials add the same `--data-enrichment-cwd/-cmd` pair the e2e sm
 initiate training → live metrics → download); an `evaluation` tutorial needs a look at segments
 4–5 before it can be recorded faithfully — say so rather than record a misleading video. A tutorial on access-controlled data gets no
 video either: a recording would show derived values. Output lands in the gitignored
-`flip-api/demo-video/flip-demo-<app>.mp4`; it is not committed. Where it is published
-(and how the README links it) is decided per the repo's video policy — ask if none is set yet; the
-docs GIFs precedent is a versioned HF dataset (`aicentreflip/docs-gifs`, #1236).
+`flip-api/demo-video/flip-demo-<app>.mp4`; it is not committed. The maintainers publish the
+assembled video on YouTube, and the tutorial's README does not link it.

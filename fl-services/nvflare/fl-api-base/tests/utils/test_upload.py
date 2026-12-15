@@ -244,6 +244,29 @@ def test_upload_clears_stale_server_checkpoints(
     assert not stale.exists()
 
 
+@pytest.mark.parametrize("stale_root", ["jobs", "server-checkpoints"])
+@pytest.mark.usefixtures("stub_configure_steps")
+def test_upload_fails_when_the_previous_upload_cannot_be_removed(
+    mock_requests_get_success, mock_upload_correct_request, tmp_path, monkeypatch, stale_root
+):
+    """A previous upload that cannot be deleted stops the upload, rather than being merged into the new one."""
+    monkeypatch.setenv("SERVER_CHECKPOINT_ROOT", str(tmp_path / "server-checkpoints"))
+    stale = tmp_path / stale_root / TEST_MODEL_ID / "planted.py"
+    stale.parent.mkdir(parents=True)
+    stale.write_text("old")
+
+    def rmtree_refused(path, ignore_errors=False):
+        if not ignore_errors:
+            raise PermissionError(f"cannot remove {path}")
+
+    monkeypatch.setattr("fl_api.utils.upload.shutil.rmtree", rmtree_refused)
+
+    with pytest.raises(PermissionError):
+        upload_application(TEST_MODEL_ID, mock_upload_correct_request, str(tmp_path / "jobs"))
+
+    mock_requests_get_success.assert_not_called()
+
+
 def test_upload_rejects_redirect_on_server_checkpoint_fetch(mock_requests_get_success, tmp_path, monkeypatch, caplog):
     """A 3xx on the staged-checkpoint stream is rejected like any other bundle fetch: the redirect
     target was never seen by validate_bundle_url (SSRF), so nothing must be written."""

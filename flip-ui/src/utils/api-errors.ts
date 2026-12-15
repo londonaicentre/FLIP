@@ -20,9 +20,8 @@ import { isAxiosError } from "axios";
  * no usable detail, so callers always have something to show the user.
  *
  * A request-validation failure is a **list** of per-field objects
- * (``detail: [{loc, msg, type}]``), not a string, so a pydantic error used to
- * fall through to the generic fallback and the user never saw which field was
- * wrong. Flatten those into one sentence.
+ * (``detail: [{loc, msg, type}]``), not a string. Its messages are joined into
+ * one sentence so the user sees what was wrong rather than the generic fallback.
  */
 export const extractErrorDetail = (error: unknown, fallback: string): string => {
     if (!isAxiosError(error)) {

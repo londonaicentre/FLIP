@@ -249,9 +249,10 @@ FLIP touchpoints live in the ``ServerApp`` function, not in the strategy. You ca
 
 On the platform, though, the strategy is the template's ``FedAvgWithClientMetrics``, built on
 ``flip.flower.strategy.FlipFedAvg``. ``FlipFedAvg`` forwards each client's metrics and errors to the hub and reports
-round progress to the Live activity feed (see :ref:`fl-jobs`). A strategy built on stock ``FedAvg`` trains
-correctly but reports nothing. Base your local strategy on ``FlipFedAvg`` too, so the UI shows what the platform
-will:
+round progress to the Live activity feed (see :ref:`fl-jobs`). If no training round aggregates a model, because every
+site failed or never answered, ``strategy.start`` sets ``ERROR`` and raises instead of returning the untrained
+initial model. A strategy built on stock ``FedAvg`` trains correctly but reports nothing. Base your local strategy on
+``FlipFedAvg`` too, so the UI shows what the platform will:
 
 .. code-block:: python
 
@@ -263,6 +264,9 @@ will:
            result = super().aggregate_train(server_round, replies)  # forwards metrics to the hub
            # push any custom server-side signals here
            return result
+
+An override of ``configure_train`` or ``aggregate_train`` must call ``super()``, as above: ``FlipFedAvg`` counts the
+rounds it dispatched and aggregated there, and a run whose count of aggregated rounds stays at zero ends in ``ERROR``.
 
 .. warning::
 
@@ -299,8 +303,12 @@ ClientApp: fetching the FLIP DataFrame
 
 On the client side, fetch the cohort DataFrame at the start of each training round with ``flip.get_dataframe``. The
 call runs the project's saved cohort query (see :ref:`create-cohort-query`) and returns a pandas ``DataFrame`` with
-at least an ``accession_id`` column, plus whatever other columns your SQL ``SELECT`` returns. The X-ray tutorial's
-``query.sql`` returns its OMOP labels this way.
+the columns your SQL ``SELECT`` returns. Which identifier it must include depends on the project:
+
+- **Imaging project**: ``accession_id``, one row per study, which you then use to fetch the images (below). The
+  X-ray tutorial's ``query.sql`` returns its OMOP labels beside it this way.
+- **Health-records project** (imaging turned off): ``person_id``, one row per person, with your features and label
+  as columns. The type 2 diabetes tutorial (:doc:`health-records-quickstart`) works this way and fetches no images.
 
 Minimal in-line version
 ========================
@@ -314,6 +322,18 @@ Minimal in-line version
    query = context.run_config.get("flip-cohort-query", "*")
 
    df = flip_client.get_dataframe(project_id=project_id, query=query)
+
+For a health-records project the DataFrame is the training data itself. Check that the query returned ``person_id``
+and the columns your model reads, then select them. Here ``config`` is the app's own ``config.json``, as in the type
+2 diabetes tutorial:
+
+.. code-block:: python
+
+   missing = {"person_id", *config["FEATURES"], config["LABEL_COLUMN"]} - set(df.columns)
+   if missing:
+       raise ValueError(f"The cohort query did not return {sorted(missing)}.")
+   features = df[config["FEATURES"]]
+   labels = df[config["LABEL_COLUMN"]]
 
 Wrapper pattern (from the spleen tutorial)
 ===========================================
@@ -430,7 +450,8 @@ On each SuperNode, the mod clips the local update to ``dp-clipping-norm`` and ad
 logs each round, or clipping shrinks every update and the run learns next to nothing.
 
 The update must be floating point: send and load the model with ``flip.flower.model_state``, which keeps integer
-buffers such as BatchNorm's ``num_batches_tracked`` on the site, or the mod refuses the update:
+buffers such as BatchNorm's ``num_batches_tracked`` on the site. (The mod also drops them from a reply built from the
+full ``state_dict``, so an app written that way still trains.)
 
 .. code-block:: python
 
@@ -691,6 +712,12 @@ Under the simulator every ``ClientApp`` sees the same cohort, so the tutorials c
 ``flip.flower.identity``) to take their own slice. On the platform this does nothing, because each Trust already
 serves only its own rows.
 
+A ``ClientApp`` builds its data again on every round and once more to evaluate, so the image tutorials take their
+train, validation and test split from ``cohort_splits`` (same module) before fetching anything. It splits by patient,
+from the cohort alone: a study that cannot be fetched in one round is dropped from its own split and moves no other
+case, so a test or validation case is never trained on because of it. If the cohort itself changes between two
+rounds, as when a patient opts out, a few cases next to a boundary can change split.
+
 **Full-fidelity checks: the end-to-end smoke test, or the Flower containers.** The simulator cannot exercise the FL
 images, the FL API submit path or SuperNode registration. The end-to-end smoke tests cover those, against the
 running dev stack, as for FLARE:
@@ -750,5 +777,5 @@ Common pitfalls
   fails. On the platform, the template's ``pyproject.toml`` (under ``fl-apps/flower/<job_type>/``) is what FLIP's
   overrides and your ``config.toml`` are checked against; an uploaded ``pyproject.toml`` is not used.
 - **One failing accession aborting the round.** If a Trust lacks the requested ``ResourceType`` for an accession,
-  ``get_by_accession_number`` raises. Wrap the call in ``try / except`` and skip that accession, so one bad study
-  does not abort the round.
+  ``StudyFetcher.fetch`` returns ``None``. Skip that accession, so one bad study does not abort the round; any other
+  error is about the Trust, so do not catch it.

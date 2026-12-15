@@ -11,18 +11,32 @@
  * limitations under the License.
  */
 
+import { mount } from "@vue/test-utils";
+import { createPinia, setActivePinia } from "pinia";
+import { beforeEach, describe, expect, test } from "vitest";
 
-
-import { mountComponent } from "@test/helper";
-import { createPinia } from "pinia";
+import { useErrorStore } from "@/store/error";
 
 import AiErrorAlert from "../AiErrorAlert.vue";
 
-
 describe("AiErrorAlert", () => {
-    test("Renders Component", () => {
-        const comp = mountComponent(AiErrorAlert, { global: { plugins: [createPinia()] } });
+    beforeEach(() => {
+        setActivePinia(createPinia());
+    });
 
-        expect(comp.element).toMatchSnapshot();
+    const mountAlert = (props = {}) => mount(AiErrorAlert, { props });
+
+    test("shows a generic message by default and the given text when passed", () => {
+        expect(mountAlert().text()).toContain("Something went wrong, please try again later.");
+        expect(mountAlert({ text: "The hub is unreachable" }).text()).toContain("The hub is unreachable");
+    });
+
+    test("Close clears the error", async () => {
+        const errorStore = useErrorStore();
+        errorStore.setError();
+
+        await mountAlert().find("button").trigger("click");
+
+        expect(errorStore.hasError).toBe(false);
     });
 });

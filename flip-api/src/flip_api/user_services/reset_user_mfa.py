@@ -13,7 +13,7 @@
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlmodel import Session
 
 from flip_api.auth.auth_utils import has_permissions
@@ -29,7 +29,6 @@ router = APIRouter(prefix="/users", tags=["user_services"])
 @router.post("/{user_id}/mfa/reset", response_model=dict[str, Any])
 def reset_mfa_for_user(
     user_id: UUID,
-    request: Request,
     db: Session = Depends(get_session),
     token_id: UUID = Depends(verify_token),
     idp: IdentityProvider = Depends(get_identity_provider),
@@ -49,7 +48,6 @@ def reset_mfa_for_user(
         user_id (UUID): ID (Cognito ``sub``) of the user whose MFA should be
             reset. FastAPI validates the path segment, returning 422 on
             malformed input.
-        request (Request): FastAPI request object.
         db (Session): Database session.
         token_id (UUID): ID of the authenticated user performing the reset.
         idp (IdentityProvider): The configured identity provider.

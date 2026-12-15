@@ -48,7 +48,12 @@ const trustNew = {
     project_count: 0
 };
 
-function mountStaging(stageableTrustIds: string[] | undefined, trusts = [trustA, trustB, trustNew], hasQuery = true) {
+function mountStaging(
+    stageableTrustIds: string[] | undefined,
+    trusts = [trustA, trustB, trustNew],
+    hasQuery = true,
+    highlighted = false
+) {
     const pinia = createTestingPinia({
         createSpy: vi.fn,
         stubActions: false,
@@ -59,7 +64,8 @@ function mountStaging(stageableTrustIds: string[] | undefined, trusts = [trustA,
         props: {
             hasQuery,
             staging: false,
-            stageableTrustIds
+            stageableTrustIds,
+            highlighted
         },
         global: { plugins: [pinia] }
     });
@@ -183,5 +189,134 @@ describe("ProjectStaging — fill-height layout contract", () => {
         expect(alert.exists()).toBe(true);
         expect(alert.classes()).not.toContain("m-auto");
         expect(alert.classes()).toContain("shrink-0");
+    });
+});
+
+describe("ProjectStaging — trust selection schema", () => {
+    const schema = () =>
+        (mountStaging([trustA.id]).vm as unknown as { schema: { validate: (v: unknown) => Promise<unknown> } }).schema;
+
+    // yup 1.x no longer JSON-parses a string given to array(), so the schema's
+    // transform now turns a lone trust id into a one-trust selection.
+    it("stages a single trust handed through as a bare id", async () => {
+        await expect(schema().validate({ trusts: trustA.id })).resolves.toEqual({ trusts: [trustA.id] });
+    });
+
+    it("stages the selected trusts", async () => {
+        const selection = { trusts: [trustA.id, trustB.id] };
+
+        await expect(schema().validate(selection)).resolves.toEqual(selection);
+    });
+
+    it.each([[[]], [undefined]])("rejects %j as no trust selected", async (trusts) => {
+        await expect(schema().validate({ trusts })).rejects.toThrow(
+            "You must select a minimum of one trust when staging."
+        );
+    });
+});
+
+describe("ProjectStaging — staging", () => {
+    beforeEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it("emits the switched-on trusts when Stage Project is clicked", async () => {
+        const wrapper = mountStaging([trustA.id, trustB.id], [trustA, trustB]);
+        await flushPromises();
+
+        await wrapper.find(`[data-test="${trustB.name}-selector"]`).trigger("click");
+        await wrapper.find("form").trigger("submit");
+
+        // vee-validate validates asynchronously, past a single flushPromises.
+        await vi.waitFor(() => expect(wrapper.emitted("staged")).toEqual([[[trustB.id]]]));
+    });
+
+    it("does not emit when no trust is switched on", async () => {
+        const wrapper = mountStaging([trustA.id], [trustA]);
+        await flushPromises();
+
+        await wrapper.find("form").trigger("submit");
+
+        await vi.waitFor(() => expect(wrapper.text()).toContain("You must select a minimum of one trust when staging."));
+        expect(wrapper.emitted("staged")).toBeUndefined();
+    });
+
+    it("ignores an empty selection that reaches the submit handler", () => {
+        // The schema refuses an empty selection before the handler runs; this is the handler's own guard.
+        const wrapper = mountStaging([trustA.id], [trustA]);
+
+        (wrapper.vm as unknown as { stageProject: (v: unknown) => void }).stageProject({ trusts: [] });
+
+        expect(wrapper.emitted("staged")).toBeUndefined();
+    });
+});
+
+describe("ProjectStaging — arriving from the cohort query page", () => {
+    beforeEach(() => {
+        vi.restoreAllMocks();
+        vi.useRealTimers();
+    });
+
+    it("carries the project-staging anchor id", () => {
+        const wrapper = mountStaging([trustA.id]);
+
+        expect(wrapper.find("[data-test=project-staging-card]").attributes("id")).toBe("project-staging");
+    });
+
+    it("is not outlined on an ordinary visit", () => {
+        const wrapper = mountStaging([trustA.id]);
+
+        expect(wrapper.find("[data-test=project-staging-card]").attributes("data-highlighted")).toBeUndefined();
+    });
+
+    it("scrolls into view and is outlined when highlighted is switched on after mounting", async () => {
+        const scrollIntoView = vi.fn();
+        Element.prototype.scrollIntoView = scrollIntoView;
+
+        try {
+            const wrapper = mountStaging([trustA.id], [trustA]);
+            const card = () => wrapper.find("[data-test=project-staging-card]");
+            expect(card().attributes("data-highlighted")).toBeUndefined();
+
+            await wrapper.setProps({ highlighted: true });
+
+            expect(scrollIntoView).toHaveBeenCalledWith({
+                behavior: "smooth",
+                block: "nearest"
+            });
+            expect(card().attributes("data-highlighted")).toBe("true");
+        }
+        finally {
+            // @ts-expect-error -- jsdom has no scrollIntoView; remove the one this test added.
+            delete Element.prototype.scrollIntoView;
+        }
+    });
+
+    it("scrolls into view and is outlined for a few seconds when highlighted", async () => {
+        vi.useFakeTimers();
+        const scrollIntoView = vi.fn();
+        Element.prototype.scrollIntoView = scrollIntoView;
+
+        const wrapper = mountStaging([trustA.id], [trustA], true, true);
+        const card = () => wrapper.find("[data-test=project-staging-card]");
+        // The outline is switched on in onMounted, so it paints on the next render.
+        await wrapper.vm.$nextTick();
+
+        expect(scrollIntoView).toHaveBeenCalledWith({
+            behavior: "smooth",
+            block: "nearest"
+        });
+        expect(card().attributes("data-highlighted")).toBe("true");
+        expect(card().classes()).toContain("ring-primary-500");
+
+        vi.advanceTimersByTime(3_000);
+        await wrapper.vm.$nextTick();
+
+        expect(card().attributes("data-highlighted")).toBeUndefined();
+        expect(card().classes()).not.toContain("ring-primary-500");
+
+        // @ts-expect-error -- jsdom has no scrollIntoView; remove the one this test added.
+        delete Element.prototype.scrollIntoView;
+        vi.useRealTimers();
     });
 });

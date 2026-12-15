@@ -141,6 +141,7 @@ import AiButton from "@/components/AiButton/AiButton.vue";
 import AiLoader from "@/components/AiLoader/AiLoader.vue";
 import useErrorHandler from "@/composables/useErrorHandler";
 import { usePermissions } from "@/composables/usePermissions";
+import { apiPath } from "@/services/api-path";
 import { getModels,
     modelStatusDotClass,
     modelStatusPillClass,
@@ -161,7 +162,7 @@ const { data, error } = useSWRV(
             return "";
         }
 
-        return `/projects/${route.params.projectId}/models?pageSize=5`;
+        return apiPath`/projects/${String(route.params.projectId)}/models?pageSize=5`;
     },
     getModels,
     {

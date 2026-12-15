@@ -231,8 +231,8 @@ describe("MainLayout", () => {
             mountMainLayout();
 
             expect(swrvKeys.some(key => typeof key === "string" && key.startsWith("/users/me"))).toBe(true);
-            // The header used to resolve the caller by putting their email in the path. That
-            // route is now admin-only, and addresses do not belong in URLs anyway (FLIP#907).
+            // Never the caller's email in the path: that route is admin-only, and addresses do not
+            // belong in URLs anyway (FLIP#907).
             expect(swrvKeys.some(key => typeof key === "string" && /^\/users\/.+@/.test(key))).toBe(false);
         });
 
@@ -400,6 +400,27 @@ describe("MainLayout", () => {
                 expect.objectContaining({ title: "Not found" })
             );
             expect(mockRouterPush).toHaveBeenCalledWith({ path: "/" });
+        });
+
+        it("renders the 404 page for a malformed project URL instead of waiting for a project", () => {
+            // The router keeps the URL but resolves the catch-all route, which has no projectId.
+            const wrapper = mountMainLayout({
+                routePath: "/project/..%2F..%2Fusers",
+                routeName: "Page Not Found",
+                routeParams: {}
+            });
+
+            expect(wrapper.find("[data-test='loader']").exists()).toBe(false);
+            expect(wrapper.text()).toContain("stub");
+        });
+
+        it("waits for the project on a project route", () => {
+            const wrapper = mountMainLayout({
+                routePath: "/project/abc",
+                routeParams: { projectId: "abc" }
+            });
+
+            expect(wrapper.find("[data-test='loader']").exists()).toBe(true);
         });
 
         it("clears the project store when the route leaves /project/", async () => {

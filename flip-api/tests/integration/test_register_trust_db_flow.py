@@ -21,6 +21,7 @@ the hub really refuses the old key afterwards is a property of the committed row
 
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
+from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
@@ -28,8 +29,9 @@ from sqlmodel import Session, select
 
 from flip_api.auth import trust_key_cache
 from flip_api.auth.access_manager import _promote_pending_key, authenticate_trust
-from flip_api.db.models.main_models import FLKitSlot, Trust, TrustsAudit
+from flip_api.db.models.main_models import FLJob, FLJobTrust, FLKitSlot, Trust, TrustsAudit
 from flip_api.domain.schemas.actions import TrustAuditAction
+from flip_api.domain.schemas.status import JobStatus, ProjectStatus
 from flip_api.trusts_services.expire_staged_trust_keys import expire_staged_trust_keys
 from flip_api.trusts_services.services.register_trust import (
     NoFreeKitSlotError,
@@ -74,6 +76,62 @@ def test_exhausted_pool_raises_and_commits_nothing(mock_resolve, session):
     slots = session.exec(select(FLKitSlot)).all()
     assert [s.slot_name for s in slots] == ["Trust_702"]
     assert slots[0].assigned_to_trust_id is not None
+
+
+@patch("flip_api.scripts.delete_trust.disable_retired_clients")
+@patch("flip_api.trusts_services.services.register_trust.resolve_fl_kit_slot_names")
+def test_a_deleted_trusts_slot_is_retired_and_never_claimed_again(mock_resolve, mock_disable, session):
+    """The slot's FL kit was issued to the deleted trust, so the next trust gets a higher slot, or none (#2550)."""
+    from flip_api.scripts.delete_trust import delete_one_trust
+
+    mock_resolve.return_value = ["Trust_711", "Trust_712"]
+    first = register_trust(name="Leaving Trust", code="LVT", region=None, session=session)
+    assert first.fl_kit_slot.slot_name == "Trust_711"
+
+    assert delete_one_trust("Leaving Trust", session)["retired_fl_kit_slot"] == "Trust_711"
+
+    session.expire_all()
+    retired = session.exec(select(FLKitSlot).where(FLKitSlot.slot_name == "Trust_711")).one()
+    assert retired.assigned_to_trust_id is None
+    assert retired.retired_at is not None
+
+    second = register_trust(name="Joining Trust", code="JNT", region=None, session=session)
+    assert second.fl_kit_slot.slot_name == "Trust_712"
+
+    with pytest.raises(NoFreeKitSlotError, match="No FL kit slots available"):
+        register_trust(name="Third Trust", code="TRD", region=None, session=session)
+    session.rollback()
+
+
+@pytest.mark.parametrize(("status", "deleted"), [(JobStatus.IN_PROGRESS, False), (JobStatus.COMPLETED, True)])
+def test_a_trust_in_a_running_job_is_not_deleted(
+    session, trust_factory, user_factory, project_factory, model_factory, status, deleted
+):
+    """Only a job that has ended lets the trust go: its FL client would otherwise be dropped mid-run (#2550)."""
+    from flip_api.scripts.delete_trust import delete_one_trust
+
+    trust = trust_factory.build(name=f"trust-{uuid4().hex}")
+    session.add(trust)
+    user = user_factory()
+    project = project_factory.build(owner_id=user.id, status=ProjectStatus.APPROVED, deleted=False)
+    session.add(project)
+    session.flush()
+    model = model_factory.build(project_id=project.id, owner_id=user.id, deleted=False)
+    session.add(model)
+    session.flush()
+    job = FLJob(model_id=model.id, status=status)
+    session.add(job)
+    session.flush()
+    session.add(FLJobTrust(fl_job_id=job.id, trust_id=trust.id))
+    session.commit()
+
+    result = delete_one_trust(trust.name, session)
+
+    assert result["status"] == ("deleted" if deleted else "in_active_job")
+    session.expire_all()
+    assert (session.get(Trust, trust.id) is None) == deleted
+    if not deleted:
+        assert result["model_ids"] == [str(model.id)]
 
 
 @patch("flip_api.trusts_services.services.register_trust.resolve_fl_kit_slot_names")

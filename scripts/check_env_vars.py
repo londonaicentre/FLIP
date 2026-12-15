@@ -33,20 +33,12 @@ def extract_variable_names(file_path: Path) -> set[str]:
     Returns:
         Set of variable names found in the file
     """
-    if not file_path.exists():
-        return set()
-
     variables = set()
     # Pattern to match variable assignments, ignoring comments and blank lines
     pattern = re.compile(r"^([A-Z_][A-Z0-9_]*)=", re.MULTILINE)
 
-    try:
-        content = file_path.read_text()
-        for match in pattern.finditer(content):
-            variables.add(match.group(1))
-    except Exception as e:
-        print(f"Error reading {file_path}: {e}", file=sys.stderr)
-        return set()
+    for match in pattern.finditer(file_path.read_text()):
+        variables.add(match.group(1))
 
     return variables
 
@@ -69,9 +61,7 @@ def main() -> int:
         print(f"❌ ERROR: {example_file} not found!", file=sys.stderr)
         return 1
 
-    # Extract variables from both files
     example_vars = extract_variable_names(example_file)
-    dev_vars = extract_variable_names(dev_file)
 
     if not example_vars:
         print(f"⚠️  WARNING: No variables found in {example_file}", file=sys.stderr)
@@ -82,6 +72,8 @@ def main() -> int:
         print(f"❌ ERROR: {dev_file} not found!", file=sys.stderr)
         print(f"   Please create {dev_file} based on {example_file}", file=sys.stderr)
         return 1
+
+    dev_vars = extract_variable_names(dev_file)
 
     # Find missing variables
     missing_vars = example_vars - dev_vars

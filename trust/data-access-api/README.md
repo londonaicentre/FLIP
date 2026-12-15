@@ -84,6 +84,10 @@ Key environment variables. Most come from the trust kit file — template at [`.
 | `CACHE_MAX_RESULT_ROWS` | Largest result (rows, default `50000`) that is cached at all — anything bigger is returned but not stored, keeping memory bounded |
 | `CACHE_MAX_ENTRIES` | Maximum number of cached results (default `64`); inserting past the limit evicts the oldest entry |
 
+`SNAPSHOT_MAX_BYTES` and the three `CACHE_*` settings run at their code defaults on a deployed trust: no
+compose file, Helm template or Snowflake spec passes them into the container, so a kit-file line for them
+has no effect.
+
 <a id="omop-backends"></a>
 ### OMOP backends (FLIP#13)
 
@@ -195,7 +199,9 @@ frozen below — and snapshot creation and both row-level routes, including thei
 lookups, deliberately bypass the cache.) It holds DataFrames in memory and is copied in and out, is not shared between replicas, and is
 lost on restart, which is why all three bounds above exist. Note it is a *result* cache with no
 invalidation hook: within `CACHE_TTL_DAYS`, a query re-run after the underlying OMOP rows change can
-return the earlier result.
+return the earlier result. The statistics route keeps no suppressed result, a zero included, so a
+query run before its data was loaded sees the rows as soon as they are there, and a repeat takes
+the same time whether the cohort was empty or small.
 
 ## Approved-cohort snapshots (FLIP#857)
 
@@ -246,9 +252,9 @@ logged when it differs). Consequences:
   so a member's row whose LEFT-JOINed `accession_id` is NULL is served as it was counted; a cohort that
   froze no accession value at all is treated as tabular;
 - `POST /cohort/snapshot/delete` removes the record (the FLIP#997 teardown hook);
-- both write routes (`/cohort/snapshot`, `/cohort/snapshot/delete`) require **cohort-admin** auth
-  (AES-key possession) on top of the trust-internal key, so researcher FL code cannot define or
-  destroy the frozen cohort — see [Authentication](#authentication).
+- both write routes (`/cohort/snapshot`, `/cohort/snapshot/delete`) take only the trust-internal
+  key, which the fl-client never holds, so researcher FL code cannot define or destroy the frozen
+  cohort — see [Authentication](#authentication).
 
 **What is frozen: patients, not records.** Approval freezes **who** is in the cohort — its patients
 and imaging studies — not their records. The query of record runs against live OMOP on every fetch,
@@ -293,24 +299,18 @@ from the [`flip` Python package](https://github.com/londonaicentre/FLIP/tree/dev
 `TRUST_INTERNAL_SERVICE_KEY` from `os.environ` and adds the header to its HTTP request. Tutorials
 and user-uploaded `client_app.py` / `server_app.py` do not deal with the header directly.
 
-**Cohort-admin gate on the write routes and on statistics (FLIP#857).** Because fl-client
-legitimately holds the trust-internal key, that key alone cannot separate "may read the approved
-cohort" from "may DEFINE it", nor from "may run a query of its own". The cohort router is therefore
-split: `authenticate_internal_service` gates the two row-level read routes (`/cohort/dataframe`,
-`/cohort/accession-ids`), while the statistics route (`POST /cohort`, which runs caller-supplied
-SQL before any approval and is called by trust-api alone) and the snapshot **write**
-routes (`/cohort/snapshot`, `/cohort/snapshot/delete`) additionally require `authenticate_cohort_admin`
-— proof of possessing `AES_KEY_BASE64`, sent as the **SHA-256 of the key** (never the key itself)
-in `COHORT_ADMIN_KEY_HEADER` (default `X-Cohort-Admin-Key`) and constant-time compared. trust-api
-holds the AES key and sends the proof when it forwards a cohort query or an approval-time snapshot;
-fl-client has no AES key, so researcher FL code cannot rewrite or delete a project's frozen cohort,
-or have the statistics route run SQL for it. A caller with a
-valid trust-internal key but no/invalid proof is refused **403**. No new secret is provisioned — the
-gate reuses the existing AES-key possession boundary, so kit files and `register_trust` are unchanged.
+**One key per caller.** The fl-client runs researcher code, so it never holds
+`TRUST_INTERNAL_SERVICE_KEY`: it gets `TRUST_FL_CLIENT_KEY`, the SHA-256 of
+`flip-fl-client:<TRUST_INTERNAL_SERVICE_KEY>`, which `trust/Makefile` and the Helm chart derive and
+which data-access-api derives from its own copy (`fl_client_key()`). `/cohort/dataframe` accepts only
+that key (`authenticate_fl_client`); `/cohort` statistics, `/cohort/accession-ids` and the snapshot
+routes accept only the trust-internal key (`authenticate_internal_service`), sent by trust-api and
+imaging-api. So researcher FL code can read its own approved cohort and nothing else: no live OMOP
+aggregates, and no way to define or destroy a frozen cohort. The wrong key gets **401**.
 
 Each trust has a distinct key. A trust's `TRUST_INTERNAL_SERVICE_KEY` is minted by `register_trust`
 (`make register-trusts`) and written into that trust's kit file (`trust/.env.<CODE>.<env>`), which
-`trust/Makefile` `-include`s so every trust-internal container inherits it.
+`trust/Makefile` `-include`s. The fl-client gets only the key derived from it.
 
 For the threat model, see
 [Trust-internal service authentication](../../docs/source/security.rst#trust-internal-service-authentication).
@@ -579,8 +579,11 @@ approval applies to an already-frozen cohort. `/cohort/snapshot` freezes at the 
 ### Cohort charts
 
 `/cohort` returns its aggregates as **named series** (`{"name": ..., "results": [{"value", "count"}]}`).
-The series are a fixed list, each computed by this service's own SQL over `omop.person` or
-`omop.image_occurrence` for the ids the cohort returned. A trust that omits one is skipped for it,
+The series are a fixed list, each computed by this service's own SQL over `omop.person`,
+`omop.condition_occurrence` or `omop.image_occurrence` (and the vocabulary) for the ids the cohort
+returned. Every label is a standard concept's name, a year or a fixed band, never a `*_source_value`
+(a source value is whatever text a site typed in), with one older exception: the sex chart falls back
+to `gender_source_value` for a person whose gender concept is neither male nor female. A trust that omits one is skipped for it,
 which is how a single roster can mix imaging and tabular trusts. The hub keeps the same list
 (`COHORT_SERIES_NAMES` in `flip_api/domain/schemas/private.py`) and drops any other series a trust
 sends, so adding a chart is a change on both sides.
@@ -588,7 +591,10 @@ sends, so adding a chart is a change on both sides.
 | Chart | Emitted when | Counted in |
 |---|---|---|
 | Age Distribution, Sex Distribution | the cohort projects `person_id` | distinct subjects |
-| Modality Distribution | the cohort projects `accession_id` | distinct studies |
+| Ethnicity Distribution (`person.race_concept_id`) | the cohort projects `person_id` | distinct subjects |
+| Condition Distribution (body-system categories) | the cohort projects `person_id` | distinct subjects per category |
+| Modality Distribution, Body Site Distribution, Study Year Distribution | the cohort projects `accession_id` | distinct studies |
+| Studies Per Patient Distribution (`1`, `2-4`, `5-9`, `10+`) | the cohort projects `accession_id` | distinct subjects |
 
 There is no series per column of the query's result, and no column name of the result appears in
 the response. A result column can be any expression under any alias, so a count per column is a
@@ -598,11 +604,44 @@ record count and the charts above, nothing else.
 Modality is counted in studies rather than people on purpose: it is a property of an imaging study,
 so one patient contributing a CT and an MR is one row in the age and sex charts and two here. The
 concept lookup is a LEFT JOIN falling back to the raw `modality_concept_id`, so a trust missing its
-OMOP vocabulary (FLIP#967) still gets an answer, just an unlabelled one. Every distribution passes
-through `make_other_category`, so buckets below the threshold group into "Other" — and "Other" is
-held to the same floor: it is emitted only when the folded total itself reaches the threshold,
-otherwise dropped, so no sub-threshold count is ever published (a lone small bucket relabelled
-"Other" would be that bucket's exact count).
+OMOP vocabulary (FLIP#967) still gets an answer, just an unlabelled one. Every distribution but the
+condition chart passes through `make_other_category`, so buckets below the threshold group into
+"Other (grouped)", which is held to the same floor: a lone small bucket relabelled would be that
+bucket's exact count.
+
+Dropping a small remainder is not enough either, because each of these charts partitions a total
+that is published elsewhere: the patient charts all sum to the cohort's patients (the sex chart is a
+complete count of them) and the imaging charts to its studies. `White: 12` beside a sex chart of 20
+says 8 patients have another ethnic group. So when the small buckets come to less than the
+threshold, the smallest bucket shown is grouped with them (secondary suppression), and the grouped
+bucket is published. What a chart leaves out is then nothing, or a whole chart whose total is below
+the floor, and no sub-threshold count can be read off it by subtraction. The price is that a chart
+with one large and one small bucket shows a single `Other (grouped)` bar.
+
+The made-up labels, `Other (grouped)` and `Not recorded` (no value: NULL or concept 0, and a study
+with no date), are worded so they cannot collide with a standard concept's name: OMOP has race and
+site concepts called plain "Other" and "Unknown", and the UI would sum two same-named buckets into
+one bar.
+
+The condition chart is the exception to "Other (grouped)". Each standard `condition_concept_id` is rolled up
+through `omop.concept_ancestor` to the SNOMED CT body-system disorders (the direct children of
+"Disorder of body system", SNOMED `362965005`, looked up by code so it holds across vocabulary
+releases), and each category counts the patients with at least one condition under it. One patient
+can be in several categories, so a sum of the small ones counts nobody in particular:
+`drop_small_buckets` drops them instead, and the chart keeps the ten largest. Rolling up is what
+makes the chart safe to show before approval: a single diagnosis can be rare enough to identify
+someone alongside age and sex, a body system cannot. A trust without its vocabulary loaded (FLIP#967),
+or with conditions coded only to concept 0, gets no condition categories.
+
+Ethnicity reads `race_concept_id`, the CDM field UK conversions map ethnic group to
+(`ethnicity_concept_id` holds only the US Hispanic flag). It is special category data under UK GDPR;
+it passes through the same threshold as every other chart, and a trust's governance should cover
+releasing it. Missing values (NULL or concept 0) are `Not recorded` in the ethnicity and body-site
+charts, as is a study with no date in the study-year chart.
+
+Each of the newer charts (everything but age, sex and modality) is computed by
+`_guarded_series`: a failed lookup empties that chart, logging only the exception class, rather than
+failing a response the route has already agreed to give.
 
 ### What each route releases
 
@@ -610,7 +649,8 @@ otherwise dropped, so no sub-threshold count is ever published (a lone small buc
 A cohort covering fewer distinct subjects than `COHORT_QUERY_THRESHOLD`, including a genuine zero,
 is answered with `record_count=0`, no charts and `suppressed=true`, so the response cannot reveal
 that at least one patient matched. Above the floor the record count is exact, and each chart groups
-its own buckets below the floor into "Other".
+its own buckets below the floor into "Other (grouped)" (see [Cohort charts](#cohort-charts) for the
+secondary suppression that keeps them from being worked out by subtraction).
 
 A query whose SELECT list provably exposes neither `person_id` nor `accession_id` can never be
 counted per subject, so it is refused before it runs, as an invalid query whose reason names the

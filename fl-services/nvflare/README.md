@@ -37,9 +37,9 @@ A provisioned **network** (`net-N`) is a self-contained FLARE deployment. Each n
 - **`fl-api`** (image `flare-fl-api`) — a FastAPI service wrapping the FLARE admin `Session`. The Central Hub drives the net **only** through this API (submit/abort jobs, poll server/client status). See [`fl-api-base/README.md`](./fl-api-base/README.md).
 - **`fl-client-1 … fl-client-N`** (image `flare-fl-client`) — one client per participating trust, each holding that trust's signed startup kit.
 
-`fl-base` and `fl-api-base` are the **base build contexts** the provisioning step layers on top of: `fl-base` backs the server and clients, `fl-api-base` backs the API. `fl-base` alone runs as a single container for local app testing, but is not a working FL network.
+`fl-base` and `fl-api-base` are the **base build contexts** the images build from (provisioning adds no code to them): `fl-base` backs the server and clients, `fl-api-base` backs the API. `fl-base` alone runs as a single container for local app testing, but is not a working FL network.
 
-Provisioning mints, per participant, a signed **startup kit** under `provision/workspace-dev/net-N/services/<participant>/` — a `startup/` folder (`root_CA.pem`, `signature.json`, `fed_*.json`, `*.crt`/`*.key`, `start.sh`/`sub_start.sh`/`stop_fl.sh`) and a `local/` folder. The shared root CA that signs these kits is what binds a net together — see [Step-by-step provisioning](#step-by-step-provisioning) below.
+Provisioning mints, per participant, a signed **startup kit** under `provision/workspace-dev/net-N/services/<participant>/` — a `startup/` folder (`rootCA.pem`, `fed_*.json`, `*.crt`/`*.key`, `start.sh`/`sub_start.sh`/`stop_fl.sh`; NVFLARE 2.9 writes no `signature.json`) and a `local/` folder. The shared root CA that signs these kits is what binds a net together — see [Step-by-step provisioning](#step-by-step-provisioning) below.
 
 ## Images: built in CI, or locally as `:dev`
 
@@ -135,7 +135,7 @@ To create network `net-<N>`:
 make -C fl-services/nvflare provision NET_NUMBER=<N>
 ```
 
-This instantiates the services defined in `net-<N>_project_dev.yml`, using `net-<N>` in their names. Pass `FL_PORT` to override the default port, which is otherwise the same for every net.
+This instantiates the services defined in `net-<N>_project_dev.yml`, using `net-<N>` in their names. The FL port is the project file's `fed_learn_port` (8002 for dev net-1, 8004 for net-2); edit it there to change it.
 
 ### Provisioning command
 
@@ -147,7 +147,7 @@ the repo-root `flip` project has no dependencies. End to end, the target:
    participant's startup kit under `provision/workspace-dev/net-${NET_NUMBER}/prod_XX/`, with default
    names. Each kit has a `local/` and a `startup/` folder; `startup/` holds the start/stop scripts
    (`start.sh`, `sub_start.sh`, `stop_fl.sh`), per-service config (`fed_[service_name].json`), and the
-   signature + certificate files. Those certs link the participants together and make the kits
+   certificate files (a plain kit gets no `signature.json`). Those certs link the participants together and make the kits
    **non-reusable** across nets.
    The project file's last content builder is FLIP's own, [`provision/flip_kit_builder.py`](./provision/flip_kit_builder.py)
    (the scripts put `provision/` on `PYTHONPATH`). It is the one place that sets what a FLIP kit holds
@@ -156,9 +156,9 @@ the repo-root `flip` project has no dependencies. End to end, the target:
    them at start, from the kit's `*.json.default` files (`python -m flip.nvflare.site_config`).
 2. **Moves them into place.** The make target relocates every service into
    `provision/workspace-dev/net-${NET_NUMBER}/services/`.
-3. **Adds the runtime code.** Files the `nvflare provision` CLI doesn't emit but the services still
-   need (e.g. the Admin API's Python files) are copied in from `fl-base` (server + clients) and
-   `fl-api-base` (API).
+3. **Adds no runtime code.** Only each kit's `startup/`, `local/`, `transfer/` and `readme.txt` move;
+   the code the services run (e.g. the Admin API's Python files) comes from the images, built from
+   `fl-base` (server + clients) and `fl-api-base` (API).
 
 Once your network is provisioned, test it by bringing it up standalone (no hub/trusts) on the local `:dev` images. Build them first with `make build-fl` (see [Images](#images-built-in-ci-or-locally-as-dev)), then follow [Standalone targets](#standalone-targets).
 
@@ -167,14 +167,16 @@ Once your network is provisioned, test it by bringing it up standalone (no hub/t
 Every server and client kit carries [`provision/authorization.json`](./provision/authorization.json) as its
 `local/authorization.json.default`, in place of NVFLARE's default, which gives `project_admin` every right.
 FLIP's hub is the only `project_admin`, and its fl-api sends only `submit_job` (with custom code),
-`list_jobs`, `get_job_meta`, `check_status` and `abort_job`, so the policy grants those and refuses the rest:
+`list_jobs`, `get_job_meta`, `check_status`, `abort_job` and `disable_client` (for the slot of a deleted
+trust, FLIP#2550), so the policy grants those and refuses the rest:
 
 | Right | NVFLARE's default | FLIP's default |
 |---|---|---|
 | `submit_job`, `byoc`, `abort_job`, view (`list_jobs`, `get_job_meta`, `check_status`, …) | allowed | allowed |
 | shell commands: `ls`, `cat`, `pwd`, `grep`, `head`, `tail` | allowed | refused |
 | `download_job`, `clone_job`, `delete_job` and the rest of `manage_job` | allowed | refused |
-| operate: `shutdown`, `restart`, `remove_client`, `sys_info`, … | allowed | refused |
+| `disable_client` | allowed | allowed |
+| the rest of operate: `shutdown`, `restart`, `remove_client`, `enable_client`, `sys_info`, … | allowed | refused |
 | any other role | per NVFLARE's default | nothing |
 
 Study commands are unaffected: NVFLARE checks them against the certificate's role, not this policy. Each site
@@ -191,13 +193,25 @@ make -C fl-services/nvflare apply-kit-defaults NET_NUMBER=<N> [HUB=stag|prod]   
 
 It rewrites only `local/authorization.json.default` (and a `start.sh` that still backgrounds FLARE) in the
 server kit and every client kit; nothing in a kit is signed. In development, restart the FL server and
-clients. On a deployed hub the workspace must hold the current kits (the ones under the hub's `FLARE_KIT_DATE`),
-then:
+clients. On a deployed hub the workspace must hold every kit in S3 under the hub's `FLARE_KIT_DATE`, then:
 
-1. `make -C fl-services/nvflare upload-kits-to-s3 HUB=<env>` (a dry run until `DRY_RUN=0`).
+1. `make -C fl-services/nvflare upload-kits-to-s3 HUB=<env>` (a dry run until `DRY_RUN=0`). It syncs with
+   `--delete`, and refuses to upload anything when that would delete an object in S3, listing those objects.
 2. The FL server: re-sync its kit to EFS (`deploy/aws/scripts/reset-fl-server-local.sh`) and restart it.
 3. Each trust: its normal kit update (`install-kit` with an update kit, the EC2 root's `stage-kit`, or the
    Helm `stage-kit` / `kit-secret`), then a client restart. Until then that trust keeps the policy it had.
+
+Only the FL server checks `disable_client`, so for that right the server kit is enough, and no workspace is
+needed. Copy the policy over the server kit's file, then do step 2:
+
+```sh
+aws s3 cp fl-services/nvflare/provision/authorization.json \
+  s3://<AICENTRE_BUCKET_NAME>/fl-flare-participant-kits/<FLARE_KIT_DATE>/net-1/services/fl-server-net-1/local/authorization.json.default
+```
+
+The file is the whole policy, so a server still on NVFLARE's permissive default gets FLIP's policy with it. Until
+the server has it, it refuses every retired slot: `delete-trust` warns, and the hub logs an error before each job.
+
 `fl-api-base/tests/provision/` evaluates the policy with NVFLARE's own authorizer.
 
 ### Onboarding a new client onto an existing network
@@ -292,6 +306,8 @@ aws s3 cp provision/workspace-<env>/net-<N>/state/cert.json \
 > `aws s3 sync --delete` over the **whole** `net-<N>/` prefix, so unless your local
 > workspace is a complete, byte-identical copy of everything in S3 (a fresh checkout
 > is not), it will **delete or overwrite the live kits of already-onboarded trusts**.
+> It refuses a sync that would delete an object in S3 unless given `ALLOW_S3_DELETE=1`,
+> but it still overwrites any kit the workspace holds a different copy of.
 > Reserve it for full (re-)provisions in a maintenance window.
 
 > ⚠️ Do **not** add a client by appending it to the project YAML and re-running
@@ -340,9 +356,11 @@ Then `make register-trust KIT=<CODE>` (see
 the claimed `FL_KIT_SLOT` / `FL_KIT_SLOT_NUMBER` into the trust's kit file, and the
 trust-host deploy pulls that kit from the S3 path above.
 
-> Flower caveat: on the compose stacks the SuperNode keys are registered at net startup, so a
-> slot added at runtime isn't usable on a running Flower net until its containers are recreated. A stag/prod hub on ECS has the dynamic path:
-> `add-fl-kits` registers the new keys with the running SuperLink.
+> Flower caveat: the SuperLink's supervisor registers the keys in its keys directory at every reset, so
+> on the hub's compose stacks a key added to `creds/net-<N>/keys/` is admitted from the SuperLink's next lifetime
+> (the standalone `fl-services/flower` composes register keys once, at net startup).
+> On a stag/prod hub on ECS `add-fl-kits` copies the new keys to EFS and redeploys the fl-api, which resets
+> the SuperLink to idle with every key.
 
 ## Standalone targets
 

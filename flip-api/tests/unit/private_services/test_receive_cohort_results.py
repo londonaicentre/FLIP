@@ -27,7 +27,6 @@ from flip_api.domain.schemas.private import (
     AggregatedCohortStats,
     AggregatedFieldResult,
     AggregatedTrustFieldResult,
-    FetchedAggregationData,
     OmopCohortResults,
     OmopData,
     Results,
@@ -169,10 +168,6 @@ class TestPydanticModels:
         )
         assert stats.trust_suppressed == ["trustB"]
         assert stats.trust_record_counts == {"trustA": 5, "trustB": 0}
-
-    def test_fetched_aggregation_data_creation(self):
-        fetched = FetchedAggregationData(trust_name=["Trust X"], trust_id=["idX"], data=['{"key": "value"}'])
-        assert fetched.trust_name == ["Trust X"]
 
 
 class TestSaveIndividualResult:
@@ -370,17 +365,6 @@ class TestAggregateAndSaveResults:
         mock_db_session.commit.assert_called_once()
         mock_db_session.rollback.assert_not_called()
 
-    def test_aggregate_no_data_found_for_query(self, mock_db_session: MagicMock, query_id_for_agg: UUID):
-        mock_db_session.exec.return_value.all.return_value = None
-
-        with pytest.raises(HTTPException) as exc_info:
-            _aggregate_and_save_results(mock_db_session, query_id_for_agg)
-
-        assert exc_info.value.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
-        assert f"No results found in database for query_id {query_id_for_agg} to aggregate" in exc_info.value.detail
-        mock_db_session.commit.assert_not_called()
-        mock_db_session.rollback.assert_called_once()
-
     def test_aggregate_fail_to_save_stats(
         self, mock_db_session: MagicMock, query_id_for_agg: UUID, mock_aggregation_select_success: MagicMock
     ):
@@ -467,6 +451,30 @@ class TestAggregateAndSaveResults:
         saved = json.loads(existing_stats_mock.stats)
         assert saved["record_count"] == 30
         assert [series["name"] for series in saved["trusts_results"]] == ["Modality Distribution"]
+
+    def test_aggregate_keeps_every_chart_the_trust_computes(self, mock_db_session: MagicMock, query_id_for_agg: UUID):
+        """Every series data-access-api's ``get_statistics`` emits is on the list, so none is dropped."""
+        names = [
+            "Age Distribution",
+            "Sex Distribution",
+            "Ethnicity Distribution",
+            "Condition Distribution",
+            "Modality Distribution",
+            "Body Site Distribution",
+            "Study Year Distribution",
+            "Studies Per Patient Distribution",
+        ]
+        trust_data = TrustSpecificData(
+            record_count=30, data=[OmopData(name=name, results=[Results(value="x", count=30)]) for name in names]
+        ).model_dump_json()
+        existing_stats_mock = MagicMock()
+        mock_db_session.exec.return_value.all.return_value = [("Trust A", uuid.uuid4(), trust_data)]
+        mock_db_session.exec.return_value.first.return_value = existing_stats_mock
+
+        _aggregate_and_save_results(mock_db_session, query_id_for_agg)
+
+        saved = json.loads(existing_stats_mock.stats)
+        assert [series["name"] for series in saved["trusts_results"]] == sorted(names)
 
     def test_aggregate_flags_suppressed_trusts(self, mock_db_session: MagicMock, query_id_for_agg: UUID):
         """A privacy-suppressed trust still counts as "responded" (count 0 in

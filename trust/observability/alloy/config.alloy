@@ -2,9 +2,28 @@
 // Discovers containers via the Docker socket, parses JSON logs from
 // log_config, and pushes to Loki.
 
-discovery.docker "docker" {
+// Only this trust's containers: its own Compose project and its XNAT's (TRUST_PROJECT and
+// XNAT_PROJECT, set by the compose file). The daemon also runs whatever else is on the host, and
+// each discovery asks it for one project by label. An unset variable asks for a project with an
+// empty name, which no container has.
+discovery.docker "trust" {
   host             = "unix:///var/run/docker.sock"
   refresh_interval = "5s"
+
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=" + sys.env("TRUST_PROJECT")]
+  }
+}
+
+discovery.docker "xnat" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "5s"
+
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=" + sys.env("XNAT_PROJECT")]
+  }
 }
 
 discovery.relabel "docker" {
@@ -25,12 +44,11 @@ discovery.relabel "docker" {
     source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
     target_label  = "project"
   }
-
 }
 
 loki.source.docker "docker" {
   host             = "unix:///var/run/docker.sock"
-  targets          = discovery.docker.docker.targets
+  targets          = array.concat(discovery.docker.trust.targets, discovery.docker.xnat.targets)
   forward_to       = [loki.process.json_parse.receiver]
   relabel_rules    = discovery.relabel.docker.rules
   refresh_interval = "5s"

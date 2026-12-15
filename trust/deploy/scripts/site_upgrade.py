@@ -45,8 +45,8 @@ Everything that decides *what* to move to happens here, before any container is 
    site pulls must exist at that tag in the registry (``docker manifest inspect``, so a tag
    that was only ever built for *some* images — every ``sha-`` tag, since each image's CI
    build is path-filtered — is refused before the kit is rewritten, rather than failing
-   half-way through ``compose pull`` or, worse, letting ``docker stack deploy`` stop a running
-   XNAT task for an image that cannot be pulled); and last, the operator confirms the printed
+   half-way through ``compose pull`` or, worse, after XNAT's ``compose up`` stopped a running
+   container for an image that cannot be pulled); and last, the operator confirms the printed
    ``site vA → target vB`` unless ``--yes``.
 3. **Pin.** ``DOCKER_TAG`` and ``DOCKER_FL_TAG`` in the kit's Hub-shared block are rewritten
    in place, so the kit always records what is installed. The Makefile then re-includes the
@@ -132,7 +132,7 @@ _SITE_IMAGE_PINS = {
     "orthanc": "ORTHANC_TAG",
     "xnat-web": "XNAT_TAG",
     "xnat-db": "XNAT_TAG",
-    "xnat-nginx": "XNAT_TAG",
+    "web-proxy": "XNAT_TAG",
 }
 _FL_CLIENT_IMAGE = {"nvflare": "flare-fl-client", "flower": "flower-supernode"}
 
@@ -177,15 +177,8 @@ def is_downgrade(current: str, target: str) -> bool:
 
 
 def read_kit(kit_file: Path) -> dict[str, str]:
-    """``KEY=value`` lines of the kit file (comments and blanks skipped; first ``=`` splits)."""
-    out: dict[str, str] = {}
-    for raw in kit_file.read_text().splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        out[key.strip()] = value
-    return out
+    """The kit file as every Python reader reads it (``trust_kit_lib.read_kit``); a missing one raises."""
+    return tkl.read_kit(kit_file)
 
 
 def fetch_hub_version(hub_url: str, timeout: float = _HUB_TIMEOUT_SECONDS) -> str | None:

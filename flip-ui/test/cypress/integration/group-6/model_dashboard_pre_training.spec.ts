@@ -53,7 +53,7 @@ describe("Model Dashboard - Pre Training", () => {
     });
 
     it("redirects you back to the project if the model can not be found.", () => {
-        cy.intercept("POST", `/step/model/${modelId}`, { statusCode: 404 })
+        cy.intercept("GET", `/model/${modelId}`, { statusCode: 404 })
             .as("getModel");
 
         cy.visit(`project/${projectId}/model/${modelId}`);
@@ -64,7 +64,7 @@ describe("Model Dashboard - Pre Training", () => {
     });
 
     it("prevents user from initiating training if none of the required files are uploaded", () => {
-        cy.intercept("POST", `/step/model/${modelId}`, { fixture: "model/getModel" })
+        cy.intercept("GET", `/model/${modelId}`, { fixture: "model/getModel" })
             .as("getModel");
         cy.visit(`project/${projectId}/model/${modelId}`);
         cy.wait("@getModel");
@@ -85,7 +85,7 @@ describe("Model Dashboard - Pre Training", () => {
     });
 
     it("does not allow the user to initiate training if any the required files are not uploaded", () => {
-        cy.intercept("POST", `step/model/${modelId}`, { fixture: "model/getModelTrainMissingFile" })
+        cy.intercept("GET", `/model/${modelId}`, { fixture: "model/getModelTrainMissingFile" })
             .as("getModel");
         cy.visit(`project/${projectId}/model/${modelId}`);
         cy.wait("@getModel");
@@ -101,7 +101,7 @@ describe("Model Dashboard - Pre Training", () => {
     });
 
     it("does not allow the user to initiate training if the data enrichment button has not been checked", () => {
-        cy.intercept("POST", `/step/model/${modelId}`, { fixture: "model/getModelTrain" })
+        cy.intercept("GET", `/model/${modelId}`, { fixture: "model/getModelTrain" })
             .as("getModel");
 
         cy.visit(`project/${projectId}/model/${modelId}`);
@@ -120,7 +120,7 @@ describe("Model Dashboard - Pre Training", () => {
     });
 
     it("does not allow the user to initiate training if a minimum of one trust is not selected", () => {
-        cy.intercept("POST", `/step/model/${modelId}`, { fixture: "model/getModelTrain" })
+        cy.intercept("GET", `/model/${modelId}`, { fixture: "model/getModelTrain" })
             .as("getModel");
 
         cy.visit(`project/${projectId}/model/${modelId}`);
@@ -146,7 +146,7 @@ describe("Model Dashboard - Pre Training", () => {
         }
     ].forEach(({ name, fixture }) => {
         it(name, () => {
-            cy.intercept("POST", `/step/model/${modelId}`, { fixture })
+            cy.intercept("GET", `/model/${modelId}`, { fixture })
                 .as("getModel");
 
             cy.visit(`project/${projectId}/model/${modelId}`);
@@ -175,13 +175,8 @@ describe("Model Dashboard - Pre Training", () => {
         });
     });
 
-    // The "displays correct cohort query value and results" test that lived
-    // here drove a view-results-btn click on the model dashboard. The page
-    // redesign moved the cohort-query card (with view-results-btn) onto the
-    // project route — QueryDetails.vue is no longer mounted on /model/<id>.
-    // Cohort-query UI behavior is covered by the cohort specs (group-6 cohort/
-    // and the QueryResultCharts vitest suite), so the test was dropped rather
-    // than ported to the project page.
+    // The cohort-query card is on the project route, not /model/<id>: the cohort
+    // specs (group-6 cohort/) and the QueryResultCharts vitest suite cover it.
 });
 
 describe("Model Dashboard - Pre Training with only one approved trust", () => {
@@ -197,7 +192,7 @@ describe("Model Dashboard - Pre Training with only one approved trust", () => {
     });
 
     it("does not allow the user to initiate training if the approved trust is not selected", () => {
-        cy.intercept("POST", `/step/model/${modelId}`, { fixture: "model/getModelTrain" })
+        cy.intercept("GET", `/model/${modelId}`, { fixture: "model/getModelTrain" })
             .as("getModel");
 
         cy.visit(`project/${projectId}/model/${modelId}`);
@@ -223,7 +218,7 @@ describe("Model Dashboard - Pre Training with only one approved trust", () => {
         }
     ].forEach(({ name, fixture }) => {
         it(name, () => {
-            cy.intercept("POST", `/step/model/${modelId}`, { fixture })
+            cy.intercept("GET", `/model/${modelId}`, { fixture })
                 .as("getModel");
 
             cy.visit(`project/${projectId}/model/${modelId}`);

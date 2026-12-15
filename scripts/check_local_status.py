@@ -38,6 +38,7 @@ import argparse
 import json
 import os
 import shutil
+import ssl
 import subprocess
 import sys
 import urllib.request
@@ -167,13 +168,16 @@ def run_command(args: list[str], timeout: int = 30) -> tuple[bool, str]:
         return False, str(error_output)
 
 
-def check_http_endpoint(url: str, name: str, expected_status: int | list[int] = 200) -> bool:
+def check_http_endpoint(
+    url: str, name: str, expected_status: int | list[int] = 200, cafile: Path | None = None
+) -> bool:
     """Check HTTP endpoint availability.
 
     Args:
         url: URL to check
         name: Endpoint name for logging
         expected_status: Expected HTTP status code(s). Can be a single int or list of ints.
+        cafile: For an https URL, the CA to verify its certificate with instead of the system's.
 
     Returns:
         True if endpoint is accessible, False otherwise
@@ -185,7 +189,8 @@ def check_http_endpoint(url: str, name: str, expected_status: int | list[int] = 
 
     try:
         req = urllib.request.Request(url, method="GET")
-        with urllib.request.urlopen(req, timeout=10) as response:
+        context = ssl.create_default_context(cafile=str(cafile)) if cafile else None
+        with urllib.request.urlopen(req, timeout=10, context=context) as response:
             if response.status in valid_statuses:
                 print_status("PASS", f"{name} is responding (HTTP {response.status})")
                 return True
@@ -206,58 +211,6 @@ def check_http_endpoint(url: str, name: str, expected_status: int | list[int] = 
     except Exception as e:
         print_status("FAIL", f"{name} not responding: {e}")
         return False
-
-
-def check_endpoint_rejects_insecure(url: str, name: str) -> bool:
-    """Verify that an HTTP endpoint properly rejects insecure connections.
-
-    For endpoints that MUST be HTTPS-only, this verifies that HTTP requests are rejected.
-    Returns True if the connection is properly rejected (fails or redirects).
-    Returns False (FAIL) if an insecure connection succeeds with 200.
-
-    Args:
-        url: The URL to check (typically HTTP version of an HTTPS endpoint)
-        name: Descriptive name of the endpoint
-
-    Returns:
-        True if insecure connection is properly rejected, False if it unwisely succeeds
-    """
-    print_status("INFO", f"Verifying {name} rejects insecure connection at {url}...")
-
-    try:
-        req = urllib.request.Request(url, method="GET")
-        with urllib.request.urlopen(req, timeout=5) as response:
-            if response.status == 200:
-                print_status(
-                    "FAIL",
-                    f"{name} CRITICALLY responded with HTTP 200 to insecure request. Endpoint should be HTTPS-only.",
-                )
-                return False
-            else:
-                print_status(
-                    "PASS",
-                    f"{name} properly rejected insecure connection (HTTP {response.status})",
-                )
-                return True
-    except urllib.error.HTTPError as e:
-        if e.code == 200:
-            print_status(
-                "FAIL",
-                f"{name} CRITICALLY responded with HTTP 200 to insecure request",
-            )
-            return False
-        else:
-            print_status(
-                "PASS",
-                f"{name} properly rejected insecure connection (HTTP {e.code})",
-            )
-            return True
-    except (urllib.error.URLError, ConnectionRefusedError, TimeoutError):
-        print_status("PASS", f"{name} properly rejected insecure connection")
-        return True
-    except Exception as e:
-        print_status("PASS", f"{name} properly rejected insecure connection: {e}")
-        return True
 
 
 def load_env_file(env_file: Path) -> dict[str, str]:
@@ -354,8 +307,8 @@ class ComposeContainer:
 
     @property
     def running(self) -> bool:
-        """bool: Whether docker reports the container as up."""
-        return self.status.startswith("Up")
+        """bool: Whether docker reports the container as up and not paused."""
+        return self.status.startswith("Up") and "(Paused)" not in self.status
 
 
 def parse_compose_containers(output: str) -> dict[str, ComposeContainer]:
@@ -380,7 +333,7 @@ def parse_compose_containers(output: str) -> dict[str, ComposeContainer]:
     return containers
 
 
-def discover_compose_containers(project: str) -> dict[str, ComposeContainer]:
+def discover_compose_containers(project: str) -> dict[str, ComposeContainer] | None:
     """List one compose project's containers, keyed by compose service name.
 
     `-a` so a crashed/exited container is reported as present-but-not-running rather than missing,
@@ -389,8 +342,12 @@ def discover_compose_containers(project: str) -> dict[str, ComposeContainer]:
     Args:
         project (str): The compose project name (see compose_project()).
 
+    One-off `compose run` containers are left out: they carry the same service label and would
+    stand in for the service's own container.
+
     Returns:
-        dict[str, ComposeContainer]: One entry per compose service; empty when nothing is up.
+        dict[str, ComposeContainer] | None: One entry per compose service, empty when the project has
+            no containers; None when docker could not list them.
     """
     success, output = run_command(
         [
@@ -399,11 +356,13 @@ def discover_compose_containers(project: str) -> dict[str, ComposeContainer]:
             "-a",
             "--filter",
             f"label=com.docker.compose.project={project}",
+            "--filter",
+            "label=com.docker.compose.oneoff=False",
             "--format",
             '{{.Label "com.docker.compose.service"}}\t{{.Names}}\t{{.Status}}',
         ]
     )
-    return parse_compose_containers(output) if success else {}
+    return parse_compose_containers(output) if success else None
 
 
 @dataclass
@@ -414,12 +373,18 @@ class TrustKit:
         code (str): Trust CODE — the kit filename handle (e.g. "KCH").
         name (str): TRUST_NAME for display; falls back to the CODE when absent.
         slot_number (int | None): Assigned FL kit slot number (FL_KIT_SLOT_NUMBER).
-            Drives the XNAT stack name (xnat<N>) and which trust exposes host APIs.
-        xnat_web_port (str | None): Host port for the trust's XNAT web UI. Read from
-            XNAT_WEB_PORT, falling back to XNAT_PORT — the same precedence trust/xnat/Makefile
+            Drives the XNAT project name (xnat<N>) and which trust exposes host APIs.
+        xnat_web_port (str | None): Host port for the trust's XNAT web UI, HTTPS (FLIP#2524). Read
+            from XNAT_WEB_PORT, falling back to XNAT_PORT — the same precedence trust/xnat/Makefile
             applies. Those were one variable until FLIP#993 split the DICOM listener off; a kit
             that sets only XNAT_PORT still publishes the web UI there.
-        pacs_ui_port (str | None): Host port for the trust's Orthanc PACS UI.
+        xnat_loopback_port (str | None): xnat-web's plain-HTTP port on the host's loopback:
+            XNAT_LOOPBACK_PORT, else the web port + 10000, as trust/xnat/Makefile derives it.
+        xnat_ca_file (Path | None): The CA of the trust's self-signed web certificate, when
+            web-proxy made one; None when the site gave its own (verified with the system's CAs).
+        pacs_ui_port (str | None): Host port for the trust's Orthanc PACS UI, web-proxy's HTTPS (FLIP#2549).
+        pacs_loopback_port (str | None): Orthanc's own plain HTTP on the host's loopback:
+            PACS_LOOPBACK_PORT, else PACS_UI_PORT + 10000, as trust/Makefile derives it.
         trust_api_port (str | None): Host port for trust-api (slot-1 trust only).
         imaging_api_port (str | None): Host port for imaging-api (slot-1 trust only).
         data_access_api_port (str | None): Host port for data-access-api (slot-1 trust only).
@@ -429,10 +394,38 @@ class TrustKit:
     name: str
     slot_number: int | None
     xnat_web_port: str | None
+    xnat_loopback_port: str | None
+    xnat_ca_file: Path | None
     pacs_ui_port: str | None
+    pacs_loopback_port: str | None
     trust_api_port: str | None
     imaging_api_port: str | None
     data_access_api_port: str | None
+
+
+def xnat_ca_file(trust_dir: Path, env_vars: dict[str, str], slot_number: int | None) -> Path | None:
+    """The CA of a trust's self-signed web certificate, or None when it has none here (FLIP#2524).
+
+    The XNAT tree is found as trust/xnat/Makefile finds it in development: the kit's XNAT_DATA_DIR
+    (relative to trust/xnat/), else xnat/ under FLIP_DATA_ROOT, else trust/xnat/xnat-data-trust<slot>.
+    web-proxy keeps the CA in the tree's tls/ folder only when it made the certificate itself.
+
+    Args:
+        trust_dir (Path): The trust/ directory holding the kit files.
+        env_vars (dict[str, str]): The kit's values.
+        slot_number (int | None): The kit's FL_KIT_SLOT_NUMBER.
+
+    Returns:
+        Path | None: tls/ca.crt of the trust's XNAT tree, if web-proxy made one there.
+    """
+    if env_vars.get("XNAT_DATA_DIR"):
+        root = trust_dir / "xnat" / env_vars["XNAT_DATA_DIR"]
+    elif env_vars.get("FLIP_DATA_ROOT"):
+        root = Path(env_vars["FLIP_DATA_ROOT"]) / "xnat"
+    else:
+        root = trust_dir / "xnat" / f"xnat-data-trust{slot_number if slot_number is not None else ''}"
+    ca = root / "xnat-data" / "tls" / "ca.crt"
+    return ca if ca.is_file() else None
 
 
 def discover_trust_kits(trust_dir: Path, env: str) -> list[TrustKit]:
@@ -474,13 +467,20 @@ def discover_trust_kits(trust_dir: Path, env: str) -> list[TrustKit]:
         except ValueError:
             slot_number = None
 
+        web_port = env_vars.get("XNAT_WEB_PORT") or env_vars.get("XNAT_PORT")
+        pacs_ui_port = env_vars.get("PACS_UI_PORT")
         kits.append(
             TrustKit(
                 code=code,
                 name=env_vars.get("TRUST_NAME") or code,
                 slot_number=slot_number,
-                xnat_web_port=env_vars.get("XNAT_WEB_PORT") or env_vars.get("XNAT_PORT"),
-                pacs_ui_port=env_vars.get("PACS_UI_PORT"),
+                xnat_web_port=web_port,
+                xnat_loopback_port=env_vars.get("XNAT_LOOPBACK_PORT")
+                or (str(int(web_port) + 10000) if web_port and web_port.isdigit() else None),
+                xnat_ca_file=xnat_ca_file(trust_dir, env_vars, slot_number),
+                pacs_ui_port=pacs_ui_port,
+                pacs_loopback_port=env_vars.get("PACS_LOOPBACK_PORT")
+                or (str(int(pacs_ui_port) + 10000) if pacs_ui_port and pacs_ui_port.isdigit() else None),
                 trust_api_port=env_vars.get("TRUST_API_PORT"),
                 imaging_api_port=env_vars.get("IMAGING_API_PORT"),
                 data_access_api_port=env_vars.get("DATA_ACCESS_API_PORT"),
@@ -557,7 +557,7 @@ def main(
 
     # Resolved once, up here rather than inside the --skip-docker branch: the later `docker exec`
     # and `docker logs` checks need the container names too, and they run under --skip-docker.
-    hub_containers = discover_compose_containers(COMPOSE_PROJECT)
+    hub_containers = discover_compose_containers(COMPOSE_PROJECT) or {}
 
     # Per-trust ports live in each trust's CODE-named kit file
     # (trust/.env.<CODE>.<env>) — the source of truth trust/Makefile -includes and
@@ -631,80 +631,35 @@ def main(
         except Exception as e:
             print_status("FAIL", f"Could not check Docker containers: {e}")
 
-        # Check Docker Swarm services (XNAT)
-        print_section("Docker Swarm Services (XNAT)")
-        print_status("INFO", "Checking Docker Swarm mode and XNAT stacks...")
+        # XNAT runs as its own Compose project per trust, xnat<slot> (FLIP#2356); its Container Service
+        # launches jobs (dcm2niix) as swarm services, so the host must still be a swarm manager.
+        print_section("XNAT")
         try:
-            # Check if swarm is active
             success, swarm_info = run_command(["docker", "info", "--format", "{{.Swarm.LocalNodeState}}"])
             if success and "active" in swarm_info.lower():
-                print_status("PASS", "Docker Swarm mode is active")
-
-                # Check for XNAT stacks — named xnat<slot> for each discovered
-                # trust (trust/Makefile derives the stack name from the kit's
-                # assigned FL_KIT_SLOT_NUMBER).
-                success, stacks = run_command(["docker", "stack", "ls", "--format", "{{.Name}}"])
-                if success:
-                    xnat_stacks = sorted({f"xnat{k.slot_number}" for k in trust_kits if k.slot_number})
-                    for stack_name in xnat_stacks:
-                        if stack_name in stacks:
-                            print_status("PASS", f"XNAT stack '{stack_name}' is deployed")
-
-                            # Check services in the stack
-                            success, services = run_command(
-                                [
-                                    "docker",
-                                    "stack",
-                                    "services",
-                                    stack_name,
-                                    "--format",
-                                    "{{.Name}}:{{.Replicas}}",
-                                ]
-                            )
-                            if success:
-                                for service_line in services.split("\n"):
-                                    if service_line:
-                                        service_name, replicas = service_line.split(":")
-                                        if "/" in replicas:
-                                            running, desired = replicas.split("/")
-                                            if running == desired and int(running) > 0:
-                                                print_status(
-                                                    "PASS", f"Service '{service_name}' is running ({replicas})"
-                                                )
-                                            else:
-                                                print_status(
-                                                    "FAIL",
-                                                    f"Service '{service_name}' is not fully running ({replicas})",
-                                                )
-                        else:
-                            print_status("FAIL", f"XNAT stack '{stack_name}' is not deployed")
-                else:
-                    print_status("WARN", "Could not retrieve Docker stack list")
+                print_status("PASS", "Docker Swarm mode is active (XNAT's Container Service runs its jobs on it)")
             else:
-                print_status("WARN", "Docker Swarm mode is not active - XNAT may not be running in swarm mode")
-                print_status("INFO", "Checking for XNAT containers in regular docker compose mode...")
+                print_status(
+                    "FAIL",
+                    "Docker Swarm mode is not active: XNAT cannot run dcm2niix"
+                    " (docker swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377)",
+                )
 
-                # Check for XNAT containers running in compose mode
-                xnat_compose_containers = [
-                    "xnat1-xnat-web-1",
-                    "xnat1-xnat-db-1",
-                    "xnat1-xnat-nginx-1",
-                    "xnat2-xnat-web-1",
-                    "xnat2-xnat-db-1",
-                    "xnat2-xnat-nginx-1",
-                ]
-
-                # Its own listing: these are XNAT's own compose projects, unrelated to the hub
-                # project resolved above.
-                _, running = run_command(["docker", "ps", "--format", "{{.Names}}:{{.Status}}"])
-
-                for container in xnat_compose_containers:
-                    if any(line.startswith(f"{container}:") and "Up" in line for line in running.split("\n")):
-                        print_status("PASS", f"XNAT container '{container}' is running")
+            # trust/Makefile names the project from the kit's FL_KIT_SLOT_NUMBER.
+            for project in sorted({f"{INSTANCE_PREFIX}xnat{k.slot_number}" for k in trust_kits if k.slot_number}):
+                containers = discover_compose_containers(project)
+                if containers is None:
+                    print_status("WARN", f"Could not list XNAT project '{project}'")
+                    continue
+                if not containers:
+                    print_status("FAIL", f"XNAT project '{project}' has no containers")
+                for c in containers.values():
+                    if c.running:
+                        print_status("PASS", f"XNAT container '{c.name}' is running")
                     else:
-                        print_status("WARN", f"XNAT container '{container}' is not running")
+                        print_status("FAIL", f"XNAT container '{c.name}' is {c.status}")
         except Exception as e:
-            print_status("WARN", f"Could not check Docker Swarm services: {e}")
+            print_status("WARN", f"Could not check XNAT: {e}")
 
         # Check Docker networks
         print_section("Docker Networks")
@@ -899,13 +854,20 @@ def main(
             slot = f" slot {kit.slot_number}" if kit.slot_number else ""
             # 127.0.0.1 (not localhost) avoids IPv6 routing issues with Docker Swarm.
             if kit.xnat_web_port:
-                xnat_url = f"http://127.0.0.1:{kit.xnat_web_port}"
-                check_http_endpoint(xnat_url, f"XNAT {kit.name}{slot} Web UI", [200, 302])
+                # HTTPS (FLIP#2524), verified with the trust's own CA when web-proxy made the certificate.
+                xnat_url = f"https://127.0.0.1:{kit.xnat_web_port}"
+                check_http_endpoint(xnat_url, f"XNAT {kit.name}{slot} Web UI", [200, 302], cafile=kit.xnat_ca_file)
+            if kit.xnat_loopback_port:
+                xnat_url = f"http://127.0.0.1:{kit.xnat_loopback_port}"
+                check_http_endpoint(xnat_url, f"XNAT {kit.name}{slot} xnat-web (loopback)", [200, 302])
+            # Auth is always enforced (FLIP-PT-091): a 200 without credentials means an unauthenticated
+            # PACS — fail. Its UI through web-proxy over HTTPS, and its own port on the loopback (FLIP#2549).
             if kit.pacs_ui_port:
-                pacs_url = f"http://localhost:{kit.pacs_ui_port}"
-                # Auth is always enforced (FLIP-PT-091): a 200 without
-                # credentials means an unauthenticated PACS — fail.
-                check_http_endpoint(pacs_url, f"Orthanc PACS {kit.name}{slot}", [401])
+                pacs_url = f"https://127.0.0.1:{kit.pacs_ui_port}"
+                check_http_endpoint(pacs_url, f"Orthanc PACS {kit.name}{slot} UI", [401], cafile=kit.xnat_ca_file)
+            if kit.pacs_loopback_port:
+                pacs_url = f"http://127.0.0.1:{kit.pacs_loopback_port}"
+                check_http_endpoint(pacs_url, f"Orthanc PACS {kit.name}{slot} (loopback)", [401])
 
     # Database connectivity check
     print_section("Database Connectivity")

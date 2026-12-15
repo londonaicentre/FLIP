@@ -14,15 +14,7 @@ from unittest.mock import patch
 
 import pytest
 
-from imaging_api.routers.schemas import (
-    ImportStudy,
-    ImportStudyRequest,
-    ImportStudyResponse,
-    PacsStatus,
-    Patient,
-    RegisteredPacs,
-    Study,
-)
+from imaging_api.routers.schemas import PacsStatus, RegisteredPacs
 from imaging_api.utils.exceptions import NotFoundError
 
 
@@ -37,14 +29,6 @@ def _pacs_status(pacs_id: int) -> PacsStatus:
         id=pacs_id,
         disabled=0,
     )
-
-
-def _import_body() -> dict:
-    return ImportStudyRequest(
-        projectId="TEST123",
-        pacsId=1,
-        studies=[ImportStudy(studyInstanceUid="1.2.3", accessionNumber="ACC123")],
-    ).model_dump(by_alias=True)
 
 
 def test_ping_pacs_success(client):
@@ -106,102 +90,11 @@ def test_ping_pacs_with_explicit_id_does_not_resolve(client):
         assert mock_ping_pacs.call_args[0][0] == 3
 
 
-def test_query_by_accession_number_success(client):
-    mock_study = Study(
-        studyInstanceUid="1.2.3",
-        studyDescription="Head MRI",
-        accessionNumber="ACC123",
-        studyDate="2023-01-01",
-        modalitiesInStudy=["MR"],
-        referringPhysicianName="Dr. Smith",
-        patient=Patient(
-            id="NHS 123456",
-            name="John Doe",
-            sex="M",
-        ),
-    )
-
-    with patch("imaging_api.routers.imaging.query_by_accession_number", return_value=[mock_study]):
-        response = client.get(
-            "/imaging/query_by_accession_number",
-            params={"accession_number": "ACC123"},
-        )
-
-    assert response.status_code == 200
-    assert response.json()[0]["accessionNumber"] == "ACC123"
-
-
-def test_query_by_accession_number_not_found(client):
-    accession_number = "ACC123"
-    message = f"No studies found for accession number: {accession_number}"
-
-    with patch(
-        "imaging_api.routers.imaging.query_by_accession_number",
-        side_effect=NotFoundError(message),
-    ):
-        response = client.get(
-            "/imaging/query_by_accession_number",
-            params={"accession_number": accession_number},
-        )
-
-    assert response.status_code == 404
-    assert message in response.json()["detail"]
-
-
-def test_queue_image_import_request_success(client):
-    mock_response = [
-        ImportStudyResponse(
-            id=1,
-            pacsId=1,
-            status="QUEUED",
-            accessionNumber="ACC123",
-            queuedTime=1234567890,
-            created=1234567890,
-            priority=1,
-        )
-    ]
-
-    with patch("imaging_api.routers.imaging.queue_image_import_request", return_value=mock_response):
-        response = client.post(
-            "/imaging/queue_image_import_request",
-            json=_import_body(),
-        )
-
-    assert response.status_code == 200
-    assert response.json()[0]["status"] == "QUEUED"
-
-
-def test_queue_image_import_request_not_found(client):
-    with patch(
-        "imaging_api.routers.imaging.queue_image_import_request",
-        side_effect=NotFoundError("No studies found on PACS with the study instance UID(s) provided"),
-    ):
-        response = client.post(
-            "/imaging/queue_image_import_request",
-            json=_import_body(),
-        )
-
-    assert response.status_code == 404
-    assert "No studies found on PACS with the study instance UID(s) provided" in response.json()["detail"]
-
-
 @pytest.mark.parametrize(
     ("service", "method", "url", "kwargs"),
     [
         ("ping_pacs", "get", "/imaging/ping_pacs/1", {}),
         ("ping_registered_pacs", "get", "/imaging/ping_pacs", {}),
-        (
-            "query_by_accession_number",
-            "get",
-            "/imaging/query_by_accession_number",
-            {"params": {"accession_number": "A"}},
-        ),
-        (
-            "queue_image_import_request",
-            "post",
-            "/imaging/queue_image_import_request",
-            {"json": {"projectId": "P", "studies": [{"studyInstanceUid": "1.2.3", "accessionNumber": "A"}]}},
-        ),
     ],
 )
 def test_unexpected_service_error_is_a_500_with_the_message(client, service, method, url, kwargs):

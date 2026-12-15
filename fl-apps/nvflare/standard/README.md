@@ -75,10 +75,12 @@ The required files (see [`required_files.json`](./required_files.json)) are:
 
 After any change to `FlipFedAvgRecipe` (in `flip-utils/flip/nvflare/recipes/`), regenerate the
 committed JSONs. Run this from the repository root; it uses the `flip-utils` environment and stubs
-`models.get_model` with a one-layer model, because the recipe only needs a model shape to write the configs:
+`models.get_model` with a one-layer model, because the recipe only needs a model shape to write the configs.
+`PYTHONHASHSEED=0` must be set up front: without it `recipe.py` re-executes itself as `python recipe.py`, which
+does not exist under `flip-utils/`:
 
 ```bash
-cd flip-utils && uv run --no-sync python - <<'PY'
+cd flip-utils && PYTHONHASHSEED=0 uv run --no-sync python - <<'PY'
 import sys, types, torch, runpy
 m = types.ModuleType("models"); m.get_model = lambda: torch.nn.Linear(1, 1); sys.modules["models"] = m
 sys.argv = ["recipe.py", "--output", "../fl-apps/nvflare/standard"]

@@ -40,6 +40,11 @@ IMAGES = {
     "fl-docker-build-flower.yml": ("BASE", "SERVER", "CLIENT", "API", "PROXY"),
 }
 
+# The architectures each image is published for (FLIP#2199). The client is amd64 alone: it runs on the
+# trusts' x86 GPU hosts, never on the hub.
+BOTH = "amd64 arm64"
+ARCHES = {"BASE": BOTH, "SERVER": BOTH, "CLIENT": "amd64", "API": BOTH, "PROXY": BOTH}
+
 
 class FlDockerBuildReleaseTags(ReleaseTagContract, unittest.TestCase):
     """The "Determine image tags" step is the one list each image is pushed at; a release run's list is the
@@ -65,16 +70,25 @@ class FlDockerBuildReleaseTags(ReleaseTagContract, unittest.TestCase):
                 ]
                 assert assigned == expected, f"{wf.name}: {assigned}"
 
-    def test_every_image_is_pushed_from_its_tag_list_and_nothing_else_is(self) -> None:
+    def test_every_image_is_published_from_its_tag_list_and_nothing_else_is(self) -> None:
+        """A leg pushes each image under its own per-run tag; the publish job alone writes the listed tags,
+        each as one image covering the architectures in ``ARCHES``."""
         for wf in self.workflows:
-            text = code_text(wf)
+            build, publish = code_text(wf).split("\n  publish:\n")
             with self.subTest(workflow=wf.name):
-                pushes = re.findall(r"^\s+docker push (.*)$", text, re.M)
-                assert pushes == ['"$tag"'] * len(IMAGES[wf.name]), f"{wf.name}: stray pushes"
+                pushes = re.findall(r"^\s+docker push (.*)$", build, re.M)
+                assert sorted(pushes) == sorted(f'"$REGISTRY/$ORG/${i}_IMAGE:$ARCH_TAG"' for i in IMAGES[wf.name]), (
+                    f"{wf.name}: stray pushes"
+                )
+                assert "needs: build-and-push" in publish, wf.name
+                assert "docker push" not in publish, wf.name
+                published = re.findall(r'^\s+publish "\$(\w+)_IMAGE" "\$(\w+)_TAGS" (.*)$', publish, re.M)
+                assert published == [(i, i, ARCHES[i]) for i in IMAGES[wf.name]], f"{wf.name}: {published}"
             for image in IMAGES[wf.name]:
+                tags = f"{image.lower()}_tags"
                 with self.subTest(workflow=wf.name, image=image):
-                    assert f"TAGS: ${{{{ steps.tags.outputs.{image.lower()}_tags }}}}" in text, image
-                    assert f'docker tag "$REGISTRY/$ORG/${image}_IMAGE:${{{{ github.sha }}}}" "$tag"' in text, image
+                    assert f"{tags}: ${{{{ steps.tags.outputs.{tags} }}}}" in build, image
+                    assert f"{image}_TAGS: ${{{{ needs.build-and-push.outputs.{tags} }}}}" in publish, image
 
 
 # The FL API image each workflow builds, the only one of its four with a /health to report FLIP_RELEASE from.

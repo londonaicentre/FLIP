@@ -66,11 +66,11 @@ variable "lza_web_demo_distribution_arn" {
 # as such consistently (FLIP#962): NOT `sensitive` here, and stored as GitHub
 # environment *variables* rather than environment secrets.
 #
-# The inconsistency this replaces was storing them as secrets while leaving them
-# un-`sensitive`. That bought nothing: both land in the flip-api container
-# definition (locals.tf), and the PR plan comment on this public repository is
-# built by tf-via-pr from the plan output — GitHub's log masking does not reach an
-# API payload, so a "secret" appeared there in the clear anyway.
+# Storing them as secrets while leaving them un-`sensitive` would buy nothing: both
+# land in the flip-api container definition (locals.tf), and the PR plan comment on
+# this public repository is built by tf-via-pr from the plan output — GitHub's log
+# masking does not reach an API payload, so a "secret" would appear there in the
+# clear anyway.
 #
 # Marking them `sensitive` is the other way to make it consistent, and is worse:
 # sensitivity propagates, so the whole `container_definitions` attribute renders
@@ -87,7 +87,8 @@ variable "lza_web_demo_distribution_arn" {
 # so it creates the variables, but the now-unread secrets of the same name linger
 # until an admin deletes them.
 variable "POSTGRES_USER" {
-  type = string
+  description = "The RDS master username. flip-api connects as its own role, not this one (db_app_role.tf)."
+  type        = string
 }
 
 variable "POSTGRES_DB" {
@@ -116,10 +117,6 @@ variable "postgres_version" {
   description = "PostgreSQL engine version for the RDS instance. Update this value to upgrade the database version. EOL schedule: 16 → Oct 2028, 17 → Nov 2029."
   type        = string
   default     = "17.9"
-}
-
-variable "flip_keypair" {
-  type = string
 }
 
 variable "AES_KEY_BASE64" {
@@ -273,7 +270,7 @@ variable "enable_service_discovery" {
 }
 
 variable "ACCESS_LOGS_BUCKET_NAME" {
-  description = "Override for the S3 server-access-logs bucket name; empty derives flip-access-logs-<flip_alb_subdomain>. Bucket names are global, so set this where the derived name is already owned by another account (FLIP#749)."
+  description = "Override for the S3 server-access-logs bucket name; empty derives flip-access-logs-<hub_domain>. Bucket names are global, so set this where the derived name is already owned by another account (FLIP#749)."
   type        = string
   default     = ""
 }
@@ -333,7 +330,7 @@ variable "flip_cognito_admin_email" {
   type        = string
 }
 
-variable "ALB_HTTPS_PORT" {
+variable "WEB_LISTENER_PORT" {
   description = "Port of the internal NLB's web listener"
   type        = number
   default     = 443
@@ -346,13 +343,13 @@ variable "FL_SERVER_PORT" {
 }
 
 variable "manage_dns" {
-  description = "Whether this account hosts the Route53 zone for flip_alb_subdomain. false (the LZA estates, whose zones stay in the networking account — FLIP#749) skips the zone lookup, every Route53 record and the DNS-validated ACM cert."
+  description = "Whether this account hosts the Route53 zone for hub_domain. false (the LZA estates, whose zones stay in the networking account — FLIP#749) skips the zone lookup, every Route53 record and the DNS-validated ACM cert."
   type        = bool
   default     = true
 }
 
-variable "flip_alb_subdomain" {
-  description = "Public canonical subdomain for FLIP, served by the networking account's edge distribution. Named for the ALB that once fronted it."
+variable "hub_domain" {
+  description = "The hub's public domain (HUB_DOMAIN): the name the web app and API answer on, at the networking account's edge distribution."
   type        = string
   default     = "dev.flip.aicentre.co.uk"
 }
@@ -369,13 +366,13 @@ variable "SES_VERIFIED_EMAIL" {
 }
 
 variable "SES_SENDER_EMAIL" {
-  description = "Address FLIP's emails come from, on the SES sender domain (flip_alb_subdomain), e.g. no-reply@<flip_alb_subdomain>. Empty (default) sends from SES_VERIFIED_EMAIL. Set it only once the domain identity is verified, i.e. its DKIM records are published (FLIP#592)."
+  description = "Address FLIP's emails come from, on the SES sender domain (hub_domain), e.g. no-reply@<hub_domain>. Empty (default) sends from SES_VERIFIED_EMAIL. Set it only once the domain identity is verified, i.e. its DKIM records are published (FLIP#592)."
   type        = string
   default     = ""
 
   validation {
-    condition     = var.SES_SENDER_EMAIL == "" || endswith(var.SES_SENDER_EMAIL, "@${var.flip_alb_subdomain}")
-    error_message = "SES_SENDER_EMAIL must be an address on the SES sender domain, <local-part>@<flip_alb_subdomain>."
+    condition     = var.SES_SENDER_EMAIL == "" || endswith(var.SES_SENDER_EMAIL, "@${var.hub_domain}")
+    error_message = "SES_SENDER_EMAIL must be an address on the SES sender domain, <local-part>@<hub_domain>."
   }
 }
 

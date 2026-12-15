@@ -12,7 +12,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Path, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Path, status
 from sqlmodel import Session
 
 from flip_api.auth.access_manager import can_modify_project
@@ -35,7 +35,6 @@ router = APIRouter(prefix="/projects", tags=["project_services"])
     response_model=Projects,
 )
 def edit_project_endpoint(
-    request: Request,
     project_id: UUID = Path(..., description="The ID of the project to edit."),
     project_details: IEditProject = Body(..., description="Details of the project to edit."),
     user_id: UUID = Depends(verify_token),
@@ -47,7 +46,6 @@ def edit_project_endpoint(
     project's name and description.
 
     Args:
-        request (Request): FastAPI request object.
         project_id (UUID): The ID of the project to edit.
         project_details (IEditProject): Details of the project to edit.
         user_id (UUID): The ID of the user making the request.

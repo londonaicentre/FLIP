@@ -16,21 +16,19 @@
 
 import "../../support/commands";
 import "../../support/globalIntercepts";
-import "cypress-file-upload";
 import "cypress-localstorage-commands";
 import "./demoCursor";
 
-// Cypress 14 headless captures the whole runner window (command-log sidebar,
+// Cypress headless captures the whole runner window (command-log sidebar,
 // URL bar, AUT iframe) into the recorded mp4 rather than the AUT viewport only.
-// This injects CSS into the runner document to hide the command-log sidebar so
-// the AUT iframe takes most of the recording. The residual dark bezel + URL bar
-// strip get cropped in scripts/videos-to-gifs.sh before encoding to GIF.
+// This injects CSS into the runner document to hide the command-log sidebar,
+// but its selectors target the runner's internal DOM and no longer match it:
+// the sidebar is still in the 15.21.2 and 16.5.1 recordings. What keeps it out
+// of the GIFs is the AUT crop in scripts/videos-to-gifs.sh.
 //
-// Selectors below target Cypress 15's runner-internal DOM (.reporter-wrap,
-// [data-cy="reporter"], …) and will silently rot on a runner refactor. Cypress
-// is pinned to an exact version in package.json ("cypress": "15.21.2", not
-// "^15.21.2") to keep these stable; before bumping it, re-run docs:record + visually
-// verify the GIFs in docs/source/assets/admin/ don't show the command log.
+// Cypress is pinned to an exact version in package.json so that a bump is
+// deliberate: before bumping it, re-run docs:record and check that the crop
+// still frames the app alone (the probe command is in videos-to-gifs.sh).
 before(() => {
     const top = window.parent;
     if (!top || !top.document || top.document.getElementById("docs-aut-fullbleed")) {

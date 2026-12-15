@@ -15,13 +15,13 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlmodel import Session, col, select
 
-from flip_api.auth.access_manager import can_access_model
+from flip_api.auth.access_manager import can_download_model_results
 from flip_api.auth.dependencies import verify_token
 from flip_api.config import get_settings
 from flip_api.db.database import get_session
 from flip_api.db.models.main_models import Model, Projects
 from flip_api.utils.logger import logger
-from flip_api.utils.s3_client import PresignAudience, S3Client
+from flip_api.utils.s3_client import PresignAudience, S3Client, attachment_disposition
 
 router = APIRouter(prefix="/files", tags=["file_services"])
 
@@ -34,6 +34,10 @@ def retrieve_federated_results(
 ) -> list[str]:
     """
     Retrieve federated results for a model from S3.
+
+    Only those who may contribute to the model's project may download its results (Admins, the project
+    owner and Researcher members; see ``can_download_model_results``). Viewers are refused here, though
+    they can still read the model's metrics and logs.
 
     Args:
         model_id (UUID): The ID of the model to retrieve results for.
@@ -49,11 +53,11 @@ def retrieve_federated_results(
     """
     try:
         # Check user access
-        if not can_access_model(user_id, model_id, db):
-            logger.error(f"User ID: {user_id} does not have access to model {model_id}")
+        if not can_download_model_results(user_id, model_id, db):
+            logger.error(f"User ID: {user_id} is not allowed to download the results of model {model_id}")
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"User with ID: {user_id} is denied access to this model",
+                detail=f"User with ID: {user_id} is not allowed to download the results of this model",
             )
 
         # Check if model exists
@@ -62,6 +66,7 @@ def retrieve_federated_results(
             .join(Projects, col(Model.project_id) == col(Projects.id))
             .where(
                 Model.id == model_id,
+                col(Model.deleted).is_(False),  # a deleted model's results stay in S3, but are not served
                 col(Projects.deleted).is_(False),
             )
         ).first()
@@ -101,8 +106,16 @@ def retrieve_federated_results(
 
         # Get presigned URLs for each file
         try:
-            # The browser (or a host-side script) downloads the results, so sign for the public endpoint.
-            result = [s3.get_presigned_url(f, audience=PresignAudience.BROWSER) for f in list_objects]
+            # The browser (or a host-side script) downloads the results, so sign for the public endpoint,
+            # and as attachments so the browser saves each file instead of opening it in the tab.
+            result = [
+                s3.get_presigned_url(
+                    f,
+                    audience=PresignAudience.BROWSER,
+                    response_content_disposition=attachment_disposition(f.rsplit("/", 1)[-1]),
+                )
+                for f in list_objects
+            ]
         except Exception as e:
             logger.error(f"Error generating pre-signed URLs for model {model_id} error_type={type(e).__name__}")
             raise HTTPException(

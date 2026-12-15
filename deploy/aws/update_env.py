@@ -70,12 +70,9 @@ def main() -> None:
         sys.exit(1)
 
     # Define updates based on infrastructure outputs
-    # NOTE Ports are assumed based on standard project configuration
-    # TODO Set variable ports in Terraform and output them if they differ from defaults
     updates = {
-        # NOTE: DB_HOST is intentionally not written. The hub reaches Postgres through the RDS Proxy
-        # (ecs_tasks.tf sets it), and the DbEndpoint output is the instance address, which only
-        # the bastion can reach (FLIP#566).
+        # NOTE: DB_HOST is intentionally not written. ecs_tasks.tf sets it for the hub, and from
+        # anywhere else only the bastion can reach the instance (FLIP#566).
         # NOTE: CENTRAL_HUB_API_URL and FLIP_API_INTERNAL_URL are intentionally NOT updated here.
         # CENTRAL_HUB_API_URL is the public CloudFront URL consumed by flip-ui and trust-api;
         # in staging/production it should be the canonical Route53 domain (e.g. https://stag.flip.aicentre.co.uk/api).

@@ -37,7 +37,7 @@ whose images it builds**, so most of them are elsewhere.
 | ---------- | ----- |
 | Run/change the **Central Hub** container stack | `deploy/compose/compose.*.yml` (run with `--project-directory deploy`, as the Makefiles do: their relative paths are from `deploy/`) |
 | Run/change the **trust** container stack | [`trust/deploy/`](../trust/deploy/README.md) |
-| Run/change the **XNAT** swarm stack | `trust/xnat/docker-compose-stack*.yml` |
+| Run/change **XNAT** (a Compose project per trust) | `trust/xnat/docker-compose-stack*.yml` |
 | Build/populate the mock **OMOP** database | `trust/omop-db/compose.yml` |
 | Run the **FL** services standalone | `fl-services/<backend>/compose*.yml` |
 | Provision **AWS** (the hub: ECS, RDS, the SSM bastion; a trust node is `trust/deploy/terraform/aws/`) | [`deploy/aws/`](aws/README.md) |
@@ -59,7 +59,7 @@ Nothing in the development stack mounts `~/.aws` or reaches an AWS service: sign
 **Networking** is the one place hub compose touches "trust". `compose.development.yml` joins `central-hub-trust-apis-network`, `trust-network-1/2` and `fl-net-1/2` as `external: true`, exactly as the trust composes do. Neither side creates them; `make create-networks` does. There are **six** hub-shared networks, split across two Makefiles:
 
 - Root `create-networks-centralhub` (also run by `make central-hub`) creates `deploy_central-hub-network` (hub-internal) and `deploy_central-hub-trust-apis-network`. flip-api joins both (FLIP#1344).
-- `create-networks` then forwards to `trust/Makefile`. It ensures the trust-apis network too (idempotently, for a trust brought up on its own) and owns the other four: `deploy_fl-net-1/2` (bridge) and `deploy_trust-network-1/2` (overlay, because XNAT attaches from a swarm stack).
+- `create-networks` then forwards to `trust/Makefile`. It ensures the trust-apis network too (idempotently, for a trust brought up on its own) and owns the other four: `deploy_fl-net-1/2` (bridge) and `deploy_trust-network-1/2` (bridge, shared by each trust's services and its XNAT; FLIP#2356).
 - Teardown: root `remove-networks` removes the hub-internal network and delegates the rest.
 
 `fl-net-<N>` is the FL data plane, and carries exactly two services: the hub's `fl-server-net-<N>` and each
@@ -102,9 +102,7 @@ FLIP uses AWS RDS PostgreSQL. The minimum supported version is PostgreSQL 15; th
 
 ### Prerequisites
 
-The workstation prerequisites for a hub deploy — the GHCR login (a `read:packages` token), AWS CLI SSO, the
-`~/.ssh/host-aws` key pair Terraform uploads as the bastion's key pair (`TF_VAR_flip_keypair` customises
-it), the AWS profile aliases — are in
+The workstation prerequisites for a hub deploy — the GHCR login (a `read:packages` token), AWS CLI SSO, the AWS profile aliases — are in
 [Deploy the Central Hub → Prerequisites](https://londonaicentreflip.readthedocs.io/en/latest/deploy-flip/deploy-central-hub.html#prerequisites).
 
 ### Final configuration
@@ -136,7 +134,7 @@ SMS MFA is intentionally disabled — it would introduce an SNS dependency and r
 
 The MFA gate is controlled by `flip-api`'s `ENFORCE_MFA` setting. The Settings default is `true` — when active, `verify_token` returns 403 for any signed-in user without an active TOTP and the UI's router guard redirects them through enrolment.
 
-The dev override lives in `deploy/compose/compose.development.yml` (`ENFORCE_MFA=false`) so local development doesn't force enrolment on a burner authenticator. **The flag is intentionally not exposed in `.env.development.example` or AWS Secrets Manager** — the Settings default (`true`) is the canonical secure anchor. `deploy/compose/compose.prod.yml` passes `ENFORCE_MFA=${ENFORCE_MFA:-true}` so operators can override it from `.env.stag`/`.env.prod` for testing (e.g. `ENFORCE_MFA=false`), but it falls back to the secure `true` default when unset — do not commit an override into either env file for a real deployment.
+The dev override lives in `deploy/compose/compose.development.yml` (`ENFORCE_MFA=false`) so local development doesn't force enrolment on a burner authenticator. **The flag is intentionally left unset in `.env.development.example` (a commented line only) and kept out of AWS Secrets Manager** — the Settings default (`true`) is the canonical secure anchor. `deploy/compose/compose.prod.yml` passes `ENFORCE_MFA=${ENFORCE_MFA:-true}`, and `deploy/aws` hands a set value to the ECS task (`enforce_mfa_env` in `locals.tf`), so operators can override it from `.env.stag`/`.env.prod` for testing (e.g. `ENFORCE_MFA=false`), but it falls back to the secure `true` default when unset — do not commit an override into either env file for a real deployment.
 
 Only `false`, `0`, `no` or `off` (trimmed, any case) turn the gate off. `true`, `1`, `yes`, `on`, empty and unset keep it on, and so does any other value — a typo fails closed, with a warning naming the value in the flip-api log.
 
@@ -209,15 +207,16 @@ Each Dockerfile explicitly drops root privileges by running the application as a
 
 | Service | User | Notes |
 |---------|------|-------|
-| flip-api | `app` (UID 49999) | Set in the flip-api Dockerfile |
+| flip-api | `flip` (UID 1000) | Set in the flip-api Dockerfile |
 | flip-ui | `root` | Intentionally runs as root in dev (Vite dev server with bind-mounted source); not present in production where the UI ships as static files served by CloudFront. |
 | orthanc | `orthanc` (UID 999) | Set via `USER orthanc` in the orthanc Dockerfile; the user pre-exists in the `orthancteam/orthanc` base image |
 | xnat-web | `xnat` | Created in the XNAT Dockerfile (UID 1001) |
-| xnat-nginx | `nginx` | Pre-existing in the base image (`nginx`) |
+| web-proxy | `FLIP_UID` (default 1001) on Compose, `nginx` on Helm | Compose runs it as the uid that owns the XNAT tree, so it reads and writes the TLS key in `xnat-data/tls/` (FLIP#2524); the Helm chart keeps the image's `nginx` user, with `fsGroup: 101` so it can write the generated CA on its PVC (FLIP#2549) |
 | xnat-db | `postgres` | Pre-existing in the base image (`postgres`) |
 | xnat-socket-proxy | `root` | Upstream `tecnativa/docker-socket-proxy` image — HAProxy connects to the root-owned Docker socket as its owner. Runs under `cap_drop: ALL` with no capabilities added back. |
 | xnat-dcm2niix | `1001:1001` (numeric; no named user in the image) | `USER 1001:1001` in the dcm2niix Dockerfile — xnat-web's uid, so the NIfTIs it writes onto the Container Service's build mount carry the one owner everything else under `xnat-data` has (XNAT reads them back off that mount), and a service the Container Service can hand arbitrary host mounts does not run as root. Not a compose service: a one-shot container the Container Service launches per scan and then reaps, so it sits outside the `cap_drop` regime below, which the compose files impose. |
 | xnat-export-mask | `1001:1001` (numeric) | `USER 1001:1001` in `trust/xnat/export-mask/Dockerfile`, for the same reasons as xnat-dcm2niix. Launched by the Container Service per saved OHIF mask, MONAI Label trusts only. |
+| xnat-nifti-to-seg | `1001:1001` (numeric) | `USER 1001:1001` in `trust/xnat/nifti-to-seg/Dockerfile`, for the same reasons as xnat-dcm2niix. Launched by the Container Service per mask an FL job stores on a scan. |
 | flip-db / omop-db | `postgres` | Pre-existing in the base image (`postgres`) |
 
 **Bind-mount ownership.** Because XNAT (`xnat`, UID 1001) and Orthanc (`orthanc`, UID 999) no
@@ -246,11 +245,13 @@ runs `trust/Makefile`'s `ensure_data_dirs`, which chowns it to UID 999 first.
 `ensure_data_dirs` chowns through a throwaway container (`HOST_TOOLS_IMAGE` in `deploy/portable.mk`, GHCR's busybox mirror) when the
 caller is not root, so a developer needs no `sudo` to seed the mock storage directory in dev.
 
-Unlike Orthanc's storage directory, XNAT's dev tree deliberately does **not** get that no-`sudo` treatment. `xnat-reset` creates
-`trust/xnat/xnat-data-trust<N>/` owned by UID 1001 — unprivileged when the invoking developer is
-themselves UID 1001 with its GID (the GitHub runner is too) and already owns every directory in the
-tree, under `sudo` otherwise — so on a host whose developer is not UID 1001 that tree is readable
-but not writable: deleting it, or running `git clean -fdx` over the checkout, needs `sudo`.
+Unlike Orthanc's storage directory, XNAT's dev tree is not chowned through a container. `xnat-reset` creates
+`trust/xnat/xnat-data-trust<N>/` owned by the kit's `FLIP_UID`, or by UID 1001 for a kit without one. A development kit
+made by `make register-trusts` gets your ids when you have no passwordless `sudo`, so the tree is yours. A kit without
+them leaves it to UID 1001 — unprivileged when the invoking developer is themselves UID 1001 with its GID (the GitHub
+runner is too), under `sudo` otherwise — and on a host whose developer is not UID 1001 that tree is readable but not
+writable: deleting it by hand, or running `git clean -fdx` over the checkout, needs `sudo`. `make reset` deletes it,
+with every other dev data directory, through a throwaway container where it must, so it needs none.
 Ownership is the whole of the fix here — it is
 what makes XNAT able to ingest at all — and the modes are left at their defaults rather than
 widened to buy back the convenience.
@@ -275,7 +276,7 @@ The `fl-client-net-*` services a real trust runs (`trust/deploy/compose/compose_
 | fl-serverapp-net-* (Flower — production and development) | *(none)* | Runs non-root, one run per container; it mounts the CA certificate alone and reaches the SuperLink only through `fl-runtime-proxy-net-*` (#2162). |
 | flip-db, omop-db, xnat-db | `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETUID`, `SETGID` | The official postgres entrypoint runs as root and `gosu`-drops to the `postgres` user (`SETUID`/`SETGID`). On every start it re-runs `chmod 00700 $PGDATA` and a `chown` sweep over the persisted data dir, which on subsequent boots is already owned by `postgres` with mode `0700` — `chmod` on a dir owned by another uid needs `FOWNER` and traversing it needs `DAC_OVERRIDE`. Without them the container exits 1 on a persisted volume (see commit history, FLIP#485). |
 | orthanc | `CHOWN` | Runs non-root (UID 999) from PID 1 (the root-image `DAC_OVERRIDE`/`FOWNER` grant is gone, FLIP#863). The storage bind mount is made 999-writable at the provisioning layer rather than fixed up with in-container caps; `CHOWN` is kept as the shared baseline. |
-| xnat-nginx | `CHOWN`, `NET_BIND_SERVICE` | `NET_BIND_SERVICE` lets the non-root `nginx` user bind port 80 (Docker sets `net.ipv4.ip_unprivileged_port_start=0`, but capabilities are still checked). |
+| web-proxy | *(none)* | Listens on 8443–8445, unprivileged ports, one per HTTPS web UI (FLIP#2524, #2549), and writes only under `/tmp` and its certificate folder (`/etc/nginx/tls`), which its own uid owns, so nothing needs adding back on top of `cap_drop: ALL`. |
 | xnat-socket-proxy | *(none)* | HAProxy runs as root, which owns the mounted Docker socket, so it connects with an empty capability set — nothing needs adding back on top of `cap_drop: ALL`. See [Docker Socket Isolation](#docker-socket-isolation-xnat-container-service). |
 | flip-ui (development only) | `CHOWN`, `DAC_OVERRIDE`, `SETUID`, `SETGID`, `NET_BIND_SERVICE` | Vite dev server with bind-mounted source; not present in production where the UI ships as static files served by CloudFront. |
 
@@ -288,12 +289,12 @@ container.
 > assume the **non-root** `orthanc` and `xnat-web` images. An older, root-running GHCR image breaks
 > under these caps: orthanc crash-loops writing its `orthanc`-owned `/etc/hostid` (root without
 > `DAC_OVERRIDE`), and xnat-web — still root — cannot write its UID-1001 bind mounts
-> (config/archive/build/cache/plugins), so `make up`'s XNAT configure step fails on both trusts
-> (swarm enforces `cap_drop` even though it ignores `security_opt`). When running this hardening
+> (config/archive/build/cache/plugins), so `make up`'s XNAT configure step fails on both trusts.
+> When running this hardening
 > from a branch whose images are not yet published, build the hardened images locally:
 > `make up BUILD=true` covers the compose-built services (including orthanc and omop-db) and the
-> XNAT stack, which it builds and deploys at the local-only `:dev` tag (or a command-line `XNAT_TAG`) so `docker stack deploy`
-> runs the locally built images instead of the GHCR ones.
+> XNAT images, which it builds and deploys at the local-only `:dev` tag (or a command-line `XNAT_TAG`) so XNAT runs the
+> locally built images instead of the GHCR ones.
 
 ### Docker Socket Isolation (XNAT Container Service)
 
@@ -302,7 +303,8 @@ XNAT's Container Service plugin launches processing containers — currently
 `trust/xnat/dcm2niix/`), which every project created with DICOM→NIfTI conversion enabled
 triggers automatically on scan archive, and on MONAI Label trusts
 `ghcr.io/londonaicentre/xnat-export-mask` (`trust/xnat/export-mask/`), triggered by every mask
-saved in the OHIF viewer. Those GHCR packages must be **public** — the Container
+saved in the OHIF viewer, and `ghcr.io/londonaicentre/xnat-nifti-to-seg` (`trust/xnat/nifti-to-seg/`), triggered by
+every mask an FL job stores on a scan. Those GHCR packages must be **public** — the Container
 Service pulls them with no credentials, and org packages default to private, so a first publish (or
 any package recreate) needs a one-off operator visibility flip; see
 [`trust/xnat/README.md`](../trust/xnat/README.md#operator-action-the-ghcr-packages-must-be-public).
@@ -310,12 +312,12 @@ It used to do this through `/var/run/docker.sock` mounted straight into `xnat-we
 which is a root-equivalent capability: anything that compromises XNAT can exec into any container
 on the host, start privileged containers, or mount arbitrary host paths.
 
-`xnat-web` no longer mounts the socket. The XNAT stack instead runs a
+`xnat-web` no longer mounts the socket. Each XNAT instead runs a
 [`tecnativa/docker-socket-proxy`](https://github.com/Tecnativa/docker-socket-proxy) sidecar
 (`xnat-socket-proxy` in `trust/xnat/docker-compose-stack.yml`) that holds the socket read-only
-and serves a filtered Docker API (`tcp://xnat-socket-proxy:2375`) on a dedicated stack-scoped
-overlay network (`<stack>_socket-proxy`, `internal: true`, no published host port). Only
-`xnat-web` is dual-homed onto that network — the other containers on the shared trust overlay
+and serves a filtered Docker API (`tcp://xnat-socket-proxy:2375`) on a dedicated per-project
+network (`<project>_socket-proxy`, `internal: true`, no published host port). Only
+`xnat-web` is dual-homed onto that network — the other containers on the shared trust network
 (`trust-api`, `imaging-api`, `data-access-api`, `orthanc`, the fl-client) have no route to the
 proxy at all. The Container Service is pointed at that endpoint by
 `trust/xnat/xnat/config/container-service-backend-configuration.json`, which
@@ -333,11 +335,11 @@ The proxy allowlists only what a swarm-mode Container Service launch needs — `
 `PING`/`VERSION`/`EVENTS`. Everything else is refused with a 403: `exec`, the container API,
 volumes, networks, secrets, configs, plugins, and build.
 
-**Multiple trusts on one host.** Each trust's XNAT is a separate swarm stack (`xnat<N>`), so each
+**Multiple trusts on one host.** Each trust's XNAT is a separate Compose project (`xnat<N>`), so each
 gets its **own** proxy on its **own** `xnat<N>_socket-proxy` network — they are not shared, which
-keeps the trust boundary intact. The identical `xnat-socket-proxy` service name in both stacks
-does not collide: swarm resolves it per-network, so each `xnat-web` reaches only its own proxy
-(cross-stack access is refused), and the proxy publishes no host port. Both proxies holding the
+keeps the trust boundary intact. The identical `xnat-socket-proxy` service name in both projects
+does not collide: Docker resolves it per-network, so each `xnat-web` reaches only its own proxy
+(cross-project access is refused), and the proxy publishes no host port. Both proxies holding the
 same host socket is fine — it serves concurrent clients, exactly as it did when each `xnat-web`
 mounted it directly.
 
@@ -346,23 +348,16 @@ API the Container Service depends on can itself create a service with an arbitra
 mount, and because the proxy's `POST` switch is global, granting `SWARM` also exposes
 `POST /swarm/*`. So a fully compromised `xnat-web` is not contained — but it loses direct
 container/exec access entirely, and every remaining call now crosses one auditable gateway
-(`docker service logs <stack>_xnat-socket-proxy` shows the full request log) instead of speaking
+(`docker logs xnat<N>-xnat-socket-proxy-1` shows the full request log) instead of speaking
 to the raw socket.
 
 ### No New Privileges
 
 Nearly every container declares `security_opt: [no-new-privileges:true]` to prevent privilege escalation
 via `setuid` binaries or `LD_PRELOAD` injection. The containers without `cap_drop`
-(the dev-only pgadmin, and the not-yet-hardened `fl-client-1`/`fl-client-2` of the standalone `fl-services/nvflare/compose.dev.yml` harness) also omit `no-new-privileges`, and the XNAT swarm
-stack ignores the `security_opt` key (see caveat below).
-
-> **XNAT swarm caveat.** The XNAT stack (`xnat-web`, `xnat-db`, `xnat-nginx`, `xnat-socket-proxy`)
-> is deployed with
-> `docker stack deploy` (see `trust/xnat/Makefile`), and swarm **ignores** the `security_opt` key —
-> so `no-new-privileges` is *not* applied to those four services from the compose file. The
-> `cap_drop`/`cap_add` hardening still takes effect (swarm honours those). To enforce
-> no-new-privileges on XNAT hosts, set it as the Docker daemon default in `/etc/docker/daemon.json`:
-> `{ "no-new-privileges": true }`. Verify with the `docker inspect` command below.
+(the dev-only pgadmin, and the not-yet-hardened `fl-client-1`/`fl-client-2` of the standalone `fl-services/nvflare/compose.dev.yml` harness) also omit `no-new-privileges`.
+The four XNAT services (`xnat-web`, `xnat-db`, `web-proxy`, `xnat-socket-proxy`) set it too: XNAT runs as a
+Compose project (see `trust/xnat/Makefile`), which applies `security_opt` like any other service (FLIP#2356).
 
 ### Verification
 
@@ -422,7 +417,7 @@ probes still work.
 
 Each trust gets a distinct key — a leak in `Trust_1` cannot drive operations on `Trust_2`'s APIs. The hub
 mints each key at registration and returns it once, but never stores it: the keys live only in trust-side env
-(the trust's kit file `trust/.env.<CODE>.<env>`, which `trust/Makefile` `-include`s so every trust-internal container inherits it). See the
+(the trust's kit file `trust/.env.<CODE>.<env>`, which `trust/Makefile` `-include`s; the fl-client gets only a key derived from it). See the
 [public security model](https://londonaicentreflip.readthedocs.io/en/latest/security.html#trust-internal-service-authentication) for the full threat model.
 
 FL clients (trust side) **do not** have Central Hub API credentials. Only the fl-server communicates with flip-api.
@@ -483,8 +478,7 @@ mechanism: on ECS, Terraform sets it to the Cloud Map private-DNS name
 (`http://flip-api.flip.local:8000/api`, built in `locals.tf`); on the local compose harness it is the
 Docker-network URL (`http://flip-api:8000/api`).
 
-What it must not be: the public CloudFront URL. The callbacks never leave the hub's network; an
-internal-ALB value would also work.
+What it must not be: the public CloudFront URL. The callbacks never leave the hub's network.
 
 > **Note on troubleshooting**: AWS-deployment-specific failure modes (Terraform state drift, ECS
 > service stuck in `PENDING`, CloudFront cache invalidation, RDS connectivity) are documented in

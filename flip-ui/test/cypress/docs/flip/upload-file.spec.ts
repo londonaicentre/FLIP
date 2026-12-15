@@ -33,7 +33,7 @@ describe("docs: upload model file", () => {
 
         cy.login();
         cy.intercept("GET", `/projects/${projectId}`, { fixture: "project/getProjectWithQuery" });
-        cy.intercept("POST", `/step/model/${modelId}`, { fixture: "model/getModel" }).as("getModel");
+        cy.intercept("GET", `/model/${modelId}`, { fixture: "model/getModel" }).as("getModel");
         cy.intercept("GET", `/model/${modelId}/logs`, []);
         cy.intercept("POST", `/files/preSignedUrl/model/${modelId}`, presignedPolicy).as("fileLambda");
         cy.intercept("POST", `${uploadOrigin}/`, { statusCode: 204 }).as("fileUpload");
@@ -50,7 +50,7 @@ describe("docs: upload model file", () => {
 
         cy.getBySel("file-upload-status-scanning").should("be.visible");
 
-        cy.intercept("POST", `/step/model/${modelId}`, { fixture: "model/getModelFileCompleted" })
+        cy.intercept("GET", `/model/${modelId}`, { fixture: "model/getModelFileCompleted" })
             .as("getModelFile");
         cy.wait("@getModelFile", { requestTimeout: 20000 });
 

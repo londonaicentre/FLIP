@@ -39,8 +39,10 @@ from __future__ import annotations
 import argparse
 import os
 import shutil
+from datetime import date, datetime
 
 import pandas as pd
+from synthetic_identity import age_in_years, birth_date
 from utils.omop_ids import surrogate_ids
 from utils.omop_mappings import (
     DICOM_ATTRIBUTE_CONCEPT_CLASS_ID,
@@ -110,6 +112,19 @@ def max_pirads(value: object) -> float:
     return max(scores) if scores else float("nan")
 
 
+def person_birth_date(study: pd.Series) -> date:
+    """The synthetic birth date the DICOM conversion gives this study's patient (``PatientBirthDate``).
+
+    ``birth_date`` of the study's DICOM ``StudyDate`` and ``PatientAge``, as ``convert_mha_to_dicom``
+    calls it. A header without an age in years falls back to the marksheet's ``patient_age``.
+    """
+    age = age_in_years(str(study["PatientAge"]))
+    if age is None:
+        age = int(study["patient_age"])
+    study_date = datetime.strptime(str(study["StudyDate"]), "%Y%m%d").date()
+    return birth_date(study_date, age, str(study["patient_id"]))
+
+
 def read_sources(metadata_csv: str, marksheet_csv: str) -> tuple[pd.DataFrame, pd.DataFrame]:
     """The per-series table and the per-study table (series joined with the marksheet).
 
@@ -140,12 +155,15 @@ def transform_metadata_to_omop_tables(
 
     # ---------------- Person: one per patient (a patient may have two studies) ----------------
     patients = studies.drop_duplicates(subset=["patient_id"], keep="first").reset_index(drop=True)
-    patient_dates = pd.to_datetime(patients["StudyDate"], format="%Y%m%d")
     person = pd.DataFrame()
     person["person_id"] = patients["patient_id"].astype("int64")
     person["gender_concept_id"] = patients["PatientSex"].map(MAPPING_SEX).fillna(MAPPING_SEX["M"]).astype("int64")
-    # Only the age at the MRI is known: the year of birth is exact to within one year, the day is not.
-    person["year_of_birth"] = (patient_dates.dt.year - patients["patient_age"].astype(int)).astype("int64")
+    # PI-CAI records only the age at the MRI. The birth date is the synthetic one the DICOM conversion
+    # writes as PatientBirthDate, from the same StudyDate and PatientAge, so OMOP and PACS agree.
+    person["birth_datetime"] = pd.to_datetime([person_birth_date(row) for _, row in patients.iterrows()])
+    person["year_of_birth"] = person["birth_datetime"].dt.year.astype("int64")
+    person["month_of_birth"] = person["birth_datetime"].dt.month.astype("int64")
+    person["day_of_birth"] = person["birth_datetime"].dt.day.astype("int64")
     person["race_concept_id"] = UNKNOWN_CONCEPT_ID
     person["ethnicity_concept_id"] = UNKNOWN_CONCEPT_ID
     person["gender_source_value"] = patients["PatientSex"].where(patients["PatientSex"] != "", "M")

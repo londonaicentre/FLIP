@@ -75,7 +75,7 @@ Download the kit from the FLIP UI
       * - Platform
         - Command
       * - Docker Compose host
-        - On the trust host (step 1 of :doc:`deploy-flip-node-on-prem`):
+        - On the trust host (step 2 of :doc:`deploy-flip-node-on-prem`):
 
           ``make -C trust install-kit FILE=<file>``
       * - Kubernetes cluster
@@ -111,6 +111,10 @@ Download the kit from the FLIP UI
    kit's ``FL_KIT_DIR`` (``/opt/flip/fl-kit`` unless you change it). They need ``openssl`` and ``uv``. A relative
    ``FILE`` is read from ``trust/`` on a Docker Compose host. Use ``HUB=stag`` for the staging hub, and add
    ``DELETE=1`` to delete the download once it is installed.
+#. *Trust operator:* decide before the node's first start whether it takes FLIP's sample data (Step 8). A trust
+   that will hold its own data adds ``TRUST_DATA_SEED=false`` to ``trust/.env.<CODE>.prod`` now. On AKS, EKS and an
+   Azure VM the downloaded kit goes to the node as it is, so for real data use the hub admin's route (Steps 1–4),
+   with the line added before the kit is packaged.
 #. *Trust operator:* send the node's public egress IP to the FLIP admin, who must admit it at the FL endpoint
    (:ref:`deploy-trust-node-network`). Then continue on your platform's page: step 3 of
    :doc:`deploy-flip-node-on-prem` (``FL_KIT_DIR`` is already set), or :doc:`deploy-flip-node-kubernetes` from the
@@ -154,7 +158,8 @@ Step 2 — Register the trust on the hub
    make -C deploy/aws register-trusts KIT=<CODE> HUB=prod
 
 This registers the trust with the hub and writes the trust's **credentials** into its kit file (API key, internal
-service key, FL slot and expected trust id), and mints the trust's XNAT database and message-broker passwords.
+service key, FL slot and expected trust id), and mints any XNAT password the kit does not hold yet: the database
+and message-broker passwords, and XNAT's administrator and service account passwords.
 No hub redeploy is needed. It then fills the **hub-shared settings**, including the encryption key and the hub
 URL, from your local ``.env.prod``, and fails naming any setting missing there.
 
@@ -225,9 +230,14 @@ Step 5 — Install on your platform
 
 *Who: trust operator*
 
-First send the host's public egress IP to the FLIP admin, who must admit it at the FL endpoint
-(:ref:`deploy-trust-node-network`): on a Docker Compose host the node does not start until it is admitted. Then
-follow your platform's page, and come back here for step 6:
+**Decide first: FLIP's sample data, or your own.** A node loads FLIP's synthetic patients at its first start unless
+its kit says ``TRUST_DATA_SEED=false``, and they would then answer cohort queries beside the trust's own data. A trust
+that will hold its own data (Step 8) adds that line to the kit file before following its platform page. On AKS, EKS
+and an Azure VM, ``join`` starts the node straight from the kit, so the line goes in before the kit is packaged.
+
+Then send the host's public egress IP to the FLIP admin, who must admit it at the FL endpoint
+(:ref:`deploy-trust-node-network`): on a Docker Compose host the node does not start until it is admitted. Follow
+your platform's page, and come back here for step 6:
 
 - **Docker Compose host** (on-prem or in a TRE): :doc:`deploy-flip-node-on-prem`
 - **Existing Kubernetes cluster**: :doc:`deploy-flip-node-kubernetes`
@@ -249,7 +259,7 @@ Step 6 — Check the trust is polling
    * - Platform
      - Command
    * - Docker Compose host
-     - ``docker logs -f trust<N>-trust-api-1``
+     - ``docker logs -f flip-trust-trust-api-1``
    * - Kubernetes
      - ``kubectl logs -n flip-trust -l app.kubernetes.io/component=trust-api``
 
@@ -306,7 +316,8 @@ allow that redistribution.
 #. **Check it.** With the same variables, ``./files/load_core_vocab.sh --check`` loads nothing and exits 0 once every
    table is loaded.
 
-#. **If a cohort query ran before the load,** restart data-access-api so it drops its cached (empty) results:
+#. **If a cohort query returned patients before the load,** restart data-access-api so it drops that cached answer
+   (an empty or suppressed answer is never cached):
 
    .. list-table::
       :header-rows: 1
@@ -315,7 +326,7 @@ allow that redistribution.
       * - Platform
         - Command
       * - Docker Compose host
-        - ``docker restart trust<N>-data-access-api-1``
+        - ``docker restart flip-trust-data-access-api-1``
       * - Kubernetes
         - ``kubectl -n flip-trust rollout restart deployment/trust-release-flip-trust-data-access-api``
 
@@ -333,7 +344,7 @@ allow that redistribution.
 
    It skips itself when the vocabulary is already there. It needs ``uv`` and access to PyPI, and downloads the bundle
    from Hugging Face; on a host that cannot reach Hugging Face, fetch ``vocab_dicom_paulnagy_20260109.zip`` from the
-   ``aicentreflip/trust-data`` dataset elsewhere and copy it in first:
+   ``londonaicentre/trust-data`` dataset elsewhere and copy it in first:
 
    .. code-block:: shell
 
@@ -348,8 +359,8 @@ Step 8 — Load the trust's data
 *Who: trust operator with the trust's data team, after the vocabulary*
 
 A node installed with FLIP's sample data (the default) already answers cohort queries, on synthetic patients. A
-trust that will hold its own data sets ``TRUST_DATA_SEED=false`` in the kit before the first start, and loads its
-own OMOP extract here. FLIP does not convert data to OMOP: the trust brings an extract that is already in OMOP.
+trust that will hold its own data has set ``TRUST_DATA_SEED=false`` in the kit before the first start (Step 5), and
+loads its own OMOP extract here. FLIP does not convert data to OMOP: the trust brings an extract that is already in OMOP.
 
 What the node's database expects
 ================================
@@ -465,8 +476,9 @@ data; ``FORCE_SEED=1`` runs it anyway. On Kubernetes, over the port-forward abov
      OMOP_DB_HOST=127.0.0.1 OMOP_DB_PORT=5999 OMOP_POSTGRES_USER=<OMOP_POSTGRES_USER> \
      OMOP_POSTGRES_PASSWORD='<OMOP_POSTGRES_PASSWORD>' OMOP_POSTGRES_DB=<OMOP_POSTGRES_DB>
 
-It loads ``person``, ``condition_occurrence`` and ``visit_occurrence``, needs ``uv`` and access to PyPI and to
-``synthea-omop.s3.amazonaws.com``, and is safe to run again. Restart data-access-api afterwards.
+It loads ``person``, ``condition_occurrence``, ``visit_occurrence``, ``observation``, ``measurement`` and
+``death`` (about 120 MB to download, and a minute or two to load), needs ``uv`` and access to PyPI and to
+``huggingface.co``, and is safe to run again. Restart data-access-api afterwards.
 
 The trust is now onboarded. The sections below are for later.
 
@@ -561,7 +573,8 @@ Later — issue new keys
 *Who: the trust's Trust Admin or a FLIP admin, then the trust operator*
 
 Do this when a trust's keys may have been exposed, or when its kit or the passphrase of its first download is lost.
-The trust keeps its id, code and FL slot.
+The trust keeps its id, code and FL slot. The FL kit of that slot is not renewed: if it may have been exposed as well,
+tell the FLIP admin (:ref:`deploy-central-hub-rotate-trust-keys`).
 
 .. warning::
 
@@ -578,8 +591,8 @@ databases already on the host keep the passwords they were created with, so copy
 starting anything.
 
 A trust registered from the command line gets update kits and new keys from **Trust settings** in the same way;
-it shows *Update available* only after a first download from the UI. For a node the
-UI route does not cover (Kubernetes, AWS EC2, Azure), the FLIP admin rotates from the command line instead:
+it shows *Update available* only after a first download from the UI. For a node this page gives no
+update commands for (AWS EC2, Azure VM), the FLIP admin rotates from the command line instead:
 :ref:`deploy-central-hub-rotate-trust-keys`.
 
 ********************************

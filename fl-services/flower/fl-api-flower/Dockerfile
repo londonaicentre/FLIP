@@ -11,7 +11,7 @@
 # limitations under the License.
 #
 
-FROM python:3.13-slim-bookworm AS development
+FROM python:3.13-slim-trixie AS development
 
 # Build identity: CI passes the release tag (v<X.Y.Z>) or the sha-<short7> tag it is
 # publishing; /health reports it. Empty for a local build, where /health falls back to
@@ -57,7 +57,6 @@ ENV PATH="/app/.venv/bin:$PATH"
 
 # Expose port (use 8000 since we dropped NGINX and aren't using a socket)
 EXPOSE 8000
-EXPOSE 5679
 
 # Run FastAPI application using uvicorn via uv
 CMD ["bash", "-c", "/app/entrypoint.sh"]

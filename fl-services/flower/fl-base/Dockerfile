@@ -15,7 +15,6 @@
 
 FROM flwr/base:${FLWR_VERSION:-1.45.0-py3.13-ubuntu24.04} AS base
 
-ARG LOCAL_DEV=false
 WORKDIR /app
 # No Flower process FLIP ships contacts Flower Labs: flwr's usage telemetry (telemetry.flower.ai) and
 # its version check (api.flower.ai) are both on by default. Set here so the SuperLink, the ServerApp
@@ -25,10 +24,7 @@ ENV FLWR_TELEMETRY_ENABLED=0 \
 # flwr/base on its own: a conflict it ships fails this step, not the `pip check` after flip-utils' install.
 RUN python -m pip check
 
-# Install flip-utils from the IN-REPO source (build context = repo root). This
-# replaces two older mechanisms now that flip-utils lives in this monorepo:
-#   * the install of deps from one hard-coded tutorial pyproject.toml (footgun #37), and
-#   * the `fliputils_dist` external-wheel `development` target (now deprecated).
+# Install flip-utils from the in-repo source (build context = repo root).
 # It is installed into flwr/base's own Python so the `flwr` CLI and the `flip`
 # package coexist. The `full` extra brings the ML deps Flower apps need
 # (torch/MONAI/etc.); flip-utils' readme points at docs/overview.rst and its
@@ -87,14 +83,19 @@ COPY flip-utils/flip/ /opt/flip-utils/flip/
 # HOME is /app for root too, so anything uv or pip caches lands root-owned in the app's own HOME:
 # `--no-cache` on both and the `rm -rf /app/.cache` below keep it out of the image, and keep the
 # final `chmod 1777 /app/.cache` (which runs as `app`) able to do its job.
+#
+# On arm64 `pip check` reports one line and nothing else may join it: the aarch64 wheel of the
+# nvidia-cusparselt-cu13 that torch pins names its platform `manylinux2014_sbsa` in its own metadata,
+# which is no tag pip knows. The file name is right, so pip installs it and torch loads it.
 USER root
+ARG PIP_CHECK_ARM64_KNOWN="nvidia-cusparselt-cu13 0.8.1 is not supported on this platform"
 RUN cd /opt/flip-utils \
  && python -m uv export --frozen --no-cache --extra flower --extra full --no-dev --no-emit-project -o /tmp/flip-utils.txt \
  && python -m pip install --no-cache-dir --require-hashes -r /tmp/flip-utils.txt \
       --extra-index-url https://download.pytorch.org/whl/cu132 \
  && python -m uv build --wheel --no-cache --out-dir /tmp/dist \
  && python -m pip install --no-cache-dir --no-deps /tmp/dist/*.whl \
- && python -m pip check \
+ && { out="$(python -m pip check)"; rc=$?; echo "$out"; [ "$rc" -eq 0 ] || [ "$out" = "$PIP_CHECK_ARM64_KNOWN" ]; } \
  && rm -rf /tmp/flip-utils.txt /tmp/dist /app/.cache \
  && PREFIXES="$(python -c 'import sys; print(sys.prefix, sys.base_prefix)')" \
  && { python -m compileall -q $PREFIXES || echo "compileall: some files did not compile (tolerated, see above)"; } \

@@ -34,6 +34,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests"))
 
 from make_dry_run import KIT, assert_data_safe, dry_run, kit_with, main, run_target  # noqa: E402
 
+# fl_client_key("abc-123_x"), pinned alike in the services, the trust Makefile and the Helm chart.
+PINNED_FL_CLIENT_KEY = "a388d819a22203daba57bef3eaa6fbd4abb10a6a720f7630a91756672adce472"  # pragma: allowlist secret
+
 # What reload-governance runs once make has resolved the services (FLIP#2324).
 RELOAD_SCRIPT = Path(__file__).resolve().parents[1] / "deploy" / "scripts" / "reload_governance.sh"
 
@@ -68,6 +71,13 @@ class UpgradeTrust(unittest.TestCase):
         assert "com.docker.compose.service=omop-db" in out, out
         assert "make -C trust omop-db-roles KIT=SCR HUB=prod" in out, out
 
+    def test_a_resumed_apply_skips_the_xnat_backup_it_already_took(self):
+        """After a layout move stopped XNAT, its backup cannot run again: XNAT_PREPARED=1 resumes past it."""
+        assert "xnat-upgrade-prepare" in dry_run("_upgrade-trust-apply")
+        out = dry_run("_upgrade-trust-apply", "XNAT_PREPARED=1")
+        assert "xnat-upgrade-prepare" not in out, out
+        assert "migrate-trust-layout" in out, out
+
     def test_the_role_target_runs_only_the_role_script(self):
         out = dry_run("omop-db-roles")
         assert "50_create_readonly_users.sh" in out, out
@@ -81,7 +91,7 @@ class UpgradeTrust(unittest.TestCase):
         for needle in (
             "kit pinned to sha-badcff1",
             "were not checked",
-            "docker compose -p trust9 ps",
+            "docker compose -p flip-trust ps",
             "hub_key_match=true",
         ):
             assert needle in last, (needle, last)
@@ -330,6 +340,108 @@ def stub_docker(tmp: str) -> dict[str, str]:
     return {"PATH": f"{docker.parent}:{os.environ['PATH']}"}
 
 
+class MigrateTrustLayout(unittest.TestCase):
+    """A deployed trust installed before FLIP#2356 moves off its swarm overlay and slot-numbered names in one step."""
+
+    # Each docker call is logged; this node is slot 9's overlay with nothing else on it, and a Loki volume (no
+    # Grafana one) under trust9.
+    LEGACY = """#!/bin/sh
+echo "docker $*" >> "$CALLS"
+case "$*" in
+  "network inspect -f {{.Driver}} deploy_trust-network-9") echo overlay ;;
+  "volume inspect trust9_trust-local-loki-data") ;;
+  "network inspect "*|"volume inspect "*) exit 1 ;;
+esac
+"""
+
+    OUTPUT = "--- make output ---\n"
+
+    def migrate(self, stub: str, hub: str = "prod", fails: bool = False, dry: bool = False) -> str:
+        """The docker calls migrate-trust-layout makes against ``stub``, then its output."""
+        with tempfile.TemporaryDirectory() as tmp:
+            docker = Path(tmp).resolve() / "docker"
+            docker.write_text(stub)
+            docker.chmod(0o755)
+            sleep = docker.with_name("sleep")
+            sleep.write_text("#!/bin/sh\n")
+            sleep.chmod(0o755)
+            calls = Path(tmp) / "calls"
+            calls.touch()
+            env = {"PATH": f"{docker.parent}:{os.environ['PATH']}", "CALLS": str(calls)}
+            result = run_target("migrate-trust-layout", env=env, hub=hub, dry=dry)
+            assert (result.returncode != 0) == fails, result.stdout + result.stderr
+            return calls.read_text() + self.OUTPUT + result.stdout
+
+    def test_a_legacy_node_is_stopped_moved_to_a_bridge_and_keeps_its_volumes(self):
+        out = self.migrate(self.LEGACY)
+        steps = [
+            "docker compose -p xnat9 down",
+            "-p trust9 down",
+            "docker network rm deploy_trust-network-9",
+            "docker volume create --label com.docker.compose.project=flip-trust",
+            "trust9_trust-local-loki-data:/from:ro -v flip-trust_trust-local-loki-data:/to",
+            "docker network create --driver bridge flip-trust-network",
+        ]
+        for step in steps:
+            assert step in out, (step, out)
+        assert [out.index(step) for step in steps] == sorted(out.index(step) for step in steps), out
+        assert "com.docker.compose.volume=trust-local-grafana" not in out, "a volume the node never had is not made"
+        assert "volume rm" not in out, "the old volumes stay, for a rollback"
+
+    def test_a_dry_run_stops_nothing(self):
+        """make runs a recipe line naming $(MAKE) even under -n; the stop line must not be one."""
+        out = self.migrate(self.LEGACY, dry=True)
+        calls = out.split(self.OUTPUT)[0].splitlines()  # the stub's log, not make's echo of the recipe
+        for step in (" down", "network rm", "stack rm", "volume create", "network create"):
+            assert not any(step in call for call in calls), (step, calls)
+        assert "xnat-stack-down STACK=xnat9" in out, "the step is still shown"
+
+    def test_the_bridge_waits_for_the_overlay_to_leave_the_node(self):
+        """Swarm removes an overlay asynchronously: it is still listed for a moment after `docker network rm`."""
+        lagging = self.LEGACY.replace(
+            '"network inspect "*|',
+            '"network inspect deploy_trust-network-9")\n'
+            '    n=$(grep -c "^docker network inspect deploy_trust-network-9$" "$CALLS"); [ "$n" -le 2 ] ;;\n'
+            '  "network inspect "*|',
+        )
+        out = self.migrate(lagging)
+        assert out.count("docker network inspect deploy_trust-network-9\n") == 3, out
+        assert out.index("network rm deploy_trust-network-9") < out.index("network create --driver bridge"), out
+
+    def test_a_container_from_outside_the_trust_stops_it_before_anything_is_stopped(self):
+        outsider = self.LEGACY.replace(
+            "esac\n",
+            '  "ps -a --filter network=deploy_trust-network-9"*)\n'
+            '    printf "%s\\n" "trust9-orthanc-1 trust9" "xnat9_xnat-web.1.abc xnat9" "debug-1 " ;;\nesac\n',
+        )
+        out = self.migrate(outsider, fails=True)
+        assert "are on deploy_trust-network-9: debug-1 \n" in out, out
+        assert "Nothing was stopped" in out, out
+        for step in (" down", "network rm", "stack rm"):
+            assert step not in out, (step, out)
+
+    def test_a_failure_after_the_stop_names_the_resume(self):
+        """XNAT is down by then and cannot be backed up again, so the hint skips the backup already taken."""
+        out = self.migrate(self.LEGACY.replace("esac\n", '  "network rm "*) exit 1 ;;\nesac\n'), fails=True)
+        assert "-p trust9 down" in out, out
+        assert "run the same upgrade-trust again with XNAT_PREPARED=1" in out, out
+
+    def test_a_moved_node_only_ensures_its_network(self):
+        out = self.migrate(
+            self.LEGACY.replace("echo overlay", "exit 1").replace(
+                '"volume inspect trust9_trust-local-loki-data") ;;', ""
+            )
+        )
+        for step in (" down", "network rm", "volume create"):
+            assert step not in out, (step, out)
+        assert "docker network create --driver bridge flip-trust-network" in out, out
+
+    def test_a_dev_trust_on_a_bridge_keeps_its_names(self):
+        out = self.migrate(self.LEGACY.replace("echo overlay", "echo bridge"), hub="")
+        for step in (" down", "network rm", "volume create"):
+            assert step not in out, (step, out)
+
+
 class UnseedHasNoOmopDryRun(unittest.TestCase):
     """`unseed DRY_RUN=1` counts the PACS half and skips the OMOP half, which has no dry run and would delete."""
 
@@ -399,7 +511,7 @@ class XnatCleanAsks(unittest.TestCase):
                     result = run_target("clean", *extra, subdir="trust/xnat", stdin=answer, env=stub_docker(tmp))
                     assert result.returncode == 0, result.stdout + result.stderr
                     calls = [line for line in result.stdout.splitlines() if line.startswith("CALLED ")]
-                    assert calls[0].startswith("CALLED docker stack rm "), calls
+                    assert calls[0].startswith("CALLED docker compose -p "), calls
                     assert calls[-1] == "CALLED docker system prune -f", calls
 
 
@@ -420,11 +532,28 @@ class ObservabilityConfigDir(unittest.TestCase):
         """The /opt default did not exist there, and Docker made it as root-owned empty directories."""
         assert self._dir("OBSERVABILITY_PLAYBOOK_DIR=/nonexistent").endswith("/trust/observability")
 
-    def test_the_playbook_copy_is_kept_where_it_exists(self):
+    CHECKOUT = Path(__file__).resolve().parents[1] / "observability"
+
+    def _with_playbook_copy(self, copy: str) -> str:
+        return self._dir(f"OBSERVABILITY_PLAYBOOK_DIR={copy}", f"OBSERVABILITY_CHECKOUT_DIR={self.CHECKOUT}")
+
+    def _playbook_copy(self, copy: str) -> None:
+        for rel in ("alloy/config.alloy", "loki/loki-config.yml"):
+            (Path(copy) / rel).parent.mkdir()
+            shutil.copy(self.CHECKOUT / rel, Path(copy) / rel)
+
+    def test_the_playbook_copy_is_kept_while_it_is_the_checkouts(self):
         with tempfile.TemporaryDirectory() as copy:
-            (Path(copy) / "alloy").mkdir()
-            (Path(copy) / "alloy" / "config.alloy").write_text("")
-            assert self._dir(f"OBSERVABILITY_PLAYBOOK_DIR={copy}") == copy
+            self._playbook_copy(copy)
+            assert self._with_playbook_copy(copy) == copy
+
+    def test_a_playbook_copy_an_upgrade_left_behind_gives_way_to_the_checkout(self):
+        """An upgrade does not re-run the playbook, and what Alloy collects is set in these files (FLIP#2397)."""
+        for stale in ("alloy/config.alloy", "loki/loki-config.yml"):
+            with tempfile.TemporaryDirectory() as copy:
+                self._playbook_copy(copy)
+                (Path(copy) / stale).write_text("# the release before\n")
+                assert self._with_playbook_copy(copy) == str(self.CHECKOUT), stale
 
     def test_the_directories_docker_left_at_the_path_are_not_a_copy(self):
         """A start that failed on the missing path leaves `alloy/config.alloy` there as an empty directory."""
@@ -475,11 +604,12 @@ class EnsureSeeded(unittest.TestCase):
     def test_empty_stores_are_seeded_after_probes_with_the_kit_login_and_port(self):
         """Image rows, not persons: load-synthea-ehr adds persons to a database no project was seeded into."""
         asked, out = self._ensure("", "0")
-        # This trust's own omop-db (slot 9, project trust9): a second trust on the host must not read
+        # This trust's own omop-db (project flip-trust): a second trust on the host must not read
         # the first one's database as its own and skip its seed.
-        assert "ps -q -f label=com.docker.compose.project=trust9 -f label=com.docker.compose.service=omop-db" in asked
+        own = "ps -q -f label=com.docker.compose.project=flip-trust -f label=com.docker.compose.service=omop-db"
+        assert own in asked
         assert "exec cid psql -U site_user -d site_db -tAc SELECT 1 FROM omop.image_occurrence LIMIT 1" in asked
-        assert "-u o:p http://127.0.0.1:8099/statistics" in asked, asked
+        assert "-u o:p http://127.0.0.1:18099/statistics" in asked, asked  # Orthanc's loopback port (FLIP#2549)
         assert self.OMOP_SEED in out, out
         assert self.PACS_SEED in out, out
         assert "CLEAR=" not in _command(out, self.PACS_SEED), "an empty PACS has nothing to clear"
@@ -612,6 +742,21 @@ class MonaiLabelArchive(unittest.TestCase):
         assert "--force-recreate" not in dry_run("up-trust")
 
 
+class MonaiLabelPublicUrl(unittest.TestCase):
+    """web-proxy serves MONAI Label over https, and the https viewer blocks an http one (FLIP#2549)."""
+
+    def test_an_http_public_url_is_refused_before_anything_starts_or_upgrades(self):
+        kit = MONAI_KIT + "MONAI_LABEL=true\nMONAI_LABEL_PUBLIC_URL=http://10.0.0.5:8030\n"
+        for target in ("up-trust", "_upgrade-trust-apply"):
+            result = run_target(target, kit=kit, dry=True)
+            assert result.returncode != 0, f"{target} accepted it:\n{result.stdout}"
+            assert "https://10.0.0.5:8030" in result.stderr, result.stderr
+
+    def test_an_https_public_url_and_a_trust_without_monai_label_pass(self):
+        dry_run("up-trust", kit=MONAI_KIT + "MONAI_LABEL=true\nMONAI_LABEL_PUBLIC_URL=https://10.0.0.5:8030\n")
+        dry_run("up-trust", kit=KIT + "MONAI_LABEL=false\nMONAI_LABEL_PUBLIC_URL=http://10.0.0.5:8030\n")
+
+
 SITE_CA_KIT = KIT + "SITE_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt\n"
 
 
@@ -639,6 +784,28 @@ class SiteCaBundle(unittest.TestCase):
                 assert "site-ca" not in "".join(self.compose_commands(verb, kit)), verb
 
 
+TRUST_1_KIT = kit_with("FL_KIT_SLOT=Trust_9\nFL_KIT_SLOT_NUMBER=9\n", "FL_KIT_SLOT=Trust_1\nFL_KIT_SLOT_NUMBER=1\n")
+
+
+class TrustOneHostPorts(unittest.TestCase):
+    """compose_trust-1_override.yml is for the development trust on slot Trust_1 alone (trust/deploy/README.md)."""
+
+    PROBE = "trust-override: ; @echo '[$(TRUST_OVERRIDE)]'\n"
+
+    def override(self, hub: str, kit: str) -> str:
+        result = run_target("trust-override", hub=hub, kit=kit, probe=self.PROBE)
+        assert result.returncode == 0, result.stdout + result.stderr
+        return next(line for line in result.stdout.splitlines() if line.startswith("["))
+
+    def test_development_trust_1_gets_the_overlay(self):
+        assert self.override("", TRUST_1_KIT) == "[-f deploy/compose/compose_trust-1_override.yml]"
+
+    def test_no_deployed_trust_and_no_other_slot_gets_it(self):
+        for hub, kit in (("stag", TRUST_1_KIT), ("prod", TRUST_1_KIT), ("", KIT)):
+            with self.subTest(hub=hub, kit=kit[-40:]):
+                assert self.override(hub, kit) == "[]"
+
+
 GOVERNED_KIT = KIT + "ACCESS_POLICY_FILE=./governance.SCR.toml\n"
 FLOWER_GOVERNED_KIT = GOVERNED_KIT.replace("FL_BACKEND=nvflare", "FL_BACKEND=flower")
 # Also on the command line: CI runs this suite from `make ... FL_BACKEND=nvflare`, whose MAKEFLAGS
@@ -646,9 +813,7 @@ FLOWER_GOVERNED_KIT = GOVERNED_KIT.replace("FL_BACKEND=nvflare", "FL_BACKEND=flo
 ON_FLOWER = "FL_BACKEND=flower"
 
 
-def _reload(
-    probe_output: str, policy: bool = True, logged: str = "", up_debug: str = ""
-) -> tuple[subprocess.CompletedProcess[str], str]:
+def _reload(probe_output: str, policy: bool = True, logged: str = "") -> tuple[subprocess.CompletedProcess[str], str]:
     """Run reload_governance.sh on NVFLARE against a stub docker; return the result and the calls it made.
 
     The stub prints ``probe_output`` for every ``compose run`` probe and a ``[governance]`` line naming
@@ -662,7 +827,7 @@ def _reload(
         stub = Path(tmp) / "docker"
         stub.write_text(
             "#!/bin/sh\n"
-            'echo "DEBUG=$DEBUG $*" | sed "s/ compose -p trust9//" >> "$CALLS"\n'
+            'echo " $*" | sed "s/ compose -p trust9//" >> "$CALLS"\n'
             'case "$*" in *" run "*) echo "$PROBE";; *" logs "*) echo "[governance] $LOGGED";; esac\n'
         )
         stub.chmod(0o755)
@@ -675,7 +840,6 @@ def _reload(
             "SERVICES": "data-access-api fl-governance-init",
             "COMPOSE": "docker compose -p trust9",
             "COMPOSE_UP": "docker compose -p trust9",
-            "UP_DEBUG": up_debug,
             "TRUST_PROJECT": "trust9",
             "POLICY_DOC": str(doc) if policy else "",
             "GOVERNANCE_INIT": "fl-governance-init",
@@ -810,11 +974,9 @@ class Governance(unittest.TestCase):
 
     def test_reload_governance_recreates_then_checks_the_document_it_validated(self):
         """With both probes passing it recreates without pulling and reads back the document's hash."""
-        result, calls = _reload(probe_output="--extract --assert-rendered", up_debug="true")
+        result, calls = _reload(probe_output="--extract --assert-rendered")
         assert result.returncode == 0, result.stdout + result.stderr
         assert "up -d --no-deps --force-recreate --pull never data-access-api fl-governance-init" in calls, calls
-        assert "DEBUG=true up " in calls, calls  # DEBUG reaches the recreate, and only there
-        assert "DEBUG=true run " not in calls, calls
         assert "✅ data-access-api enforces the document you validated" in result.stdout, result.stdout
         mismatch, _ = _reload(probe_output="--extract --assert-rendered", logged="policy sha256=000000000000")
         assert mismatch.returncode == 1, mismatch.stdout
@@ -966,6 +1128,45 @@ class DeployedPull(unittest.TestCase):
             assert "up -d --pull always" in dry_run("up-trust")
 
 
+class FlClientKey(unittest.TestCase):
+    """The fl-client runs researcher code, so it gets a key derived from the trust-internal one."""
+
+    def test_the_makefile_derives_the_key_the_services_expect(self):
+        # Pinned with fl_client_key() in imaging-api / data-access-api and the Helm chart.
+        kit = kit_with("TRUST_INTERNAL_SERVICE_KEY=x", "TRUST_INTERNAL_SERVICE_KEY=abc-123_x")
+        result = run_target("print-fl-key", kit=kit, probe="print-fl-key:\n\t@echo $(TRUST_FL_CLIENT_KEY)\n")
+        assert result.returncode == 0, result.stderr
+        # Not the last word: under a calling make (CI's runner) make ends with its "Leaving directory" line.
+        assert PINNED_FL_CLIENT_KEY in result.stdout.split(), result.stdout
+
+    def test_the_key_is_hashed_as_compose_reads_the_kit_line(self):
+        # The services get compose's reading of the line (quotes, trailing blanks and CR dropped).
+        for line in ('"abc-123_x"', "'abc-123_x'", "abc-123_x  ", "abc-123_x\r"):
+            kit = kit_with("TRUST_INTERNAL_SERVICE_KEY=x", f"TRUST_INTERNAL_SERVICE_KEY={line}")
+            result = run_target("print-fl-key", kit=kit, probe="print-fl-key:\n\t@echo $(TRUST_FL_CLIENT_KEY)\n")
+            assert result.returncode == 0, result.stderr
+            assert PINNED_FL_CLIENT_KEY in result.stdout.split(), repr(line)
+
+    def test_a_key_holding_shell_syntax_is_hashed_not_run(self):
+        key = "ab'c;echo INJECTED;`echo TICK`"
+        expected = hashlib.sha256(f"flip-fl-client:{key}".encode()).hexdigest()
+        kit = kit_with("TRUST_INTERNAL_SERVICE_KEY=x", f"TRUST_INTERNAL_SERVICE_KEY={key}")
+        result = run_target("print-fl-key", kit=kit, probe="print-fl-key:\n\t@echo $(TRUST_FL_CLIENT_KEY)\n")
+        assert result.returncode == 0, result.stderr
+        assert expected in result.stdout.split(), result.stdout
+        assert "INJECTED" not in result.stdout + result.stderr
+        assert "TICK" not in result.stdout + result.stderr
+
+    def test_no_fl_client_compose_service_gets_the_trust_internal_key(self):
+        compose_dir = Path(__file__).resolve().parents[1] / "deploy" / "compose"
+        for name in ("development", "prod"):
+            for backend in ("nvflare", "flower"):
+                text = (compose_dir / f"compose_trust.{name}.{backend}.yml").read_text()
+                # `?`: compose run without the Makefile refuses, rather than start a client with an empty key.
+                assert "TRUST_INTERNAL_SERVICE_KEY=${TRUST_FL_CLIENT_KEY?" in text, f"{name}.{backend}"
+                assert "${TRUST_INTERNAL_SERVICE_KEY}" not in text, f"{name}.{backend}"
+
+
 class FlKitOwner(unittest.TestCase):
     """prepare-host-dirs gives the FL kit to its client's uid, owner-only (FLIP#1964)."""
 
@@ -1048,8 +1249,32 @@ class DownUnregisteredKitTests(unittest.TestCase):
 
     def test_a_registered_kit_is_still_stopped(self):
         out = dry_run("down-trust")
-        assert "-p trust9 down --remove-orphans" in out, out
+        assert "-p flip-trust down --remove-orphans" in out, out
         assert "down-xnat" in out, out
+
+
+class OrthancLoopbackPort(unittest.TestCase):
+    """Orthanc's plain HTTP sits on the host's loopback at PACS_LOOPBACK_PORT, PACS_UI_PORT + 10000 unless the
+    kit sets it: PACS_UI_PORT is web-proxy's HTTPS listener, which is not up before the XNAT stack (FLIP#2549)."""
+
+    def test_wait_pacs_asks_the_loopback_port(self):
+        out = dry_run("wait-pacs")
+        assert "http://127.0.0.1:18099/system" in out, out
+
+    def test_the_kit_can_name_the_loopback_port(self):
+        out = dry_run("wait-pacs", kit=KIT + "PACS_LOOPBACK_PORT=28099\n")
+        assert "http://127.0.0.1:28099/system" in out, out
+
+    def test_seeding_is_given_the_loopback_port(self):
+        out = dry_run("seed-orthanc", "PROJECTS=p")
+        assert "PACS_LOOPBACK_PORT=18099" in out, out
+
+    def test_a_port_that_gives_no_loopback_port_is_refused(self):
+        """Not a number, or past 65535 once 10000 is added: Compose would publish Orthanc on a random port."""
+        for line in ("PACS_UI_PORT=pacs\n", "PACS_UI_PORT=60000\n", "PACS_LOOPBACK_PORT=70000\n"):
+            result = run_target("wait-pacs", kit=KIT + line, dry=True)
+            assert result.returncode != 0, f"{line.strip()} accepted:\n{result.stdout}"
+            assert "PACS_LOOPBACK_PORT" in result.stderr, result.stderr
 
 
 if __name__ == "__main__":

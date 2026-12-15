@@ -53,49 +53,7 @@ module "ec2_security_group" {
   tags          = { FlipSG = "true" }
 }
 
-# The FlipSG drift-detection tag on the secgroup-module groups used to be set
-# by standalone `aws_ec2_tag` resources while the group itself declared no
-# tags, so every apply stripped what the other had restored (#1392). The tag is
-# now the module's `tags` argument. `destroy = false` forgets the old resources
-# rather than deleting the live tag on the way out. Safe to drop these blocks
-# once every state file (stag, prod, both LZA estates) has been applied.
-removed {
-  from = aws_ec2_tag.ec2_security_group_flip_sg
-  lifecycle {
-    destroy = false
-  }
-}
-
-removed {
-  from = aws_ec2_tag.trust_security_group_flip_sg
-  lifecycle {
-    destroy = false
-  }
-}
-
-removed {
-  from = aws_ec2_tag.rds_security_group_flip_sg
-  lifecycle {
-    destroy = false
-  }
-}
-
-removed {
-  from = aws_ec2_tag.alb_security_group_flip_sg
-  lifecycle {
-    destroy = false
-  }
-}
-
-removed {
-  from = aws_ec2_tag.fl_internal_nlb_security_group_flip_sg
-  lifecycle {
-    destroy = false
-  }
-}
-
 # RDS
-# TODO: In Production we need to activate delete protection to the RDS instances
 module "rds_security_group" {
   source      = "./modules/secgroup"
   name        = "rds-security-group"
@@ -112,9 +70,7 @@ module "rds_security_group" {
   tags               = { FlipSG = "true" }
 }
 
-# flip-api reaches Postgres only through RDS Proxy (rds_proxy.tf), never
-# directly — so RDS ingress comes from the proxy SG (rds_proxy.tf), not the
-# flip-api task SG.
+# flip-api's own ingress rule is in db_app_role.tf; the proxy's in rds_proxy.tf.
 
 ############################
 # RDS PostgreSQL Database
@@ -135,8 +91,9 @@ module "flip_db" {
   engine                           = "postgres"
   engine_version                   = var.postgres_version
   auto_minor_version_upgrade       = true
-  instance_class                   = "db.t3.micro"
+  instance_class                   = "db.t4g.micro"
   allocated_storage                = 20
+  storage_type                     = "gp3"
   username                         = var.POSTGRES_USER
   db_name                          = var.POSTGRES_DB
   db_subnet_group_name             = aws_db_subnet_group.flip_db_subnet_group.name
@@ -151,7 +108,7 @@ module "flip_db" {
 
   # Security Hub FSBP controls (FLIP#1796): RDS.17, RDS.10, RDS.9/RDS.36, RDS.6.
   copy_tags_to_snapshot = true
-  # IAM tokens to the instance itself; the proxy still logs in with the master secret (rds_proxy.tf).
+  # flip-api logs in with an IAM token, as its own role (db_app_role.tf).
   iam_database_authentication_enabled    = true
   enabled_cloudwatch_logs_exports        = ["postgresql", "upgrade"]
   create_cloudwatch_log_group            = true
@@ -228,7 +185,7 @@ module "flower_hub_secret" {
 
 # IAM role for the Central Hub SSM bastion. Application workloads run on ECS
 # Fargate and use the task roles in iam_ecs.tf; the bastion needs no access to
-# application secrets, buckets, Cognito, SES, or CloudWatch Logs.
+# application secrets, buckets, Cognito or SES.
 module "ec2_role" {
   source      = "terraform-aws-modules/iam/aws//modules/iam-assumable-role"
   version     = "~> 5.0"
@@ -248,16 +205,52 @@ resource "aws_iam_instance_profile" "ec2_profile" {
   role = module.ec2_role.iam_role_name
 }
 
-# Retain the keypair for SSH-over-SSM (`ssh flip`) and Ansible. No inbound SSH
-# rule is required: the Session Manager ProxyCommand carries the SSH stream.
-resource "aws_key_pair" "flip_keypair" {
-  key_name   = "flip-keypair"
-  public_key = file(pathexpand("${var.flip_keypair}.pub"))
+# The platform's Session Manager preferences encrypt every interactive session
+# with its own KMS key and log it to its own log group. The agent on the bastion
+# opens the session, so its role needs both: without the key the session fails
+# at the handshake. The key is named by alias, so nothing is looked up and the
+# statement grants nothing in an account that has no such key.
+data "aws_iam_policy_document" "bastion_session" {
+  statement {
+    sid       = "DecryptTheSessionDataKey"
+    actions   = ["kms:Decrypt"]
+    resources = ["arn:aws:kms:${var.AWS_REGION}:${data.aws_caller_identity.current.account_id}:key/*"]
+
+    condition {
+      test     = "ForAnyValue:StringEquals"
+      variable = "kms:ResourceAliases"
+      values   = ["alias/accelerator/sessionmanager-logs/session"]
+    }
+  }
+
+  statement {
+    sid = "WriteTheSessionLog"
+    actions = [
+      "logs:CreateLogStream",
+      "logs:DescribeLogStreams",
+      "logs:PutLogEvents",
+    ]
+    resources = ["arn:aws:logs:${var.AWS_REGION}:${data.aws_caller_identity.current.account_id}:log-group:AWSAccelerator-sessionmanager-logs:*"]
+  }
+
+  statement {
+    sid       = "FindTheSessionLogGroup"
+    actions   = ["logs:DescribeLogGroups"]
+    resources = ["*"]
+  }
 }
 
-# EC2 Instance
-data "aws_ssm_parameter" "ubuntu" {
-  name = "/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
+resource "aws_iam_role_policy" "bastion_session" {
+  name   = "flip-bastion-session"
+  role   = module.ec2_role.iam_role_name
+  policy = data.aws_iam_policy_document.bastion_session.json
+}
+
+# EC2 Instance. Amazon Linux, because its package repository is served from S3:
+# a platform-managed VPC gives the bastion the S3 gateway endpoint and no route
+# to the internet, so it cannot reach a distribution's own mirrors.
+data "aws_ssm_parameter" "bastion_ami" {
+  name = "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
 }
 
 resource "aws_instance" "ec2_instance" {
@@ -267,19 +260,20 @@ resource "aws_instance" "ec2_instance" {
   subnet_id                   = local.app_subnet_ids[0]
   associate_public_ip_address = false
   instance_type               = "t3.micro"
-  ami                         = data.aws_ssm_parameter.ubuntu.value
-  # Changing the generation marker replaces the bastion. Generation 1 forces
-  # the legacy 30 GB application host to be recreated because EBS volumes
-  # cannot be shrunk in place to the minimal 10 GB root volume.
+  ami                         = data.aws_ssm_parameter.bastion_ami.value
+  # The bastion configures itself at first boot and is reached only through
+  # Session Manager (`aws ssm start-session`): it has no key pair, so sshd
+  # accepts no one. Changing this text replaces the bastion, which is how a
+  # change to its packages reaches a running one. The client's major version
+  # follows var.postgres_version.
   user_data                   = <<-EOT
-    #!/bin/bash
-    set -eu
-    echo "1" > /etc/flip-bastion-generation
+    #cloud-config
+    packages:
+      - postgresql17
   EOT
   user_data_replace_on_change = true
   vpc_security_group_ids      = [module.ec2_security_group.security_group.id]
   iam_instance_profile        = aws_iam_instance_profile.ec2_profile.name
-  key_name                    = aws_key_pair.flip_keypair.key_name
   root_block_device {
     volume_size           = 10
     volume_type           = "gp3"
@@ -295,11 +289,10 @@ resource "aws_instance" "ec2_instance" {
     http_tokens   = "required"
   }
 
-  # The SSM parameter moves with every Canonical release, and ami forces
+  # The SSM parameter moves with every Amazon Linux release, and ami forces
   # replacement: without this, each new image replaces the host on the next
-  # apply, unattended ones in CI included, and bastion.yml is not re-run for it.
-  # Replacing on purpose (the generation marker above, or -replace) still
-  # launches from the current image.
+  # apply, unattended ones in CI included. Replacing on purpose (the user data
+  # above, or -replace) still launches from the current image.
   lifecycle {
     ignore_changes = [ami]
   }
@@ -321,7 +314,7 @@ module "alb_security_group" {
 # zone-less first LZA bring-up, FLIP#749): the lookup would hard-fail there.
 data "aws_route53_zone" "subdomain" {
   count = var.manage_dns ? 1 : 0
-  name  = var.flip_alb_subdomain
+  name  = var.hub_domain
 }
 
 # Target group for the fl-server-net-1 ECS Fargate service. Registered by
@@ -360,19 +353,6 @@ resource "aws_lb_target_group" "ecs_fl_server_tcp" {
   # Match flip-api TG (30s) - long deregistration on rolling deploys would
   # block training-round handshakes against a draining task.
   deregistration_delay = 30
-}
-
-# State migrations (FLIP#749): the LZA states were first applied with their own
-# `_lza` copies of the two target groups, folded into the resources above and
-# below. Safe to remove once every live state file has been migrated.
-moved {
-  from = aws_lb_target_group.ecs_fl_server_tcp_lza[0]
-  to   = aws_lb_target_group.ecs_fl_server_tcp
-}
-
-moved {
-  from = aws_lb_target_group.ecs_flip_api_lza[0]
-  to   = aws_lb_target_group.ecs_flip_api
 }
 
 # Target group for the flip-api ECS Fargate service. Registered by the ECS
@@ -447,7 +427,7 @@ output "CognitoAppClientId" {
 }
 
 output "SesDkimTokens" {
-  description = "DKIM tokens of the SES sender domain (flip_alb_subdomain). Whoever runs the domain's zone publishes <token>._domainkey.<domain> CNAME <token>.dkim.amazonses.com for each (FLIP#592)."
+  description = "DKIM tokens of the SES sender domain (hub_domain). Whoever runs the domain's zone publishes <token>._domainkey.<domain> CNAME <token>.dkim.amazonses.com for each (FLIP#592)."
   value       = module.ses.dkim_tokens
 }
 
@@ -459,35 +439,13 @@ output "FlServerEndpoint" {
 ############################
 # SES Email Templates
 ############################
-#
-# Resource definitions now live in ./modules/ses. The existing four
-# resources are migrated automatically by the `moved` blocks below on the
-# next plan/apply — no manual `terraform state mv` step is required.
 
 module "ses" {
   source = "./modules/ses"
 
   sender_email  = var.SES_VERIFIED_EMAIL
-  sender_domain = var.flip_alb_subdomain
+  sender_domain = var.hub_domain
   templates_dir = "${path.module}/templates/ses"
-  # template_name_prefix left empty so prod keeps its existing SES template
-  # names (flip-access-request etc.) and this refactor is a pure state-mv.
-}
-
-# State migration: SES resources used to live at the root of this stack and now
-# live inside module.ses. See the matching `moved` block in services.tf for the
-# rationale. Safe to remove once every live state file has been migrated.
-moved {
-  from = aws_ses_email_identity.flip_sender
-  to   = module.ses.aws_ses_email_identity.flip_sender
-}
-
-moved {
-  from = aws_ses_template.flip_access_request
-  to   = module.ses.aws_ses_template.flip_access_request
-}
-
-moved {
-  from = aws_ses_template.flip_xnat_added_to_project
-  to   = module.ses.aws_ses_template.flip_xnat_added_to_project
+  # template_name_prefix stays empty: the live templates are named without one
+  # (flip-access-request etc.), and a prefix would replace them.
 }

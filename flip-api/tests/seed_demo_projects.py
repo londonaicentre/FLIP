@@ -240,7 +240,7 @@ def existing_projects(client: requests.Session, headers: dict[str, str], names: 
     found: dict[str, dict[str, Any]] = {}
     for name in sorted(names):
         resp = _ensure_ok(
-            _get(client, f"/projects/?search={quote(name)}&pageSize=50", headers), f"look up project {name!r}"
+            _get(client, f"/projects?search={quote(name)}&pageSize=50", headers), f"look up project {name!r}"
         )
         row = next((row for row in resp.json().get("data", []) if row.get("name") == name), None)
         if row is not None:
@@ -250,27 +250,11 @@ def existing_projects(client: requests.Session, headers: dict[str, str], names: 
 
 def submit_query(client: requests.Session, headers: dict[str, str], project_id: str, query_file: Path) -> None:
     query = read_query_file(query_file)
-    save_resp = _ensure_ok(
-        _post(
-            client,
-            "/cohort/save/",
-            {"query": query, "name": "Radiology cohort query", "project_id": project_id},
-            headers,
-        ),
-        "save cohort query",
-    )
-    query_id = save_resp.json()["query_id"]
     _ensure_ok(
         _post(
             client,
-            "/cohort/submit/",
-            {
-                "authenticationToken": headers.get("authorization", ""),
-                "query": query,
-                "name": "Radiology cohort query",
-                "project_id": project_id,
-                "query_id": str(query_id),
-            },
+            "/cohort",
+            {"query": query, "name": "Radiology cohort query", "project_id": project_id},
             headers,
             timeout=60,
         ),
@@ -305,7 +289,7 @@ def build_project(
 
     admin_headers, headers = headers, owner_headers or headers
     payload = ProjectDetails(name=entry["name"], description=entry["description"]).model_dump(mode="json")
-    project_id = _ensure_ok(_post(client, "/projects/", payload, headers), "create project").json()["id"]
+    project_id = _ensure_ok(_post(client, "/projects", payload, headers), "create project").json()["id"]
     record: dict[str, Any] = {"name": entry["name"], "project_id": project_id}
 
     if rung >= STATE_LADDER.index("unstaged_query"):
@@ -317,13 +301,13 @@ def build_project(
             client, headers, project_id, timeout_s=300, required_trust_ids={str(t["id"]) for t in trusts}
         )
         trust_ids = [t["id"] for t in trusts]
-        _ensure_ok(_post(client, f"/projects/{project_id}/stage/", {"trusts": trust_ids}, headers), "stage project")
+        _ensure_ok(_post(client, f"/projects/{project_id}/stage", {"trusts": trust_ids}, headers), "stage project")
         _log("    ✅ staged")
 
     if rung >= STATE_LADDER.index("approved"):
         trust_ids = [t["id"] for t in trusts]
         _ensure_ok(
-            _post(client, f"/step/project/{project_id}/approve/", {"trusts": trust_ids}, admin_headers),
+            _post(client, f"/projects/{project_id}/approve", {"trusts": trust_ids}, admin_headers),
             "approve project",
         )
         _log("    ✅ approved (imaging import dispatched to the trusts)")
@@ -374,7 +358,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cleanup:
         return cleanup(client, headers)
 
-    trusts = _ensure_ok(_get(client, "/trust/", headers), "list trusts").json()
+    trusts = _ensure_ok(_get(client, "/trust", headers), "list trusts").json()
     trusts = e2e_smoke.select_trusts(trusts, args.trusts)
     if not trusts:
         raise SmokeFailure("No trusts registered on the hub — register trusts before seeding")

@@ -17,9 +17,7 @@ from pydantic import BaseModel
 
 from flip_api.domain.interfaces.project import (
     IApprovedTrust,
-    ICountResponse,
     IImagingImportStatus,
-    IImagingProjectStatusParams,
     IImagingStatus,
     IImagingStatusResponse,
     IModelsInfoResponse,
@@ -27,7 +25,6 @@ from flip_api.domain.interfaces.project import (
     IProjectQuery,
     IProjectResponse,
     IReimportQuery,
-    IReimportResponse,
     IReturnedProject,
     IUpdateXnatProfile,
 )
@@ -209,12 +206,6 @@ class TestIModelsInfoResponseSchema:
         assert info.owner_id == UUID(owner_id)
 
 
-class TestICountResponseSchema:
-    def test_valid_icount_response(self):
-        response = ICountResponse(count=123)
-        assert response.count == 123
-
-
 class TestIImagingStatusSchemas:
     def test_valid_iimaging_import_status(self):
         status = IImagingImportStatus(
@@ -257,15 +248,6 @@ class TestIUpdateXnatProfileSchema:
         assert profile.enabled is True
 
 
-class TestIImagingProjectStatusParamsSchema:
-    def test_valid_iimaging_project_status_params(self):
-        project_id_val = str(uuid4())
-        query_id_val = str(uuid4())
-        params = IImagingProjectStatusParams(project_id=project_id_val, query_id=query_id_val)
-        assert params.project_id == UUID(project_id_val)
-        assert params.query_id == UUID(query_id_val)
-
-
 class TestIReimportQuerySchema:
     def test_valid_ireimport_query(self):
         query_id_val = str(uuid4())
@@ -283,15 +265,3 @@ class TestIReimportQuerySchema:
         assert reimport_q.query_id == UUID(query_id_val)
         assert reimport_q.xnat_project_id == UUID(xnat_project_id_val)
         assert reimport_q.trust_id == UUID(trust_id_val)
-
-
-class TestIReimportResponseSchema:
-    def test_valid_ireimport_response(self):
-        xnat_project_id_val = str(uuid4())
-        trust_id_val = str(uuid4())
-        response = IReimportResponse(
-            xnat_project_id=xnat_project_id_val, trust_id=trust_id_val, trust_name="Responding Trust", status=200
-        )
-        assert response.xnat_project_id == UUID(xnat_project_id_val)
-        assert response.trust_id == UUID(trust_id_val)
-        assert response.status == 200

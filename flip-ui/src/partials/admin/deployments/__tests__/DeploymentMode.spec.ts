@@ -18,6 +18,20 @@ import { describe, expect, it, vi } from "vitest";
 import DeploymentMode from "@/partials/admin/deployments/DeploymentMode.vue";
 import { useSiteDetailsStore } from "@/store/siteDetailsStore";
 
+// The store's actions run for real (stubActions: false), so their PUT /site/details is answered here
+// with the payload it was sent, the hub's reply on success. Unmocked, each toggle or save sent a real
+// request to the test page's localhost:3000.
+const mockUpdateSiteDetails = vi.fn((_url: string, payload: unknown) => Promise.resolve(payload));
+
+vi.mock("@/services/site-service", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("@/services/site-service")>();
+
+    return {
+        ...actual,
+        updateSiteDetails: (url: string, payload: unknown) => mockUpdateSiteDetails(url, payload)
+    };
+});
+
 const confirmModalStub = {
     name: "AiConfirmModal",
     props: ["dialog", "submitting", "continueAction"],
@@ -93,6 +107,10 @@ describe("DeploymentMode", () => {
         // Dialog stays closed; the store action fires immediately with the inverted value.
         expect(modal.props("dialog")).toBe(false);
         expect(store.updateDeploymentMode).toHaveBeenCalledWith(false);
+        expect(mockUpdateSiteDetails).toHaveBeenCalledWith(
+            "/site/details",
+            expect.objectContaining({ deploymentMode: false })
+        );
     });
 
     it("AiConfirmModal close-modal flips confirmDialog back to false", async () => {

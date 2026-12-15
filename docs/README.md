@@ -27,7 +27,7 @@ Sphinx source for the FLIP documentation published on Read the Docs. The Python 
   `TERRAFORM_ADDRESSES` in the script in the same PR, then `make aws-diagram` refreshes the two committed
   copies the AWS README embeds.
 - Network access to `huggingface.co` and `*.hf.co`. The user-guide GIFs are not tracked in git (FLIP#1236).
-  `source/conf.py` fetches them from the public dataset `aicentreflip/docs-gifs` into the gitignored
+  `source/conf.py` fetches them from the public dataset `londonaicentre/docs-gifs` into the gitignored
   `source/assets/generated/gifs/` and verifies every file. The build fails if it cannot fetch them.
   - A normal build takes the newest recording.
   - A release build takes that release's own set (FLIP#1547).
@@ -63,7 +63,16 @@ FLIP_DOCS_SKIP_DIAGRAMS=1 FLIP_DOCS_SKIP_GIF_FETCH=1 make -C docs docs
 make -C docs test
 ```
 
-Runs the GIF fetcher, publisher and release-tagger suites.
+Runs the GIF fetcher, publisher and release-tagger suites, the `conf.py` hook tests, the rst↔spec wiring guard
+the GIF workflow's tests and the figures guard, then ruff over the docs scripts.
+
+## Figures
+
+Figures are FLIP-themed SVGs, never Mermaid blocks: in these docs and in every README. Each one is drawn by
+[`scripts/figures.py`](scripts/figures.py), which writes it to the path it is committed at. To add or change one, edit
+its function there, run `make figures`, look at the SVG, and commit it with the page or README that shows it;
+`make test` fails when a committed figure is out of date. The `no-mermaid` pre-commit hook refuses a Mermaid block.
+The details are in [`AGENTS.md`](AGENTS.md#figures).
 
 ## Documentation GIFs
 
@@ -74,12 +83,13 @@ run was 95% of a clone). Instead:
 
 - `.github/workflows/regenerate_docs_gifs.yml` runs on every push to `develop` that touches `flip-ui/src/**`,
   the Cypress docs harness (`flip-ui/test/cypress/docs/**`, `cypress.docs.config.ts`,
-  `scripts/videos-to-gifs.sh`) or the workflow itself, or by hand via *Run workflow*: its `record` job mints
+  `scripts/videos-to-gifs.sh`), `docs/scripts/live-recorded-gifs.txt` or the workflow itself, or by hand via
+  *Run workflow*: its `record` job mints
   the version `YYYYMMDDTHHMMSSZ-<sha7>`, records the demo specs under
   `flip-ui/test/cypress/docs/<category>/<name>.spec.ts` and converts each video to
   `docs/source/assets/generated/gifs/<category>/<name>.gif` with `ffmpeg`; its `publish` job — **`develop`
   only**; a dispatch from a branch records without publishing — publishes that directory to the public Hugging
-  Face dataset [`aicentreflip/docs-gifs`](https://huggingface.co/datasets/aicentreflip/docs-gifs) as **one
+  Face dataset [`londonaicentre/docs-gifs`](https://huggingface.co/datasets/londonaicentre/docs-gifs) as **one
   commit on its `main`** (`docs/scripts/publish_docs_gifs.py`) and checks it resolves anonymously. Nothing
   comes back to git and nothing needs approving (FLIP#1547).
 - The docs build (`make -C docs docs`, the docs CI job, ReadTheDocs) fetches at build time

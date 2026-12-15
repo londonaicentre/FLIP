@@ -116,7 +116,7 @@ TERRAFORM_ADDRESSES: dict[str, tuple[str, ...]] = {
     "RDS Proxy": ("aws_db_proxy.flip_db",),
     "RDS PostgreSQL": ("module.flip_db", "aws_db_subnet_group.flip_db_subnet_group"),
     "EFS": ("aws_efs_file_system.flip_fl",),
-    "SSM bastion": ("aws_instance.ec2_instance",),
+    "SSM bastion": ("aws_instance.ec2_instance", "aws_iam_role_policy.bastion_session"),
     "Cloud Map": ("aws_service_discovery_private_dns_namespace.flip_local",),
     # ---- regional services outside the VPC ----------------------------------------------------------
     "Cognito": ("module.cognito",),
@@ -127,7 +127,6 @@ TERRAFORM_ADDRESSES: dict[str, tuple[str, ...]] = {
         "aws_ssm_parameter.flip_model_files_uploads_bucket",
         "aws_ssm_parameter.flip_fl_results_bucket",
         "aws_ssm_parameter.flip_app_bundles_bucket",
-        "aws_ssm_parameter.ci_host_aws_public_key",
     ),
     "KMS": ("aws_kms_key.flip_app_key",),
     "Model files bucket": ("module.flip_model_files_uploads_bucket",),
@@ -268,7 +267,7 @@ def _draw_network(drawn: _Drawn) -> None:
             "Edge CloudFront + WAF", CloudFront, caption="Edge CloudFront + WAF\n(UI via cross-account OAC)"
         )
         relay_nlb = drawn.node("Web relay NLB", NLB, caption="Web relay NLB\n(CloudFront VPC origin)")
-        edge_nlb = drawn.node("Edge NLB", NLB, caption="Edge NLB (internet-facing)\nFL :8002 prod / :8003 stag")
+        edge_nlb = drawn.node("Edge NLB", NLB, caption="Edge NLB (internet-facing)\nFL :443 + :8002 prod / :8003 stag")
         with _cluster("Transit Gateway"):
             firewall = drawn.node("Network Firewall", NetworkFirewall, caption="Network Firewall\n(central)")
             tgw = drawn.node("Transit Gateway", TransitGateway, caption="Transit Gateway\n(attachment, both AZs)")
@@ -301,12 +300,12 @@ def _draw_network(drawn: _Drawn) -> None:
     trust_api >> Edge(label="poll tasks, heartbeat\nTRUST_API_KEY", style="dashed") >> edge_cloudfront
 
     # FL: TLS passes through both NLBs untouched to the FL server.
-    fl_client >> Edge(label="TLS :8002") >> edge_nlb
+    fl_client >> Edge(label="TLS :443 or :8002 prod\n:8003 stag") >> edge_nlb
     relay_nlb >> firewall
     edge_nlb >> firewall
     firewall >> tgw >> Edge(label=":443 web · :8002 FL") >> internal_nlb
     internal_nlb >> Edge(label=":443 → ecs-flip-api-lza") >> flip_api
-    internal_nlb >> Edge(label=":8002 → ecs-fl-server-lza\n(TLS pass-through)") >> fl_server
+    internal_nlb >> Edge(label=":8002 → ecs-fl-server-lza\n(-flwr-lza on Flower)\n(TLS pass-through)") >> fl_server
     zone - Edge(style="dotted", label="A → NLB IPs") - internal_nlb
     # Hub-internal control edges.
     fl_server >> Edge(label="logs, metrics, status\nper-job credential", style="dashed") >> flip_api

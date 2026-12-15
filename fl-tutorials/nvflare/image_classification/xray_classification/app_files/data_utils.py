@@ -26,10 +26,6 @@ class Lesion(BaseModel):
 class LesionDict(BaseModel):
     items: Sequence[Lesion]
 
-    def contains(self, element_value: str) -> bool:
-        """Check if a given string matches any lesion name."""
-        return any(item.lesion == element_value for item in self.items)
-
     def get_lesion_list(self) -> list[str]:
         """Return a list of all lesion names."""
         return [item.lesion for item in self.items]
@@ -71,11 +67,3 @@ def get_labels_from_radiology_row(
 def get_lesion_label(in_batch: dict, lesions: LesionDict) -> torch.Tensor:
     out_tensor = [in_batch[les.lesion] for les in sorted(lesions.items, key=lambda x: x.id)]
     return torch.stack(out_tensor, dim=1).float()
-
-
-def validate_lesions(in_lesions: list[str], lesions: LesionDict) -> list[str]:
-    """
-    Given a LesionsDict, verifies whether the the input lesions are valid and contained in LesionDict.
-    """
-
-    return [les for les in in_lesions if lesions.contains(les)]

@@ -17,7 +17,7 @@ Three things are produced from it, all under the gitignored `fl-tutorials/data/`
 ## What is published, and what is not
 
 **Only the OMOP tables and the metadata table they were built from go to Hugging Face**
-(`aicentreflip/trust-data`, `omop-csv/brain_mri_project/`, following the same layout as `pathology_project`). The
+(`londonaicentre/trust-data`, `omop-csv/brain_mri_project/`, following the same layout as `pathology_project`). The
 DICOM set is never re-hosted. It does not need to be: the converter is deterministic, so it regenerates byte-for-byte from the
 MSD tar on any machine. Every UID and identity is a pure function of the MSD case id
 (`../utils/dicom_writer.py`), and `convert-brain-mri-to-dicom METADATA_TABLE=…` converts exactly the
@@ -60,8 +60,8 @@ After publishing, `make -C trust seed-omop KIT=<CODE> PROJECTS=brain_mri_project
 To drive the platform end to end (cohort query → Orthanc → XNAT → dcm2niix), run the smoke test from the repo root. Use `query.sql` in this directory as the cohort and any FLARE app as the model files:
 
 ```bash
-make e2e_smoke MODEL_FILES_DIR=../fl-tutorials/nvflare/image_generation/brain_mri_ldm_stage1_autoencoder/app_files \
-  QUERY_FILE=../fl-tutorials/datasets/brain_mri/query.sql EXTRA_ARGS="--trusts GSTT --abort-midway --image-pull-timeout 3600"
+make e2e_smoke MODEL_FILES_DIR=fl-tutorials/nvflare/image_generation/brain_mri_ldm_stage1_autoencoder/app_files \
+  QUERY_FILE=fl-tutorials/datasets/brain_mri/query.sql EXTRA_ARGS="--trusts GSTT --abort-midway --image-pull-timeout 3600"
 ```
 
 Each pulled session ends with four scans, `scans/<1–4>-unknown/`, each carrying one `input_…nii.gz` in its

@@ -201,6 +201,17 @@ def test_ensure_user_and_role_skips_missing_user(mock_logger, mock_session, idp)
     mock_logger.warning.assert_called_once()
 
 
+@patch("flip_api.db.seed.main_users.logger")
+def test_a_missing_demo_user_is_noted_not_warned_of(mock_logger, mock_session, idp):
+    """The demo identities are optional: only create_demo_users.py makes them, so a fresh stack lacks them."""
+    idp.get_user.side_effect = UserNotFoundError("Not found")
+
+    ensure_user_and_role(idp, DEMO_ADMIN_EMAIL, RoleRef.ADMIN, mock_session, "Demo Admin", "Example Org")
+
+    mock_logger.warning.assert_not_called()
+    mock_logger.info.assert_called_once()
+
+
 def test_ensure_user_and_role_reraises_other_provider_errors(mock_session, idp):
     """Only ``UserNotFoundError`` is a skip; any other provider failure is the caller's to handle."""
     idp.get_user.side_effect = IdentityProviderError("identity-provider failure")
@@ -216,7 +227,7 @@ def test_ensure_user_and_role_reraises_other_provider_errors(mock_session, idp):
 def test_ensure_user_and_role_grants_role_when_missing(mock_session, idp):
     """First seeding of a provider user with no role → add the profile and the grant in one commit."""
     sub = uuid4()
-    idp.get_user.return_value = CognitoUser(id=sub, email="alex@example.com", is_disabled=False)  # type: ignore[call-arg]
+    idp.get_user.return_value = CognitoUser(id=sub, email="alex@example.com", is_disabled=False)
     mock_session.get.return_value = None
     mock_session.exec.return_value.first.return_value = None
 
@@ -239,7 +250,7 @@ def test_ensure_user_and_role_grants_role_when_missing(mock_session, idp):
 def test_ensure_user_and_role_is_idempotent_when_grant_already_exists(mock_session, idp):
     """Provider user exists and already has the role → no add, no commit."""
     sub = uuid4()
-    idp.get_user.return_value = CognitoUser(id=sub, email="alex@example.com", is_disabled=False)  # type: ignore[call-arg]
+    idp.get_user.return_value = CognitoUser(id=sub, email="alex@example.com", is_disabled=False)
     mock_session.exec.return_value.first.return_value = UserRole(user_id=sub, role_id=RoleRef.RESEARCHER.value)
 
     mock_session.get.return_value = UserProfile(user_id=sub, name="Alex Example", organisation="Example Org")
@@ -253,7 +264,7 @@ def test_ensure_user_and_role_is_idempotent_when_grant_already_exists(mock_sessi
 def test_ensure_user_and_role_does_not_regrant_a_removed_role(mock_session, idp):
     """The profile is already seeded and its role has since been removed → the removal stands on the next boot."""
     sub = uuid4()
-    idp.get_user.return_value = CognitoUser(id=sub, email="alex@example.com", is_disabled=False)  # type: ignore[call-arg]
+    idp.get_user.return_value = CognitoUser(id=sub, email="alex@example.com", is_disabled=False)
     mock_session.get.return_value = UserProfile(user_id=sub, name="Alex Example", organisation="Example Org")
     mock_session.exec.return_value.first.return_value = None
 
@@ -272,7 +283,7 @@ def test_ensure_user_and_role_updates_existing_profile_when_seed_fields_drift(mo
     existing UserRole row.
     """
     sub = uuid4()
-    idp.get_user.return_value = CognitoUser(id=sub, email="alex@example.com", is_disabled=False)  # type: ignore[call-arg]
+    idp.get_user.return_value = CognitoUser(id=sub, email="alex@example.com", is_disabled=False)
     existing_profile = UserProfile(user_id=sub, name="Stale Name", organisation="Old Org")
     mock_session.get.return_value = existing_profile
     mock_session.exec.return_value.first.return_value = UserRole(user_id=sub, role_id=RoleRef.RESEARCHER.value)

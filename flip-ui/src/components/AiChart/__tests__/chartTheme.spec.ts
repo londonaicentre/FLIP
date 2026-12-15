@@ -13,13 +13,58 @@
 
 import { describe, expect, it } from "vitest";
 
-import { CHART_SERIES_COLORS, chartChrome, chartToolbox, seriesStyle } from "@/components/AiChart/chartTheme";
+import { CHART_SERIES_COLORS,
+    chartChrome,
+    chartToolbox,
+    COHORT_TRUST_COLORS,
+    OTHER_TRUSTS_COLOR,
+    seriesStyle } from "@/components/AiChart/chartTheme";
 
 import tailwindConfig from "../../../../tailwind.config.js";
 
 const darkTokens = tailwindConfig.theme.extend.colors.dark;
 
+// WCAG relative luminance and contrast ratio.
+const luminance = (hex: string): number => {
+    const [r, g, b] = [1, 3, 5].map((i) => {
+        const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrast = (a: string, b: string): number => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+
+    return (hi + 0.05) / (lo + 0.05);
+};
+
 describe("chartTheme", () => {
+    it("gives the cohort charts eight deep trust colours per mode, amethyst first", () => {
+        expect(COHORT_TRUST_COLORS.light).toHaveLength(8);
+        expect(COHORT_TRUST_COLORS.dark).toHaveLength(8);
+        expect(new Set(COHORT_TRUST_COLORS.light).size).toBe(8);
+        expect(new Set(COHORT_TRUST_COLORS.dark).size).toBe(8);
+        expect(COHORT_TRUST_COLORS.light[0]).toBe("#7B3F99");
+    });
+
+    it("keeps every trust colour at 3:1 or more on its chart surface", () => {
+        for (const color of COHORT_TRUST_COLORS.light) {
+            expect(contrast(color, "#FFFFFF")).toBeGreaterThanOrEqual(3);
+        }
+        for (const color of COHORT_TRUST_COLORS.dark) {
+            expect(contrast(color, darkTokens.surface)).toBeGreaterThanOrEqual(3);
+        }
+    });
+
+    it("draws trusts past the eighth in a neutral grey, not a ninth hue", () => {
+        for (const color of Object.values(OTHER_TRUSTS_COLOR)) {
+            const [r, g, b] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
+            expect(Math.max(r, g, b) - Math.min(r, g, b)).toBeLessThan(40);
+        }
+    });
+
     it("provides eight brand-anchored series slots per mode", () => {
         expect(CHART_SERIES_COLORS.light).toHaveLength(8);
         expect(CHART_SERIES_COLORS.dark).toHaveLength(8);
@@ -65,11 +110,11 @@ describe("chartTheme", () => {
         expect(dark.axisLine).toBe(darkTokens["border-strong"]);
         expect(light.axisLabel).toBe("#6B7280"); // gray-500 — 4.8:1 on white
 
-        // The off-token fills/inks Lighthouse + dark-mode review flagged must not resurface.
-        const legacyHexes = ["#111827", "#282A36", "#4A5462", "#ccc"];
+        // Chart chrome comes from the design tokens: these off-token fills/inks must not appear.
+        const offTokenHexes = ["#111827", "#282A36", "#4A5462", "#ccc"];
         for (const chrome of [light, dark]) {
             for (const value of Object.values(chrome)) {
-                expect(legacyHexes).not.toContain(value);
+                expect(offTokenHexes).not.toContain(value);
             }
         }
     });

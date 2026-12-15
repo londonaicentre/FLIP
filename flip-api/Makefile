@@ -36,13 +36,13 @@ service_name = flip-api
 lint_command = uv run ruff check . --fix
 test_args = --tb=short --disable-warnings --cov=src/ --cov-report=term-missing
 test_coverage_html_command = uv run pytest $(test_args) --cov-report=html --cov-report=xml:coverage.xml
-test_coverage_html_command_unit = uv run pytest ./tests/unit ./tests/step_functions_services $(test_args) --cov-report=html:htmlcov-unit --cov-report=xml:coverage-unit.xml
+test_coverage_html_command_unit = uv run pytest ./tests/unit $(test_args) --cov-report=html:htmlcov-unit --cov-report=xml:coverage-unit.xml
 test_coverage_html_command_integration = uv run pytest ./tests/integration $(test_args) --cov-report=html:htmlcov-integration --cov-report=xml:coverage-integration.xml
 # -p is explicit rather than inherited: compose would otherwise derive the project from the
 # directory of the first -f file (always deploy/), pinning every instance to `deploy` and, on
 # a second stack, running these targets — including the alembic ones that write into the
 # bind-mounted source tree — against the default stack's containers (FLIP#957).
-docker_command = DEBUG=$(DEBUG) docker compose -p $(COMPOSE_PROJECT) --project-directory ../deploy -f ../deploy/compose/compose.development.yml
+docker_command = docker compose -p $(COMPOSE_PROJECT) --project-directory ../deploy -f ../deploy/compose/compose.development.yml
 run_clean = run --rm --remove-orphans
 mypy_command = uv run mypy . --ignore-missing-imports
 
@@ -63,12 +63,11 @@ down: ## Stop flip-api and flip-db
 	$(docker_command) down --remove-orphans flip-db
 shell: ## A shell in a fresh flip-api container
 	$(docker_command) $(run_clean) $(service_name) /bin/bash
-lint: ## Ruff, in the flip-api container
-	$(docker_command) $(run_clean) $(service_name) $(lint_command)
-mypy: ## Mypy, in the flip-api container
-	$(docker_command) $(run_clean) $(service_name) $(mypy_command)
-test: ## Ruff in the flip-api container, then mypy and every test on this host (HTML coverage)
-	$(docker_command) $(run_clean) $(service_name) $(lint_command) && $(mypy_command) && $(test_coverage_html_command)
+# Ruff, mypy and pytest run from this host's venv: no image carries the dev group (FLIP#2276).
+lint: local_lint ## make local_lint
+mypy: local_mypy ## make local_mypy
+test: ## Ruff, mypy, then every test, on this host (HTML coverage)
+	$(lint_command) && $(mypy_command) && $(test_coverage_html_command)
 local_lint: ## Ruff, on this host
 	$(lint_command)
 local_mypy: ## Mypy, on this host
@@ -85,12 +84,8 @@ integration_test: ## Ruff, mypy, then the integration tests (a throwaway Postgre
 build: ## Build the flip-api image
 	$(docker_command) build $(service_name)
 restart: down up ## make down, then make up
-# docker compose restart takes no --remove-orphans and applies no new env: the root target recreates the
-# container with DEBUG=true.
-debug: ## Restart flip-api in debug mode (port 5678): make debug SERVICE=flip-api from the root
-	$(MAKE) -C .. debug SERVICE=$(service_name)
 # --- Database migrations (Alembic) ---
-# Run inside the flip-api service container (same pattern as lint/test). The
+# Run inside the flip-api service container, from its runtime packages. The
 # entrypoint already runs `alembic upgrade head` at boot; these are for manual
 # use. `migration` autogenerates a revision by diffing the models against the
 # live flip-db and writes it to src/flip_api/db/migrations/versions/ via the
@@ -106,12 +101,12 @@ migration_history: ## alembic history
 	$(docker_command) $(run_clean) $(service_name) uv run alembic history
 migration_current: ## alembic current
 	$(docker_command) $(run_clean) $(service_name) uv run alembic current
-create_testing_projects: ## Create the debugging projects in the local database
-	@echo "🔢 Creating projects for debugging..."
-	env DB_HOST=localhost uv run python -m tests.debug_prelaunch_task
-delete_testing_projects: ## Remove the debugging projects
-	@echo "🔢 Removing projects created for debugging..."
-	env DB_HOST=localhost uv run python -m tests.debug_post_debug_task
+create_testing_projects: ## Create the testing projects in the local database
+	@echo "🔢 Creating projects for manual testing..."
+	env DB_HOST=localhost uv run python -m tests.create_testing_projects
+delete_testing_projects: ## Remove the testing projects
+	@echo "🔢 Removing the projects created for manual testing..."
+	env DB_HOST=localhost uv run python -m tests.delete_testing_projects
 # Curated radiology catalogue in honest lifecycle states so a fresh platform
 # doesn't look empty. Cleanup: EXTRA_ARGS="--cleanup".
 seed_demo_projects: ## Seed the demo radiology catalogue (EXTRA_ARGS="--cleanup" removes it)
@@ -197,21 +192,21 @@ capture_demo_project: ## Capture a project as public-demo fixtures: EXTRA_ARGS="
 #
 # Every trust needs enriching, not just one: each trust's XNAT holds only its own studies, so a
 # trust left without labels takes the whole run down at that guard. SPLEEN_XNAT_URLS is the roster
-# the uploader visits in a single invocation — it defaults to the two dev trusts (GSTT :8105,
-# KCH :8107 — the XNAT_WEB_PORT of each, not XNAT_PORT, which is the DICOM SCP receiver since the
-# FLIP#993 port split; IPv4 literals because "localhost" can resolve to ::1, which the swarm-published
-# XNAT ports do not answer on). Override it for any other roster, or blank it to fall back to a
-# single XNAT_HOST.
+# the uploader visits in a single invocation — it defaults to the two dev trusts (GSTT :18105,
+# KCH :18107 — xnat-web's plain-HTTP port on the host's loopback, each XNAT_WEB_PORT + 10000; the web
+# port itself is HTTPS under the trust's own CA, FLIP#2524; IPv4 literals because the loopback port is
+# bound to 127.0.0.1 only and "localhost" can resolve to ::1). Override it for any other roster, or
+# blank it to fall back to a single XNAT_HOST.
 #
 # Prereqs: the MSD labels downloaded locally (`make -C fl-tutorials download-spleen-data
 # NUM_CASES=41`) and XNAT credentials in the environment (XNAT_USER / XNAT_PASS, or XNAT_HOST too
 # when not using SPLEEN_XNAT_URLS). The accession-to-case mapping is fetched at run time from the
-# public aicentreflip/trust-data dataset, so no private repo is required (FLIP#776).
+# public londonaicentre/trust-data dataset, so no private repo is required (FLIP#776).
 # Absolute paths: the command runs with cwd=SPLEEN_ENRICHMENT_CWD (the shared dataset-tooling
 # dir, two levels below the repo root), so relative paths written from flip-api/ would not
 # resolve there.
 SPLEEN_ENRICHMENT_CWD := ../fl-tutorials/datasets/spleen
-SPLEEN_XNAT_URLS ?= http://127.0.0.1:8105 http://127.0.0.1:8107
+SPLEEN_XNAT_URLS ?= http://127.0.0.1:18105 http://127.0.0.1:18107
 # The MSD build by default whichever backend's app is uploaded: enrichment is
 # backend-agnostic, and only the MSD download can reach all 41 mapped cases.
 SPLEEN_LABELS_DIR ?= $(abspath ../fl-tutorials/data/spleen/images)
@@ -232,13 +227,30 @@ e2e_smoke_spleen: e2e_smoke ## The smoke on the spleen segmentation tutorial
 
 # Spleen-segmentation evaluation variant of e2e_smoke_spleen: same cohort query
 # and same data-enrichment step, but uploads the evaluation tutorial's app dir
-# instead of the training one. That dir must hold the pre-trained model.pt
+# instead of the training one. That dir must hold the pre-trained model.safetensors
 # (the tutorial's `make download-checkpoints`) -- the e2e smoke uploads it as
 # part of the model files, and the evaluation server loads it at submit time.
 e2e_smoke_spleen_evaluation: MODEL_FILES_DIR := $(if $(filter flower,$(FL_BACKEND)),$(SPLEEN_EVAL_FLOWER_DIR)/app,$(SPLEEN_EVAL_NVFLARE_DIR)/app_files)
 e2e_smoke_spleen_evaluation: QUERY_FILE := $(SPLEEN_QUERY_FILE)
 e2e_smoke_spleen_evaluation: ENRICHMENT_ARGS := $(SPLEEN_ENRICHMENT_ARGS)
 e2e_smoke_spleen_evaluation: e2e_smoke ## The smoke on the spleen evaluation tutorial
+
+# TotalSegmentator inference on the spleen cohort's CTs: the same cohort query, no labels to upload,
+# and no checkpoint to stage (the model is in the FLARE client image). FLARE only: there is no Flower
+# `inference` template.
+#
+# The enrichment hook holds the wait for XNAT's DICOM-to-NIfTI conversion instead. The image pull
+# counts a study before XNAT has converted it, and the app skips a study with no NIfTI, so without the
+# wait the job passes on whatever part of the cohort was converted when it started (4 of 41 studies in
+# one run, FLIP#1945). The spleen smokes need no such wait: their label upload fails on an unconverted
+# scan. Same roster and credentials as theirs (SPLEEN_XNAT_URLS, XNAT_USER / XNAT_PASS).
+TOTALSEG_INFERENCE_NVFLARE_DIR := ../fl-tutorials/nvflare/image_inference/totalsegmentator_inference
+TOTALSEG_CONVERSION_TIMEOUT ?= 1800
+TOTALSEG_CONVERSION_WAIT_CMD := uv run python -m tests.xnat_nifti_wait --flip-project-id $$FLIP_PROJECT_ID --timeout $(TOTALSEG_CONVERSION_TIMEOUT) $(foreach url,$(SPLEEN_XNAT_URLS),--xnat-url $(url))
+e2e_smoke_totalsegmentator_inference: MODEL_FILES_DIR := $(TOTALSEG_INFERENCE_NVFLARE_DIR)/app_files
+e2e_smoke_totalsegmentator_inference: QUERY_FILE := $(SPLEEN_NVFLARE_DIR)/query.sql
+e2e_smoke_totalsegmentator_inference: ENRICHMENT_ARGS := --data-enrichment-cwd . --data-enrichment-cmd '$(TOTALSEG_CONVERSION_WAIT_CMD)'
+e2e_smoke_totalsegmentator_inference: e2e_smoke
 
 # EHR risk-prediction (tabular-only) variant of e2e_smoke: the tutorial matching FL_BACKEND,
 # created with has_imaging=false so the hub skips the imaging stage and the smoke skips the
@@ -294,7 +306,9 @@ generate-flower-hub-secrets: ## Mint the Flower hub secrets into ENV_FILE (FORCE
 	uv run python -m flip_api.scripts.generate_flower_hub_secrets $(if $(ENV_FILE),--env-file $(ENV_FILE)) $(if $(FORCE),--force)
 generate-keycloak-secrets: ## Mint the dev Keycloak secrets into ENV_FILE (FORCE=1 rotates)
 	uv run python -m flip_api.scripts.generate_keycloak_secrets $(if $(ENV_FILE),--env-file $(ENV_FILE)) $(if $(FORCE),--force)
-generate-xnat-credentials: ## Mint the XNAT stack passwords into ENV_FILE (FORCE=1 rotates)
+generate-dev-secrets: ## Fill the dev hub's POSTGRES_PASSWORD, AES_KEY_BASE64 and ADMIN_USER_PASSWORD placeholders in ENV_FILE
+	uv run python -m flip_api.scripts.generate_dev_secrets $(if $(ENV_FILE),--env-file $(ENV_FILE))
+generate-xnat-credentials: ## Mint the XNAT passwords into ENV_FILE (FORCE=1 rotates the stack ones)
 	uv run python -m flip_api.scripts.generate_xnat_credentials $(if $(ENV_FILE),--env-file $(ENV_FILE)) $(if $(FORCE),--force)
 
 help: ## List this Makefile's described targets

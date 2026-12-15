@@ -37,8 +37,8 @@ The `flip_trust_seed` role seeds the OMOP and Orthanc stores. Since FLIP#1187 th
 from the canonical dataset by the one procedure in `trust/seed_trust.sh`: on-prem at `make -C trust up-trust`
 (`ensure-seeded`), on an EC2 node by `flip_trust_seed` in `aws-ec2-host.yml` (it runs the procedure in
 throwaway containers against the stopped stack; guards `../tests/test_trust_seed_*.py`
-assert over the role's tasks). Tags on the EC2 play are `flkit`, `data`, `seed`, `omop`, `omop-vocab`,
-`bastion` — play-level tags reach every task a role brings in, and the two image-dir tasks inside
+assert over the role's tasks). Tags on the EC2 play are `flkit`, `data`, `seed`, `omop`, `omop-vocab`
+— play-level tags reach every task a role brings in, and the two image-dir tasks inside
 `flip_trust_dirs` carry `flkit` themselves so a re-stage lays them down again.
 
 Role lookup: every play finds `./roles` beside itself. Galaxy-style `namespace.role` dirs here are
@@ -55,7 +55,7 @@ gitignored, and the test walker skips them.
 
 **Defaults you may override:**
 
-- `flip_owner` / `flip_group`: default `ubuntu` in four roles. Set them at play level for any other login user (the Azure play does).
+- `flip_owner` / `flip_group`: default `ubuntu` in three roles. Set them at play level for any other login user (the Azure play does).
 - `flip_dir`: default `/opt/flip`. It roots every host path in `flip_trust_dirs`, `flip_fl_kit` and `flip_observability_config`, so one play-level value moves them all. If you change it, the kit file's `FL_KIT_DIR`, `OBSERVABILITY_CONFIG_DIR` and `BASE_IMAGES_DOWNLOAD_DIR` must follow.
 
 Guards over this tree (all static, no host needed): `../tests/test_onprem_playbook.py` walks the

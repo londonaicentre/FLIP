@@ -14,6 +14,7 @@ import hashlib
 from collections import defaultdict
 from enum import StrEnum
 from typing import Any
+from urllib.parse import quote
 
 import boto3
 from boto3.exceptions import S3UploadFailedError
@@ -89,6 +90,15 @@ def parse_s3_path(s3_path: str) -> tuple[str, str]:
 def hash_s3_key(key: str) -> str:
     """SHA-256 prefix of an S3 key, suitable for log correlation without leaking the key itself."""
     return hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+
+
+def attachment_disposition(file_name: str) -> str:
+    """``Content-Disposition`` that makes the browser save a presigned GET as ``file_name``.
+
+    A presigned URL is cross-origin, so the browser ignores an ``<a download>`` attribute on it and
+    renders inline anything it can; S3 sending this header is what forces the save.
+    """
+    return f"attachment; filename=\"{file_name}\"; filename*=UTF-8''{quote(file_name)}"
 
 
 class S3Client:

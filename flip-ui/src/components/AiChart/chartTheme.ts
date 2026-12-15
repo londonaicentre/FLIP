@@ -20,14 +20,33 @@
  * chosen by maximising the minimum adjacent colour-vision-deficiency distance
  * (min adjacent deltaE 37.7 light / 35.9 dark under protan/deutan simulation,
  * target >= 12) and validated against the real chart surfaces (white /
- * dark-surface, then #0E0B13, now #141417, where every dark slot is still
- * >= 3.59:1) for OKLCH lightness band, chroma floor and contrast.
+ * dark-surface #141417, where every dark slot is >= 3.59:1) for OKLCH
+ * lightness band, chroma floor and contrast.
  * Light-mode aqua/yellow/magenta sit below 3:1 on white by design — the
  * legend, axis tooltip and "View Data" table are the mitigation.
  */
 export const CHART_SERIES_COLORS = {
     light: ["#9452A8", "#1baf7a", "#eda100", "#e34948", "#2a78d6", "#008300", "#e87ba4", "#eb6834"],
     dark: ["#A873BB", "#199e70", "#c98500", "#e66767", "#3987e5", "#008300", "#d55181", "#d95926"]
+} as const;
+
+/**
+ * One deep colour per trust in the cohort results charts, where trusts are segments of a stacked bar.
+ * Slot 1 is the AI Centre amethyst. The order keeps colours one and two slots apart distinct under protan and
+ * deutan simulation (deltaE >= 8.7 adjacent, >= 8 two apart, light; >= 8.3 dark), so unticking a trust still leaves
+ * distinct neighbours; colours further apart are told apart by the gap between segments and the tooltip. Every slot
+ * is inside the OKLCH lightness band and above the chroma floor, and >= 3:1 on white (light) or #141417 (dark).
+ */
+export const COHORT_TRUST_COLORS = {
+    // Amethyst, moss, rose, periwinkle, amber, teal, sapphire, copper.
+    light: ["#7B3F99", "#5B7F22", "#C0588C", "#5E6AD2", "#B7791F", "#00826F", "#2F5DA8", "#B0562A"],
+    dark: ["#A96CC9", "#7EA44A", "#DF74A8", "#8392FF", "#CE8E3A", "#10AA92", "#6091E0", "#D87A4F"]
+} as const;
+
+/** The one segment that holds every trust past the eighth: a neutral, so it never reads as a ninth trust. */
+export const OTHER_TRUSTS_COLOR = {
+    light: "#9CA3AF", // gray-400
+    dark: "#6B7280" // gray-500
 } as const;
 
 export interface ISeriesStyle {

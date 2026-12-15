@@ -48,7 +48,7 @@ make sync-trust-kit KIT=<CODE> HUB=<env>
 
 # Cluster side (trust operator)
 python3 trust/deploy/helm/scripts/generate_values.py \
-  --env-file trust/.env.<CODE>.<env> --output-dir trust/deploy/helm
+  --env-file trust/.env.<CODE>.<env> --output-dir build --secrets-file trust/deploy/helm/values-secrets.yaml
 make -C trust/deploy/helm stage-kit KIT=<CODE> HUB=<env> KIT_SRC=<slot kit dir> KUBE_CONTEXT=<ctx>
 make -C trust/deploy/helm stage-vocab KIT=<CODE> HUB=<env> VOCAB_DIR=<vocabulary folder> KUBE_CONTEXT=<ctx>  # "OMOP core vocabulary"
 make -C trust/deploy/helm deploy-trust-k8s KIT=<CODE> HUB=<env>
@@ -141,9 +141,9 @@ images that exist.
   will not run the pod (the image out of reach, an admission policy) gets the same steps printed as one command
   to run as root on the node (FLIP#1477). Under Pod Security `baseline` the chart's own hostPath mounts are refused
   too, so use the kit Secret there. `stage-vocab` goes the same way.
-- **`undeploy`** (aliases `down`, `undeploy-trust-k8s`) asks for a typed `yes` (`YES=1` skips it), then is `helm uninstall`. Every standalone PVC in the
+- **`undeploy`** (aliases `down`, `undeploy-trust-k8s`) refuses a release recorded in both Helm stores, asks for a typed `yes` (`YES=1` skips it), then is `helm uninstall`. Every standalone PVC in the
   chart has no `helm.sh/resource-policy: keep`, so uninstall deletes them (orthanc, xnat-web,
-  data-access-api's cohort snapshots, grafana, shared images); only StatefulSet `volumeClaimTemplates`
+  data-access-api's cohort snapshots, grafana, shared images, MONAI Label's models); only StatefulSet `volumeClaimTemplates`
   (`omop-db`, `xnat-db`, `loki`) survive.
 
 ### Secret field ownership under Helm 4 (server-side apply)
@@ -165,8 +165,8 @@ revision instead of overwriting live trust credentials — so the chart tooling 
 disagreement rather than silencing it: `sync-kit` and `patch-kit-secrets` realign the
 matching `values-secrets.yaml` slots with exactly what they patched, which makes helm's
 apply a no-op on those fields. Nothing else in the file is touched (the hand-filled XNAT /
-Orthanc slots, the comments and the `0600` mode all survive), and the kit remains the single
-source of truth for the per-trust keys.
+Orthanc slots and the comments survive), a file it rewrites is left `0600` whatever its mode
+was, and the kit remains the single source of truth for the per-trust keys.
 
 The realign is **verified by parsing, not by matching lines**: after the in-place edit the
 result is `yaml.safe_load`ed and compared with the values just patched, and a key that
@@ -246,8 +246,8 @@ from `dicom.log` and the container log alike. See
 | `imagePullSecrets` | `[]` | Registry credentials for private images |
 | `namespace.create` | `false` | Whether the chart creates the namespace (with the `podSecurity.*` labels). `make deploy` creates it with kubectl instead, without those labels |
 | `namespace.name` | `""` | Namespace name (defaults to release namespace) |
-| `trustData.version` | `20261125` | Mock trust-data version — a git tag on the Hugging Face dataset the trust-seed hook fetches at. One value for both stores |
-| `trustData.hfRepo` | `aicentreflip/trust-data` | The dataset the seed fetches from |
+| `trustData.version` | `20261214` | Mock trust-data version — a git tag on the Hugging Face dataset the trust-seed hook fetches at. One value for both stores |
+| `trustData.hfRepo` | `londonaicentre/trust-data` | The dataset the seed fetches from |
 | `trustData.seed.enabled` | `true` | Run the `trust-seed` post-install/post-upgrade hook (FLIP#1187): this trust's slice of `projects` into omop-db and, with `orthanc` on, Orthanc — each only while it is empty (no imaging row, no study; FLIP#2111), so an upgrade of a seeded trust loads nothing. `sync-kit` sets it `false` from the kit's `TRUST_DATA_SEED=false`, for a trust with real data (FLIP#1687), and any Makefile render or deploy naming that `KIT` passes `--set trustData.seed.enabled=false` |
 | `trustData.seed.reseed` | `false` | Seed a store that already holds data, Orthanc clearing the listed projects first. Leave it off: `make reseed KIT=<CODE> HUB=<env>` sets it for one run of the seed Job, how a seeded trust moves to a new `trustData.version` |
 | `trustData.seed.omop` / `.orthanc` | `true` / `false` | Which stores to seed. Orthanc is off by default: ~2 GB of DICOM per trust, posted over REST (minutes, once) |
@@ -387,7 +387,7 @@ from your overrides; a plugin version now changes only with the image (`trust/xn
 | ----------- | --------- | ------------- |
 | `secrets.create` | `false` | Whether the chart creates a Secret resource |
 | `secrets.existingName` | `flip-trust-secrets` | Name of existing Secret |
-| `secrets.data.*` | `""` | Secret key-value pairs (base64 encoded) |
+| `secrets.data.*` | `""` | Secret key-value pairs, as plain text (`templates/secrets.yaml` base64-encodes them) |
 
 ### Trust governance policy (FLIP#1259)
 
@@ -482,7 +482,7 @@ Available services:
 | `orthanc` | DICOM PACS server | Yes |
 | `xnat.web` | XNAT Tomcat web application | Yes |
 | `xnat.db` | XNAT PostgreSQL database | Yes |
-| `xnat.nginx` | XNAT reverse proxy | No |
+| `webProxy` | HTTPS proxy for the web UIs: XNAT, Orthanc, MONAI Label | Yes (the generated CA) |
 | `observability.loki` | Log aggregation | Yes |
 | `observability.alloy` | Log collection agent | No (DaemonSet) |
 | `observability.grafana` | Metrics dashboard | Yes |
@@ -495,9 +495,15 @@ Off by default — needs an NVIDIA GPU node and a ~10.4 GB image. Enable with:
 ```yaml
 monailabel:
   enabled: true
-  publicUrl: "http://<node-ip>:30030"   # REQUIRED: the clinician's BROWSER calls this —
-                                        # XNAT stores it and never proxies it
-  allowedIngressCIDRs: ["10.0.0.0/8"]   # REQUIRED with networkPolicies.enabled: who may reach it
+  publicUrl: "https://<node-ip>:30445"  # REQUIRED: web-proxy's address for it, as the clinician's
+                                        # BROWSER reaches it; XNAT stores it and never proxies it
+webProxy:
+  tls:
+    hostnames: ["<node-ip>"]            # the certificate must name the address in publicUrl
+  listeners:
+    monailabel:
+      service: {type: NodePort, nodePort: 30445}
+      allowedCIDRs: ["10.0.0.0/8"]      # who may reach it
 ```
 
 Chart-specific notes (the full operational guide, including the stock-viewer quirks, is
@@ -506,19 +512,14 @@ Chart-specific notes (the full operational guide, including the stock-viewer qui
 - Reads DICOM straight off xnat-web's archive PVC (read-only `archive` subPath). With the
   default `ReadWriteOnce` storage the pod is pinned to xnat-web's node
   (`coScheduleWithXnat: true`); only set it `false` on an RWX storage class.
-- Exposed as a `NodePort` (default `30030`) so the browser can reach it. When
-  `service.allowExternalIngress` and `networkPolicies.enabled` are set, a NetworkPolicy opens
-  the **pod** port (`monailabel.port`, default `8030`) through the namespace's default-deny
-  ingress — NodePort traffic is DNAT'd to the pod port before policy evaluation, so that is
-  the port the rule names, not `30030`.
-- **`monailabel.allowedIngressCIDRs` scopes that policy, and the render fails while it is
-  empty.** The API behind it is unauthenticated (`monailabel.authEnable` is upstream's own
-  switch and needs an OAuth realm FLIP does not run) and holds the XNAT service-account
-  credentials, so the chart does not open it to every source by default. List the subnets
-  your clinicians browse from, e.g. `["10.0.0.0/8"]`; `["0.0.0.0/0"]` opens it to every
-  source as a written decision.
+- Its Service stays `ClusterIP`: browsers reach it only through web-proxy's `monailabel` listener,
+  over HTTPS (see [Opening the trust web UIs](#opening-the-trust-web-uis)). The OHIF viewer is served
+  over HTTPS, so a plain-`http://` `publicUrl` is blocked by the browser as mixed content.
+- The API is unauthenticated (`monailabel.authEnable` is upstream's own switch and needs an OAuth
+  realm FLIP does not run) and holds the XNAT service-account credentials, so the listener's
+  `allowedCIDRs` is required once it is exposed: list the subnets your clinicians browse from.
 - Pretrained weights (incl. the ~900 MB SAM checkpoint) persist in the
-  `<release>-monailabel-models` PVC; first start on a cold volume takes minutes (the startup
+  `<release>-flip-trust-monailabel-models` PVC; first start on a cold volume takes minutes (the startup
   probe allows 30).
 - The chart's XNAT image already carries the `ohif-viewer` plugin, as every FLIP XNAT does, so
   there is no extra plugin step.
@@ -526,12 +527,11 @@ Chart-specific notes (the full operational guide, including the stock-viewer qui
   that turns saved DICOM-SEG assessors into the NIfTI that FL training consumes
   (`trust/xnat/xnat/config/configure-export-mask.sh`, run from `xnat-configure`); the chart's
   `xnat-init-job` has no equivalent. So on Kubernetes the annotation UI works but masks are
-  not auto-converted — the inverse of the compose trust, which has the converter and excludes
-  the viewer.
+  not auto-converted, unlike the compose trust, which has both the viewer and the converter.
 
 ### External Service Override
 
-Stateful services (`omopDb`, `orthanc`, `xnat`) support external overrides:
+The stateful services `omopDb` and `orthanc` support external overrides (`xnat` has no `external` block):
 
 ```yaml
 omopDb:
@@ -575,8 +575,11 @@ On every `helm upgrade` the `xnat-init` job creates or updates each listed PACS 
 availability schedule, flags only the default one as DQR's default, and removes a registration that is neither.
 Nothing is retrieved from an additional PACS; trust-api pings it and reports it in the trust's health snapshot as
 `dicom-<XNAT id>`. To change the trust's source, exchange an entry's values with the `pacs.*` ones: both
-registrations keep their XNAT ids and only the default flag moves. An entry cannot set `default`, and a repeated
-name, or AE title with host and port, fails the job before XNAT is changed.
+registrations keep their XNAT ids and the default flag moves. A label left in place moves to the other registration:
+`pacs.label` labels whichever registration is the default, and an entry's label the one the entry describes. An entry
+cannot set `default`, and a repeated name, label, or AE title with host and port, or a label over 100 characters,
+fails the job before XNAT is changed. XNAT keeps one PACS per label, so labels must also differ from `pacs.label`; an
+entry without one is labelled with its name.
 
 Each additional PACS outside the cluster needs its query/retrieve port in
 `networkPolicies.allowedEgressCIDRsWithPorts`. The render-time checks (egress rule, DICOM Service, ingress CIDR)
@@ -700,7 +703,7 @@ so the empty answer would otherwise be replayed. Later `helm upgrade`s do not
 undo the loaded vocabulary.
 
 **The same route loads the Synthea EHR slice** that the EHR risk-prediction
-tutorial needs (`trust/omop-db/README.md`, "The Synthea EHR cohort"). The
+tutorial needs (`trust/omop-db/README.md`, "Tutorial cohorts: Synthea EHR and ADNI"). The
 tutorial READMEs give only the compose form, `OMOP_DB_PORT=<host port>`, which
 assumes a published port a cluster trust does not have. The loader reads the
 same `OMOP_DB_HOST` / `OMOP_POSTGRES_*` settings as above, but pass them as
@@ -816,8 +819,8 @@ flClient:
 ```
 
 What the chart adds: a Role and RoleBinding for the launcher (job pods, their events, and the Secrets it
-mounts into them), a `<release>-fl-client-<net>-parent` Service that job pods connect back through, and the
-job pod template (ConfigMap `<release>-fl-job-pod-<net>`): the client's env and trust-internal key,
+mounts into them), a `<release>-flip-trust-fl-client-<net>-parent` Service that job pods connect back through, and the
+job pod template (ConfigMap `<release>-flip-trust-fl-job-pod-<net>`): the client's env and its derived fl-client key,
 `/dev/shm` and the FL server's host aliases, since a job pod talks to the FL server itself. At start the
 client runs `python -m flip.nvflare.k8s_job_mode`, which switches the kit's launcher and declares the GPU
 pool. Each job runs in the fl-client image.
@@ -833,7 +836,7 @@ it. Any other project's job, and any job while imaging-api cannot answer, mounts
 download routes that serve only the approved cohort. The template itself mounts no images,
 so a job from a hub that predates studies, which lands in the default study, streams its studies.
 
-`make sync-project-studies` still writes the operator's study file (the ConfigMap `<release>-fl-studies-<net>`,
+`make sync-project-studies` still writes the operator's study file (the ConfigMap `<release>-flip-trust-fl-studies-<net>`,
 which the chart mounts but never creates), but a project's job does not use it.
 
 Prerequisites and trade-offs:
@@ -974,7 +977,7 @@ model:
 - Allow intra-namespace communication, except from the pods that run training code (the FL client and NVFLARE
   job pods, labelled `flip/fl-workload`): those reach only imaging-api and data-access-api, and a job pod also its
   own net's parent on the `fl-parent` port. The rule filters by source, so other trust pods can still reach them
-- Allow egress to DNS (port 53) and HTTPS (port 443)
+- Allow egress to DNS (port 53), HTTP (port 80) and HTTPS (port 443) (`networkPolicies.allowedEgressPorts`)
 - Allow custom egress CIDRs via `networkPolicies.allowedEgressCIDRs`
 
 ```yaml
@@ -1005,15 +1008,16 @@ not deploy. `sync-kit` patches the per-trust keys on top without touching the ot
 | Secret Key | Used By | Description |
 | ----------- | --------- | ------------- |
 | `aes-key-base64` | trust-api, imaging-api, data-access-api | AES-256 encryption key (base64) |
-| `trust-api-key` | trust-api | API key for hub authentication |
-| `trust-internal-service-key-header` | trust-api, imaging-api, data-access-api | Header name for trust-internal auth |
+| `trust-api-key` | trust-api, upgrade-agent | API key for hub authentication |
+| `trust-internal-service-key-header` | trust-api, imaging-api, data-access-api, fl-client (and NVFLARE job pods) | Header name for trust-internal auth |
 | `trust-internal-service-key` | trust-api, imaging-api, data-access-api | Secret key for trust-internal auth |
+| `trust-fl-client-key` | fl-client (and NVFLARE job pods) | Not set by hand: the chart renders it as the hex SHA-256 of `flip-fl-client:<trust-internal-service-key>`, and `sync-kit` patches it with a rotated key. The fl-client runs researcher code, so this is its only trust-internal credential and opens only the job's routes. A Secret kept outside the release (an operator's `secrets.existingName`, or an `AUTO_UPGRADE` trust's) must carry it **before** the first upgrade to a chart that reads it. The chart checks such a Secret in a pre-install and pre-upgrade hook (`fl-client-key-check`) and refuses the release when the entry is missing or not derived from the current key, so the trust stays on what it runs; the hook Job's log names the fix: run `make apply-trust-secret KIT=<CODE> HUB=<env>` from the new checkout first (an older chart ignores the extra entry), or add the entry to your own Secret |
 | `omop-postgres-password` | omop-db | PostgreSQL password |
-| `data-access-postgres-password` | data-access-api | Data reader DB password |
-| `orthanc-registered-users` | orthanc | Orthanc registered users, JSON user map e.g. `{"admin": "<password>"}`. Required when `orthanc.enabled` — the env ref is non-optional (asserted on every chart render by the `Helm Template` CI job) and the image refuses to start without users (FLIP-PT-091). Populated by `scripts/generate_values.py` from `ORTHANC_REGISTERED_USERS`, else from the kit's `ORTHANC_USERNAME` / `ORTHANC_PASSWORD` |
+| `data-access-postgres-password` | data-access-api, omop-db | Data reader DB password |
+| `orthanc-registered-users` | orthanc, trust-seed | Orthanc registered users, JSON user map e.g. `{"admin": "<password>"}`. Required when `orthanc.enabled` — the env ref is non-optional (asserted on every chart render by the `Helm Template` CI job) and the image refuses to start without users (FLIP-PT-091). Populated by `scripts/generate_values.py` from `ORTHANC_REGISTERED_USERS`, else from the kit's `ORTHANC_USERNAME` / `ORTHANC_PASSWORD` |
 | `xnat-admin-password` | xnat-web, xnat-init | The password of FLIP's XNAT administrator, from the kit's `XNAT_ADMIN_PASSWORD` (see [XNAT administrator](#xnat-administrator)) |
-| `xnat-service-user` | xnat-web, imaging-api | XNAT service account username |
-| `xnat-service-password` | xnat-web, imaging-api | XNAT service account password |
+| `xnat-service-user` | xnat-web, xnat-init, imaging-api, monailabel | XNAT service account username |
+| `xnat-service-password` | xnat-web, xnat-init, imaging-api, monailabel | XNAT service account password |
 | `xnat-datasource-password` | xnat-web, xnat-db | Password of the `xnat` **application role** — mint via `make generate-xnat-credentials KIT=<CODE>` and fill from the kit with `scripts/generate_values.py`; xnat-web and xnat-db refuse to start on the shipped placeholder or weak values (FLIP-PT-056). imaging-api does not hold it: it reads import status through XNAT's REST API (FLIP#1456) |
 | `xnat-datasource-admin-password` | xnat-db | Password of the Postgres **superuser** (`POSTGRES_PASSWORD`). Minted by the same command, from the kit's `XNAT_DATASOURCE_ADMIN_PASSWORD`. Must differ from `xnat-datasource-password` — xnat-db's entrypoint refuses to start when the two match (FLIP-PT-056) |
 | `grafana-admin-password` | grafana | Grafana admin password |
@@ -1040,43 +1044,77 @@ the same way by its next deploy.
   XNAT credentials changes. With `AUTO_UPGRADE` the Secret is outside the release, and the deploy passes
   the hash as `secrets.xnatCredentialsChecksum`.
 
-### Opening the XNAT web console
+### Opening the trust web UIs
 
-The console has no address outside the cluster: its Service is `ClusterIP` and ingress is default-deny (see
-[Security Model](#security-model)). An operator who needs it for a check opens it through a port-forward, which
-lasts only while the command runs and changes nothing in the cluster.
+Browsers reach XNAT, Orthanc's UI and MONAI Label only through web-proxy (FLIP#2549): one HTTPS listener per UI,
+each behind a Service of its own (`web-proxy-xnat`, `web-proxy-orthanc`, `web-proxy-monailabel`). The apps' own
+Services stay `ClusterIP`, and the chart refuses to render otherwise: their ports are plain HTTP, and MONAI
+Label's API is also unauthenticated. Plain `http://` to a listener is redirected to `https://`, keeping the path
+and query, so XNAT's emailed links work either way.
 
-On the host that has the kubeconfig, forward a local port to XNAT's own Service:
-
-```bash
-kubectl -n <ns> port-forward svc/xnat-web 18081:8080
-```
-
-and open `http://localhost:18081/` in a browser on that host. `8080` is the Service's port, `xnat.web.service.port`;
-use that value if the release changes it.
-
-If the browser runs on another machine, such as a workstation that reaches the cluster only through an admin
-host, add an SSH local forward from it, with the same port number at both ends:
+**The certificate.** Unless the site gives its own, the proxy makes one under a CA of its own on first start, for
+`localhost`, `127.0.0.1` and `webProxy.tls.hostnames`, and keeps both on the `<release>-flip-trust-web-proxy-tls`
+PVC. The CA is name-constrained to those names. It changes when they do, or when the PVC is lost, and the
+server certificate is re-issued under it at a restart within 30 days of expiry. Install it on the clinicians'
+machines:
 
 ```bash
-ssh -L 18081:127.0.0.1:18081 <user>@<admin-host>
+pod=$(kubectl -n <ns> get pod -l app.kubernetes.io/component=web-proxy -o name)
+kubectl -n <ns> exec "$pod" -- cat /etc/nginx/tls/ca.crt > flip-trust-web-ca.crt
 ```
 
-and open `http://localhost:18081/` there. A graphical SSH client's "local port forwarding" takes the same four
-values (local port 18081, destination `127.0.0.1:18081`, the admin host, your user).
+The PVC is kept on `helm rollback` and `helm uninstall` (`helm.sh/resource-policy: keep`), so the CA clinicians
+installed survives both. A site with its own certificate puts it in a `kubernetes.io/tls` Secret and sets
+`webProxy.tls.existingSecret` to its name.
 
-Forward `svc/xnat-web`, not the `svc/xnat-nginx` proxy. Through the proxy XNAT's redirects lose the port
-(`http://127.0.0.1:18080/` redirects to `http://127.0.0.1/app/template/Login.vm`), so the browser would have to
-use port 80, which a workstation often cannot bind.
+**For an operator's check**, nothing needs exposing. On the host that has the kubeconfig:
 
-Sign in with a personal XNAT account, not `flipAdmin`.
+```bash
+kubectl -n <ns> port-forward svc/web-proxy-xnat 18443:443
+```
 
-This is for an operator's occasional check. Giving clinical users the console is a different change: a deliberate
-exposure with TLS, an allowed source range and an account process, agreed with the site.
+and open `https://localhost:18443/` (Orthanc: `svc/web-proxy-orthanc 18444:8444`). If the browser runs on
+another machine, such as a workstation that reaches the cluster only through an admin host, add an SSH local
+forward from it, with the same port number at both ends:
+
+```bash
+ssh -L 18443:127.0.0.1:18443 <user>@<admin-host>
+```
+
+A graphical SSH client's "local port forwarding" takes the same four values. Sign in with a personal XNAT
+account, not `flipAdmin`.
+
+**For clinicians**, expose a listener on a fixed node port, admitted from their ranges only:
+
+```yaml
+webProxy:
+  tls:
+    hostnames: ["<node name or address clinicians type>"]
+  listeners:
+    xnat:
+      service: {type: NodePort, nodePort: 30443}
+      allowedCIDRs: ["<clinicians' range>"]
+    orthanc:
+      service: {type: NodePort, nodePort: 30444}
+      allowedCIDRs: ["<clinicians' range>"]
+```
+
+Each exposed listener gets a NetworkPolicy admitting `allowedCIDRs` on that listener's port alone, and its
+Service keeps the browser's address (`externalTrafficPolicy: Local`), so only the proxy's node answers. The proxy
+runs beside xnat-web (`webProxy.coScheduleWithXnat`), so every UI and the DICOM receiver share that node's
+address. The render fails when an exposed listener has no `allowedCIDRs`, lists the literal `0.0.0.0/0`, or is a
+`NodePort` without a fixed `nodePort`, or when `networkPolicies.enabled` is false, since the policy is what
+enforces `allowedCIDRs`. Keep `allowedCIDRs` off the cluster's pod range: some network plugins match an
+`ipBlock` against pod addresses too, which would let the FL client's pods past their isolation. `LoadBalancer` works too, with `service.annotations` choosing the load
+balancer (an internal one on AKS).
+
+The trust's own firewall must also let those ranges reach the node on that port. The rules a site requests inside
+its network, the PACS's included, are listed in
+[Rules inside the trust's network](https://londonaicentreflip.readthedocs.io/en/latest/deploy-flip/deploy-trust-node.html#deploy-trust-node-internal-rules).
 
 ### xnat-db roles and credential rotation
 
-xnat-db runs two Postgres roles, mirroring the swarm deployment: the `postgres`
+xnat-db runs two Postgres roles, mirroring the Compose deployment: the `postgres`
 superuser (`xnat-datasource-admin-password`) and the non-superuser `xnat`
 application role (`xnat-datasource-password`) that xnat-web authenticates with. The `xnat` role is created by the
 image's baked `XNAT.sql`, which runs from `/docker-entrypoint-initdb.d`.
@@ -1253,7 +1291,7 @@ on success), and the revoke, when it happens, appears as a `NOTICE` just above:
 ```bash
 kubectl logs <release>-flip-trust-omop-db-0 | grep -E 'postStart|pg_read_all_data'
 # NOTICE:  Revoked pg_read_all_data from data_analyst_reader        (first start after the upgrade only)
-# WARNING:  omop-db postStart: data_analyst_reader provisioned from /flip/omop/create_readonly_users.sql, password synced
+# WARNING:  omop-db postStart: data_analyst_reader provisioned from /flip/omop/create_readonly_users.sql (omop-scoped), password synced
 ```
 
 To confirm the scope directly:
@@ -1315,6 +1353,14 @@ pre-upgrade hook of the chart (below), not a step of the Makefile.
 --deploy-driver`): `helm upgrade --install` would otherwise put a second release on top of the running one.
 That holds both ways — an existing Secret-recorded trust cannot be deployed with `AUTO_UPGRADE=1` until its
 record is moved (below), and a trust that is on cannot be deployed without it.
+
+The verbs that read the live release name no driver, so they ask the cluster which store holds it and
+use that one: `selftest`, `status`, `list`, `failing-hooks`, `smoke-cstore`, and `xnat-init` (which reads
+the release's values when given no override file). `undeploy` and its aliases do the same, and stop on a
+release recorded in both stores (an unfinished migration), or when the stores cannot be read, until
+`HELM_DRIVER=secret` or `HELM_DRIVER=configmap` names the record to uninstall through. `AUTO_UPGRADE=1`, a
+kit with `K8S_AUTO_UPGRADE=true`, or a `HELM_DRIVER` on the command line or in the environment is used as
+given. A store the operator cannot list (no `secrets` verb, say) is skipped with a message.
 
 **Off by default.** Enabling it hands a ServiceAccount the ability to rewrite every workload in the
 namespace, so it is an opt-in with a written-down blast radius rather than something a chart update
@@ -1483,13 +1529,17 @@ with the fix resets it.
 
 - **NetworkPolicies**: Default-deny-ingress, allow-intra-namespace, and egress limited to the rules in
   [Network Policies](#network-policies) (audit and threat model: [NETWORK-POLICY.md](NETWORK-POLICY.md))
-- **No LoadBalancer or NodePort** for application services (all ClusterIP), with one opt-in
-  exception: the DICOM SCP has its own Service (`xnat-web-dicom`, separate from the web console's
-  `xnat-web`), which `xnat.web.dicomService.type: NodePort` (with `xnat.web.dicomNodePort`) or
-  `LoadBalancer` exposes so a trust PACS can complete the C-STORE leg of a retrieval — never the web
-  console, which stays on `xnat.web.service.type` (ClusterIP; with a real `pacs.host` the chart
-  refuses to render any other value, so an upgrade cannot silently carry an old NodePort setting
-  onto the console). Off (`ClusterIP`) by default.
+- **No LoadBalancer or NodePort** for application services (all ClusterIP), with opt-in
+  exceptions, each its own Service and off (`ClusterIP`) by default: the DICOM SCP
+  (`xnat-web-dicom`, separate from the web console's `xnat-web`), which `xnat.web.dicomService.type:
+  NodePort` (with `xnat.web.dicomNodePort`) or `LoadBalancer` exposes so a trust PACS can complete the
+  C-STORE leg of a retrieval; Orthanc's DICOM port (`orthanc.dicomService`, an `orthanc-dicom` Service rendered
+  only when exposed); and web-proxy's HTTPS
+  listeners (`webProxy.listeners.<xnat|orthanc|monailabel>.service`, admitted from their
+  `allowedCIDRs` only), the one way a browser reaches XNAT, Orthanc's UI and MONAI Label (see
+  [Opening the trust web UIs](#opening-the-trust-web-uis)). The apps' own Services
+  (`xnat.web.service.type`, `orthanc.service.type`, `monailabel.service.type`) carry plain HTTP and
+  stay ClusterIP: the chart refuses to render any other value on every install (FLIP#2549).
 - **Secrets**: Separate from ConfigMaps; recommend External Secrets Operator
 - **FL clients**: No Central Hub credentials; connect outbound to FL server only
 - **ServiceAccounts**: each stateless service runs under its own ServiceAccount
@@ -1593,7 +1643,7 @@ they just cannot change the exit code.
 
 | Not waited on | Why unready is a legitimate steady state |
 |---------------|------------------------------------------|
-| `fl-client` | Idle on a scale-from-zero GPU pool, or awaiting its kit |
+| `fl-client` | Idle on a scale-from-zero GPU pool, or awaiting its kit. Waited on after all when it was ready before the upgrade |
 | `monailabel` | Optional annotation service, off by default |
 | `grafana`, `loki`, `alloy` | Observability; the trust serves while dashboards are down |
 
@@ -1648,8 +1698,10 @@ The chart is validated in CI via:
 1. `helm lint` — static chart validation
 2. `helm template` — template rendering for all backends
 3. `helm template` with all services disabled — verifies empty rendering
-4. `kubeconform` — schema validation against Kubernetes 1.28+
-5. kind-based e2e — deploys the chart to a kind cluster and verifies pods start
+4. kind-based e2e — deploys the chart to a kind cluster and verifies pods start
+
+`kubeconform` schema validation (against Kubernetes 1.28) runs only locally, in `make validate` / `make test`,
+when it is installed.
 
 ## Troubleshooting
 
@@ -1675,14 +1727,14 @@ page is [Trust node on Kubernetes](../../../docs/source/troubleshooting/trust-no
 | **DB unreachable** | data-access-api logs show DB connection errors | If using external DB: verify `external.host:port` is correct and firewall allows. For in-cluster DB: check the StatefulSet pod is running. |
 | **NVFLARE GPU count** | fl-client log shows `num_of_gpus specified (1) exceeds available GPUs: 0` | The pod does not see the GPU `flClient.gpu.count` promises. Check `kubectl exec <fl-client> -n <ns> -- nvidia-smi -L`; fix the node's NVIDIA runtime, or set `flClient.gpu.enabled: false`. |
 | **NVFLARE kit not writable** | the `fl-client-init` init container fails writing `/app/local/resources.json` | `fl-client-init` renders `resources.json` into the kit's `local/` before the client starts (the client mounts it read-only). `chown` the staged kit's `local/` to uid 1000 on the node. |
-| **Init container failed** | `kubectl logs <pod> -c <init-container> -n <ns>` | For fl-client (`images-init`): the shared images volume must be writable by the init's root user — check the PVC is bound. For omop-db-init: verify PVC is bound. |
+| **Init container failed** | `kubectl logs <pod> -c <init-container> -n <ns>` | For fl-client (`images-init`): the shared images volume must be writable by the init's root user — check the PVC is bound. |
 
 ### FL client won't connect
 
-1. **Kit not on the node**: The pod stays `Pending` with a `hostPath type check failed` event naming `flClient.kitHostPath`. Stage the kit first — `make stage-kit KIT=<CODE> HUB=<env> KIT_SRC=<local kit dir> KUBE_CONTEXT=<context>` — then re-deploy. It goes to the kit file's `FL_KIT_DIR`, the path a deploy of that kit mounts. The chart holds no AWS credentials and cannot fetch it.
+1. **Kit not on the node**: The pod stays `Pending` with a `hostPath type check failed` event naming `flClient.kitHostPath`. Stage the kit first — `make stage-kit KIT=<CODE> HUB=<env> KIT_SRC=<local kit dir> KUBE_CONTEXT=<context>` — then re-deploy. It goes to `fl-kit/` under the kit file's `FLIP_DATA_ROOT`, else its `FL_KIT_DIR`, the path a deploy of that kit mounts. The chart holds no AWS credentials and cannot fetch it.
    A kit that IS on the node but was staged with the wrong owner (a Flower SuperNode logging `Permission denied` on `/certs` or `/keys`) means `stage-kit` chowned it for the other backend — it reads the backend off the kit's shape, so re-stage from the slot's own kit directory (or pass `FL_BACKEND=flower` explicitly).
 2. **Kit path mismatch**: Verify `flClient.kitHostPath` points at the directory ON THE NODE holding this trust's provisioned kit, and that it contains the slot's contents (FLARE: `local/`, `startup/`, `transfer/`; Flower: `certificates/` and `keys/` with this slot's credential). The chart never fetches the kit — it is delivered out-of-band and placed on the node before the workload starts. A missing path fails scheduling with the path named.
-3. **Network policy blocking**: Check egress CIDRs allow reaching the Central Hub and FL server. Temporarily disable policies with `--set networkPolicies.enabled=false` to isolate.
+3. **Network policy blocking**: Check egress CIDRs allow reaching the Central Hub and FL server. Temporarily disable policies with `--set networkPolicies.enabled=false` to isolate. A site with an exposed web-proxy listener or `orthanc.dicomService` must set them back to `ClusterIP` for that test: the chart refuses to expose them without the policies.
 4. **GPU not visible**: Check the fl-client container requests `nvidia.com/gpu` (`flClient.gpu.allocation: devicePlugin`) and the node lists it in its allocatable, or, with `allocation: runtime`, that `NVIDIA_VISIBLE_DEVICES=0` is set and the node's default runtime is `nvidia`. `CUDA_VISIBLE_DEVICES=0` is set in both modes by `flClient.gpu.enabled: true`.
 5. **Jobs never start ("waiting for resources")**: the FL server logs `sites without the requested resources: {'<slot>': {'num_of_gpus': 1}}`. The trust offers fewer GPUs than the job asks for: `grep num_of_gpus` in the client's `local/resources.json` shows 0 while `flClient.gpu.enabled` is false. Enable the GPU, or use job pods (`flClient.nvflare.jobPods`) on a GPU pool.
 6. **Flower superlink**: For Flower backend, verify `flClient.flower.superlink` is a reachable endpoint and root certificates are in the kit.
@@ -1692,9 +1744,9 @@ page is [Trust node on Kubernetes](../../../docs/source/troubleshooting/trust-no
 
 Symptoms: trust-api can't reach imaging-api or data-access-api (connection timeout).
 
-1. Check namespace labels: the `allow-intra-namespace` policy uses `namespaceSelector` matching `kubernetes.io/metadata.name: <namespace>`. Verify the label exists.
+1. Check namespace labels: the intra-namespace rule of the `egress` policy uses `namespaceSelector` matching `kubernetes.io/metadata.name: <namespace>`. Verify the label exists.
 2. Check if `allowKubeSystemIngress` needs to be enabled for your CNI (e.g., Cilium, Calico with strict policies).
-3. Temporarily disable network policies to isolate: `helm upgrade trust-release . --set networkPolicies.enabled=false`
+3. Temporarily disable network policies to isolate: `helm upgrade trust-release . --set networkPolicies.enabled=false` (with any exposed web-proxy listener or `orthanc.dicomService` set back to `ClusterIP`, or the chart refuses)
 4. Re-enable with `networkPolicies.enabled=true` and add specific `allowedEgressCIDRs` for the Central Hub and FL server.
 
 ### XNAT takes very long to start

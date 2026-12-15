@@ -58,9 +58,6 @@
                 <icon-ph-copy v-else class="w-4 h-4" aria-hidden="true" />
             </button>
         </div>
-        <div v-if="hint && !errorMessage" class="m-1 text-sm text-gray-500 dark:text-gray-300">
-            {{ hint }}
-        </div>
         <div v-if="!!errorMessage" class="m-1 text-sm text-red-500 error_message">
             {{ errorMessage }}
         </div>
@@ -69,9 +66,8 @@
 
 <script lang="ts" setup>
 import "codemirror/mode/sql/sql.js";
-// The dark theme ships with this chunk too — the old app-wide @import in
-// main.css was dropped by #716, which left dark mode on an unstyled white
-// editor. The palette follows the cohort-query design handoff's CQEditor.
+// The dark theme ships with this chunk, so dark mode never shows an unstyled
+// white editor. The palette follows the cohort-query design handoff's CQEditor.
 import "@/assets/styles/codemirror-flip-dark.css";
 
 // Imported here rather than registered app-wide in main.ts so CodeMirror
@@ -86,15 +82,9 @@ import { getRandomId } from "@/utils/helpers";
 interface ICodeTextAreaProps {
     name: string;
     label: string;
-    required?: boolean;
-    error?: string;
-    value?: string;
-    placeholder?: string;
-    hint?: string;
     inputProps?: TextareaHTMLAttributes;
     dataTest?: string;
     initialValue?: string;
-    mode?: string;
     height?: number;
     /** Overlay a copy-to-clipboard button in the editor's top-right corner. */
     copyable?: boolean;
@@ -105,14 +95,8 @@ const siteSettings = useSiteSettings();
 const props = withDefaults(
     defineProps<ICodeTextAreaProps>(),
     {
-        required: false,
         dataTest: "",
-        error: undefined,
-        placeholder: "",
-        value: "",
-        hint: "",
         initialValue: "",
-        mode: "text/x-pgsql",
         height: 200,
         inputProps: undefined,
         copyable: false
@@ -127,7 +111,7 @@ const {
 } = useField(props.name, undefined, { initialValue: props.initialValue });
 
 const cmOptions = computed(() => ({
-    mode: props.mode,
+    mode: "text/x-pgsql",
     theme: siteSettings.darkMode ? "flip-dark" : "default",
     lineNumbers: true,
     smartIndent: true,

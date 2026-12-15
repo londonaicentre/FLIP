@@ -103,10 +103,10 @@
                 </div>
             </header>
 
-            <!-- Lifecycle lifted out of the card grid so the grid can be the single
+            <!-- The lifecycle sits outside the card grid so the grid can be the single
                  flex-1 row. The 32px above the track is this pt-4 plus the track's my-4;
-                 the 32px below is the track's my-4 plus the grid's own p-4 (what the
-                 grid's gap-4 used to add), so no bottom padding here. -->
+                 the 32px below is the track's my-4 plus the grid's own p-4, so no bottom
+                 padding here. -->
             <div class="px-4 pt-4 shrink-0">
                 <LifecycleTrack :steps="steps" class="my-4" />
             </div>
@@ -133,6 +133,7 @@
                                     :stageable-trust-ids="stageableTrustIds"
                                     :project-staged="isProjectStaged()"
                                     :staging="stagingProject"
+                                    :highlighted="highlightStaging"
                                     @staged="stageProject"
                                 />
                             </div>
@@ -159,7 +160,7 @@
                     />
                 </div>
 
-                <!-- No absolute-position or sticky variant either way now: the grid is the
+                <!-- No absolute-position or sticky variant either way: the grid is the
                      page's single flex-1 row, so the cell's height comes from the viewport
                      rather than from whatever sibling card happens to define the row. That
                      holds with the imaging status card present and, on a tabular-only
@@ -206,6 +207,7 @@ import ProjectApproval from "@/partials/projects/ProjectApproval.vue";
 import ProjectStaging from "@/partials/projects/ProjectStaging.vue";
 import ProjectStatus from "@/partials/projects/ProjectStatus.vue";
 import { projectHasImaging } from "@/partials/projects/projectType";
+import { apiPath, errorSummary } from "@/services/api-path";
 import { approveProject,
     editProject,
     ITrustDecisions,
@@ -214,15 +216,12 @@ import { approveProject,
 import { useAuthStore, UserPermissions } from "@/store/auth";
 import { useErrorStore } from "@/store/error";
 import { useProjectStore } from "@/store/project";
+import { PROJECT_STAGING_ANCHOR, stageableTrustIds as getStageableTrustIds } from "@/utils/cohort/query";
 import { Snackbar } from "@/utils/snackbar";
 
-export interface ITrustToStage {
-    id: string;
-    name: string;
-    staged: boolean;
-}
-
 const route = useRoute();
+// The router guard admits only a UUID here; the page is reused across projects, so read it per call.
+const projectId = computed(() => route.params.projectId.toString());
 const authStore = useAuthStore();
 const errorStore = useErrorStore();
 const projectStore = useProjectStore();
@@ -294,18 +293,12 @@ const projectApproved = computed(() => {
     return project?.value?.status === "APPROVED";
 });
 
-// Stageable = trusts that responded with a usable cohort. Excludes
-// late-joiners (not dispatched), never-responded (dispatched but no
-// QueryResult), errored (responded with an error blob), and empty
-// (responded with 0 records — genuine zero or privacy-suppressed, #519).
-// Mirrors the server-side guards in stage_project.py.
-const stageableTrustIds = computed<string[] | undefined>(() => {
-    const q = project?.value?.query;
-    if (!q) return undefined;
-    const excluded = new Set([...(q.erroredTrustIds ?? []), ...(q.emptyTrustIds ?? [])]);
+// Stageable = trusts that responded with a usable cohort; the rules are in stageableTrustIds.
+const stageableTrustIds = computed<string[] | undefined>(() => getStageableTrustIds(project?.value?.query));
 
-    return (q.respondedTrustIds ?? []).filter((id) => !excluded.has(id));
-});
+// The cohort query page's "Next: stage project" link lands here with #project-staging: the staging
+// card scrolls into view and is outlined, so the researcher sees where the next step is.
+const highlightStaging = computed(() => route.hash === `#${PROJECT_STAGING_ANCHOR}`);
 
 const isOwnerOrHasAccess = () => {
     if (!canCreateProjects.value) return false;
@@ -333,7 +326,7 @@ const updateProjectEvent = async (update: IEditProject) => {
     const { name } = { ...project?.value };
 
     try {
-        await editProject(`/projects/${project?.value?.id}`, update);
+        await editProject(apiPath`/projects/${projectId.value}`, update);
 
         Snackbar.success({
             title: "Project Updated",
@@ -377,7 +370,7 @@ const approveProjectEvent = async (decisions: ITrustDecisions) => {
         && staged.every(t => t.status === "DECLINED" || declinedNow.has(t.id));
 
     try {
-        const response = await approveProject(`/step/project/${route.params.projectId}/approve`, decisions);
+        const response = await approveProject(apiPath`/projects/${projectId.value}/approve`, decisions);
 
         if (response.projectStatus === "APPROVED" && !decisions.approved.length) {
             Snackbar.success({
@@ -427,7 +420,7 @@ const approveProjectEvent = async (decisions: ITrustDecisions) => {
         emit("UpdateProject");
     }
     catch (error) {
-        console.error(error);
+        console.error("[project page] Saving trust decisions failed:", errorSummary(error));
         Snackbar.error({
             title: "Unable to save trust decisions",
             text: getRefusalReason(error)
@@ -449,7 +442,7 @@ const stageProject = async (trustIds: string[]) => {
     stagingProject.value = true;
 
     try {
-        await stageProjectWithTrusts(`/projects/${project?.value?.id}/stage`, trustIds);
+        await stageProjectWithTrusts(apiPath`/projects/${projectId.value}/stage`, trustIds);
         emit("UpdateProject");
     } catch {
         Snackbar.error({
@@ -470,7 +463,7 @@ const unstageCurrentProject = async () => {
 
         unstagingProject.value = true;
 
-        await unstageProject(`/projects/${project?.value?.id}/unstage`);
+        await unstageProject(apiPath`/projects/${projectId.value}/unstage`);
 
         emit("UpdateProject");
 

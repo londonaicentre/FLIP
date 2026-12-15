@@ -60,8 +60,9 @@ from data_access_api.services.cohort_snapshot import (
     save_snapshot,
     snapshot_enabled,
 )
+from data_access_api.services.query_cache import forget_cached_result
 from data_access_api.utils.encryption import PROJECT_ID_CONTEXT, decrypt
-from data_access_api.utils.internal_auth import authenticate_cohort_admin, authenticate_internal_service
+from data_access_api.utils.internal_auth import authenticate_fl_client, authenticate_internal_service
 from data_access_api.utils.logger import logger
 
 # Returned instead of row-level data when a cohort is smaller than
@@ -88,8 +89,8 @@ def _evaluate(action: str, project_id: str | None) -> Decision:
     configuration, and on the row-level routes into a row-count oracle.
 
     ``/cohort`` calls ``validate_query`` before this, so the query's shape is judged the same
-    whatever the policy says; deciding first made an invalid query a 400 when permitted and a
-    403 when denied. The two row-level routes ignore the caller's SQL (they run the stored
+    whatever the policy says; deciding first would make an invalid query a 400 when permitted and
+    a 403 when denied. The two row-level routes ignore the caller's SQL (they run the stored
     query of record, FLIP#857) and decide before reading the frozen membership, so a denied
     project's query never runs and a denial answers the same whether or not a membership exists.
     The one difference left is time: a denial answers without the query's round trip. That
@@ -159,25 +160,12 @@ def _project_id_for_policy(encrypted_project_id: str) -> str | None:
     return _open_project_id(encrypted_project_id)
 
 
-# Two routers under the same /cohort prefix, split by privilege (FLIP#857).
-#
-# read_router — the two row-level serve routes, gated on the trust-internal key alone: every
-# trust-internal service (trust-api, imaging-api, fl-client) legitimately reads here, and the
-# routes serve only the approved, project-scoped, threshold-gated cohort. The statistics route
-# sits on this router too but carries cohort-admin as a dependency of its own (see below).
-#
-# write_router — the routes that DEFINE/destroy the frozen membership the row-level routes then
-# serve. Gated on the trust-internal key AND cohort-admin (proof of possessing AES_KEY_BASE64),
-# so a caller must be both a trust-internal service and one of the two trusted to define cohorts.
-# fl-client holds the trust-internal key but no AES key, so it can read its cohort but never
-# rewrite or delete it. The dependency order matters: trust-internal runs first, so a caller
-# without it gets 401 before the cohort-admin check ever runs (which returns 403).
-read_router = APIRouter(prefix="/cohort", tags=["Cohort"], dependencies=[Depends(authenticate_internal_service)])
-write_router = APIRouter(
-    prefix="/cohort",
-    tags=["Cohort"],
-    dependencies=[Depends(authenticate_internal_service), Depends(authenticate_cohort_admin)],
-)
+# Two routers under the same /cohort prefix, split by caller. fl_client_router serves the job its
+# training data and takes the fl-client's key; router takes the trust-internal key, which the
+# fl-client never holds, so researcher code can neither query live OMOP aggregates nor define
+# or destroy a project's frozen cohort (utils/internal_auth.py).
+router = APIRouter(prefix="/cohort", tags=["Cohort"], dependencies=[Depends(authenticate_internal_service)])
+fl_client_router = APIRouter(prefix="/cohort", tags=["Cohort"], dependencies=[Depends(authenticate_fl_client)])
 
 
 def _require_snapshot(project_id: str) -> Snapshot:
@@ -320,13 +308,7 @@ def _count_subjects_or_zero(df: pd.DataFrame, project_id: str) -> int:
         return 0
 
 
-# Statistics is the one route that runs SQL the caller supplies, on live OMOP, before any
-# approval. Only trust-api calls it, relaying a hub task, so it requires cohort-admin as the
-# snapshot routes do: job code in the fl-client holds the trust-internal key and no AES key, and
-# has no use for this route (it reads /cohort/dataframe and, through imaging-api,
-# /cohort/accession-ids). Declared on the route so it runs after the router's trust-internal
-# check: 401 without the key, 403 with the key alone.
-@read_router.post("", response_model=StatisticsResponse, dependencies=[Depends(authenticate_cohort_admin)])
+@router.post("", response_model=StatisticsResponse)
 def receive_cohort_query(query_input: CohortQueryInput) -> StatisticsResponse:
     """
     Receives a cohort query and returns the aggregated statistics.
@@ -413,11 +395,17 @@ def receive_cohort_query(query_input: CohortQueryInput) -> StatisticsResponse:
         logger.error(f"Cohort statistics aggregation failed ({type(e).__name__})")
         raise HTTPException(status_code=500, detail="Statistics aggregation failed.")
 
+    if results.suppressed:
+        # A suppressed result is not kept, a zero and a small count alike. A cached zero would hide
+        # rows loaded since (a fresh trust's data, the EHR tutorial's Synthea rows) until a restart,
+        # and keeping one of the two would let a repeat's speed tell them apart (#519).
+        forget_cached_result(safe_query)
+
     logger.info("Cohort query returned results")
     return results
 
 
-@read_router.post("/dataframe")
+@fl_client_router.post("/dataframe")
 def get_dataframe(query_input: DataframeQuery) -> dict[str, list[Any]]:
     """
     Serves the project's approved cohort in a DataFrame-like structure (column-oriented dict).
@@ -481,7 +469,7 @@ def get_dataframe(query_input: DataframeQuery) -> dict[str, list[Any]]:
     return df.to_dict(orient="list")
 
 
-@read_router.post("/accession-ids", response_model=AccessionIdsResponse)
+@router.post("/accession-ids", response_model=AccessionIdsResponse)
 def get_accession_ids(query_input: DataframeQuery) -> AccessionIdsResponse:
     """
     Returns the approved cohort's accession IDs that are still imaging studies in OMOP.
@@ -556,18 +544,17 @@ def get_accession_ids(query_input: DataframeQuery) -> AccessionIdsResponse:
     return AccessionIdsResponse(accession_ids=accession_ids)
 
 
-@write_router.post("/snapshot", response_model=SnapshotResponse)
+@router.post("/snapshot", response_model=SnapshotResponse)
 def create_snapshot(query_input: SnapshotCreateRequest) -> SnapshotResponse:
     """
     Runs the cohort ONCE and freezes its membership as this project's approved cohort (FLIP#857).
 
     Called by trust-api when the hub approves a project. It defines the cohort everyone then
-    trains on, so it sits on the ``write_router`` and requires cohort-admin authorisation
-    (proof of possessing ``AES_KEY_BASE64``) in addition to the trust-internal key — fl-client
-    holds the latter but not the former, so researcher code cannot reach here. What is stored is
-    the query of record and the ``person_id`` / ``accession_id`` values it returned — no
-    clinical values. From that point the row-level routes run only the stored query, restricted
-    to those ids, so the membership can shrink but never grow; the members' records are read live.
+    trains on, so it takes the trust-internal key, which the fl-client never holds: researcher
+    code cannot reach here. What is stored is the query of record and the ``person_id`` /
+    ``accession_id`` values it returned — no clinical values. From that point the row-level
+    routes run only the stored query, restricted to those ids, so the membership can shrink but
+    never grow; the members' records are read live.
 
     Freezing is once per project: when a membership already exists the route returns its facts
     without running the query again. A snapshot the hub re-queues — because its result never
@@ -707,7 +694,7 @@ def _snapshot_response(snapshot: Snapshot) -> SnapshotResponse:
     )
 
 
-@write_router.post("/snapshot/delete")
+@router.post("/snapshot/delete")
 def remove_snapshot(query_input: SnapshotDeleteRequest) -> dict[str, bool]:
     """
     Removes a project's frozen cohort membership. Idempotent.

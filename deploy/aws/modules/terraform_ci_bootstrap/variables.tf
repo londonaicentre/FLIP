@@ -256,7 +256,7 @@ variable "apply_service_prefixes" {
 
 # The SSM parameter path the FLIP root writes (parameter_store.tf,
 # fl_ingress_lza.tf). The plan role may read parameter values under it, and
-# AWS's public parameters (the Ubuntu AMI lookup), but no other parameter.
+# AWS's public parameters (the bastion's AMI lookup), but no other parameter.
 variable "ssm_parameter_prefix" {
   description = "SSM parameter path the FLIP root manages, without a trailing slash. The plan role may read values only under it and under AWS's public /aws/service/ parameters."
   type        = string

@@ -29,7 +29,7 @@ use.
 ## Using the database (dev trust stacks)
 
 The mock data for the dev trusts is the canonical per-project tables published to the public
-Hugging Face dataset [`aicentreflip/trust-data`](https://huggingface.co/datasets/aicentreflip/trust-data)
+Hugging Face dataset [`londonaicentre/trust-data`](https://huggingface.co/datasets/londonaicentre/trust-data)
 (`omop-csv/<project>/`), fetched anonymously over HTTPS — no AWS CLI or credentials required.
 `make -C trust up-trust` starts the container on an empty data dir — the image's init scripts create
 the schema and the `data_analyst_reader` role (the compose file passes `DATA_ACCESS_POSTGRES_PASSWORD`
@@ -120,11 +120,14 @@ On its first start on an empty data dir the container runs the image's init scri
 The shipped mock OMOP is built from the imaging projects and carries **no `condition_occurrence`
 rows**. The EHR risk-prediction tutorial
 ([`fl-tutorials/{nvflare,flower}/tabular_classification/ehr_risk_prediction`](../../fl-tutorials))
-runs a cohort query over person demographics + condition/visit history, so it needs those tables
-populated. `load-synthea-ehr` fetches the fully synthetic 1k-person
-[Synthea-in-OMOP dataset](https://registry.opendata.aws/synthea-omop/) from the AWS Open Data
-Registry (anonymous HTTPS, no credentials, ~5 MB, downloaded at run time and cached under
-`data/synthea-ehr/`, never committed) and appends each trust's `person_id`-modulo slice into a
+runs a cohort query over person demographics, conditions, visits, observations, measurements and
+deaths, so it needs those tables populated. `load-synthea-ehr` fetches a fully synthetic
+29,028-person Synthea cohort from
+[`londonaicentre/trust-data`](https://huggingface.co/datasets/londonaicentre/trust-data)
+(`omop-csv/synthea_ehr_project` at the pinned data version; anonymous HTTPS, no credentials,
+~120 MB, downloaded at run time and cached under `data/synthea-ehr/`, never committed; each table,
+downloaded or cached, is checked against the sha256 `trust/.data_manifest.json` pins, so a cache
+left by an older data version is refused with the directory to remove) and appends each trust's `person_id`-modulo slice into a
 **running** trust database — once per trust, the same shape as `load-omop-vocab`:
 
 ```sh
@@ -145,7 +148,7 @@ make -C trust/omop-db load-adni-cohort TRUST_INDEX=2 OMOP_DB_PORT=5436   # Trust
 
 A Kubernetes trust publishes no host port: port-forward `svc/omop-db` and pass the connection as
 `make` variables instead — recipe in
-[`trust/deploy/helm/README.md`](../deploy/helm/README.md), "Local clusters (kind)".
+[`trust/deploy/helm/README.md`](../deploy/helm/README.md), "OMOP core vocabulary".
 
 Design (see `src/omop_db_tools/synthea_ehr.py`): Synthea ids are shifted by `PERSON_ID_OFFSET` so
 they never collide with the imaging cohorts' existing keys at insert time, and the tutorial's
@@ -214,9 +217,9 @@ as the loader and nothing else. The read side is the separate SELECT-only
 [`trust/data-access-api/sql/snowflake_readonly_grants.sql`](../data-access-api/sql/snowflake_readonly_grants.sql).
 
 `SNOW_CONNECTION` (required, no default) names a `snow connection add` entry; it is a connection
-name, never a credential. When the Snowflake node shape (FLIP#1582) merges, its
-`trust/deploy/snowflake/Makefile` will forward its seed target to these ones rather than
-reimplementing the fetch and the split.
+name, never a credential. The Snowflake node shape (FLIP#1582, `trust/deploy/snowflake/`) has no OMOP
+seed target of its own: its operator runs these targets
+(`docs/source/deploy-flip/deploy-flip-node-snowflake.rst`).
 
 ## Building the image
 

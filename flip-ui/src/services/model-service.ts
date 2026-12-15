@@ -15,9 +15,10 @@
 
 
 import { TrustsResults } from "@/interfaces/cohort-query/types";
-import { FileInfo, FileTableRow } from "@/interfaces/model/types";
+import { FileInfo } from "@/interfaces/model/types";
 import type { IStep } from "@/interfaces/steps";
 import { _http, IPaginatedResponse } from "@/services/api";
+import { apiPath, errorSummary } from "@/services/api-path";
 import type { ProjectStatus } from "@/services/project-service";
 
 export interface IModelMetricData {
@@ -115,10 +116,6 @@ export interface IModelUpdate {
 
 export interface ICreateModelResponse {
     id: string;
-}
-
-export interface IUploadedFileResponse {
-    body: string;
 }
 
 export interface IPreSignedUrlBody {
@@ -462,7 +459,7 @@ export async function fetchJobTypes(): Promise<JobTypesResponse> {
     try {
         payload = (await _http.get<unknown>("/model/job-types")).data;
     } catch (error) {
-        console.error("[fetchJobTypes] Error fetching job types:", error);
+        console.error("[fetchJobTypes] Error fetching job types:", errorSummary(error));
 
         throw new JobTypesUnavailableError("the request failed", { cause: error });
     }
@@ -587,17 +584,11 @@ export interface IModelProjectOption {
 export async function getModelProjectOptions(url: string): Promise<IModelProjectOption[]> {
     const response = await _http.get<IModelProjectOption[]>(url);
 
-    return response.data;
+    return Array.isArray(response.data) ? response.data : [];
 }
 
 export async function getModel(url: string): Promise<IModelDashboard> {
-    const response = await _http.post<IModelDashboard>(url);
-
-    return response.data;
-}
-
-export async function getModelFileStatus(url: string): Promise<FileTableRow[]> {
-    const response = await _http.get<FileTableRow[]>(url);
+    const response = await _http.get<IModelDashboard>(url);
 
     return response.data;
 }
@@ -652,13 +643,13 @@ export async function initialiseTraining(
     modelId: string,
     initTrainingRequestData: IInitTraining
 ): Promise<void> {
-    await _http.post(`/fl/initiate/${modelId}`, initTrainingRequestData);
+    await _http.post(apiPath`/fl/initiate/${modelId}`, initTrainingRequestData);
 }
 
 // Array.isArray, not ?? []: a 200 with an empty body reaches the fetch layer as the string "",
 // which `??` passes straight through and every caller then treats as an array (FLIP#1011).
 export async function getDownloadUrlForResults(modelId: string): Promise<string[]> {
-    const response = await _http.get<string[]>(`/files/model/${modelId}/fl/results`);
+    const response = await _http.get<string[]>(apiPath`/files/model/${modelId}/fl/results`);
 
     return Array.isArray(response.data) ? response.data : [];
 }
@@ -670,7 +661,7 @@ export async function getLogsForModel(url: string): Promise<ILog[]> {
 }
 
 export async function stopTraining(modelId: string): Promise<undefined> {
-    await _http.post(`/fl/stop/${modelId}`);
+    await _http.post(apiPath`/fl/stop/${modelId}`);
 
     return;
 }
@@ -681,4 +672,3 @@ export async function getModelMetrics(url: string): Promise<IModelMetricData[]> 
 
     return Array.isArray(response.data) ? response.data : [];
 }
-

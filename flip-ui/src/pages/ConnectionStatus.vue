@@ -312,10 +312,11 @@
                              table chrome (ring, shadow, dark:bg-gray-800 tbody, gray-700
                              dividers) so dark mode shows the card canvas through the rows,
                              matching the stacked mobile list. -->
-                        <!-- Automatic layout: every column but Trust shrinks to its content and never wraps
-                             (whitespace-nowrap on the rows and headers), so none is squeezed; Trust (w-full,
-                             max-w-0) takes what is left and truncates. The minimum width keeps Trust readable
-                             on a narrow screen, where the wrapper scrolls instead. -->
+                        <!-- Automatic layout: no column wraps (whitespace-nowrap on the rows and headers), so
+                             none is squeezed. Trust is capped at a third of the table and truncates (max-w-0);
+                             Status and the chevron shrink to their content, and the data columns share the
+                             rest. The minimum width keeps Trust readable on a narrow screen, where the wrapper
+                             scrolls instead. -->
                         <table
                             class="w-full ring-0 shadow-none min-w-[880px]"
                         >
@@ -325,9 +326,9 @@
                                         v-for="col in visibleColumns"
                                         :key="col.key ?? col.label"
                                         :data-test="col.key ? `sort-header-${col.key}` : undefined"
-                                        class="px-4 py-3 text-xs text-gray-500 dark:text-gray-300 font-medium select-none whitespace-nowrap"
+                                        class="px-4 py-3 text-left text-xs text-gray-500 dark:text-gray-300 font-medium
+                                        select-none whitespace-nowrap"
                                         :class="[
-                                            col.align === 'right' ? 'text-right' : 'text-left',
                                             col.width ?? '',
                                             col.key ? 'cursor-pointer hover:text-gray-700 dark:hover:text-gray-200' : ''
                                         ]"
@@ -410,7 +411,7 @@
                                     <td
                                         v-if="showProjectCounts"
                                         data-test="trust-projects"
-                                        class="px-4 py-4 align-middle text-right text-base tabular-nums text-gray-900 dark:text-gray-100"
+                                        class="px-4 py-4 align-middle text-base tabular-nums text-gray-900 dark:text-gray-100"
                                     >
                                         {{ t.project_count }}
                                     </td>
@@ -822,6 +823,7 @@ import { useRouter } from "vue-router";
 import AiButton from "@/components/AiButton/AiButton.vue";
 import AiCard from "@/components/AiCard/AiCard.vue";
 import AiLoader from "@/components/AiLoader/AiLoader.vue";
+import { usePermissions } from "@/composables/usePermissions";
 import { useFLStatus, useHubVersion, useTrustStatuses } from "@/composables/useTrustPolls";
 import FLNetsCard from "@/partials/connection/FLNetsCard.vue";
 import TrustDetailDrawer from "@/partials/connection/TrustDetailDrawer.vue";
@@ -833,7 +835,6 @@ import { AutoUpgradeBlocker,
     IAutoUpgrade,
     IAutoUpgradeFleetRow,
     ITrustResponse } from "@/services/trust-service";
-import { useAuthStore } from "@/store/auth";
 import { deriveTrust,
     deriveTrustState,
     flClientLabel,
@@ -844,9 +845,9 @@ import { deriveTrust,
     SERVICE_DOT_CLASSES,
     STATE_LABELS,
     TrustState } from "@/utils/connection-health";
+import { apiTimestampMs } from "@/utils/helpers";
 
-const authStore = useAuthStore();
-const isAdmin = computed(() => authStore.hasPermissions(["CanAccessAdminPanel"]));
+const { isAdmin } = usePermissions();
 const router = useRouter();
 
 const showAddTrustModal = ref(false);
@@ -988,9 +989,8 @@ type SortDir = "asc" | "desc";
 interface IColumn {
     key?: SortKey;
     label: string;
-    align?: "left" | "right";
-    // Tailwind width class applied to the <th>: w-px shrinks a column to its content,
-    // and Trust's w-full takes the rest (its cell truncates via max-w-0).
+    // Tailwind width class applied to the <th>: w-px shrinks a column to its content, Trust's
+    // w-1/3 caps it (its cell truncates via max-w-0), and a column without one shares the rest.
     width?: string;
 }
 
@@ -1006,38 +1006,27 @@ const BASE_COLUMNS: IColumn[] = [
     {
         key: "name",
         label: "Trust",
-        width: "w-full"
+        width: "w-1/3"
     },
     {
         key: "region",
-        label: "Region",
-        width: "w-px"
+        label: "Region"
     },
     {
         key: "projects",
-        label: "Projects",
-        align: "right",
-        width: "w-px"
+        label: "Projects"
     },
     {
         key: "heartbeat",
-        label: "Heartbeat",
-        width: "w-px"
+        label: "Heartbeat"
     },
-    {
-        label: "Services",
-        width: "w-px"
-    },
+    { label: "Services" },
     {
         // Only an admin's fleet call fills this in, so like Jobs it is shown to admins only; a Trust Admin
         // sees the same status for their own trust on My Trust.
-        label: "Upgrade",
-        width: "w-px"
+        label: "Upgrade"
     },
-    {
-        label: "Jobs",
-        width: "w-px"
-    },
+    { label: "Jobs" },
     {
         label: "",
         width: "w-px"
@@ -1063,9 +1052,12 @@ const sortDir = ref<SortDir>("asc");
 
 const jobCount = (t: ITrustResponse): number => (t.jobs_in_progress ?? 0) + (t.jobs_queued ?? 0);
 
-// Heartbeat age in seconds; null heartbeat = oldest (Infinity).
-const heartbeatAge = (t: ITrustResponse): number =>
-    t.last_heartbeat ? (Date.now() - new Date(t.last_heartbeat).getTime()) / 1000 : Infinity;
+// Heartbeat age in seconds; a missing or unparseable heartbeat = oldest (Infinity).
+const heartbeatAge = (t: ITrustResponse): number => {
+    const beatMs = apiTimestampMs(t.last_heartbeat);
+
+    return beatMs === null ? Infinity : (Date.now() - beatMs) / 1000;
+};
 
 const SORT_COMPARATORS: Record<SortKey, (a: IRenderedTrust, b: IRenderedTrust) => number> = {
     severity: (a, b) => STATE_RANK[a._state] - STATE_RANK[b._state] || a.name.localeCompare(b.name),
@@ -1282,7 +1274,7 @@ interface IRadialNode {
 
 // The pulse band is one spoke long and slides from a spoke's length behind the hub
 // to a spoke's length past the trust: along hub->trust the gradient's start moves
-// -1 -> 1 and its end 0 -> 2, as the old bounding-box gradient did along x.
+// -1 -> 1 and its end 0 -> 2.
 function pulseSweep(node: { x: number; y: number }) {
     const at = (from: number, to: number, t: number) => from + (to - from) * t;
     const sweep = (from: number, to: number, t0: number, t1: number) => `${at(from, to, t0)};${at(from, to, t1)}`;

@@ -42,7 +42,7 @@ Detail lives with the code it describes. This file keeps what is true across the
 | `trust/AGENTS.md` | Trust stack, kit files, trust data + seeding, XNAT/PACS env vars, trust-internal service auth, registration and keys, FL client isolation |
 | `trust/*/AGENTS.md` | Per-service detail (trust-api, imaging-api, data-access-api, omop-db); the cohort security rules are in `trust/data-access-api/AGENTS.md` |
 | `trust/deploy/AGENTS.md` | The trust node by target (Helm, Snowflake, Terraform on Azure and AWS, Ansible), site upgrades, the one-registry rule |
-| `deploy/AGENTS.md` | Compose layer and the multi-instance knobs (`FLIP_INSTANCE`, `MAIN_ENV_FILE`, `DB_PORT`), `HUB`, dev image sourcing, debug mode, Docker Swarm |
+| `deploy/AGENTS.md` | Compose layer and the multi-instance knobs (`FLIP_INSTANCE`, `MAIN_ENV_FILE`, `DB_PORT`), `HUB`, dev image sourcing, Docker networks and Swarm mode |
 | `deploy/aws/AGENTS.md` | Terraform, the CI plan/apply/drift flow, image tags and deploys |
 | `fl-services/AGENTS.md` | FL images, provisioning, `FL_*` env vars, `FL_API_KEY`, NVFLARE project studies |
 | `fl-tutorials/AGENTS.md` | Tutorials and the shared dataset tooling, the no-download rule for FL apps |
@@ -55,12 +55,12 @@ Detail lives with the code it describes. This file keeps what is true across the
 | ------- | ----------- |
 | Backend APIs | Python 3.13, FastAPI, SQLAlchemy/SQLModel, Pydantic |
 | Frontend | Vue 3, TypeScript, Vite, TailwindCSS, Pinia |
-| Database | PostgreSQL (psycopg2 + SQLModel sync sessions; RDS Proxy + IAM auth in prod) |
+| Database | PostgreSQL (psycopg2 + SQLModel sync sessions; RDS with IAM auth in prod) |
 | Package mgmt (Python) | UV (`uv sync`, `uv add`) |
 | Package mgmt (JS) | npm |
 | Testing | pytest (unit + integration), Vitest (frontend unit), Cypress (frontend e2e) |
 | Linters/Formatters | Ruff (Python), MyPy (Python), ESLint (JS/TS) |
-| Containers | Docker, Docker Compose, Docker Swarm (XNAT) |
+| Containers | Docker, Docker Compose, Docker Swarm mode (XNAT's Container Service jobs) |
 | Infrastructure | Terraform/OpenTofu (AWS), Ansible (EC2 + on-prem provisioning) |
 | FL frameworks | NVIDIA FLARE, Flower |
 | Auth | AWS Cognito (stag/prod), Keycloak (development) |
@@ -74,14 +74,14 @@ Detail lives with the code it describes. This file keeps what is true across the
 ```bash
 make help                  # The everyday commands, by task (also `make -C trust help`, `make -C trust/deploy/helm help`, `make -C fl-tutorials help`)
 make help-dev              # Every other root command, for platform developers
-make -C <service dir> help  # A service Makefile's own targets (flip-api, flip-ui, flip-utils, fl-services/*, trust/*; not trust/xnat)
-make up                    # Start all services — pulls images from GHCR; needs no AWS (run `make -C trust prepare-artifacts` first for the trusts' XNAT plugins, and again after a pull that changes `trust/xnat/artifacts.manifest`)
+make -C <service dir> help  # A service Makefile's own targets (flip-api, flip-ui, flip-utils, fl-services/*, trust/*; not trust/xnat or trust/monailabel-demo)
+make up                    # Start all services — pulls images from GHCR; needs no AWS. A first run also creates `.env.development` with its secrets, provisions the FL nets, fetches the trusts' XNAT plugins and turns on Swarm (FLIP#2492)
 make up BUILD=true         # Same, but rebuild repo-built services from local source instead of pulling
 make up-no-trust           # Start central hub only
 make up-trusts             # Start trust services only
 make down                  # Stop all services
 make restart               # Stop and restart all
-make restart-no-trust      # Recreate the flip-api container only (flip-db, FL services and trusts stay up; honours DEBUG; starts a stopped flip-db, keycloak or object-store)
+make restart-no-trust      # Recreate the flip-api container only (flip-db, FL services and trusts stay up; starts a stopped flip-db, keycloak or object-store)
 make build                 # Build the hub and trust images (--no-cache; does not start); the FL images: `make build-fl`
 make lock                  # Regenerate every uv.lock from its pyproject.toml
 make ui                    # Start UI only
@@ -89,16 +89,14 @@ make ui-off                # Stop the UI container (no-op message when HUB is se
 make up-pgadmin            # Start pgadmin only
 make reset-keycloak        # Recreate the dev identity provider from deploy/keycloak/flip-realm.json (after editing it)
 make generate-flower-hub-secrets  # Mint FLOWER_SUPEREXEC_SECRET + FLOWER_SUPERVISOR_KEY into the env file (run by `make up`; FORCE=1 rotates)
+make generate-dev-secrets  # Fill the dev env file's POSTGRES_PASSWORD, AES_KEY_BASE64 and ADMIN_USER_PASSWORD placeholders (run by a first `make up`; never replaces a set value)
 make clean                 # Remove the stack and its built images, then prune the whole host (asks first; YES=1 skips)
 make clean-object-store    # Empty the dev object store (stop RustFS, remove ./object-store/)
-make recreate-networks     # Remove + recreate all networks (bridge, except the two trust networks: overlay, for the XNAT swarm stack)
+make reset                 # Stop the dev stack and delete its data, hub and trusts, keeping the env file and kits; no sudo (asks first; YES=1 skips)
+make recreate-networks     # Remove + recreate all networks (every one a bridge, the trust networks included)
 make central-hub           # Start flip-api + database (no UI)
 make print-docker-tag      # Print the resolved DOCKER_TAG value
 make check-aws-access      # Verify the AWS CLI is installed and credentials resolve (no longer part of `make up`)
-make debug SERVICE=<name>  # Restart service in debug mode (port 5678)
-make debug-off SERVICE=<name>
-make debug-all             # Debug all API services
-make debug-off-all         # Remove all debug modes
 make deploy-trust-k8s      # Deploy trust services to Kubernetes via Helm (forwards to trust/deploy/helm)
 make undeploy-trust-k8s    # Remove trust services from Kubernetes
 ```
@@ -140,8 +138,8 @@ make -C deploy/aws lint   # Three of validate_terraform.yml's checks over that t
 ```
 
 Commands for one tree are in that tree's `AGENTS.md` (the table above): trust registration, kits and seeding in
-`trust/`, trust nodes and site upgrades in `trust/deploy/`, migrations and test data in `flip-api/`, debug mode and
-Docker Swarm in `deploy/`, the release pipeline in `.github/`.
+`trust/`, trust nodes and site upgrades in `trust/deploy/`, migrations and test data in `flip-api/`, Docker
+networks in `deploy/`, the release pipeline in `.github/`.
 
 ## Workflow Requirements
 
@@ -179,6 +177,7 @@ After changes, evaluate if docs need updating:
 | Trust node Terraform (`trust/deploy/terraform/**/*.tf`) | That tree's architecture script: [`trust/deploy/AGENTS.md`](trust/deploy/AGENTS.md#after-changing-trust-node-terraform) |
 | New Make targets | The `AGENTS.md` nearest the Makefile. This file only for a command used across the repo |
 | User-facing workflow changes | `docs/source/user-guides.rst` |
+| A diagram or figure (docs or a README) | A FLIP-themed SVG from `docs/scripts/figures.py`, never Mermaid: [`docs/AGENTS.md`](docs/AGENTS.md#figures) |
 | FL framework features | `docs/source/components/component-fl-nets.rst` |
 | Trust service changes | `trust/README.md`, relevant `trust/*/README.md`, `docs/source/components/component-trust-apis.rst` |
 | Auth/role changes | `docs/source/sys-admin/admin-user-roles.rst` |
@@ -223,7 +222,8 @@ warning for humans; keep the two in step.
 
 - Line length: 120. Linter: ESLint + TypeScript + Vue plugins.
 - Components: PascalCase in `src/partials/` (reusable) and `src/pages/`.
-- State: Pinia stores in `src/store/`. Icons: Iconify sets through unplugin-icons (`ph`, `mdi`, `heroicons-outline`).
+- State: Pinia stores in `src/store/`. Icons: Iconify sets through unplugin-icons (`ph`, `mdi`, `heroicons-outline`,
+  `healthicons`), each from its own `@iconify-json/*` devDependency; a new set needs its package added.
 
 ### General
 
@@ -247,7 +247,8 @@ warning for humans; keep the two in step.
 
 ## Environment Setup
 
-1. `cp .env.development.example .env.development`
+1. Nothing for the env file: the first `make up` creates `.env.development` from the example with its secrets
+   generated (`make generate-dev-secrets`). Copy it yourself first only to change a setting.
 2. Per service: `cd <service-dir> && uv sync`
 3. UI: `cd flip-ui && npm install`
 4. AWS: `aws configure sso` (only for the optional OMOP vocabulary load, FL kit uploads and the AWS deploy targets — the
@@ -285,9 +286,10 @@ Cross-cutting keys and URLs live here. The rest are documented where they are co
   [`flip-api/AGENTS.md`](flip-api/AGENTS.md#hub-environment-variables).
 - `CENTRAL_HUB_API_URL` — public base URL of flip-api (with `/api`); read by flip-ui and trust-api. In prod this is the
   CloudFront URL.
-- `FLIP_API_INTERNAL_URL` — Central-Hub-internal base URL of flip-api (with `/api`); read **only** by fl-server. Must
-  resolve over the Docker network (e.g. `http://flip-api:8000/api`), never the CloudFront URL: the FL server's callbacks
-  stay on the hub's own network, and on a platform-managed estate it has no route to the public edge.
+- `FLIP_API_INTERNAL_URL` — Central-Hub-internal base URL of flip-api (with `/api`); read **only** by the FL server
+  side: fl-server on NVFLARE, each run's ServerApp container (`fl-serverapp-net-<N>`) on Flower. Must resolve over the
+  Docker network (e.g. `http://flip-api:8000/api`), never the CloudFront URL: the FL server's callbacks stay on the
+  hub's own network, and on a platform-managed estate it has no route to the public edge.
 
 ## Deployment Architecture
 
@@ -326,8 +328,9 @@ GitHub Actions. Every workflow, the PR path gate, Terraform in CI and the image 
 - Hub user auth is provider-shaped (`AUTH_BACKEND`): Cognito in stag/prod, Keycloak in development. Trusts
   authenticate to the hub with per-trust API keys, and fl-server callbacks with a per-job credential bound to the
   model: [`flip-api/AGENTS.md`](flip-api/AGENTS.md#authentication-rules).
-- Trust-internal service key for trust-api / imaging-api / fl-client → imaging-api / data-access-api auth (per-trust;
-  minted by the hub at registration, never stored there). See **Trust-internal Service Authentication** below.
+- Trust-internal service key for trust-api / imaging-api → imaging-api / data-access-api auth (per-trust; minted by the
+  hub at registration, never stored there); the fl-client holds only a key derived from it. See **Trust-internal
+  Service Authentication** below.
 - FL clients intentionally have no Central Hub credentials.
 - FL apps never download at run time, and every `torch.load` in them passes `weights_only=True`:
   [`fl-tutorials/AGENTS.md`](fl-tutorials/AGENTS.md#fl-apps-never-download-at-run-time-1206).
@@ -341,6 +344,10 @@ GitHub Actions. Every workflow, the PR path gate, Terraform in CI and the image 
   `COHORT_QUERY_THRESHOLD` distinct subjects:
   [`trust/data-access-api/AGENTS.md`](trust/data-access-api/AGENTS.md#cohort-security-rules).
 - Do not hardcode env values in Dockerfiles or compose files.
+- CI writes to Hugging Face by trusted publishing (an OIDC exchange per run), never a stored `HF_TOKEN`; people use
+  their own fine-grained tokens. FLIP's repos are in the `londonaicentre` organisation, and the `aicentreflip`
+  account is kept only so its old URLs keep redirecting:
+  [`docs/developer/hugging-face.md`](docs/developer/hugging-face.md).
 - A trust node pulls every image from `ghcr.io/londonaicentre`, third-party ones as digest-pinned mirrors, and never
   from `docker.io`: [`trust/deploy/AGENTS.md`](trust/deploy/AGENTS.md#a-trust-node-pulls-from-one-registry-1721).
 - 72-hour supply-chain cooldown on Python/npm package installs — enforced by uv `exclude-newer` (`[tool.uv]` in every
@@ -350,10 +357,13 @@ GitHub Actions. Every workflow, the PR path gate, Terraform in CI and the image 
 ## Trust-internal Service Authentication
 
 Every trust-internal call (trust-api, imaging-api, fl-client → imaging-api / data-access-api) carries
-a shared-secret header: name from `TRUST_INTERNAL_SERVICE_KEY_HEADER`, value the per-trust
-`TRUST_INTERNAL_SERVICE_KEY` from that trust's kit file, compared with `hmac.compare_digest`. Each
-trust gets a distinct key, which the hub mints at registration and never stores. `/health` stays unauthenticated, as do
-FastAPI's `/docs`,
+a shared-secret header named by `TRUST_INTERNAL_SERVICE_KEY_HEADER`, compared with `hmac.compare_digest`.
+trust-api and imaging-api send the per-trust `TRUST_INTERNAL_SERVICE_KEY` from the kit file, which opens
+every control route. The fl-client runs researcher code, so it gets only `TRUST_FL_CLIENT_KEY` — the
+SHA-256 of `flip-fl-client:<key>`, derived by `trust/Makefile` and the Helm chart — which opens only
+`/cohort/dataframe` and the image download/upload routes. Each route accepts exactly one of the two.
+Each trust gets a distinct key, which the hub mints at registration and never stores. `/health` stays
+unauthenticated, as do FastAPI's `/docs`,
 `/redoc` and `/openapi.json` outside `ENV=production` (the route map, no data). User-uploaded
 training code never handles the header — it calls `flip.*` and the package forwards it.
 

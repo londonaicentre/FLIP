@@ -72,7 +72,6 @@ The ``flip`` package is organized into logical modules:
    Utility helpers:
 
    - ``Utils`` — General utility functions
-   - ``model_weights_handling`` — Model weight aggregation and manipulation
 
 ``flip.training``
    Batch guards for apps using ``flip-utils[full]``:
@@ -114,6 +113,9 @@ The ``flip`` package is organized into logical modules:
 ``flip.flower``
    Flower-specific helpers:
 
+   - ``identity.py`` — ``client_identity`` (the site's name: ``SUPERNODE_NAME``, else the simulator's
+     ``partition-id``), ``partition_cohort`` (a site's slice of a shared ``LOCAL_DEV`` cohort) and
+     ``cohort_splits`` (each accession's train / val / test split, by patient, made before any study is fetched)
    - ``strategy.py`` — ``FlipFedAvg`` (FedAvg with FLIP hub telemetry and optional best-model
      selection) and ``min_clients_from_run_config``
    - ``model_state.py`` — ``exchange_arrays`` / ``load_exchange_arrays``, the floating-point model state a
@@ -155,11 +157,12 @@ Type                         Description
 ``standard``                 Federated training with FedAvg aggregation (default)
 ``evaluation``               Distributed model evaluation without training
 ``fed_opt``                  Custom federated optimization with flexible aggregation strategies
+``inference``                Running a model at each trust with no training and no labels (FLARE only)
 ===========================  ====================================================================================
 
 The FLARE backend additionally ships a template directory under
 ``fl-apps/nvflare/`` for each Client-API job type (``standard``,
-``evaluation``, ``fed_opt``); the template names match the
+``evaluation``, ``fed_opt``, ``inference``); the template names match the
 ``JobType`` enum values above. The Flower backend ships its own ``standard`` and
 ``evaluation`` templates under ``fl-apps/flower/`` — selected at the deploy
 layer by ``FL_BACKEND=flower``.

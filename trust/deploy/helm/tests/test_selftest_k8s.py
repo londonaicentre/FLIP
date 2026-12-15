@@ -19,8 +19,10 @@ fake below stands in for kubectl and helm and the tests pin what passes and what
 import base64
 import importlib.util
 import json
+import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -53,6 +55,11 @@ def _owned(kind, name, **writers):
 
 
 _ENV = 'f:spec/f:template/f:spec/f:containers/k:{"name":"trust-api"}/f:env/k:{"name":"%s"}/f:value'
+
+
+def _clock(now, age=None, date="Thu, 01 Jan 1970 00:16:40 GMT"):
+    """What node_checks.CLOCK prints in a container whose clock reads `now`, for a hub answer dated 1000 s."""
+    return json.dumps({"before": now - 0.1, "after": now + 0.1, "date": date, "age": age})
 
 
 class FakeCluster:
@@ -91,6 +98,7 @@ class FakeCluster:
         self.health = '{"status":"ok","version":"sha-1"}'
         self.hub_url = "https://hub.example/api"
         self.fl_target = "fl.hub.example:8002"
+        self.hub_clock = _clock(1000.7)  # what the CLOCK script prints in trust-api; None: the hub did not answer
         self.unreachable = {"https://example.com/", "https://www.wikipedia.org/"}  # what the node's network blocks
         self.answers = {}  # a target that answers something other than "reached"
         self.diff = (0, "")  # kubectl diff of the release's manifest: exit code and output
@@ -165,7 +173,13 @@ class FakeCluster:
             answers = {t: "TimeoutError: timed out" if t in self.unreachable | shut else "reached" for t in targets}
             return True, json.dumps({t: self.answers.get(t, answer) for t, answer in answers.items()})
         if script == "printenv CENTRAL_HUB_API_URL":
+            if self.hub_url is None:  # exec refused
+                return False, 'Error from server (Forbidden): pods "trust-api-0" is forbidden'
             return True, self.hub_url
+        if node_checks.CLOCK in script:  # the clock read: the hub's /health arrives on stdin
+            if self.hub_clock is None:
+                return False, "urllib.error.URLError: <urlopen error timed out>\ncommand terminated with exit code 1"
+            return True, self.hub_clock
         if script.startswith("cat ") and "fed_client.json" in script:
             return True, json.dumps({"servers": [{"service": {"target": self.fl_target}}]})
         if "/proc/1/cmdline" in script:
@@ -1049,6 +1063,177 @@ def test_the_heartbeat_is_checked_only_when_asked_for():
     asked = {c.name: c for c in selftest.run_checks(cluster, _values(), lambda: (0, "ok", ""), 0, 0, hub=True)}
     assert asked["hub heartbeat"].status.value == "pass"
     assert asked["declared endpoints reachable"].status.value == "pass"
+
+
+# ── clock (FLIP#2466) ───────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("hub_clock", "status", "says"),
+    [
+        (_clock(1001.2), "pass", "+0.2 s (±1.1 s) from the hub's clock"),
+        (_clock(1004.8), "pass", "+3.8 s (±1.1 s) from the hub's clock"),
+        (_clock(1005.5), "warn", "+4.5 s (±1.1 s) from the hub's clock: it may be more than the 5 s ahead"),
+        (_clock(1007.5), "fail", "5.4 to 7.6 s ahead of the hub's"),
+        (_clock(1047.0), "fail", "44.9 to 47.1 s ahead of the hub's. A Flower hub refuses a trust more than 5 s ahead"),
+        (_clock(951.0), "pass", "-50.0 s (±1.1 s) from the hub's clock"),
+        (_clock(941.1), "pass", "-59.9 s (±1.1 s) from the hub's clock"),
+        (_clock(940.9), "warn", "-60.1 s (±1.1 s) from the hub's clock: behind by more than 60 s"),
+        (_clock(911.0), "warn", "A Flower hub refuses a trust more than 305 s behind"),
+        (_clock(691.0), "fail", "308.9 to 311.1 s behind the hub's. A Flower hub refuses a trust more than 305 s"),
+        (_clock(1047.2, age="46"), "pass", "+0.2 s (±1.1 s) from the hub's clock"),
+        (_clock(1001.2, date="Thu Jan  1 00:16:40 1970"), "pass", "+0.2 s (±1.1 s) from the hub's clock"),
+    ],
+    ids=[
+        "in step",
+        "under the limit",
+        "too close to tell",
+        "over the limit",
+        "the incident",
+        "behind",
+        "just under the warning",
+        "just over the warning",
+        "far behind",
+        "past Flower's limit behind",
+        "a cached answer",
+        "an asctime Date, which is GMT",
+    ],
+)
+def test_the_nodes_clock_is_compared_with_the_hubs(hub_clock, status, says):
+    """A Flower hub refuses a trust more than 5 s ahead of it or 305 s behind, and says nothing to it (FLIP#2466)."""
+    check = selftest.node_checks.check_clock(FakeCluster(hub_clock=hub_clock))
+    assert check.status.value == status, check
+    assert says in check.detail
+    # A warning never fails the run, and a clock that is off says how to put it right.
+    assert check.ok == (status != "fail")
+    assert any("timedatectl" in hint for hint in check.hints) == (status != "pass")
+
+
+def test_the_clock_is_read_in_trust_api_against_the_hubs_health():
+    cluster = FakeCluster()
+    selftest.node_checks.check_clock(cluster)
+    assert [(pod, stdin) for pod, script, stdin in cluster.exec_log if node_checks.CLOCK in script] == [
+        ("trust-api-0", "https://hub.example/api/health")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("overrides", "says"),
+    [
+        ({"hub_clock": None}, "at https://hub.example/api/health: urllib.error.URLError: <urlopen error timed out>"),
+        ({"hub_clock": _clock(1000.7, date=None)}, "at https://hub.example/api/health"),
+        ({"hub_clock": _clock(1000.7, date="yesterday")}, "yesterday"),
+        ({"hub_clock": ""}, "no answer"),
+        ({"hub_url": None}, "could not read the hub's URL in trust-api-0: Error from server (Forbidden)"),
+        ({"hub_url": ""}, "could not read the hub's URL in trust-api-0: CENTRAL_HUB_API_URL is unset"),
+    ],
+    ids=[
+        "the hub does not answer",
+        "no Date header",
+        "a Date that is not one",
+        "nothing printed",
+        "exec refused",
+        "no hub URL",
+    ],
+)
+def test_a_hub_clock_that_cannot_be_read_could_not_run(overrides, says):
+    """Nothing was learned about the node's clock, which is neither a pass nor a failure."""
+    cluster = FakeCluster(**overrides)
+    check = selftest.trust_checks.run("clock matches hub", lambda: selftest.node_checks.check_clock(cluster))
+    assert check.status.value == "error", check
+    assert says in check.detail
+    assert "command terminated" not in check.detail
+
+
+def test_the_clock_is_compared_only_on_a_release_joined_to_a_hub():
+    assert _checks(_values(), smoke=lambda: (0, "ok", ""))["clock matches hub"].status.value == "skipped"
+    cluster = FakeCluster(hub_clock=_clock(1047.0), health='{"status":"ok","hub_key_match":true}')
+    checks = selftest.run_checks(cluster, _values(), lambda: (0, "ok", ""), 0, 0, hub=True)
+    assert {c.name: c.status.value for c in checks}["clock matches hub"] == "fail"
+    assert selftest.trust_checks.exit_code(checks) == 1
+    assert any("trust-api container's" in line for line in selftest.node_checks.not_covered(checks))
+
+
+@pytest.fixture
+def local_hub():
+    """A stand-in hub on 127.0.0.1 whose clock is `hub.skew` seconds off this machine's; yields its base URL."""
+    import http.server
+    import threading
+    from email.utils import formatdate
+
+    class Hub(http.server.BaseHTTPRequestHandler):
+        skew = 0
+
+        def date_time_string(self, timestamp=None):  # what send_response puts in the Date header
+            return formatdate(time.time() + Hub.skew, usegmt=True)
+
+        def do_GET(self):
+            body = {"/api/health": b'{"status":"ok"}', "/api/portal": b"<html>sign in</html>"}.get(self.path, b"")
+            self.send_response(200 if body else 503)
+            self.send_header("Age", "0")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Hub)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield Hub, f"http://127.0.0.1:{server.server_port}/api"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+_LOCAL = {**os.environ, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
+
+
+def test_the_clock_script_reads_only_the_hubs_own_health(local_hub):
+    """The script itself: a 2xx /health from flip-api is read; an error, or a 2xx page that is not it, is not."""
+    _, base = local_hub
+
+    def ask(path):
+        script = [sys.executable, "-c", selftest.node_checks.CLOCK]
+        return subprocess.run(script, input=f"{base}{path}\n", capture_output=True, text=True, env=_LOCAL)
+
+    answered, refused, portal = ask("/health"), ask("/down"), ask("/portal")
+    read = json.loads(answered.stdout)
+    assert read["before"] <= read["after"]
+    assert read["age"] == "0"
+    assert refused.returncode != 0
+    assert "HTTP Error 503" in refused.stderr
+    assert portal.returncode != 0
+    assert "not the health answer of the hub" in portal.stderr
+
+
+class _ShellNode:
+    """trust-api as a shell on this machine: check_clock's own commands run as a container would run them."""
+
+    def __init__(self, hub_url):
+        self.env = {**_LOCAL, "CENTRAL_HUB_API_URL": hub_url}
+
+    def pod(self, name):
+        return name
+
+    def exec(self, pod, script, stdin=None):
+        done = subprocess.run(["sh", "-c", script], input=stdin, capture_output=True, text=True, env=self.env)
+        return done.returncode == 0, (done.stdout if done.returncode == 0 else done.stderr).strip()
+
+
+@pytest.mark.parametrize(
+    ("skew", "status", "says"),
+    [(0, "pass", "from the hub's clock"), (-46, "fail", "s ahead of the hub's"), (400, "fail", "s behind the hub's")],
+    ids=["in step", "node 46 s ahead", "node 400 s behind"],
+)
+def test_the_clock_row_end_to_end(local_hub, skew, status, says):
+    """check_clock's real commands, quoting and all, against a hub whose clock is `skew` seconds off."""
+    hub, base = local_hub
+    hub.skew = skew
+    check = selftest.node_checks.check_clock(_ShellNode(base))
+    assert check.status.value == status, check
+    assert says in check.detail
 
 
 # ── egress (FLIP#2077) ──────────────────────────────────────────────────────────────

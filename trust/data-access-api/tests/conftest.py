@@ -19,16 +19,21 @@ import os
 TEST_TRUST_INTERNAL_SERVICE_KEY = "test-trust-internal-key"  # pragma: allowlist secret
 AUTH_HEADERS = {"X-Trust-Internal-Service-Key": TEST_TRUST_INTERNAL_SERVICE_KEY}
 
-# 32-byte AES key (base64), single source for both the env default below and the
-# cohort-admin proof the snapshot WRITE routes require (FLIP#857).
+# 32-byte AES key (base64), pinned below so a developer's exported key cannot win.
 TEST_AES_KEY_BASE64 = "QgZ+TBA0lUxcuCiRPLneFe/JjMaUEUJWHACHHGz2gGA="  # pragma: allowlist secret
 
-# Cohort-admin authorisation for the snapshot create/delete routes: proof of possessing
-# AES_KEY_BASE64, sent as the SHA-256 of the key. The read routes never need this header.
-COHORT_ADMIN_PROOF = hashlib.sha256(TEST_AES_KEY_BASE64.encode()).hexdigest()
-COHORT_ADMIN_HEADERS = {"X-Cohort-Admin-Key": COHORT_ADMIN_PROOF}
-# The write routes require BOTH the trust-internal key AND the cohort-admin proof.
-WRITE_AUTH_HEADERS = {**AUTH_HEADERS, **COHORT_ADMIN_HEADERS}
+# The fl-client sends a key derived from the trust-internal one, which opens /cohort/dataframe only.
+FL_CLIENT_HEADERS = {
+    "X-Trust-Internal-Service-Key": hashlib.sha256(
+        f"flip-fl-client:{TEST_TRUST_INTERNAL_SERVICE_KEY}".encode()
+    ).hexdigest()
+}
+
+
+def auth_headers_for(path: str) -> dict[str, str]:
+    """The header the route's real caller sends: the fl-client's on /cohort/dataframe, else trust-api's."""
+    return FL_CLIENT_HEADERS if path == "/cohort/dataframe" else AUTH_HEADERS
+
 
 # Set dummy environment variables required by Settings() before any app code
 # is imported.  These are only used in tests; real values come from Docker

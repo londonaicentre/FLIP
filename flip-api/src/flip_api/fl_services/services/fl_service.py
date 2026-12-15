@@ -25,7 +25,7 @@ from sqlmodel import Session, col, select
 from flip_api.auth.job_callback import hash_job_credential
 from flip_api.config import get_settings
 from flip_api.db.database import get_engine
-from flip_api.db.models.main_models import FLJob, Model, Trust
+from flip_api.db.models.main_models import FLJob, FLKitSlot, FLNets, Model, Trust
 from flip_api.domain.interfaces.fl import (
     DEFAULT_JOB_TYPE,
     IClientStatus,
@@ -50,10 +50,6 @@ class ResearcherFacingError(Exception):
 
 class UnknownJobTypeError(ResearcherFacingError):
     """Custom exception for unknown job types in FL"""
-
-
-class ClientAvailabilityError(ResearcherFacingError, ValueError):
-    """Required FL clients are unavailable."""
 
 
 class ModelFilesError(ResearcherFacingError, FileNotFoundError):
@@ -246,7 +242,7 @@ def list_local_base_files(base_dir: Path, fl_backend: FLBackend) -> list[str]:
     """List the files of a local base-application template that belong in a deployed bundle.
 
     The base FL application templates live in the repo's ``fl-apps/`` tree, baked into the
-    flip-api image and read from ``FL_APP_BASE_DIR`` (FLIP#724) — no longer from S3. This walks
+    flip-api image and read from ``FL_APP_BASE_DIR`` (FLIP#724). This walks
     ``base_dir`` and returns each kept file's path relative to it, so the bundler can mirror them
     into the destination bucket.
 
@@ -464,9 +460,9 @@ def get_fl_backend_job_id_by_model_id(model_id: UUID, session: Session) -> str:
 
     A re-queued model (STOPPED → INITIATED, #787) keeps its earlier DELETED job rows, so the
     lookup reads only the newest job by ``created`` — the current training attempt (mirrors
-    ``update_fl_scheduler``). Deliberately no status filter: ``abort_model_training`` calls this
-    right after the dequeue flipped the current job to DELETED, and that job's backend id is
-    exactly the one to abort.
+    ``update_fl_scheduler``). Deliberately no status filter: a Stop retried after its abort request
+    failed finds the current job already DELETED, and that job's backend id is exactly the one to
+    abort.
 
     Args:
         model_id (UUID): The ID of the model
@@ -728,6 +724,48 @@ def unavailable_clients(clients: list[str], endpoint: str) -> list[str]:
         return []
     logger.info(f"Client status: {client_statuses}")
     return [client for client in clients if not is_client_available(client, client_statuses)]
+
+
+def disable_retired_clients(session: Session, endpoint: str | None = None) -> list[str]:
+    """Have the NVFLARE FL servers refuse the FL kit slots of deleted trusts (FLIP#2550).
+
+    A retired slot already resolves to no trust on the hub, so this only stops its kit from connecting, and a
+    failure is logged and never raised. The FL server forgets the names when it is replaced, which is why this
+    runs before each submission as well as at each deletion. Flower has no equivalent: a retired slot's
+    SuperNode can still connect to an idle SuperLink, but a run's SuperLink is given only the keys of the
+    slots taking part.
+
+    Args:
+        session (Session): The database session.
+        endpoint (str | None): The FL API of one NVFLARE net, or None for every NVFLARE net.
+
+    Returns:
+        list[str]: The FL API endpoints that did not accept every retired name.
+    """
+    names = session.exec(select(FLKitSlot.slot_name).where(col(FLKitSlot.retired_at).is_not(None))).all()
+    if not names:
+        return []
+    endpoints = (
+        [endpoint]
+        if endpoint
+        else session.exec(select(FLNets.endpoint).where(col(FLNets.fl_backend) == FLBackend.NVFLARE)).all()
+    )
+    failed: list[str] = []
+    for net_endpoint in endpoints:
+        try:
+            for name in names:
+                try:
+                    http_post(f"{net_endpoint}/disable_client/{name}")
+                except httpx.HTTPStatusError as e:
+                    # This name was refused; the others may still be accepted.
+                    logger.error(f"Could not disable retired FL client {name} at {net_endpoint}: {e}")
+                    if net_endpoint not in failed:
+                        failed.append(net_endpoint)
+        except httpx.RequestError as e:
+            # The FL API cannot be reached, so the remaining names would fail the same way.
+            logger.error(f"Could not disable retired FL clients at {net_endpoint}: {e}")
+            failed.append(net_endpoint)
+    return failed
 
 
 def abort_job(endpoint: str, job_id: str, study: str | None = None) -> dict:
@@ -1081,7 +1119,8 @@ def bundle_nvflare_application(model_id: UUID, job_type: str = DEFAULT_JOB_TYPE)
         s3.copy_object(src_meta_path, dest_meta_path)
 
     # Some jobs load a large model checkpoint SERVER-SIDE and don't need it on the clients:
-    #   - evaluation jobs: the models[*].checkpoint files, loaded by EvaluationModelLocator;
+    #   - evaluation and inference jobs: the models[*].checkpoint files, loaded by
+    #     EvaluationModelLocator (an entry with no checkpoint names a model the trust already holds);
     #   - training jobs: a pretrained backbone declared via top-level SERVER_CHECKPOINT (str or
     #     list), loaded by InitialCheckpointPTModelPersistor and broadcast as the round-0 model.
     # Divert those to a server-only `server_checkpoints/` prefix so they are staged for the
@@ -1090,7 +1129,7 @@ def bundle_nvflare_application(model_id: UUID, job_type: str = DEFAULT_JOB_TYPE)
     # collapses app-deploy). Mirrors the Flower backend, which keeps the checkpoint server-side.
     server_checkpoints: set[str] = set()
     # job_type is already alias-normalised (_normalise_job_type), so the plain name is exhaustive.
-    if job_type == "evaluation":
+    if job_type in ("evaluation", "inference"):
         server_checkpoints = {
             m["checkpoint"]
             for m in input_config.get("models", {}).values()
@@ -1105,7 +1144,7 @@ def bundle_nvflare_application(model_id: UUID, job_type: str = DEFAULT_JOB_TYPE)
     if server_checkpoints:
         logger.info(f"Diverting server-side checkpoints out of the app bundle: {server_checkpoints}")
 
-    # Copy model files, skipping meta.json. Evaluation checkpoints go once to the server-only
+    # Copy model files, skipping meta.json. Server-side checkpoints go once to the server-only
     # `server_checkpoints/` prefix; every other model file is mirrored into each app*/custom/.
     for src_key in model_files:
         rel = src_key.replace(f"{model_bucket_s3_path}/", "", 1)
@@ -1541,6 +1580,29 @@ def record_fl_api_failure(model_id: UUID, error: httpx.HTTPStatusError, session:
     add_log(model_id, fl_api_error_message(error), session, success=False)
 
 
+def _run_may_be_live(model_id: UUID, session: Session) -> bool:
+    """
+    Whether the FL server may still be running the model's newest job.
+
+    Only a COMPLETED job has ended, and not always: a run can outlive it (``reporting_jobs``). A DELETED job
+    whose net is still pinned to it is one an earlier abort request failed on.
+
+    Args:
+        model_id (UUID): The ID of the model.
+        session (Session): The database session.
+
+    Returns:
+        bool: False when the newest job is COMPLETED and no run of the model may still report.
+    """
+    # Imported locally: auth.job_callback is a route dependency, not otherwise needed by this module.
+    from flip_api.auth.job_callback import reporting_jobs
+
+    newest = session.exec(
+        select(col(FLJob.status)).where(FLJob.model_id == model_id).order_by(col(FLJob.created).desc()).limit(1)
+    ).first()
+    return newest != JobStatus.COMPLETED or bool(reporting_jobs(model_id, session))
+
+
 def abort_model_training(model_id: UUID, session: Session) -> None:
     """
     Check if the model is currently running training, and if it is, send an abort request to the FL server.
@@ -1551,11 +1613,13 @@ def abort_model_training(model_id: UUID, session: Session) -> None:
 
     Raises:
         ValueError: If the FL server is not running, or if its job list is malformed or shows
-            the job more than once.
+            the job more than once. The job is then left as it was. Not raised for a job whose
+            run has ended (``_run_may_be_live``).
         DatabaseError: If the dequeue or a scheduler lookup fails at the DB layer — surfaced
             rather than swallowed, so a failed abort is never reported as a success.
         httpx.HTTPStatusError: If an FL API job-list or abort request fails. The error
-            is recorded in the model activity feed before it is re-raised.
+            is recorded in the model activity feed before it is re-raised. A failed job-list
+            request leaves the job as it was, and is not raised for a job whose run has ended.
     """
     logger.debug(f"Checking if model {model_id} is currently running...")
 
@@ -1564,9 +1628,6 @@ def abort_model_training(model_id: UUID, session: Session) -> None:
     from flip_api.model_services.services.model_service import add_log
 
     try:
-        # Always try to remove the job from queue
-        fl_scheduler_service.remove_job_from_queue(model_id, session)
-
         fl_backend_job_id = get_fl_backend_job_id_by_model_id(model_id, session)
         net_details = fl_scheduler_service.get_net_by_model_id(model_id, session)
         net_endpoint = net_details.endpoint
@@ -1575,40 +1636,50 @@ def abort_model_training(model_id: UUID, session: Session) -> None:
         logger.info(f"Net info for model {model_id}: endpoint={net_endpoint}, name={net_name}")
 
     except (NotFoundError, ValueError) as e:
-        # Pre-running window (#787): the job was dequeued but was never submitted to the
-        # fl-server (fl_backend_job_id still NULL → ValueError) or no net is pinned to it yet
-        # (NotFoundError), so there is nothing to abort — but the net may already be BUSY with
-        # this job's pickup. Release it now rather than leaving it to the stale-BUSY watchdog on
-        # the next scheduler tick. Deliberately narrow: a DatabaseError here means the dequeue
-        # or lookup itself failed, and must surface as an error — not as a successful abort.
+        # Pre-running window (#787): the job was never submitted to the fl-server
+        # (fl_backend_job_id still NULL → ValueError) or no net is pinned to it yet (NotFoundError),
+        # so there is nothing to abort — but the net may already be BUSY with this job's pickup.
+        # Release it now rather than leaving it to the stale-BUSY watchdog on the next scheduler
+        # tick. Deliberately narrow: a DatabaseError here means the dequeue or lookup itself
+        # failed, and must surface as an error — not as a successful abort.
+        removed = fl_scheduler_service.remove_job_from_queue(model_id, session)
         released = fl_scheduler_service.release_scheduler_for_model(model_id, session)
         logger.info(
             f"Model {model_id} not currently running training; removed from queue "
             f"(released {released} scheduler(s)). Reason: {e}"
         )
-        add_log(model_id, "Training job aborted before start; training slot released.", session)
+        # A finished or failed model (as when its project is deleted) had nothing queued to abort.
+        if any(status in (JobStatus.QUEUED, JobStatus.IN_PROGRESS) for status in removed):
+            add_log(model_id, "Training job aborted before start; training slot released.", session)
         return
 
     # The job runs in its project's NVFLARE study, and the FL API sees it only through that study's session.
     model = session.get(Model, model_id)
     study = str(model.project_id) if model is not None and model.project_id is not None else None
 
-    server_status = fetch_server_status(net_endpoint)
-    logger.debug(f"Server status: {server_status}")
+    # The FL server is asked what it is running before anything is dequeued. If it cannot say, the
+    # job stays as it was, so a retried Stop finds it and its net again.
+    try:
+        server_status = fetch_server_status(net_endpoint)
+        logger.debug(f"Server status: {server_status}")
+        if not server_status:
+            raise ValueError(f"FL Server not running for {model_id=}. Server status: {server_status}")
+        current_job = extract_current_job_data(net_endpoint, fl_backend_job_id, study=study)
+    except (ValueError, httpx.HTTPError) as error:
+        if _run_may_be_live(model_id, session):
+            if isinstance(error, httpx.HTTPStatusError):
+                record_fl_api_failure(model_id, error, session)
+            raise
+        # The job finished and its run with it; the net is free, though still pinned to the job.
+        # There is nothing the server could be asked to abort, so not reaching it fails nothing.
+        logger.warning(f"Could not ask the FL server on {net_name} about the finished job of model {model_id}: {error}")
+        current_job = None
 
-    if not server_status:  # or server_status.status != FLStatus.SUCCESS.value:
-        error_msg = f"FL Server not running for {model_id=}. Server status: {server_status}"
-        logger.error(error_msg)
-        raise ValueError(error_msg)
+    # Removed before the abort request, so that the run's last reports are refused.
+    fl_scheduler_service.remove_job_from_queue(model_id, session)
 
     # If the model's job is neither running nor waiting to start, it has already ended — abort is an
-    # idempotent no-op. The jobs were just dequeued above, so free the net promptly instead of
-    # leaving it to the stale-BUSY watchdog.
-    try:
-        current_job = extract_current_job_data(net_endpoint, fl_backend_job_id, study=study)
-    except httpx.HTTPStatusError as error:
-        record_fl_api_failure(model_id, error, session)
-        raise
+    # idempotent no-op. Free the net promptly instead of leaving it to the stale-BUSY watchdog.
     if current_job is None:
         fl_scheduler_service.release_scheduler_for_model(model_id, session)
         logger.info(
@@ -1693,7 +1764,7 @@ def keep_fl_api_session_alive() -> None:
     A periodic function to keep the FL API session alive by making a simple request.
     This is useful to prevent the session from going idle or being shut down by the server.
 
-    TODO This was developed for the FLARE backend and might need to be revisited for the Flower backend.
+    TODO It is built around the FLARE backend's admin session and may need revisiting for the Flower backend.
     See https://github.com/NVIDIA/NVFlare/discussions/3526#discussioncomment-13574644
     """
     from flip_api.fl_services.get_status import fetch_server_status
@@ -1701,11 +1772,7 @@ def keep_fl_api_session_alive() -> None:
 
     logger.info("🛟 Keeping FL API session alive ...")
 
-    # For each FL Net in the database, call its check_server_status endpoint to keep the session alive.
-    # NOTE this was created for FLARE and might need to be revisited for Flower, depending on session management.
-    # NOTE In the old implementation, we had 3 'nets' in the database, each with its own FLAdminAPI. So each net had a
-    # separate FLAdminAPI endpoint. Here, there should just be 1 net for now. If we add more nets in the future, they
-    # might all have the same FLARE_API endpoint, if the FLARE_API controls all controllers/clients.
+    # Call every FL net's check_server_status endpoint, so each net's FL API session stays alive.
     with Session(get_engine()) as db:
         nets = fl_scheduler_service.get_nets(db)
 

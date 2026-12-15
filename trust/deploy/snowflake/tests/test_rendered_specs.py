@@ -55,7 +55,7 @@ EXPECTED_SECRETS = {
     "trust-api": {"TRUST_API_KEY", "TRUST_INTERNAL_SERVICE_KEY", "AES_KEY_BASE64"},
     "data-access-api": {"TRUST_INTERNAL_SERVICE_KEY", "AES_KEY_BASE64"},
     "imaging-api": {"TRUST_INTERNAL_SERVICE_KEY", "AES_KEY_BASE64", "XNAT_SERVICE_PASSWORD"},
-    "fl-client-net-1": {"TRUST_INTERNAL_SERVICE_KEY"},
+    "fl-client-net-1": {"TRUST_FL_CLIENT_KEY"},
     "xnat-web": {"XNAT_ADMIN_PASSWORD", "XNAT_SERVICE_PASSWORD", "XNAT_DB_PASSWORD"},
     "xnat-db": {"XNAT_DB_ADMIN_PASSWORD", "XNAT_DB_PASSWORD"},
     "orthanc": {"ORTHANC_REGISTERED_USERS"},
@@ -113,12 +113,8 @@ def test_secrets_are_object_references_not_literals(specs: dict) -> None:
 
 
 def test_fl_client_holds_no_aes_key(specs: dict) -> None:
-    """The cohort-admin gate (FLIP#857) only holds while the client cannot prove the key.
-
-    Researcher training code runs inside the fl-client as the same user as the client,
-    so a mapped AES_KEY_BASE64 would let it rewrite or delete a project's approved
-    cohort through data-access-api's snapshot routes.
-    """
+    """Researcher training code runs inside the fl-client as the same user as the client,
+    so it holds no key that opens anything beyond its job's routes (FLIP#857)."""
     env_and_secrets = repr(specs["fl-client-net-1"])
     assert "AES_KEY_BASE64" not in env_and_secrets
 

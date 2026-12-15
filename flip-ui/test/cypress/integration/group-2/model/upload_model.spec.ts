@@ -43,7 +43,7 @@ describe("Upload Model Files", () => {
             "/projects/" + validProject.id,
             { fixture: "project/getProjectWithQuery" }
         ).as("projectWithQuery");
-        cy.intercept("POST", `/step/model/${modelId}`, { fixture: "model/getModel" })
+        cy.intercept("GET", `/model/${modelId}`, { fixture: "model/getModel" })
             .as("getModel");
         cy.intercept("GET", `/model/${modelId}/logs`, [])
             .as("getLogs");
@@ -71,7 +71,7 @@ describe("Upload Model Files", () => {
 
         cy.getBySel("file-upload-status-scanning").scrollIntoView().should("be.visible");
 
-        cy.intercept("POST", `/step/model/${modelId}`, { fixture: "model/getModelFileCompleted" })
+        cy.intercept("GET", `/model/${modelId}`, { fixture: "model/getModelFileCompleted" })
             .as("getModelFile")
             .wait("@getModelFile", { requestTimeout: 20000 });
 
@@ -95,8 +95,8 @@ describe("Upload Model Files", () => {
 
     // The two error-path tests below upload trainer.py rather than flip.py
     // — flip.py is in the BLACKLISTED_MODEL_FILES list so the page rejects
-    // it client-side, before either the preSignedUrl POST or the /step/model
-    // POST has a chance to surface their error responses.
+    // it client-side, before either the preSignedUrl POST or the GET /model
+    // call has a chance to surface their error responses.
     it("handles error from preSignedUrl call and displays error status", () => {
         cy.intercept("POST", `/files/preSignedUrl/model/${modelId}`, { statusCode: 500 })
             .as("getUploadURL");
@@ -122,7 +122,7 @@ describe("Upload Model Files", () => {
 
         cy.getBySel("file-upload-status-scanning").scrollIntoView().should("be.visible");
 
-        cy.intercept("POST", `/step/model/${modelId}`, { fixture: "model/getModelFileError" })
+        cy.intercept("GET", `/model/${modelId}`, { fixture: "model/getModelFileError" })
             .as("getModelFile")
             .wait("@getModelFile", { requestTimeout: 20000 });
 

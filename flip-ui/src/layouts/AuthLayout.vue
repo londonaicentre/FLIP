@@ -70,6 +70,7 @@
                             <button
                                 v-if="showBackToLogin"
                                 type="button"
+                                :disabled="leaving"
                                 data-test="back-to-login"
                                 class="inline-flex items-center text-sm"
                                 @click="backToLogin"
@@ -106,7 +107,7 @@
 
 <script setup lang="ts">
 import { useDark } from "@vueuse/core";
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { useRoute } from "vue-router";
 
 import AiErrorAlert from "@/components/AiAlert/AiErrorAlert.vue";
@@ -138,6 +139,8 @@ const footerLinks = [
     }
 ];
 
+const leaving = ref(false);
+
 // Leave the current auth flow and land on /auth/login, whatever the
 // current state is. A soft Vue Router push is not safe here: after a
 // failed MFA attempt the provider SDK can leave in-memory state (and Pinia
@@ -145,10 +148,12 @@ const footerLinks = [
 // onBeforeMount will use to bounce the user straight back to the challenge
 // page. A hard navigation (window.location.assign) tears the whole SPA
 // down and brings it back up against the freshly-cleared localStorage, so
-// there is nothing left to resurrect. The provider sign-out is not awaited
-// (it can hang on a challenge-only session); see store `abandonSignIn`.
-const backToLogin = (): void => {
-    authStore.abandonSignIn();
+// there is nothing left to resurrect. The provider sign-out finishes (or
+// times out, see store `abandonSignIn`) before storage is cleared, since it
+// needs the stored tokens.
+const backToLogin = async (): Promise<void> => {
+    leaving.value = true;
+    await authStore.abandonSignIn();
     authStore.$reset();
     localStorage.clear();
     leaveToLogin();

@@ -192,7 +192,7 @@ REQUIRED_KEYS=(
     # Database identifiers — configuration, stored as GitHub environment
     # *variables*. They are rendered in the clear into the public plan comment
     # either way (../variables.tf explains the decision), and production does not
-    # authenticate with them: RDS Proxy mints a per-connection IAM token.
+    # authenticate with them: flip-api signs an IAM token per connection, as its own role.
     POSTGRES_DB
     POSTGRES_USER
 
@@ -203,7 +203,7 @@ REQUIRED_KEYS=(
     TRUST_API_KEY_HEADER
 
     # DNS
-    ALB_SUBDOMAIN
+    HUB_DOMAIN
     NLB_SUBDOMAIN
 
     # Images
@@ -259,7 +259,7 @@ OPTIONAL_KEYS=(
 # The LZA keys (FLIP#749): every estate is a platform-managed (LZA) one, and each
 # of these is load-bearing there:
 #
-#   ACCESS_LOGS_BUCKET_NAME     — "" would derive flip-access-logs-<flip_alb_subdomain>,
+#   ACCESS_LOGS_BUCKET_NAME     — "" would derive flip-access-logs-<hub_domain>,
 #                                 a bucket only the retired self-contained mode owned
 #   EFS_PROVISION_IMAGE         — the one-shot EFS-provision utility image; it must
 #                                 come from the ecr-public/ pull-through cache,

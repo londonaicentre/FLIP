@@ -16,7 +16,7 @@ name: Access Requests
 </route>
 
 <template>
-    <!-- Owns its gutters: admin.vue's content wrapper no longer pads subpages. -->
+    <!-- Owns its gutters: admin.vue's content wrapper does not pad subpages. -->
     <div data-test="admin-page-gutter" class="w-full h-full p-4 pt-3 md:p-8 md:pt-5">
         <AiCard class="w-full h-full">
             <div class="flex flex-col w-full h-full">

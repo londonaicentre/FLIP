@@ -24,11 +24,16 @@ FLIP has two parts:
    the Trust's imaging archive, its :term:`OMOP` database and its GPUs. Training and evaluation happen there, on the
    Trust's own data, and **only model updates leave**.
 
-.. figure:: ../assets/support/flip_architecture-flip_architecture.png
+.. figure:: ../assets/support/flip-architecture.svg
    :align: center
-   :alt: The Central Hub in the cloud and a FLIP node inside each Trust's network.
+   :width: 100%
+   :alt: The Central Hub holds flip-ui, flip-api, its PostgreSQL database, object storage, the identity provider, and
+         an FL API and FL server per net. In the Trust's network, the FLIP node holds trust-api, data-access-api,
+         imaging-api, XNAT and an FL client per net. data-access-api reads the Trust's OMOP database, which the
+         Trust fills from its EHR, and XNAT exchanges images with the Trust's PACS. trust-api polls flip-api over
+         HTTPS and each FL client connects out to its FL server over TLS. Nothing connects in to the Trust.
 
-   FLIP architecture.
+   FLIP architecture. The FLIP node is the secure enclave, and it opens both connections to the hub.
 
 **All connections are outbound from the Trust.** The hub never connects in to a Trust: ``trust-api`` polls the hub
 for work over HTTPS, and each FL client opens its own connection to its FL server. A Trust needs no inbound firewall
@@ -83,11 +88,12 @@ Deployment targets
 The Central Hub runs on AWS, provisioned with Terraform/OpenTofu, on an AWS Landing Zone Accelerator (LZA) estate. See
 :ref:`deploy-central-hub` and :doc:`/deploy-flip/deploy-central-hub-aws-lza`.
 
-A FLIP node runs in one of three ways:
+A FLIP node runs in one of four ways:
 
 - as a Docker Compose stack on a host inside the Trust: :doc:`/deploy-flip/deploy-flip-node-on-prem`;
 - inside a Trusted Research Environment: :doc:`/deploy-flip/deploy-flip-node-in-tre`;
-- on Kubernetes, from the Helm chart: :ref:`deploy-flip-node-kubernetes`.
+- on Kubernetes, from the Helm chart: :ref:`deploy-flip-node-kubernetes`;
+- on Snowflake Snowpark Container Services: :ref:`deploy-flip-node-snowflake`.
 
 The mock Trusts used for staging run the same stacks, on nodes in AWS and Azure. See
 :doc:`/deploy-flip/deploy-trust-node`.

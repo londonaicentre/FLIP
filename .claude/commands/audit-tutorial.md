@@ -39,7 +39,7 @@ directory basename, the same on both backends) and optionally one backend; defau
    what the reader types or opens; a diagram only where the loop needs one, in plain words; an
    input → output figure from a committed `docs/make_<what>_figure.py`; "Expected
    performance" with a reference curve or table, rounds to plateau, hardware and failure signatures;
-   `## References` with BibTeX and what differs from the paper; the demo video link.
+   `## References` with BibTeX and what differs from the paper.
 4. **Known drift** (the skill's §6 list): a Flower client reading `SUPERNODE_NAME` directly, a
    `torch.load` without `weights_only=True`, a target the root Makefile does not forward, a missing
    catalogue line.

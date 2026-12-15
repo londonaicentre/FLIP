@@ -10,7 +10,7 @@
 # limitations under the License.
 #
 
-FROM python:3.13-slim-bookworm AS development
+FROM python:3.13-slim-trixie AS development
 
 # Build identity: CI passes the release tag (v<X.Y.Z>) or the sha-<short7> tag it is
 # publishing; /health reports it. Empty for a local build, where /health falls back to
@@ -24,9 +24,9 @@ RUN apt-get update && apt-get install -y gettext-base \
 
 # Fixed image identity, defaulted here rather than supplied per-build (FLIP#1171) so
 # a locally-built :dev image is identical to CI's :stag. See fl-base/Dockerfile for
-# the full rationale; in short, this identity used to be the building developer's and
-# the dev composes reused it as runtime config, so published images and local ones
-# behaved differently. Whether the runtime uid is re-pointed depends on what the
+# the full rationale; in short, the dev composes reuse this identity as runtime config,
+# so taking it from the building developer would make published images and local ones
+# behave differently. Whether the runtime uid is re-pointed depends on what the
 # compose bind-mounts: the deploy composes (deploy/compose/compose.development.nvflare.yml)
 # give this image only the kit's read-only admin/local and admin/startup, so they
 # set no `user:` and it keeps running as `flip`; the standalone harness
@@ -45,7 +45,7 @@ RUN chown -R ${UNAME}:${UNAME} /app
 # Add uv
 COPY --from=ghcr.io/astral-sh/uv:0.11.16 /uv /uvx /bin/
 
-# Sync the project into a new environment, using the frozen lockfile
+# The project's metadata and lockfile, for the sync below
 COPY pyproject.toml uv.lock ./
 
 COPY ./entrypoint.sh /app/entrypoint.sh
@@ -54,15 +54,15 @@ RUN chown -R ${UNAME}:${UNAME} /app
 RUN chmod +x /app/entrypoint.sh
 USER ${UNAME}
 
-# Sync dependencies using uv
-RUN uv sync
+# Sync the runtime dependencies only: the image ships no dev group (FLIP#2276).
+RUN uv sync --no-dev
 
-# Add fastapi executable to path
-ENV PATH="/app/.venv/bin:$PATH"
+# Add fastapi executable to path. The entrypoint starts the API through `uv run`, which would
+# otherwise sync the dev group at start. ECS also sets UV_NO_SYNC, for its read-only root (FLIP#1795).
+ENV PATH="/app/.venv/bin:$PATH" UV_NO_SYNC=1
 
 # Expose port (use 8000 since we dropped NGINX and aren't using a socket)
 EXPOSE 8000
-EXPOSE 5679
 
 # Run FastAPI application using uvicorn via uv
 CMD ["bash", "-c", "/app/entrypoint.sh"]

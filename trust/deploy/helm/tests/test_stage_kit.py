@@ -146,6 +146,7 @@ def _kit_file(tmp_path, body: str) -> str:
     [
         "FL_KIT_DIR=/data/flip/fl-kit\n",
         'FL_KIT_DIR="/data/flip/fl-kit"\n',
+        "FL_KIT_DIR='/data/flip/fl-kit'\n",
         "FL_KIT_DIR=/old\nFL_KIT_DIR=/data/flip/fl-kit\n",
         "FL_KIT_DIR=\n",
         "FL_KIT_DIR=   \n",

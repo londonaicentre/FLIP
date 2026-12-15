@@ -12,8 +12,8 @@ orthanc/omop-db data-publishing scripts and `test_trust_kit_scripts.yml` for `sc
 the compose files' container-identity contract, plus the repo-level `tests/` (root Makefile) and
 `.github/tests/` (workflows and actions) trees), `fl-tutorials-tests.yml`, `test_map_apps.yml`,
 `docker_build_*.yml` (per-service GHCR publish; the application images and
-`docker_build_omop_db.yml` are gated on that service's test workflow, the five
-`docker_build_xnat_{db,dcm2niix,export_mask,nginx,web}.yml` on `test_trust_xnat.yml`, while
+`docker_build_omop_db.yml` are gated on that service's test workflow, the six
+`docker_build_xnat_{db,dcm2niix,export_mask,nifti_to_seg,web}.yml` and `docker_build_web_proxy.yml` on `test_trust_xnat.yml`, while
 `docker_build_orthanc.yml`, `docker_build_monailabel.yml` and `docker_build_trust_upgrade_agent.yml` publish straight
 from a push — see "Docker image builds" below), `validate_terraform.yml` for the hub tree and, each on its own paths so a change runs only its own tree's checks, `validate_terraform_azure.yml`, `validate_terraform_aws_node.yml` and `validate_terraform_snowflake.yml` for the trust roots (FLIP#2021) (fmt/validate for every root, including the Snowflake trust roots `trust/deploy/terraform/snowflake-identity`, `trust/deploy/terraform/snowflake-platform` and `trust/deploy/terraform/snowflake` with their own tflint/checkov/pytest job, FLIP#1581; a trust root is deliberately absent from the plan/apply/drift workflows, which drive the hub's state; plus a tflint lint (`make tflint-lint`) + a checkov security lint over `deploy/aws/**` — IAM policy content plus promoted posture checks; static, credential-free; local run `make checkov-lint` from the repo root, or all three static checks with `make -C deploy/aws lint` (the AWS Makefile's parse-time env guards stand aside when every goal is a static one, FLIP#1440), deliberate breadth/posture suppressed in-code with `# checkov:skip=<ID>:<rationale>` — FLIP#1052, FLIP#1058; plus an `AWS deploy tests` job running the credential-free pytest suite in `deploy/aws/tests/` over the stack's static artefacts — rendered templates, deploy scripts, and Terraform source itself, including the Cognito `callback_urls` = browser CORS allowlist invariants), `terraform_plan.yml`, `terraform_apply.yml`, `publish_ui.yml` (reusable; the flip-ui publish after an apply, FLIP#1186), `publish_demo.yml` (reusable; the public demo's publish beside it, FLIP#2012), `terraform_drift.yml`, `lint_python.yml` (`ruff check` + `ruff format --check` over every tracked Python file — the only lint that reaches the trees outside a service directory (`scripts/`, `deploy/aws/`, `trust/deploy/`, `.github/tests/`, `docs/`, `fl-apps/`) and the only format check covering the whole repo (flip-utils, `trust/orthanc` and the trust data tools also check their own); unfiltered, ruff pinned, files from `git ls-files` so a gitignored path cannot hide a tracked file, no auto-fix; flip-api's generated Alembic revisions are excluded from both, in `flip-api/pyproject.toml`; shape pinned by `.github/tests/workflows/test_lint_python.py` — FLIP#1326), `secret-scanning.yml`, `docs.yml`.
 
@@ -31,8 +31,8 @@ pair's `query.sql` / `query_novocab.sql`; Flower `fl-apps/`/`fl-tutorials/` pari
 tree by `fl-tutorials/tests/test_flower_platform_parity.py`, run by `fl-tutorials-tests.yml`),
 `fl-api-validation-sync.yml` (the two backends'
 `fl_api/utils/validation.py` guards and their byte-identical `fl_api/utils/refusals.py` researcher-refusal
-contract stay in sync), `encryption-sync.yml` (the hub-trust payload envelope, `utils/encryption.py`, and its test
-suite are the same file in flip-api and the three trust APIs apart from the package name:
+contract, `auth.py` and `job_credential.py` stay in sync), `encryption-sync.yml` (the hub-trust payload envelope,
+`utils/encryption.py`, and its test suite are the same file in flip-api and the three trust APIs apart from the package name:
 `scripts/check_encryption_sync.sh`), `fl_round_metrics_tests.yml` (tests over
 `scripts/fl_round_metrics/**`). **Deploy-target tests** — `test_helm_chart.yml`
 (`trust/deploy/helm/**`), `test_local_trust_playbook.yml`
@@ -46,11 +46,13 @@ PRs to develop/main), `validate_branch_origin.yml` (PRs targeting `main` must or
 (publishes flip-utils to PyPI on push to `main`), `pr-release-notes-preview.yml` (previews
 release notes on a PR to `main`), `regenerate_docs_gifs.yml` (re-records the docs GIFs from
 Cypress on push to `develop` touching `flip-ui/src/**` or the Cypress docs harness —
-`flip-ui/test/cypress/docs/**`, `flip-ui/cypress.docs.config.ts`, `flip-ui/scripts/videos-to-gifs.sh` — or
-manual dispatch; the GIFs are not in git (FLIP#1236): a secret-free `record` job hands them to
-a `publish` job in the `flip` environment, gated to `develop` (the environment is the shared CI one
-and adds no isolation — the ref gate is the control), that publishes the recording as one commit on
-`main` of the HF dataset `aicentreflip/docs-gifs` and writes nothing back to git — docs builds fetch the
+`flip-ui/test/cypress/docs/**`, `flip-ui/cypress.docs.config.ts`, `flip-ui/scripts/videos-to-gifs.sh` — or the
+live-trust GIF pins, `docs/scripts/live-recorded-gifs.txt`, or manual dispatch; the GIFs are not in git (FLIP#1236):
+a secret-free `record` job hands them to
+a `publish` job gated to `develop`, which holds no secret — it exchanges its OIDC identity for an
+hour-long token through `docs-gifs`' trusted publisher (`docs/developer/hugging-face.md`) — and
+publishes the recording as one commit on
+`main` of the HF dataset `londonaicentre/docs-gifs` and writes nothing back to git — docs builds fetch the
 newest recording, and `release.yml`'s `docs-gifs` job tags the one each release ships as `vX.Y.Z`, FLIP#1547),
 `test_docs_scripts.yml` (`make -C docs test`: the fetcher/publisher/release-tagger suites under
 `docs/tests/`, the rst-figure ↔ demo-spec wiring guard, and static guards over the regenerate and
@@ -72,7 +74,8 @@ for the trust roots, each on its own paths (FLIP#2021). On top of that, these
 OIDC-authenticated workflows drive real state — no long-lived AWS keys in GitHub: `terraform_plan.yml`
 (plan staging on every PR touching `deploy/aws/**`), `terraform_apply.yml` (every push to
 `develop` → stag, which starts staging first and stops it again after a hold; every push to `main` → **prod**),
-`terraform_drift.yml` (nightly plan, one issue per environment; it stands down while staging is stopped), and
+`terraform_drift.yml` (nightly plan, one issue per environment; it plans staging stopped or not, and skips it while
+`TF_STAG_DISABLED` is `true`), and
 `staging_lifecycle.yml` (staging-only power on/off plus a 03:30 UTC nightly stop guard, FLIP#1596), and
 `staging_candidate.yml` (dispatch only, from develop: tags develop's head `vX.Y.Z-dev.N`, builds the trust images at it and
 publishes the trust chart, so staging trusts on the auto-upgrade `staging` channel follow develop, FLIP#2173). **Merging to `main` changes production infrastructure.** After a successful apply the
@@ -94,12 +97,12 @@ accounts"). Full detail: [`deploy/aws/AGENTS.md`](../deploy/aws/AGENTS.md#terraf
 ### Docker image builds: gated on tests, manual trigger for branches
 
 **The application `docker_build_*.yml` workflows (`flip_api`, `trust_trust_api`, `trust_imaging_api`,
-`trust_data_access_api`, `omop_db`, and the five `xnat_*` images on `Trust - XNAT CI`) auto-publish to GHCR
+`trust_data_access_api`, `omop_db`, and the six XNAT images (`xnat_*`, `web-proxy`) on `Trust - XNAT CI`) auto-publish to GHCR
 only after their service's test workflow passes on `develop` or `main`** — they trigger via `workflow_run` and a job-level `if` gates on
 success, so a red test suite never publishes, and on the suite's **push** run alone, so the run for the develop→main PR
 does not build the commit a second time and replace its `sha-<short7>` tag (FLIP#2020). Path filtering is inherited from the test workflow, so a
 build still only fires when that service changed; `test_trust_xnat.yml`'s push paths therefore cover every XNAT
-image input, and any green push run of it rebuilds all five (FLIP#880). (`orthanc`, `monailabel` and `trust_upgrade_agent` keep their direct push
+image input, and any green push run of it rebuilds all six (FLIP#880). (`orthanc`, `monailabel` and `trust_upgrade_agent` keep their direct push
 trigger, having no separate test workflow; `orthanc` runs an in-job auth smoke test instead, and
 `monailabel` an in-job import smoke after reclaiming runner disk — its image is ~10.4 GB against
 ubuntu-latest's ~14 GB free. `flip-ui`
@@ -122,6 +125,16 @@ not on `main` fails the build, pre-release `v<X.Y.Z>-rc.N` tags pass (the releas
 `docs/developer/releasing.md`, "Testing a release candidate"). Who may create `v*` tags is left to write access by
 decision (no tag ruleset — GitHub cannot exempt the built-in Actions app from one).
 
+The images the hub runs are published for **two architectures**, `linux/amd64` and `linux/arm64` (FLIP#2199):
+`flip-api`, and from each `fl-docker-build-*.yml` the base, server and FL API images plus Flower's fleet proxy.
+The FL client images (`flare-fl-client`, `flower-supernode`) are amd64 alone, since they run on the trusts' x86
+GPU hosts, and so is every trust image. In those three workflows `build-and-push` is a matrix with one leg per
+architecture, each on a native runner (`ubuntu-latest`, `ubuntu-24.04-arm`; no emulation), and a leg pushes its
+images only as `:build-<run id>-<arch>`, a tag nothing resolves. The `publish` job then writes every real tag
+(`sha-<short7>`, `:stag`/`:prod`, `:v<X.Y.Z>`) once, with `docker buildx imagetools create`, as one image covering
+both legs, so a failed leg publishes no tag. A pull picks the host's own architecture.
+`.github/tests/workflows/test_fl_docker_build.py` and `test_docker_build.py` pin this shape.
+
 A branch ruleset restricting creation of `stag`, `prod`, `latest`, `dev`, `sha-*` and `v[0-9]*` is the control that stops a dispatched branch build publishing a tag a deploy resolves; `release-pypi.yml` publishes only when `github.ref` is `refs/heads/main`.
 
 Branch pushes do NOT build images. If you pin a branch-named tag in a compose file for prod testing,
@@ -138,7 +151,7 @@ gh run list --workflow=docker_build_flip_api.yml --branch <branch>
 
 ## Pre-commit hooks
 
-TruffleHog, detect-secrets (also enforced repo-wide by the `Detect Secrets Scan` CI job against `.secrets.baseline` — allowlist a dummy value inline with `# pragma: allowlist secret`, see `docs/developer/ci-checks.md`, "Secret scanning"), large file check (max 1000KB), merge conflict markers, YAML validation, end-of-file-fixer, private key detection, env var validation, fl-apps required-files generation (`fl-apps-required-files` — regenerates each `fl-apps/<backend>/required_files.json` from its per-template arrays via `fl-apps/check_required_files.sh`; rewrites-and-fails on drift like `prettier`, so re-stage and commit again — backstopped by the `fl-apps-check-required-files.yml` CI workflow. The aggregate is `linguist-generated` in `.gitattributes`; never hand-edit it — edit the per-template `required_files.json`), `xnat-dcm2niix-pin-sync` (checks the pinned `DCM2NIIX_VERSION` image tag stays in sync across the three hand-written sites that reference it; report-only, backstopped by the dcm2niix-pin-sync job in `test_trust_xnat.yml` — #980), `prettier` (scoped to `deploy/aws/**/*.{yml,yaml}`), uv lockfile sync (`uv-lock`, one entry per uv project). Install: `pre-commit install`.
+TruffleHog, detect-secrets (also enforced repo-wide by the `Detect Secrets Scan` CI job against `.secrets.baseline` — allowlist a dummy value inline with `# pragma: allowlist secret`, see `docs/developer/ci-checks.md`, "Secret scanning"), large file check (max 2000KB, `--enforce-all`), merge conflict markers, YAML validation, end-of-file-fixer, private key detection, env var validation, fl-apps required-files generation (`fl-apps-required-files` — regenerates each `fl-apps/<backend>/required_files.json` from its per-template arrays via `fl-apps/check_required_files.sh`; rewrites-and-fails on drift like `prettier`, so re-stage and commit again — backstopped by the `fl-apps-check-required-files.yml` CI workflow. The aggregate is `linguist-generated` in `.gitattributes`; never hand-edit it — edit the per-template `required_files.json`), `xnat-dcm2niix-pin-sync` (checks the pinned `DCM2NIIX_VERSION` image tag stays in sync across the three hand-written sites that reference it; report-only, backstopped by the dcm2niix-pin-sync job in `test_trust_xnat.yml` — #980), `prettier` (scoped to `deploy/aws/**/*.{yml,yaml}`), `no-mermaid` (refuses a Mermaid block in any `.rst` or `.md`: figures are FLIP-themed SVGs, `docs/AGENTS.md` "Figures"), uv lockfile sync (`uv-lock`, one entry per uv project). CI's `Pre-commit Hooks` job (`secret-scanning.yml`) runs the large-file check, YAML validation, detect-secrets, end-of-file-fixer, `prettier` and `no-mermaid` over every file, and any one of them fails it. Install: `pre-commit install`.
 
 ## Release pipeline (FLIP#1608)
 

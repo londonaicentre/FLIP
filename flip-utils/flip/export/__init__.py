@@ -70,6 +70,7 @@ from flip.export.checkpoint import (
     load_app_model,
     load_checkpoint,
     load_weights_into_app_model,
+    save_safetensors,
     state_dict_from,
 )
 from flip.export.provenance import PROVENANCE_KEY, Provenance
@@ -87,5 +88,6 @@ __all__ = [
     "load_app_model",
     "load_checkpoint",
     "load_weights_into_app_model",
+    "save_safetensors",
     "state_dict_from",
 ]

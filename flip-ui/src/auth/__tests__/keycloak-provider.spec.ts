@@ -229,20 +229,36 @@ describe("KeycloakAuthProvider", () => {
             expect(storedSession()).toBeNull();
         });
 
-        it.each([
-            ["invalid_grant", "Invalid user credentials"],
-            ["unauthorized_client", "Client not allowed for direct access grants"],
-            ["invalid_client", "Invalid client or Invalid client credentials"]
-        ])("maps %s to AuthError INVALID_CREDENTIALS", async (error, error_description) => {
+        it("maps invalid_grant to AuthError INVALID_CREDENTIALS", async () => {
             fetchMock.mockResolvedValueOnce(jsonResponse(401, {
-                error,
-                error_description
+                error: "invalid_grant",
+                error_description: "Invalid user credentials"
             }));
 
             const err = await provider.signIn("alice", "wrong").catch((e: unknown) => e);
 
             expect(err).toBeInstanceOf(AuthError);
             expect((err as AuthError).code).toBe("INVALID_CREDENTIALS");
+            expect(storedSession()).toBeNull();
+        });
+
+        it.each([
+            ["unauthorized_client", "Client not allowed for direct access grants"],
+            ["invalid_client", "Invalid client or Invalid client credentials"]
+        ])("reports %s as a misconfigured client, not a wrong password", async (error, error_description) => {
+            fetchMock.mockResolvedValueOnce(jsonResponse(401, {
+                error,
+                error_description
+            }));
+
+            const err = await provider.signIn("alice", "right").catch((e: unknown) => e);
+
+            expect(err).toBeInstanceOf(AuthError);
+            expect((err as AuthError).code).toBe("MISCONFIGURED");
+            // The message names the client and says what to fix.
+            expect((err as AuthError).message).toContain(error_description);
+            expect((err as AuthError).message).toContain("KEYCLOAK_CLIENT_ID");
+            expect((err as AuthError).message).toContain("Direct Access Grants");
             expect(storedSession()).toBeNull();
         });
 

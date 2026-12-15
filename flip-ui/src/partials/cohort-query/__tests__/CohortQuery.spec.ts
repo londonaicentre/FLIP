@@ -43,12 +43,18 @@ vi.mock("@/router", () => ({ default: { push: (...args: unknown[]) => mockRouter
 
 const mockSendQuery = vi.fn();
 
+// The partial renders the real CohortAggregateCard and PerTrustResponse, which fetch the query's
+// results through useCohortResults as soon as the project has a query. Answered here with null (the
+// hub's "still waiting" reply), so no test sends a real request to the test page's localhost:3000.
+const mockGetOMOPResults = vi.fn().mockResolvedValue(null);
+
 vi.mock("@/services/cohort-query-service", async (importOriginal) => {
     const actual = await importOriginal<typeof import("@/services/cohort-query-service")>();
 
     return {
         ...actual,
-        sendQuery: (...args: unknown[]) => mockSendQuery(...args)
+        sendQuery: (...args: unknown[]) => mockSendQuery(...args),
+        getOMOPResults: (...args: unknown[]) => mockGetOMOPResults(...args)
     };
 });
 
@@ -176,7 +182,11 @@ function mountCohortQueryPage(options: {
             emits: ["update-project", "submitting-change"],
             template: "<div data-test='cohort-query-partial-stub' />"
         },
-        "router-link": { template: "<a><slot /></a>" }
+        // Exposes the target so tests can check where "Next: stage project" goes.
+        "router-link": {
+            props: ["to"],
+            template: "<a :data-to=\"typeof to === 'string' ? to : `${to.path}${to.hash ?? ''}`\"><slot /></a>"
+        }
     };
 
     return mount(CohortQueryPageWrapper, {
@@ -206,6 +216,13 @@ describe("CohortQuery", () => {
 
             expect(wrapper.find("[data-test='loader']").exists()).toBe(true);
             expect(wrapper.find("form").exists()).toBe(false);
+        });
+
+        it("fetches the query's results through the mocked service, not the network", () => {
+            // A query id no other test uses: swrv's cache is module-level, so a shared key could be a cache hit.
+            mountCohortQuery({ project: withQuery({ id: "query-fetch-check" }) });
+
+            expect(mockGetOMOPResults).toHaveBeenCalledWith("/cohort/query-fetch-check");
         });
 
         it("shows the form when project is loaded", () => {
@@ -334,6 +351,98 @@ describe("CohortQuery", () => {
         });
     });
 
+    describe("Next: stage project", () => {
+        const nextButton = "[data-test=next-stage-project-btn]";
+        const readyStatus = "[data-test=stage-ready-status]";
+
+        it("offers no next step before any trust has a usable cohort", () => {
+            const wrapper = mountCohortQueryPage({ project: unstagedProjectWithQuery });
+
+            expect(wrapper.find(nextButton).exists()).toBe(false);
+            expect(wrapper.find(readyStatus).exists()).toBe(false);
+            expect(wrapper.find(CohortQueryPage.runCohortQueryButton).text()).toContain("Run on all trusts");
+        });
+
+        it("offers staging as soon as one trust is ready, without waiting for the rest", () => {
+            // trust-2 has not answered: it must not hold the researcher back.
+            const wrapper = mountCohortQueryPage({ project: withQuery({ respondedTrustIds: ["trust-1"] }) });
+
+            const next = wrapper.find(nextButton);
+            expect(next.exists()).toBe(true);
+            expect(next.text()).toContain("Next: stage project");
+            expect(next.attributes("data-to")).toBe("/project/test-project-id#project-staging");
+            expect(wrapper.find(readyStatus).text()).toBe("1 of 2 trusts ready");
+            expect(wrapper.find(CohortQueryPage.runCohortQueryButton).text()).toContain("Re-run query");
+        });
+
+        // A hub response without queriedTrustIds (an older hub) has no "of M" to show.
+        it.each([
+            {
+                queriedTrustIds: undefined,
+                respondedTrustIds: ["trust-1"],
+                expected: "1 trust ready"
+            },
+            {
+                queriedTrustIds: [],
+                respondedTrustIds: ["trust-1", "trust-2"],
+                expected: "2 trusts ready"
+            }
+        ])("says \"$expected\" when the queried trusts are not known", ({ queriedTrustIds, respondedTrustIds, expected }) => {
+            const wrapper = mountCohortQueryPage({
+                project: withQuery({
+                    queriedTrustIds: queriedTrustIds as unknown as string[],
+                    respondedTrustIds
+                })
+            });
+
+            expect(wrapper.find(readyStatus).text()).toBe(expected);
+        });
+
+        it("does not count errored or empty trusts as ready", () => {
+            const wrapper = mountCohortQueryPage({
+                project: withQuery({
+                    respondedTrustIds: ["trust-1", "trust-2"],
+                    erroredTrustIds: ["trust-1"],
+                    emptyTrustIds: ["trust-2"]
+                })
+            });
+
+            expect(wrapper.find(nextButton).exists()).toBe(false);
+        });
+
+        it("hides the next step while a new run is in flight", async () => {
+            const wrapper = mountCohortQueryPage({ project: withQuery({ respondedTrustIds: ["trust-1"] }) });
+            const partial = wrapper.findComponent({ name: "CohortQuery" });
+
+            await partial.vm.$emit("submitting-change", true);
+            expect(wrapper.find(nextButton).exists()).toBe(false);
+            expect(wrapper.find(CohortQueryPage.runCohortQueryButton).text()).toContain("Run on all trusts");
+
+            await partial.vm.$emit("submitting-change", false);
+            expect(wrapper.find(nextButton).exists()).toBe(true);
+        });
+
+        it("is not shown to a viewer", () => {
+            const wrapper = mountCohortQueryPage({
+                project: withQuery({ respondedTrustIds: ["trust-1"] }),
+                permissions: []
+            });
+
+            expect(wrapper.find(nextButton).exists()).toBe(false);
+        });
+
+        it("is not shown once the project is staged", () => {
+            const wrapper = mountCohortQueryPage({
+                project: {
+                    ...withQuery({ respondedTrustIds: ["trust-1"] }),
+                    status: "STAGED"
+                }
+            });
+
+            expect(wrapper.find(nextButton).exists()).toBe(false);
+        });
+    });
+
     describe("query results display", () => {
         it("shows QueryResultCharts when project has a query", () => {
             const wrapper = mountCohortQuery({ project: unstagedProjectWithQuery });
@@ -358,7 +467,7 @@ describe("CohortQuery", () => {
 
             await vi.waitFor(() => expect(mockSendQuery).toHaveBeenCalled());
 
-            expect(mockSendQuery).toHaveBeenCalledWith("/step/cohort", {
+            expect(mockSendQuery).toHaveBeenCalledWith("/cohort", {
                 query: "SELECT * FROM patients",
                 name: "Test Project: Cohort Query",
                 projectId: "test-project-id"

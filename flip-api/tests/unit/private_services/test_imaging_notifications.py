@@ -23,20 +23,39 @@ from flip_api.utils.encryption import XNAT_SETUP_PATH_CONTEXT
 
 TRUST_ID = uuid4()
 PROJECT_ID = str(uuid4())
+PROJECT_NAME = "Hub Project"
 IMAGING_PROJECT_ID = str(uuid4())
 
 
-def _make_task(created_users, added_users=None, project_id=PROJECT_ID):
-    """Create a mock TrustTask with imaging result data."""
+def _setup_path(alias):
+    return f"/app/template/XDATScreen_UpdateUser.vm?a={alias}&s=secret"
+
+
+def _make_task(created_users, added_users=None, project_id=PROJECT_ID, members=None, disabled=()):
+    """Create a mock TrustTask: the hub's payload, and the trust's result.
+
+    ``members`` are the addresses the hub sent the trust; by default, everyone in the result.
+    """
+    added_users = added_users or []
+    if members is None:
+        members = [user["email"] for user in [*created_users, *added_users]]
     task = MagicMock()
+    task.id = uuid4()
     task.trust_id = TRUST_ID
-    task.payload = json.dumps({"project_id": project_id})
+    task.payload = json.dumps(
+        {
+            "project_id": project_id,
+            "trust_id": str(TRUST_ID),
+            "project_name": PROJECT_NAME,
+            "users": [{"id": str(uuid4()), "email": email, "is_disabled": email in disabled} for email in members],
+        }
+    )
     task.result = json.dumps(
         {
             "ID": IMAGING_PROJECT_ID,
             "name": "Test Imaging Project",
             "created_users": created_users,
-            "added_users": added_users or [],
+            "added_users": added_users,
         }
     )
     return task
@@ -77,7 +96,7 @@ def mock_send_email():
 @pytest.fixture
 def mock_decrypt():
     with patch("flip_api.private_services.imaging_notifications.decrypt") as mock:
-        mock.side_effect = lambda x, **kwargs: f"decrypted_{x}"
+        mock.side_effect = lambda x, **kwargs: _setup_path(x)
         yield mock
 
 
@@ -111,9 +130,9 @@ def test_sends_email_to_each_created_user(mock_send_email, mock_decrypt, mock_in
     assert first_call.kwargs["recipient"] == "user1@test.com"
     template_data = first_call.kwargs["template_data"]
     assert template_data["trust_name"] == "Trust_1"
-    assert template_data["project_name"] == "Test Imaging Project"
+    assert template_data["project_name"] == PROJECT_NAME  # the hub's, never the trust's
     assert template_data["username"] == "user1"
-    assert template_data["setup_path"] == "decrypted_enc1"
+    assert template_data["setup_path"] == _setup_path("enc1")
 
     # Verify second user's email
     second_call = mock_send_email.call_args_list[1]
@@ -347,7 +366,7 @@ def test_sends_project_access_email_to_added_users(mock_send_email, mock_decrypt
 
     template_data = first_call.kwargs["template_data"]
     assert template_data["trust_name"] == "Trust_1"
-    assert template_data["project_name"] == "Test Imaging Project"
+    assert template_data["project_name"] == PROJECT_NAME
     assert template_data["username"] == "existing1"
     assert "setup_path" not in template_data
 
@@ -394,3 +413,108 @@ def test_added_user_email_failure_continues(mock_send_email, mock_decrypt, mock_
     handle_imaging_task_completed(task, mock_db)
 
     assert mock_send_email.call_count == 2
+
+
+def test_only_project_members_are_mailed(mock_send_email, mock_decrypt, mock_insert_status):
+    """The result cannot add a recipient: an address the hub did not send the trust gets nothing."""
+    task = _make_task(
+        TWO_USERS,
+        added_users=[{"username": "outsider", "email": "outsider@elsewhere.example"}],
+        members=["user1@test.com"],
+    )
+
+    handle_imaging_task_completed(task, _db(_mock_query(), _mock_trust()))
+
+    assert [c.kwargs["recipient"] for c in mock_send_email.call_args_list] == ["user1@test.com"]
+
+
+def test_a_member_listed_many_times_is_mailed_once(mock_send_email, mock_decrypt, mock_insert_status):
+    """Repeating a member in the result, in either list, sends one email: the invite."""
+    member = {"username": "user1", "encrypted_setup_path": "enc1", "email": "user1@test.com"}
+    task = _make_task([member] * 3, added_users=[{"username": "user1", "email": "user1@test.com"}])
+
+    handle_imaging_task_completed(task, _db(_mock_query(), _mock_trust()))
+
+    assert mock_send_email.call_count == 1
+    assert mock_send_email.call_args.kwargs["template_name"] == "flip-xnat-invite"
+
+
+def test_mail_goes_to_the_hubs_address_for_the_member(mock_send_email, mock_decrypt, mock_insert_status):
+    """Addresses match without regard to case, and the email goes to the address the hub holds."""
+    task = _make_task(
+        [{"username": "alice", "encrypted_setup_path": "enc1", "email": "alice@test.com"}],
+        members=["Alice@test.com"],
+    )
+
+    handle_imaging_task_completed(task, _db(_mock_query(), _mock_trust()))
+
+    assert mock_send_email.call_args.kwargs["recipient"] == "Alice@test.com"
+
+
+def test_a_disabled_member_is_not_mailed(mock_send_email, mock_decrypt, mock_insert_status):
+    task = _make_task(TWO_USERS, disabled={"user2@test.com"})
+
+    handle_imaging_task_completed(task, _db(_mock_query(), _mock_trust()))
+
+    assert [c.kwargs["recipient"] for c in mock_send_email.call_args_list] == ["user1@test.com"]
+
+
+@pytest.mark.parametrize(
+    "setup_path",
+    [
+        "https://elsewhere.example/reset",
+        "/app/template/XDATScreen_UpdateUser.vm?a=alias&s=secret Call 0800 000 000",
+        "/app/template/XDATScreen_UpdateUser.vm?a=alias&s=secret&next=https://elsewhere.example",
+        _setup_path("a" * 257),
+    ],
+    ids=["other-url", "trailing-text", "extra-parameter", "too-long"],
+)
+def test_a_set_password_path_of_another_shape_keeps_the_task_queued(
+    setup_path, mock_send_email, mock_decrypt, mock_insert_status
+):
+    """Only the path imaging-api builds goes into an invite; any other shape is the only copy of a link the hub
+    cannot place, so nothing is sent and the task stays queued, as for one that fails authentication."""
+    task = _make_task(TWO_USERS)
+    mock_decrypt.side_effect = [setup_path, _setup_path("enc2")]
+
+    with pytest.raises(EmailDispatchError, match="does not recognise"):
+        handle_imaging_task_completed(task, _db(_mock_query(), _mock_trust()))
+
+    mock_send_email.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "username",
+    ["", "Your account is locked", "https://elsewhere.example/reset", "admin\u202egnp.exe", "x" * 129],
+    ids=["empty", "sentence", "link", "bidi-override", "too-long"],
+)
+def test_a_malformed_username_is_not_mailed(username, mock_send_email, mock_decrypt, mock_insert_status):
+    task = _make_task(
+        [{"username": username, "encrypted_setup_path": "enc1", "email": "user1@test.com"}],
+        added_users=[{"username": username, "email": "user2@test.com"}],
+    )
+
+    handle_imaging_task_completed(task, _db(_mock_query(), _mock_trust()))
+
+    mock_send_email.assert_not_called()
+
+
+def test_an_older_style_xnat_username_is_mailed(mock_send_email, mock_decrypt, mock_insert_status):
+    """Accounts can predate FLIP's username rules or be made by a site admin."""
+    task = _make_task([{"username": "j+smith1", "encrypted_setup_path": "enc1", "email": "user1@test.com"}])
+
+    handle_imaging_task_completed(task, _db(_mock_query(), _mock_trust()))
+
+    assert mock_send_email.call_args.kwargs["template_data"]["username"] == "j+smith1"
+
+
+def test_a_dropped_entry_does_not_use_up_its_member(mock_send_email, mock_decrypt, mock_insert_status):
+    """A malformed entry for a member leaves a later well-formed one for the same member to be mailed."""
+    task = _make_task(
+        [{"username": "bad name", "encrypted_setup_path": "enc1", "email": "user1@test.com"}],
+        added_users=[{"username": "user1", "email": "user1@test.com"}],
+    )
+
+    handle_imaging_task_completed(task, _db(_mock_query(), _mock_trust()))
+
+    assert [c.kwargs["template_name"] for c in mock_send_email.call_args_list] == ["flip-xnat-added-to-project"]

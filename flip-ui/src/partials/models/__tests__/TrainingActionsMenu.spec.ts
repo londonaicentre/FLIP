@@ -13,7 +13,7 @@
 
 
 import { flushPromises, mount } from "@vue/test-utils";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import AiConfirmModal from "@/components/AiModal/AiConfirmModal.vue";
 import TrainingActionsMenu from "@/partials/models/TrainingActionsMenu.vue";
@@ -42,13 +42,14 @@ vi.mock("@/services/model-service", async (importOriginal) => {
 });
 
 const mockSnackbarError = vi.fn();
+const mockSnackbarShow = vi.fn();
 
 vi.mock("@/utils/snackbar", () => ({
     Snackbar: {
         error: (...args: unknown[]) => mockSnackbarError(...args),
         success: vi.fn(),
         warning: vi.fn(),
-        show: vi.fn()
+        show: (...args: unknown[]) => mockSnackbarShow(...args)
     }
 }));
 
@@ -209,20 +210,77 @@ describe("TrainingActionsMenu download results", () => {
         await flushPromises();
     };
 
-    it("fetches this model's result URLs and opens each one", async () => {
-        const opened: string[] = [];
-        const click = vi.spyOn(HTMLElement.prototype, "click")
-            .mockImplementation(function (this: HTMLElement) {
-                opened.push(this.getAttribute("href") ?? "");
+    let started: { href: string; download: boolean; attached: boolean }[];
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        // Only setTimeout: flushPromises needs the real setImmediate.
+        vi.useFakeTimers({ toFake: ["setTimeout"] });
+        started = [];
+        vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+            started.push({
+                href: this.href,
+                download: this.hasAttribute("download"),
+                attached: this.isConnected
             });
+        });
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    it("downloads this model's one result file", async () => {
+        vi.mocked(getDownloadUrlForResults).mockResolvedValueOnce(["https://s3.example/m-1/20261210_1200.zip?X-Amz-Signature=x"]);
+
+        await download();
+        vi.runAllTimers();
+
+        expect(getDownloadUrlForResults).toHaveBeenCalledWith("model-1");
+        expect(started).toEqual([{
+            href: "https://s3.example/m-1/20261210_1200.zip?X-Amz-Signature=x",
+            download: true,
+            attached: true
+        }]);
+        expect(mockSnackbarShow).not.toHaveBeenCalled();
+        expect(mockSnackbarError).not.toHaveBeenCalled();
+    });
+
+    it("starts several result files one after another and says so", async () => {
         vi.mocked(getDownloadUrlForResults).mockResolvedValueOnce(["https://s3/a.zip", "https://s3/b.zip"]);
 
         await download();
+        vi.advanceTimersByTime(0);
+        expect(started.map(d => d.href)).toEqual(["https://s3/a.zip"]);
+        vi.advanceTimersByTime(1_000);
+        expect(started.map(d => d.href)).toEqual(["https://s3/a.zip", "https://s3/b.zip"]);
 
-        expect(getDownloadUrlForResults).toHaveBeenCalledWith("model-1");
-        expect(opened).toEqual(["https://s3/a.zip", "https://s3/b.zip"]);
-        expect(mockSnackbarError).not.toHaveBeenCalled();
-        click.mockRestore();
+        expect(mockSnackbarShow).toHaveBeenCalledWith(expect.objectContaining({ title: "Downloading results" }));
+    });
+
+    it("follows only http(s) result URLs", async () => {
+        const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        vi.mocked(getDownloadUrlForResults)
+            .mockResolvedValueOnce(["javascript:alert(document.cookie)", "data:text/html,x", "https://s3/a.zip"]);
+
+        await download();
+        vi.runAllTimers();
+
+        expect(started.map(d => d.href)).toEqual(["https://s3/a.zip"]);
+        expect(consoleError).toHaveBeenCalledWith("[results] Ignored 2 result URL(s) that are not http(s)");
+    });
+
+    it("reports a failed download when no result URL is http(s)", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        vi.mocked(getDownloadUrlForResults).mockResolvedValueOnce(["javascript:alert(1)"]);
+
+        await download();
+        vi.runAllTimers();
+
+        expect(started).toEqual([]);
+        expect(mockSnackbarError)
+            .toHaveBeenCalledWith(expect.objectContaining({ title: "Unable to download results" }));
     });
 
     it("says no results are available when the hub returns no URLs", async () => {

@@ -48,12 +48,10 @@ services:
     build:
       context: ../../data-access-api
       dockerfile: Dockerfile
-      target: development
       args:
         UID: "1000"
         GID: "1000"
         UNAME: "appuser"
-        DEBUG_PORT: "5678"
     depends_on:
       omop-db-test:
         condition: service_healthy
@@ -70,7 +68,6 @@ services:
       OMOP_POSTGRES_DB: test_omop_db
       AES_KEY_BASE64: "QgZ+TBA0lUxcuCiRPLneFe/JjMaUEUJWHACHHGz2gGA="  # pragma: allowlist secret
       ENV: production
-      DEBUG: "false"
       LOG_LEVEL: INFO
       TRUST_INTERNAL_SERVICE_KEY_HEADER: X-Trust-Internal-Service-Key  # pragma: allowlist secret
       # Must match the value pre-set in trust/trust-api/tests/conftest.py so the

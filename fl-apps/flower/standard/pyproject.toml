@@ -43,7 +43,7 @@ packages = ["."]
 # On-platform, nothing installs these at run time (FLIP#1418): the ServerApp and
 # the ClientApps run in the FL image's environment, which carries every package
 # the template app code imports. Nothing checks it against the list above, whose
-# floors and extras (pandas>=3.0.0, flwr[simulation]) no longer apply on-platform.
+# floors and extras (pandas>=3.0.0, flwr[simulation]) do not apply on-platform.
 # A new dependency ships by adding it to flip-utils' `full` extra (what fl-base
 # installs) and rebuilding the FL images, not by adding it here. The [tool.uv]
 # tables below steer any `uv sync` that does run against this file inside an

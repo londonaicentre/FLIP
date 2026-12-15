@@ -167,6 +167,7 @@ import { computed, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 
 import AiMetricsChart from "@/components/AiChart/AiModelMetricsChart.vue";
+import { apiPath } from "@/services/api-path";
 import { getModelMetrics, type IModelMetricData } from "@/services/model-service";
 import { useProjectStore } from "@/store/project";
 
@@ -176,11 +177,11 @@ interface ITrainingMetricsProps {
 
 const props = defineProps<ITrainingMetricsProps>();
 
-const params = useRoute().params;
+const modelId = String(useRoute().params.modelId);
 const projectStore = useProjectStore();
 
 const { data } = useSWRV(
-    `/model/${params.modelId}/metrics`,
+    apiPath`/model/${modelId}/metrics`,
     getModelMetrics,
     {
         refreshInterval: props.inProgress ? 5_000 : 0,
@@ -198,13 +199,7 @@ const chartId = (chart: IModelMetricData) => JSON.stringify([chart.yLabel, chart
 
 const activeChartId = ref<string | null>(null);
 
-// The single guarded read of the response — every derived view below goes through it.
-// Array.isArray, not ?? []: a stubbed or misbehaving backend can 200 with an empty
-// body ("" from the fetch layer), and unlike the template's lazy reads the
-// activeChartId watcher evaluates `charts` eagerly on every response. The service
-// normalises this too, but the component also renders from SWRV cache and stubbed
-// responses, so the guard stays here as well.
-const metrics = computed(() => (Array.isArray(data.value) ? data.value : []));
+const metrics = computed(() => data.value ?? []);
 
 // Distinct x-axis labels per metric name. A metric plotted against a single x-axis shows just its
 // name; only when the same metric appears under more than one x-label do we disambiguate the tabs.

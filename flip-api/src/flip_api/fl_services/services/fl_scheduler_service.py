@@ -50,6 +50,7 @@ from flip_api.fl_services.services.fl_service import (
     _raise_if_job_aborted,
     bundle_flower_application,
     bundle_nvflare_application,
+    disable_retired_clients,
     fl_api_is_serving,
     get_bundle_urls,
     start_training,
@@ -127,16 +128,19 @@ def requeue_job(job_id: UUID, session: Session) -> bool:
     return result.rowcount == 1  # type: ignore[attr-defined]
 
 
-def remove_job_from_queue(model_id: UUID, session: Session) -> None:
+def remove_job_from_queue(model_id: UUID, session: Session) -> list[JobStatus]:
     """
     Sets the job status to DELETED for all jobs associated with the given model ID.
+
+    A finished job is removed too, which ends its callback credential (``auth.job_callback.reporting_jobs``). It
+    keeps the time it finished.
 
     Args:
         model_id (UUID): The model ID whose jobs are to be removed.
         session (Session): SQLModel session.
 
     Returns:
-        None
+        list[JobStatus]: The status each removed job had, empty when the model had no active job.
 
     Raises:
         DatabaseError: If the update fails at the DB layer.
@@ -148,17 +152,19 @@ def remove_job_from_queue(model_id: UUID, session: Session) -> None:
 
         if not jobs:
             logger.warning(f"No active job found for model id: {model_id}")
-            return
+            return []
 
+        removed = [job.status for job in jobs]
         for job in jobs:
             job.status = JobStatus.DELETED
-            job.completed = datetime.utcnow()
+            job.completed = job.completed or datetime.utcnow()
 
         session.commit()
         logger.info("Set job(s) as deleted")
 
         # Deleting a queued job re-ranks everything behind it.
         log_queue_positions(session)
+        return removed
 
     except SQLAlchemyError as e:
         session.rollback()
@@ -347,7 +353,10 @@ def release_scheduler_for_model(model_id: UUID, session: Session) -> int:
 
 def get_net_by_model_id(model_id: UUID, session: Session) -> INetDetails:
     """
-    Get information for a net by model ID.
+    Get information for the net a model's newest pinned job is on.
+
+    A net stays pinned to the last job it ran until it takes another, so a model started more than once can have
+    an old job pinned to one net and its current job to another.
 
     Args:
         model_id (UUID): The model ID.
@@ -367,12 +376,14 @@ def get_net_by_model_id(model_id: UUID, session: Session) -> INetDetails:
             .join(FLScheduler)
             .join(FLJob)
             .where(FLJob.model_id == model_id)
+            .order_by(cast(Column, FLJob.created).desc())
             .limit(1)
         )
         result = session.exec(statement).first()
 
         if not result or not result[0]:
-            logger.error(f"Net not found for model ID: {model_id}")
+            # Not logged here: a model with no net is the normal case for an abort, and the
+            # training start that treats it as a failure logs the exception itself.
             raise NotFoundError(f"Net not found for model ID: {model_id}")
 
         endpoint, name, fl_backend = result
@@ -383,40 +394,6 @@ def get_net_by_model_id(model_id: UUID, session: Session) -> INetDetails:
     except SQLAlchemyError as e:
         logger.error(f"Error getting net by model ID: {e}")
         raise DatabaseError("Error getting net by model ID") from e
-
-
-def get_net_by_name(name: str, session: Session) -> INetDetails | None:
-    """
-    Get information for a net by name
-
-    Args:
-        name (str): Name of the net
-        session (Session): SQLModel session
-
-    Returns:
-        INetDetails | None: Details of the net or None if not found
-
-    Raises:
-        DatabaseError: If the query fails at the DB layer.
-    """
-    logger.info(f"Getting {name} info from db...")
-
-    try:
-        statement = select(FLNets.endpoint, FLNets.name, FLNets.fl_backend).where(FLNets.name == name)
-        result = session.exec(statement).first()
-
-        logger.info(f"Query result: {result}")
-
-        if not result:
-            logger.error(f"{name} could not be found")
-            return None
-
-        endpoint, net_name, fl_backend = result
-        return INetDetails(endpoint=endpoint, name=net_name, fl_backend=cast("FLBackend", fl_backend))
-
-    except SQLAlchemyError as e:
-        logger.error(f"Database error while getting net by name: {e}")
-        raise DatabaseError("Database error while getting net by name") from e
 
 
 def get_net_by_id(net_id: UUID, session: Session) -> INetDetails | None:
@@ -910,6 +887,9 @@ def prepare_and_start_training(model_id: UUID, fl_job_id: UUID, trust_ids: list[
         slot_names = list(
             session.exec(select(FLKitSlot.slot_name).where(col(FLKitSlot.assigned_to_trust_id).in_(trust_ids))).all()
         )
+
+        if fl_backend == FLBackend.NVFLARE:
+            disable_retired_clients(session, net_details.endpoint)
 
         # An offline trust does not stop the submission (#1133): the backend waits for it.
         offline_slots = unavailable_clients(slot_names, net_details.endpoint)

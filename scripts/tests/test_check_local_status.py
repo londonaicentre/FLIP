@@ -40,6 +40,7 @@ from pathlib import Path
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(SCRIPTS_DIR))
 
+import check_local_status  # noqa: E402
 from check_local_status import (  # noqa: E402
     TrustKit,
     compose_project,
@@ -95,7 +96,7 @@ def test_discovers_code_kits() -> None:
     _assert(len(kits) == 2, "discovers both CODE kits", f"got {len(kits)}")
     by_code = {k.code: k for k in kits}
     _assert("KCH" in by_code and "GSTT" in by_code, "keyed by CODE", f"got {sorted(by_code)}")
-    kch = by_code.get("KCH", TrustKit("", "", None, None, None, None, None, None))
+    kch = by_code.get("KCH", TrustKit("", "", None, None, None, None, None, None, None, None, None))
     _assert(kch.slot_number == 1, "reads FL_KIT_SLOT_NUMBER", f"got {kch.slot_number!r}")
     _assert(kch.xnat_web_port == "8106" and kch.pacs_ui_port == "8044", "reads XNAT/PACS ports")
     _assert(kch.trust_api_port == "8020", "reads TRUST_API_PORT", f"got {kch.trust_api_port!r}")
@@ -115,6 +116,42 @@ def test_web_port_falls_back_to_xnat_port() -> None:
     _write_kit(trust, "GSTT", "development", TRUST_NAME="GSTT", XNAT_PORT=8104)
     kits = discover_trust_kits(trust, "development")
     _assert(kits[0].xnat_web_port == "8104", "falls back to XNAT_PORT", f"got {kits[0].xnat_web_port!r}")
+
+
+def test_loopback_port_is_the_web_port_plus_10000_unless_set() -> None:
+    """xnat-web's loopback port, as trust/xnat/Makefile derives it (FLIP#2524)."""
+    trust = _trust_dir()
+    _write_kit(trust, "GSTT", "development", TRUST_NAME="GSTT", XNAT_WEB_PORT=8105)
+    _write_kit(trust, "KCH", "development", TRUST_NAME="KCH", XNAT_WEB_PORT=8107, XNAT_LOOPBACK_PORT=28107)
+    by_code = {k.code: k for k in discover_trust_kits(trust, "development")}
+    _assert(by_code["GSTT"].xnat_loopback_port == "18105", "derived", f"got {by_code['GSTT'].xnat_loopback_port!r}")
+    _assert(by_code["KCH"].xnat_loopback_port == "28107", "the kit's own", f"got {by_code['KCH'].xnat_loopback_port!r}")
+
+
+def test_orthanc_loopback_port_is_the_ui_port_plus_10000_unless_set() -> None:
+    """Orthanc's plain HTTP on the host's loopback, as trust/Makefile derives it (FLIP#2549)."""
+    trust = _trust_dir()
+    _write_kit(trust, "GSTT", "development", TRUST_NAME="GSTT", PACS_UI_PORT=8042)
+    _write_kit(trust, "KCH", "development", TRUST_NAME="KCH", PACS_UI_PORT=8044, PACS_LOOPBACK_PORT=28044)
+    by_code = {k.code: k for k in discover_trust_kits(trust, "development")}
+    _assert(by_code["GSTT"].pacs_loopback_port == "18042", "derived", f"got {by_code['GSTT'].pacs_loopback_port!r}")
+    _assert(by_code["KCH"].pacs_loopback_port == "28044", "the kit's own", f"got {by_code['KCH'].pacs_loopback_port!r}")
+
+
+def test_finds_the_self_signed_ca_where_the_makefile_puts_the_tree() -> None:
+    """The HTTPS check verifies with the trust's CA when web-proxy made the certificate (FLIP#2524)."""
+    trust = _trust_dir()
+    _write_kit(trust, "GSTT", "development", TRUST_NAME="GSTT", FL_KIT_SLOT_NUMBER=1, XNAT_WEB_PORT=8105)
+    _write_kit(trust, "KCH", "development", TRUST_NAME="KCH", XNAT_WEB_PORT=8107, XNAT_DATA_DIR="./kch-xnat")
+    _assert(all(k.xnat_ca_file is None for k in discover_trust_kits(trust, "development")), "no CA, none given")
+    for tree in ("xnat-data-trust1", "kch-xnat"):
+        tls = trust / "xnat" / tree / "xnat-data" / "tls"
+        tls.mkdir(parents=True)
+        (tls / "ca.crt").write_text("-----BEGIN CERTIFICATE-----\n")
+    by_code = {k.code: k for k in discover_trust_kits(trust, "development")}
+    gstt, kch = by_code["GSTT"].xnat_ca_file, by_code["KCH"].xnat_ca_file
+    _assert(gstt is not None and gstt.parts[-4] == "xnat-data-trust1", "the slot's default tree", str(gstt))
+    _assert(kch is not None and kch.parts[-4] == "kch-xnat", "the kit's XNAT_DATA_DIR", str(kch))
 
 
 def test_ignores_examples_and_other_envs() -> None:
@@ -219,6 +256,8 @@ def test_parse_compose_containers() -> None:
         f"got {parsed['fl-api-net-1'].name!r}",
     )
     _assert(parsed["flip-api"].running, "'Up ...' -> running")
+    paused = parse_compose_containers("xnat-web\tflip-xnat-xnat-web-1\tUp 2 hours (Paused)")
+    _assert(not paused["xnat-web"].running, "'Up ... (Paused)' -> not running")
     _assert(not parsed["fl-server-net-2"].running, "'Exited ...' -> not running")
 
     # A container started outside compose carries no service label; keying an empty string would
@@ -246,6 +285,28 @@ def test_a_completed_governance_extract_is_not_an_unexpected_exit() -> None:
     _assert("trust1-fl-client-init-1" not in names, "a completed kit render is expected", str(names))
     _assert("trust2-fl-client-init-1" in names, "a failed kit render is reported", str(names))
     _assert("deploy-fl-server-net-2-1" in names, "any other exit is reported", str(names))
+
+
+def test_discover_compose_containers_tells_a_failed_listing_from_an_empty_project() -> None:
+    """A docker that cannot list is not a project with no containers; one-off `compose run`s are left out."""
+    calls = []
+    real = check_local_status.run_command
+
+    def fake(result):
+        def run(args, timeout=30):
+            calls.append(args)
+            return result
+
+        return run
+
+    try:
+        check_local_status.run_command = fake((False, "Cannot connect to the Docker daemon"))
+        _assert(check_local_status.discover_compose_containers("flip-xnat") is None, "failed listing -> None")
+        check_local_status.run_command = fake((True, ""))
+        _assert(check_local_status.discover_compose_containers("flip-xnat") == {}, "empty project -> {}")
+    finally:
+        check_local_status.run_command = real
+    _assert("label=com.docker.compose.oneoff=False" in calls[0], "one-off containers filtered out", str(calls[0]))
 
 
 def main() -> None:

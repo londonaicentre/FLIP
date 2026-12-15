@@ -236,7 +236,7 @@ def _externals(drawn: _Drawn) -> tuple[Node, Node, Node]:
     """The three places the cluster dials out to; it reads nothing else from the hub."""
     hub = drawn.node("Central Hub", Server, caption="Central Hub\n(any FLIP hub)")
     ghcr = drawn.node("GHCR", Github, caption="GHCR\n(trust images)")
-    hf = drawn.node("Hugging Face", Internet, caption="Hugging Face\naicentreflip/trust-data\n(seed data)")
+    hf = drawn.node("Hugging Face", Internet, caption="Hugging Face\nlondonaicentre/trust-data\n(seed data)")
     return hub, ghcr, hf
 
 
@@ -305,9 +305,9 @@ def _draw_network(drawn: _Drawn) -> None:
     control_plane >> Edge(label="control-plane logs") >> logs
 
     # Outbound only: the nodes dial everything; nothing dials them.
-    nodes >> Edge(label="trust-api HTTPS :443\nFL TLS :8002 / :8003\nimages, seed data :443") >> nat
+    nodes >> Edge(label="trust-api HTTPS :443\nFL TLS :443, :8002 / :8003\nimages, seed data :443") >> nat
     nat >> Edge(style="dashed") >> igw
-    igw >> Edge(label="hub API :443\nFL :8002 / :8003") >> hub
+    igw >> Edge(label="hub API :443\nFL :443, :8002 / :8003") >> hub
     igw >> Edge(label=":443") >> ghcr
     igw >> Edge(label=":443") >> hf
 
@@ -370,7 +370,7 @@ def _draw_workload(drawn: _Drawn) -> None:
     seed >> Edge(label="load") >> orthanc
 
     trust_api >> Edge(label="HTTPS :443 poll tasks, heartbeat\nTRUST_API_KEY") >> hub
-    fl_client >> Edge(label="FL TLS\n:8002 prod / :8003 stag") >> hub
+    fl_client >> Edge(label="FL TLS\n:443 or :8002 prod / :8003 stag") >> hub
     nodes >> Edge(label="image pulls :443") >> ghcr
     seed >> Edge(label="seed data :443") >> hf
 

@@ -18,9 +18,6 @@
 /// <reference types="vite-plugin-pages/client" />
 /// <reference types="vite-plugin-layouts/client" />
 /// <reference types="vite-svg-loader" />
-// highlight.js 10 declares its lib/core and lib/languages/* subpaths as ambient modules in the
-// package's own types, which load only when referenced (tsconfig "types" lists none of them).
-/// <reference types="highlight.js" />
 
 interface Window {
     Cypress: Cypress;
@@ -32,7 +29,6 @@ interface Window {
     AUTH_BACKEND: string;
     AWS_USER_POOL_ID: string;
     AWS_CLIENT_ID: string;
-    AWS_REGION: string;
     KEYCLOAK_URL: string;
     KEYCLOAK_REALM: string;
     KEYCLOAK_CLIENT_ID: string;
@@ -47,5 +43,4 @@ declare module "*.vue" {
     export default component;
 }
 
-declare module "notiwind";
 declare module "~icons/*";

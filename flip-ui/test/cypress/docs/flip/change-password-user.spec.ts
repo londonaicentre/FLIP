@@ -31,10 +31,9 @@ describe("docs: change password", () => {
         cy.getBySel("change-password-btn").demoClick();
         cy.demoPause();
 
-        // The request-code form needs the email typed in: routeChange.changePassword
-        // pushes the route with both `path` and `params`, and Vue Router drops
-        // `params` when `path` is present, so the field never prefills.
-        cy.getBySel("email").demoType(email);
+        // The account menu passes the signed-in address in history state, so the
+        // request-code form arrives filled in.
+        cy.getBySel("email").should("have.value", email);
         cy.demoPause();
 
         cy.intercept("POST", cognitoUrl, {

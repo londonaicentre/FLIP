@@ -20,6 +20,7 @@ from typing import BinaryIO
 import requests
 
 from imaging_api.config import get_settings
+from imaging_api.routers.schemas import AssessorType
 from imaging_api.services.image_cache import (
     SENTINEL_PREFIX,
     CachedDownload,
@@ -55,7 +56,7 @@ async def download_and_unzip_images(
     central_hub_project_id: str,
     accession_id: str,
     net_id: str,
-    assessor_type: str,
+    assessor_type: AssessorType,
     resource_type: str,
     headers: dict[str, str],
     force_refresh: bool = False,
@@ -83,7 +84,7 @@ async def download_and_unzip_images(
         central_hub_project_id (str): Central Hub project ID. Corresponds to XNAT secondary ID.
         accession_id (str): The unique value for a study stored in PACS. Corresponds to XNAT experiment label.
         net_id (str): The ID of the FL net that will run the training.
-        assessor_type (str): The type of assessor to use for the download ("scan" or "assessor").
+        assessor_type (AssessorType): The type of assessor to use for the download ("scan" or "assessor").
         resource_type (str): XNAT resource type, one of DICOM, NIFTI, SEG or ALL (the router's ``ResourceType``
         Literal; custom values are rejected there). ALL will download all resources.
         headers (dict[str, str]): XNAT authentication headers.
@@ -180,11 +181,8 @@ async def download_and_unzip_images(
     )
     logger.info(f"Download URL: {download_url}")
 
-    # Define download and extraction paths. net_id and the project segment were
-    # validated above; we still have to guard the final zip path because
-    # accession_id and resource_type are user-controlled and could smuggle `..`
-    # segments that would escape project_dir_abs into a sibling directory or out
-    # of BASE_IMAGES_DOWNLOAD_DIR entirely.
+    # Define download and extraction paths. The fl-client can write the net's folder, so it can plant a
+    # symlink at the zip path: resolve it and refuse one that leads out of project_dir_abs.
     zip_file_path = os.path.join(project_dir_abs, f"{accession_id}-scans-{resource_type}.zip")
     zip_file_path_abs = os.path.realpath(zip_file_path)
     if not zip_file_path_abs.startswith(project_dir_abs + os.sep):
@@ -202,11 +200,10 @@ async def download_and_unzip_images(
         raise NotFoundError(f"No DICOM data in XNAT at {download_url}: {e.detail}")
     except LocalStorageError:
         # Let local-write failures bubble through with their original (accurate)
-        # message and status; do not re-wrap them as "not found" — that's what
-        # masked the real cause in the prior incident.
+        # message and status; do not re-wrap them as "not found".
         raise
     except Exception as e:
-        raise Exception(f"Failed to download file from {download_url}: {str(e)}")
+        raise Exception(f"Failed to download file from {download_url}: {str(e)}") from e
     logger.info(f"Downloaded file: {downloaded_file}")
 
     # The zip is rooted at the session label, i.e. the accession id, so it extracts into accession_dir_abs.
@@ -229,7 +226,11 @@ async def download_and_unzip_images(
 
 
 def _look_up(
-    central_hub_project_id: str, accession_id: str, assessor_type: str, resource_type: str, headers: dict[str, str]
+    central_hub_project_id: str,
+    accession_id: str,
+    assessor_type: AssessorType,
+    resource_type: str,
+    headers: dict[str, str],
 ) -> tuple[str, str, str, list[list[str]] | None]:
     """
     Finds the accession's XNAT project, subject and experiment, then reads its resource stats.
@@ -247,7 +248,7 @@ def _look_up(
     except NotFoundError as e:
         raise NotFoundError(f"Project with ID {central_hub_project_id} not found: {str(e)}")
     except Exception as e:
-        raise Exception(f"Failed to fetch project ID: {str(e)}")
+        raise Exception(f"Failed to fetch project ID: {str(e)}") from e
     logger.info(f"Project ID: {project_id}")
 
     # Get experiment details
@@ -260,10 +261,10 @@ def _look_up(
     except NotFoundError as e:
         raise NotFoundError(f"Experiment with ID or label {accession_id} not found: {str(e)}")
     except Exception as e:
-        raise Exception(f"Failed to fetch experiment details: {str(e)}")
+        raise Exception(f"Failed to fetch experiment details: {str(e)}") from e
 
     experiment_id = get_experiment_field(experiment_response, "ID")
-    stats = get_resource_stats(experiment_id, resource_type, headers) if assessor_type.lower() == "scan" else None
+    stats = get_resource_stats(experiment_id, resource_type, headers) if assessor_type == "scan" else None
     return project_id, get_subject_id_from_experiment_response(experiment_response), experiment_id, stats
 
 
@@ -334,7 +335,7 @@ def format_download_url(
     project_id: str,
     subject_id: str,
     experiment_id_or_label: str,
-    assessor_type: str = "scan",
+    assessor_type: AssessorType = "scan",
     resource_type: str = "NIFTI",
 ) -> str:
     """
@@ -347,7 +348,7 @@ def format_download_url(
         project_id (str): XNAT project ID.
         subject_id (str): XNAT subject ID.
         experiment_id_or_label (str): XNAT experiment ID or its label.
-        assessor_type (str): Type of assessor (scan or assessor).
+        assessor_type (AssessorType): Type of assessor (scan or assessor).
         resource_type (str): Resource type (e.g. `NIFTI`, `DICOM`, etc.).
 
     Returns:
@@ -356,10 +357,6 @@ def format_download_url(
     Raises:
         ValueError: If an identifier is empty or a dot-segment.
     """
-    assert assessor_type.lower() in [
-        "scan",
-        "assessor",
-    ], "Type must be 'scan' or 'assessor'"
     segments = (
         "data",
         "projects",
@@ -368,7 +365,7 @@ def format_download_url(
         subject_id,
         "experiments",
         experiment_id_or_label,
-        f"{assessor_type.lower()}s",
+        f"{assessor_type}s",
         "ALL",
     )
     # resource_type=ALL means "every resource on the scan". XNAT has no literal ALL
@@ -407,16 +404,6 @@ def download_file(url: str, destination_path: str, headers: dict[str, str]) -> s
 
     if response.status_code != 200:
         raise Exception(f"Error: Failed to download file: {response.status_code} - {response.text}")
-
-    # Ensure the parent directory exists. `download_and_unzip_images` also
-    # pre-creates the net_id dir, but we keep this as a defense-in-depth so
-    # callers of `download_file` directly (tests, future code paths) still
-    # work without surprise.
-    parent_dir = os.path.dirname(destination_path)
-    try:
-        os.makedirs(parent_dir, exist_ok=True)
-    except OSError as e:
-        raise LocalStorageError(f"Cannot create parent directory {parent_dir!r} for downloaded file: {e}") from e
 
     try:
         with open(destination_path, "wb") as file:

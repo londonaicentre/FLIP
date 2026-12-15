@@ -26,7 +26,7 @@ describe("docs: create model", () => {
             statusCode: 200,
             body: { id: projectId }
         }).as("createModel");
-        cy.intercept("POST", `/step/model/${projectId}`, { fixture: "model/getModel" }).as("getModel");
+        cy.intercept("GET", `/model/${projectId}`, { fixture: "model/getModel" }).as("getModel");
 
         cy.visit(`/project/${projectId}`);
         cy.wait("@getModels");

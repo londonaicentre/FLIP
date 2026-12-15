@@ -11,19 +11,21 @@
  * limitations under the License.
  */
 
-
-
-
-import { mount } from "@vue/test-utils";
-import { expect } from "vitest";
-
-import Page from "../index.vue";
+import generatedRoutes from "virtual:generated-pages";
+import { describe, expect, test } from "vitest";
+import { createMemoryHistory, createRouter } from "vue-router";
 
 describe("Index Page", () => {
-    test("Renders Component", () => {
+    test("redirects / to Projects", async () => {
+        // The routes vite-plugin-pages builds from src/pages, the index page's <route> block included.
+        const router = createRouter({
+            history: createMemoryHistory(),
+            routes: generatedRoutes
+        });
 
-        const comp = mount(Page);
+        await router.push("/");
 
-        expect(comp.element).toMatchSnapshot();
+        expect(router.currentRoute.value.name).toBe("Projects");
+        expect(router.currentRoute.value.redirectedFrom?.path).toBe("/");
     });
 });

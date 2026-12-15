@@ -424,7 +424,7 @@ def xnat_ohif(
     rec.click(page.get_by_text(seg_collection).first)
     rec.pause(600)
     rec.click(page.get_by_text("Import selected").first)
-    rec.caption("Segmentation overlaid on the source CT — never leaving the trust", 600)
+    rec.caption("Segmentation overlaid on the source scan — never leaving the trust", 600)
     # The import decodes the SEG frame by frame; the labelmap is only complete once that settles.
     rec.pause(7000)
     if not page.evaluate(SEGMENTATION_IN_VIEW_JS):

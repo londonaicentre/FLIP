@@ -104,8 +104,15 @@ Build the cluster
 Join a hub
 **********
 
-The hub admin registers the trust and packages its kit as for the VM (:ref:`deploy-flip-node-azure-join`). With
-the tarball in hand:
+The hub admin registers the trust and packages its kit as for the VM (:ref:`deploy-flip-node-azure-join`).
+
+.. important::
+
+   ``join`` deploys straight away, and the chart loads FLIP's synthetic patients into the OMOP database unless the kit
+   says ``TRUST_DATA_SEED=false``. For a trust that will hold real patient data, ask the hub admin to add that line to
+   the kit file before packaging the tarball: a kit downloaded from the UI is deployed as it comes.
+
+With the tarball in hand:
 
 .. code-block:: bash
 
@@ -150,7 +157,9 @@ Operate and remove
 - ``make stop`` stops the cluster so its node stops billing. ``make start`` starts it again and admits your current IP
   to the API server.
 - After your IP changes, ``make allow-ip`` admits the new one.
-- ``make deploy KIT=<CODE> HUB=<env>`` redeploys or upgrades from the installed kit.
+- ``make deploy KIT=<CODE> HUB=<env>`` redeploys from the installed kit. To move the trust to a release, check out its
+  tag and run ``make -C trust/deploy/helm upgrade-trust-k8s KIT=<CODE> HUB=<env> KUBE_CONTEXT=flipaz-aks`` from the
+  repo root (:doc:`/sys-admin/admin-upgrading-sites`); the overlays the kit file records still apply.
 - ``make destroy`` (with the same ``SUBNET_ID``) removes the cluster and its network, and keeps the bootstrap layer.
 - ``make destroy-bootstrap``, run in ``trust/deploy/terraform/azure``, removes the bootstrap layer. It refuses while the
   cluster or a VM exists.

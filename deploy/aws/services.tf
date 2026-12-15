@@ -16,16 +16,16 @@
 # FLIP application S3 buckets
 ############################
 #
-# The previous single `aws_s3_bucket.flip_bucket` held three tenants with
-# materially different access patterns:
+# One bucket per tenant, because the three have materially different access
+# patterns:
 #
 #   - model file uploads (researcher → browser POST → AV-scan → flip-api reads)
 #   - FL results (fl-server writes; researcher downloads via browser GET)
 #   - FL app bundles (server-only — flip-api copies base → destination)
 #
-# CORS is bucket-wide in S3, so colocating these three tenants forced any
-# CORS change to widen across every consumer. Splitting into three buckets
-# gives each tenant the minimum CORS surface it needs:
+# CORS is bucket-wide in S3, so a shared bucket would widen any CORS change
+# across every consumer. Each bucket has the minimum CORS surface its tenant
+# needs:
 #
 #   - flip-model-files-uploads: CORS POST + GET (presigned POST policy enforces
 #     a content-length-range cap and optional Content-Type at the S3 edge —
@@ -33,11 +33,6 @@
 #     GET is for the presigned-URL model-file download, FLIP#784)
 #   - flip-fl-results: CORS GET (browser presigned download)
 #   - flip-app-bundles: no CORS resource (server-only, never browser-direct)
-#
-# State migration: the old `aws_s3_bucket.flip_bucket` resource and its
-# sub-resources are dropped from this stack via `removed` blocks at the
-# bottom of this file. The underlying AWS bucket was left in place, migrated
-# out-of-band and then decommissioned by hand (FLIP#24).
 
 module "flip_model_files_uploads_bucket" {
   source      = "./modules/flip_s3_bucket"
@@ -79,16 +74,20 @@ module "flip_fl_results_bucket" {
   kms_key_arn           = aws_kms_key.flip_app_key.arn
   logging_target_bucket = local.access_logs_bucket_name
   mfa_delete_protection = true
-  depends_on            = [aws_s3_bucket_acl.flip_access_logs]
+  # No noncurrent-version expiry: results cannot be regenerated without
+  # re-running the job, and an expiry would let a plain DeleteObject remove
+  # them for good once the window passed, with no MFA.
+  depends_on = [aws_s3_bucket_acl.flip_access_logs]
 }
 
 module "flip_app_bundles_bucket" {
   source      = "./modules/flip_s3_bucket"
   bucket_name = var.FLIP_APP_BUNDLES_BUCKET_NAME
   # No CORS: flip-api is the only consumer and reaches the bucket via boto3.
-  logging_target_bucket = local.access_logs_bucket_name
-  kms_key_arn           = aws_kms_key.flip_app_key.arn
-  depends_on            = [aws_s3_bucket_acl.flip_access_logs]
+  logging_target_bucket              = local.access_logs_bucket_name
+  kms_key_arn                        = aws_kms_key.flip_app_key.arn
+  noncurrent_version_expiration_days = 30
+  depends_on                         = [aws_s3_bucket_acl.flip_access_logs]
 }
 
 ############################
@@ -108,6 +107,8 @@ module "flip_demo_bucket" {
   bucket_name           = var.FLIP_DEMO_BUCKET_NAME
   logging_target_bucket = local.access_logs_bucket_name
   sse_algorithm         = "AES256"
+
+  noncurrent_version_expiration_days = 30
 
   extra_bucket_policy_statements_json = jsonencode([{
     Sid       = "AllowCloudFrontOACDemo"
@@ -184,6 +185,19 @@ resource "aws_s3_bucket_lifecycle_configuration" "aicentre_bucket" {
     }
   }
 
+  # Versioning is on, so each replaced or deleted object would otherwise keep
+  # its previous version for ever.
+  rule {
+    id     = "expire-noncurrent-versions"
+    status = "Enabled"
+
+    filter {}
+
+    noncurrent_version_expiration {
+      noncurrent_days = 30
+    }
+  }
+
   depends_on = [aws_s3_bucket_versioning.aicentre_bucket]
 }
 
@@ -229,11 +243,6 @@ resource "aws_s3_bucket_logging" "aicentre_bucket" {
 ############################
 # Cognito
 ############################
-#
-# Resource definitions now live in ./modules/cognito. Existing state is
-# migrated automatically by the `moved` blocks below on the next plan/apply
-# — no manual `terraform state mv` step is required. See the module's
-# header comment for the mapping from old root addresses to module paths.
 
 module "cognito" {
   source = "./modules/cognito"
@@ -243,7 +252,7 @@ module "cognito" {
   # Hostname stamped into invite emails; derived from local.ui_origin
   # (cloudfront.tf) so a zone-less bring-up (FLIP#749) sends the reachable
   # CloudFront default domain rather than a dead subdomain. Identical to
-  # var.flip_alb_subdomain whenever DNS is managed.
+  # var.hub_domain whenever DNS is managed.
   sign_in_hostname = trimprefix(local.ui_origin, "https://")
   # Managed Login (v2) blocks PrivateLink access to cognito-idp, and the LZA
   # account's ONLY path to Cognito is the central interface endpoint -- flip-api
@@ -286,131 +295,17 @@ module "cognito" {
   # registers the localhost origins (deploy/keycloak/flip-realm.json).
   #
   # The one origin is local.ui_origin (cloudfront.tf) rather than a literal
-  # "https://${var.flip_alb_subdomain}": the two are the same string wherever DNS
+  # "https://${var.hub_domain}": the two are the same string wherever DNS
   # is managed, and while it is not (FLIP#749) the local resolves to the edge
   # distribution's domain, which is the browser origin there. It is the same value fed to the S3 bucket CORS
   # rules above, so the two allowlists cannot drift apart.
   callback_urls = [local.ui_origin]
 
   # Not read by flip-api; only Cognito's hosted UI would honour these as
-  # post-logout redirect targets, and allowed_oauth_flows_user_pool_client is
-  # unset (provider default false), so the hosted UI is not enabled for this
-  # client. Kept non-empty and localhost-free so the stag/prod client advertises
+  # post-logout redirect targets, and the module sets
+  # allowed_oauth_flows_user_pool_client = false, so the hosted UI is not enabled
+  # for this client. Kept non-empty and localhost-free so the stag/prod client advertises
   # no redirect target that isn't a real FLIP origin. logout_urls is Optional in
   # the provider schema and need not mirror callback_urls.
   logout_urls = [local.ui_origin]
-}
-
-# State migration: Cognito resources used to live at the root of this stack and
-# now live inside module.cognito. These `moved` blocks let any state still on
-# the old root addresses (or any fresh import that lands at the root) self-heal
-# on the next plan — no manual `terraform state mv` step required. They are
-# no-ops where state is already aligned. Safe to remove once every live state
-# file has been migrated.
-moved {
-  from = aws_cognito_user_pool.flip_user_pool
-  to   = module.cognito.aws_cognito_user_pool.flip_user_pool
-}
-
-moved {
-  from = random_string.cognito_domain
-  to   = module.cognito.random_string.cognito_domain
-}
-
-moved {
-  from = aws_cognito_user_pool_domain.main
-  to   = module.cognito.aws_cognito_user_pool_domain.main
-}
-
-moved {
-  from = module.cognito.aws_cognito_user_pool_domain.main
-  to   = module.cognito.aws_cognito_user_pool_domain.main[0]
-}
-
-moved {
-  from = aws_cognito_user_pool_client.client
-  to   = module.cognito.aws_cognito_user_pool_client.client
-}
-
-moved {
-  from = aws_cognito_user.admin_user
-  to   = module.cognito.aws_cognito_user.admin_user
-}
-
-# researcher_user is wrapped in `count = var.researcher_email == "" ? 0 : 1`
-# inside the module, so the destination carries the [0] index.
-moved {
-  from = aws_cognito_user.researcher_user
-  to   = module.cognito.aws_cognito_user.researcher_user[0]
-}
-
-############################
-# Decommission of the old single-bucket layout
-############################
-#
-# The previous design colocated three tenants under `aws_s3_bucket.flip_bucket`
-# (see the head of this file for the rationale). These `removed` blocks tell
-# Terraform to forget those resources from state without destroying the
-# underlying AWS bucket — the bucket held production data that was migrated
-# out-of-band and then manually decommissioned (`aws s3 rb`) after a cooldown.
-#
-# `lifecycle { destroy = false }` is what makes this safe: without it,
-# `removed` would attempt to delete the AWS resource on the next apply and
-# the original `prevent_destroy = true` on `aws_s3_bucket.flip_bucket` would
-# block the plan. Safe to drop these blocks once every live state file has
-# been applied and the old bucket has been decommissioned in every env.
-removed {
-  from = aws_s3_bucket.flip_bucket
-  lifecycle {
-    destroy = false
-  }
-}
-
-removed {
-  from = aws_s3_bucket_public_access_block.flip_bucket
-  lifecycle {
-    destroy = false
-  }
-}
-
-removed {
-  from = aws_s3_bucket_server_side_encryption_configuration.flip_bucket
-  lifecycle {
-    destroy = false
-  }
-}
-
-removed {
-  from = aws_s3_bucket_versioning.flip_bucket
-  lifecycle {
-    destroy = false
-  }
-}
-
-removed {
-  from = aws_s3_bucket_cors_configuration.flip_bucket_cors
-  lifecycle {
-    destroy = false
-  }
-}
-
-removed {
-  from = aws_s3_object.app_destination_bucket
-  lifecycle {
-    destroy = false
-  }
-}
-
-removed {
-  from = aws_s3_object.model_files
-  lifecycle {
-    destroy = false
-  }
-}
-
-removed {
-  from = aws_s3_object.uploaded_federated_data
-  lifecycle {
-    destroy = false
-  }
 }

@@ -90,7 +90,8 @@ What PI-CAI anonymised away is **synthesised**, as the spleen and cxr sets do: a
 trusts' imaging-api does not import one. Unlike spleen's generators every value is a pure function of
 the PI-CAI ids — the same name, birthday and referrer on every run, on any machine — so the published
 DICOM set stays reproducible, as its UIDs already were. PI-CAI's own `PatientID`, `AccessionNumber`,
-sex, age and acquisition metadata are untouched. None of it belongs to a real person.
+sex, age and acquisition metadata are untouched. The synthesised values belong to no real person and are
+not in the open dataset; the OMOP `person` table carries the same synthetic birth date (below).
 
 `convert_dicom_to_nifti.py` then produces the simulator's
 `<patient_id>/<patient_id>_<study_id>_<modality>.nii.gz` **from those DICOM series**, not from the
@@ -168,13 +169,13 @@ The Flower app doesn't use them, in the simulator or on the platform.
 
 The simulator reads `data/prostate/images/` and `dataframe.csv`, which `prepare-prostate-local-data` writes in the same layout as an XNAT export.
 
-The **platform** gets the same studies from each trust's OMOP database and PACS. The seed pipeline (`make -C trust seed`, FLIP#1100) loads them from the public `aicentreflip/trust-data` dataset. The scripts here produce `prostate_project`'s share of that dataset. From a fold download, the chain is:
+The **platform** gets the same studies from each trust's OMOP database and PACS. The seed pipeline (`make -C trust seed`, FLIP#1100) loads them from the public `londonaicentre/trust-data` dataset. The scripts here produce `prostate_project`'s share of that dataset. From a fold download, the chain is:
 
 ```bash
 make -C fl-tutorials download-prostate-data FOLDS="0"        # 300 studies, 5 GB
 make -C fl-tutorials convert-prostate-to-dicom               # t2w/adc/hbv only (PROSTATE_MODALITIES)
 make -C fl-tutorials create-prostate-metadata-table          # data/prostate/source/{dicom_metadata,marksheet}.csv
-make -C fl-tutorials build-prostate-omop-tables              # data/prostate/omop/{prostate_project,trust_1,trust_2}/
+make -C fl-tutorials build-prostate-omop-tables              # data/prostate/omop/{prostate_project,trust_1,trust_2,trust_3}/
 make -C fl-tutorials build-prostate-canonical                # data/prostate/canonical/prostate_project/ (+ source/)
 make -C fl-tutorials package-prostate-dicom                  # verified both ways -> dist/dicom/prostate_project.tar.gz
 make -C trust publish-trust-data VERSION=<tag> OMOP_CSV=... DICOM=... CARD=...   # one commit + one tag
@@ -191,8 +192,9 @@ make -C trust publish-trust-data VERSION=<tag> OMOP_CSV=... DICOM=... CARD=...  
 The two dev trusts get the two centers closest in size, so the vendor shift between them comes for free. Every series of a study and every study of a patient lands on one trust, and an unknown center is an error, never a silent extra trust.
 
 **What goes into OMOP** (`omop_convert_prostate.py`, on the shared contract in
-[`../utils/`](../utils/)): one `person` per patient (male; year of birth from the MRI date minus
-the marksheet age), one `visit_occurrence` and `procedure_occurrence` (LOINC *MR Prostate WO
+[`../utils/`](../utils/)): one `person` per patient (male; born on the synthetic `PatientBirthDate` its
+DICOM carries, from the same StudyDate and PatientAge, so OMOP and PACS agree; PI-CAI itself records
+only the age at the MRI), one `visit_occurrence` and `procedure_occurrence` (LOINC *MR Prostate WO
 contrast*) per study, one `image_occurrence` **per series** (three per study, sharing the study's
 accession `<patient>_<study>`), the DICOM-attribute `image_feature`/`measurement` rows spleen
 publishes too, and the marksheet as rows a cohort query can select on — PSA, PSA density and
@@ -212,10 +214,10 @@ the full cohort in place. The full cohort has deliberately not been published.
 The reproducible path, as for spleen and cxr, needs neither the download nor the conversion:
 `make -C fl-tutorials reproduce-prostate-omop` fetches the two published `source/` tables at the
 pinned data-version tag, rebuilds the OMOP tables and diffs them against the published ones
-(`verify-prostate-omop-tables`, the shared gate). The run that backed tag `20260902` passed on all
+(`verify-prostate-omop-tables`, the shared gate). The run that backed tag `20261214` passed on all
 seven tables; its output is in the pull request that published the tag, not in a committed log.
 
-**Seeding.** `prostate_project` is published from data-version tag `20260902` on (`20260903` re-cut the DICOM with the synthetic identities; the tables are unchanged). Every later pin in `trust/.data_version` therefore carries it, and `make -C trust seed-trusts PROJECTS="prostate_project"` loads each dev trust's slice (OMOP rows and DICOMs alike, by `source_trust`) with no override.
+**Seeding.** `prostate_project` is published from data-version tag `20260902` on (`20260903` re-cut the DICOM with the synthetic identities, the tables unchanged; `20261214` gave each `person` that synthetic birth date and copied every float exactly, FLIP#2575). Every later pin in `trust/.data_version` therefore carries it, and `make -C trust seed-trusts PROJECTS="prostate_project"` loads each dev trust's slice (OMOP rows and DICOMs alike, by `source_trust`) with no override.
 
 **Enrichment.** A project's cohort query then pulls the studies into XNAT, and the labels follow as data enrichment. `upload_prostate_labels_to_xnat.py` puts the whole-gland mask (`label_<image>.nii.gz`) and the zonal mask (`zonal_<image>.nii.gz`) into every scan's NIFTI resource. The mapping is the identity, since the DICOM accession *is* the `picai_labels` file stem.
 
@@ -238,5 +240,5 @@ The [tutorial's README](../../flower/image_segmentation/3d_prostate_segmentation
 cd fl-tutorials/flower/image_segmentation/3d_prostate_segmentation
 uv sync --group planning
 make plan                                                 # pooled over sites/{ZGT,PCNN,RUMC}
-make plan PLAN_SITES=../../data/prostate/sites/RUMC       # one site, for comparison
+make plan PLAN_SITES=../../../data/prostate/sites/RUMC    # one site, for comparison
 ```

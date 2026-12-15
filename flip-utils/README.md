@@ -24,7 +24,7 @@ image and is imported as `from flip import ...` by user-uploaded training code. 
 
 Sibling FL trees in the same mono-repo:
 
-- **[`../fl-apps/`](../fl-apps/)** — FL job-type implementations / app templates per backend (`nvflare/{standard,evaluation,fed_opt}`, `flower/{standard,evaluation}`)
+- **[`../fl-apps/`](../fl-apps/)** — FL job-type implementations / app templates per backend (`nvflare/{standard,evaluation,fed_opt,inference}`, `flower/{standard,evaluation}`)
 - **[`../fl-tutorials/`](../fl-tutorials/)** — runnable end-to-end tutorial examples per backend (`nvflare/`, `flower/`)
 - **[`../fl-services/`](../fl-services/)** — Docker images and network provisioning for FL networks per backend (`nvflare/`, `flower/`); each backend's `Makefile` owns build / provision / up / down / submit
 
@@ -74,6 +74,7 @@ Each FL backend is an extra, so an install carries only the one it runs (FLIP#10
 | `nvflare` | NVFLARE, and the `kubernetes` client its K8s job launcher imports | `flip.nvflare` |
 | `flower` | flwr | `flip.flower` |
 | `full` | The ML stack (torch, MONAI, …); no FL backend | FL training and evaluation code, `flip.export` |
+| `segmentation` | TotalSegmentator, with nnU-Net and SimpleITK; install it with `full` | Jobs that run TotalSegmentator at a trust; in the FLARE client image |
 
 `import flip` and every module outside `flip.nvflare` / `flip.flower` need neither backend; importing a
 backend package without its extra fails with an `ImportError` naming the extra. A plain `flip-utils`
@@ -107,7 +108,8 @@ flip/
 │   ├── runtime.py     # Runtime helpers for FLARE apps
 │   ├── k8s_job_mode.py # Kubernetes job-pod mode for the FLARE client
 │   ├── site_policy.py # Client-side entrypoint (`python -m flip.nvflare.site_policy`):
-│   │                  # renders `local/privacy.json` from FL_SITE_PRIVACY_* env vars in the fl-client's init step
+│   │                  # renders `local/privacy.json` from FL_SITE_PRIVACY_* env vars or the governance
+│   │                  # document's `[fl_privacy.nvflare]` section, in the fl-client's init step
 │   ├── server_site_config.py # Server-side entrypoint (`python -m flip.nvflare.server_site_config`):
 │   │                  # registers FLIP's server site components in `local/flip__p_resources.json`
 │   ├── site_config.py # Both kits' entrypoint (`python -m flip.nvflare.site_config`): renders each
@@ -115,7 +117,8 @@ flip/
 │   │                  # log level and GPUs, and sets the server port in `startup/fed_client.json`
 │   └── metrics.py     # Metrics collection and reporting
 └── flower/       # Flower helpers (mix of server-side and client-side modules)
-    ├── identity.py   # Client-side: partition-id + SUPERNODE_NAME site-identity fallback
+    ├── identity.py   # Client-side: partition-id + SUPERNODE_NAME site identity; dev-cohort partitions and
+    │                 # cohort_splits, the train/val/test split by patient made before any study is fetched
     ├── metrics.py    # Server-side: handle_client_metrics / handle_client_exception (hub only)
     ├── model_state.py # Both sides: exchange_arrays / load_exchange_arrays (float state only; integer buffers stay local)
     ├── privacy.py    # Client-side: flip_local_dp_mod (Flower's LocalDpMod, configured from run_config)
@@ -132,10 +135,10 @@ per-client metrics and crashed-reply exceptions — extracted from Flower reply 
 `aggregate_evaluate` — to the Central Hub, and fl-client containers must never import those and are never given a job's
 hub credential. Two modules are legitimately client-side and imported by fl-client Flower apps
 (not every app — some pull only one, and the `fl-apps/flower/` templates pull neither):
-`flip.flower.identity` (partition-id / `SUPERNODE_NAME` site-identity resolver) and `flip.flower.privacy`
-(`flip_local_dp_mod`, the local-DP mod attached to each client). `flip.flower.model_state` is used on both sides:
-the ServerApp and each ClientApp send and load the model's floating-point state with it. For the FLARE equivalents
-of the hub-side helpers, see `flip.nvflare.metrics`.
+`flip.flower.identity` (partition-id / `SUPERNODE_NAME` site-identity resolver and cohort splits) and
+`flip.flower.privacy` (`flip_local_dp_mod`, the local-DP mod attached to each client). `flip.flower.model_state` is
+used on both sides: the ServerApp and each ClientApp send and load the model's floating-point state with it. For the
+FLARE equivalents of the hub-side helpers, see `flip.nvflare.metrics`.
 
 `FlipFedAvg` also owns opt-in **best-global-model selection**: constructed with `best_model_metric` (and
 `best_model_metric_minimize` for loss-like metrics), it scores each round's freshly aggregated model on the
@@ -211,8 +214,9 @@ Pass the job type to the `FLIP()` factory (`FLIP(job_type=...)`). The `JobType` 
 | `standard` | Federated training with FedAvg aggregation (default) |
 | `evaluation` | Distributed model evaluation without training |
 | `fed_opt` | Adaptive federated optimisation (FedOpt) |
+| `inference` | Running a model at each trust with no training and no labels (FLARE only) |
 
-The FLARE templates under `fl-apps/nvflare/` (`standard`, `evaluation`, `fed_opt`) are all
+The FLARE templates under `fl-apps/nvflare/` (`standard`, `evaluation`, `fed_opt`, `inference`) are all
 Client-API apps with recipe-generated configs. The corresponding configs live
 in `fl-apps/nvflare/<template>/app/config/`.
 
@@ -220,7 +224,7 @@ in `fl-apps/nvflare/<template>/app/config/`.
 
 DEV mode lets you run an FL application locally on the FLARE simulator before
 deploying. The runnable tutorials live in [`../fl-tutorials/`](../fl-tutorials/); each
-carries a `.env.app` (`JOB_TYPE`, `DEV_IMAGES_DIR`, `DEV_DATAFRAME`) and a `job.py` that
+carries a `.env.app` (`JOB_TYPE`; most also `DEV_IMAGES_DIR` / `DEV_DATAFRAME`) and a `job.py` that
 drives a FLIP recipe on the FLARE simulator (SimEnv) from the flip-utils venv.
 
 1. Get the tutorial's dataset with its `make -C fl-tutorials download-*-data` target, listed in
@@ -272,6 +276,7 @@ Paths below are relative to `../fl-tutorials/` (per-backend subdirectories):
 | nvflare | `evaluation` | `nvflare/image_evaluation/3d_spleen_segmentation_evaluation` |
 | nvflare | `evaluation` | `nvflare/image_evaluation/arkplus_baseline_classification_evaluation` |
 | nvflare | `evaluation` | `nvflare/image_evaluation/arkplus_multimodel_classification_evaluation` |
+| nvflare | `inference` | `nvflare/image_inference/totalsegmentator_inference` |
 | nvflare | `standard` | `nvflare/image_generation/brain_mri_ldm_stage1_autoencoder` |
 | nvflare | `standard` | `nvflare/image_generation/xray_diffusion` (pixel-space) |
 | nvflare | `standard` | `nvflare/image_generation/brain_mri_ldm_stage2_diffusion` |
@@ -302,7 +307,8 @@ The [`../fl-services/nvflare/`](../fl-services/nvflare/README.md) directory cont
 
 ### Provisioning the 2 Networks
 
-Generate the certificates, keys, and configuration for the 2 FL networks:
+A development `make up` provisions any of the 2 FL networks that is missing. To generate the certificates, keys,
+and configuration for both yourself:
 
 ```bash
 make -C fl-services/nvflare provision-2-nets
@@ -334,7 +340,8 @@ make -C fl-services/nvflare provision NET_NUMBER=3
 ### Running a Network
 
 From ``fl-services/nvflare/`` (the per-backend Makefile that owns these targets — the
-``flip-utils/`` directory itself only ships ``lint``, ``format``, ``format-check``, ``mypy`` and ``unit-test``):
+``flip-utils/`` directory itself only ships ``lint``, ``format``, ``format-check``, ``mypy``, ``unit-test``
+(alias ``unit_test``) and ``help``):
 
 ```bash
 make build                # Build the :dev FL images (flare-fl-{base,server,client,api})
@@ -349,12 +356,13 @@ GitHub Actions workflows use OIDC to authenticate to AWS (no long-lived keys).
 
 The FL app templates in [`../fl-apps/`](../fl-apps/) are baked into the flip-api image at build time and
 read from a local directory (`FL_APP_BASE_DIR`, default `/app/fl-apps`). flip-api validates job types and
-bundles applications straight from that tree. Two CI checks guard the templates on every PR:
+bundles applications straight from that tree. Two CI checks run on a PR into `develop` that touches their paths:
 
 - `fl-apps-check-required-files.yml` — regenerates each backend's `required_files.json` from the
   per-template arrays and fails if the committed manifest is stale.
-- `fl-apps-check-tutorial-sync.yml` — checks the byte-identical file pairs listed in
-  `scripts/check_tutorial_sync.sh`.
+- `fl-apps-check-tutorial-sync.yml` — checks the byte-identical tutorial-to-tutorial file pairs listed in
+  `scripts/check_tutorial_sync.sh`. Flower tutorials are checked against their `fl-apps/flower/` template by
+  `fl-tutorials/tests/test_flower_platform_parity.py`.
 
 To exercise a PR's templates on a running FLIP stack **before merge**, rebuild the flip-api image
 from the PR branch (the templates ride along in the image) — for local dev the `../fl-apps` bind-mount

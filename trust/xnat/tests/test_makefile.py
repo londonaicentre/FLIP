@@ -28,6 +28,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 
 from make_dry_run import KIT, dry_run, kit_with, main, run_target  # noqa: E402
 
+from no_kit import NO_KIT_FILE  # noqa: E402
+
 
 def _path_with(tmp: str, **stubs: str) -> str:
     """A PATH whose ``<tmp>/bin`` holds each stub (name -> script body) ahead of the real one."""
@@ -50,7 +52,7 @@ class FirstInstallGuard(unittest.TestCase):
     def _guard(self, data_dir: Path, *args: str, docker: str = LOCAL_DOCKER) -> subprocess.CompletedProcess:
         with tempfile.TemporaryDirectory() as stubs:
             return subprocess.run(
-                ["make", "-s", "xnat-first-install-guard", "KIT=SCR", f"XNAT_DATA_DIR={data_dir}", *args],
+                ["make", "-s", "xnat-first-install-guard", "KIT=SCR", NO_KIT_FILE, f"XNAT_DATA_DIR={data_dir}", *args],
                 cwd=Path(__file__).resolve().parents[1],
                 env={**os.environ, "PATH": _path_with(stubs, docker=docker)},
                 capture_output=True,
@@ -74,7 +76,9 @@ class FirstInstallGuard(unittest.TestCase):
             (Path(tmp) / "volume" / "archive").mkdir(parents=True)
             (Path(tmp) / "volume" / "archive" / "scan.dcm").touch()
             (Path(tmp) / "xnat").symlink_to(Path(tmp) / "volume")
-            assert self._guard(Path(tmp) / "xnat", "HUB=prod").returncode != 0
+            refused = self._guard(Path(tmp) / "xnat", "HUB=prod")
+            assert refused.returncode != 0
+            assert "holds XNAT data" in refused.stdout
 
     def test_a_context_that_does_not_resolve_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -142,29 +146,30 @@ class UpgradeXnat(unittest.TestCase):
         assert "Fix: ssh $xnat_ctx sudo chown" in out, f"the remote remedy must be runnable on the host:\n{out}"
 
     def test_upgrade_xnat_creates_the_mount_sources_before_checking_them(self):
-        """A site installed before FLIP#1818 has no prearchive dir; Swarm fails a task whose mount source is missing."""
+        """A site installed before FLIP#1818 has no prearchive dir, which Docker would otherwise make as root."""
         out = self.recipe
         assert out.index("xnat-web-dirs KIT=SCR") < out.index("owned="), out
 
     def test_upgrade_xnat_backs_up_before_redeploying(self):
         out = self.recipe
         assert "xnat-backup KIT=SCR" in out, out
-        assert out.index("xnat-backup KIT=SCR") < out.index("docker stack deploy"), out
+        assert out.index("xnat-backup KIT=SCR") < out.index("-f docker-compose-stack.yml"), out
 
     def test_upgrade_xnat_takes_the_migration_dump_while_the_old_db_still_runs(self):
         """The new image cannot read the old cluster, so its dump has to exist before the deploy (FLIP#1812)."""
         out = self.recipe
         assert out.index("xnat-backup KIT=SCR") < out.index("xnat-db-migrate-dump KIT=SCR"), out
-        assert out.index("xnat-db-migrate-dump KIT=SCR") < out.index("docker stack deploy"), out
+        assert out.index("xnat-db-migrate-dump KIT=SCR") < out.index("-f docker-compose-stack.yml"), out
 
     def test_upgrade_xnat_drops_a_dump_the_deploy_did_not_use(self):
         """A kit pinning the old release keeps the old database live, and its dump goes stale."""
         out = self.recipe
-        assert out.index("docker stack deploy") < out.index("xnat-db-drop-unused-dump KIT=SCR"), out
+        assert out.index("-f docker-compose-stack.yml") < out.index("xnat-db-drop-unused-dump KIT=SCR"), out
 
     def test_upgrade_xnat_drops_the_dump_when_the_deploy_fails(self):
         """The old server may stay up after a failed deploy, and a later one would restore that dump."""
-        deploy = next(line for line in self.recipe.replace("\\\n", "").splitlines() if "docker stack deploy" in line)
+        lines = self.recipe.replace("\\\n", "").splitlines()
+        deploy = next(line for line in lines if "-f docker-compose-stack.yml" in line)
         assert deploy.rstrip().endswith("xnat_db_drop_unused_dump.sh; exit 1; }"), deploy
 
 
@@ -453,7 +458,7 @@ class XnatWebDirs(unittest.TestCase):
 
 
 class XnatImageRegistry(unittest.TestCase):
-    """The registry `docker stack deploy` substitutes into the XNAT images, from make's environment (FLIP#1480)."""
+    """The registry `docker compose` substitutes into the XNAT images, from make's environment (FLIP#1480)."""
 
     ECR = "111122223333.dkr.ecr.eu-west-2.amazonaws.com/ghcr/londonaicentre/"
     STACK = (Path(__file__).resolve().parents[1] / "docker-compose-stack.yml").read_text()
@@ -478,27 +483,25 @@ class XnatImageRegistry(unittest.TestCase):
     def test_a_deployed_trust_pulls_xnat_from_ghcr_whatever_the_kit_says(self):
         """An older kit and the admin's exported hub env can both still name an LZA hub's ECR cache."""
         for image in self._images(DOCKER_REGISTRY=self.ECR):
-            assert image.startswith("ghcr.io/londonaicentre/xnat-"), image
+            assert image.startswith(("ghcr.io/londonaicentre/xnat-", "ghcr.io/londonaicentre/web-proxy")), image
 
     def test_development_with_an_empty_registry_runs_local_images(self):
         for image in self._images("HUB=", HUB="", DOCKER_REGISTRY=""):
-            assert image.startswith("xnat-"), image
+            assert image.startswith(("xnat-", "web-proxy")), image
 
 
 class UpXnatBuild(unittest.TestCase):
     """`make up BUILD=true` builds the XNAT images from this checkout and deploys exactly those.
 
-    The swarm agent re-pulls a tag on every deploy and keeps a local image only when that pull
-    fails, so the build goes to the unpublished `dev` tag: tagged `stag`, it would be replaced
-    by the registry's `stag` and the stack would run images built from another commit.
+    The build goes to the unpublished `dev` tag: tagged `stag`, it could be mistaken for, or replaced
+    by, the registry's `stag`, and XNAT would run images built from another commit.
     """
 
     def test_build_true_builds_then_deploys_the_local_tag(self):
         out = dry_run("up-xnat", "BUILD=true", subdir="trust/xnat")
-        for image in ("xnat-web", "xnat-db", "xnat-nginx"):
+        for image in ("xnat-web", "xnat-db", "web-proxy"):
             assert f"{image}:dev " in out, f"{image} is not built at :dev:\n{out}"
         assert "XNAT_TAG=dev" in out, out
-        assert '--resolve-image "never"' in out, out
         # Built before the running stack is torn down, so a failed build leaves it up.
         assert out.index("docker build") < out.index("down-xnat"), out
 
@@ -510,11 +513,10 @@ class UpXnatBuild(unittest.TestCase):
     def test_a_command_line_xnat_tag_names_the_build(self):
         """Tags are daemon-wide: a second stack on the host (a release check) keeps off the shared :dev."""
         out = dry_run("up-xnat", "BUILD=true", "XNAT_TAG=rel0130", subdir="trust/xnat")
-        for image in ("xnat-web", "xnat-db", "xnat-nginx"):
+        for image in ("xnat-web", "xnat-db", "web-proxy"):
             assert f"{image}:rel0130 " in out, f"{image} is not built at :rel0130:\n{out}"
         assert "XNAT_TAG=rel0130" in out, out
         assert ":dev" not in out, out
-        assert '--resolve-image "never"' in out, out
 
     def test_a_kit_xnat_tag_is_a_pull_pin_not_a_build_tag(self):
         out = dry_run("up-xnat", "BUILD=true", subdir="trust/xnat", kit=KIT + "XNAT_TAG=stag\n")

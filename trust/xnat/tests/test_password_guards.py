@@ -51,9 +51,10 @@ PLACEHOLDER = "<run-make-generate-xnat-credentials>"
 
 # The canonical answer to "is this a real credential?". `postgres` is here
 # because it is the stock superuser default and XNAT_DATASOURCE_ADMIN_PASSWORD
-# is a superuser password; the rest are the literals FLIP-PT-056 removed from
+# is a superuser password; `flip` is the service password the kit templates
+# shipped until FLIP#1413; the rest are the literals FLIP-PT-056 removed from
 # the committed kit templates and the published image.
-CANONICAL_WEAK_VALUES = frozenset({"xnat", "password", "admin", "postgres", PLACEHOLDER})
+CANONICAL_WEAK_VALUES = frozenset({"xnat", "password", "admin", "postgres", "flip", PLACEHOLDER})
 
 
 def _case_arm_literals(source: Path, anchor: str) -> set[str]:
@@ -143,8 +144,7 @@ def test_deploy_guard_weak_values_match_canonical():
     """The deploy-time Make guard must refuse exactly the canonical set.
 
     It splits the concern: the weak literals live in a ``case`` arm, while the
-    placeholder is matched against ``XNAT_CREDENTIAL_PLACEHOLDER`` (it applies to
-    every required password, not just the two minted ones).
+    placeholder is matched against ``XNAT_CREDENTIAL_PLACEHOLDER``.
     """
     weak_literals = _case_arm_literals(XNAT_MAKEFILE, 'case "$$(printenv $$v 2>/dev/null)" in')
     placeholder = _makefile_variable("XNAT_CREDENTIAL_PLACEHOLDER")

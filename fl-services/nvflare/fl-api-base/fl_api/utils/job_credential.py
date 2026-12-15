@@ -21,11 +21,12 @@ Byte-identical in the FLARE and Flower fl-api copies — ``scripts/check_fl_api_
 """
 
 import os
+import shutil
 from pathlib import Path
 
 from fastapi import HTTPException, status
 
-from fl_api.utils.validation import safe_join
+from fl_api.utils.logger import logger
 
 JOB_CREDENTIAL_DIR_ENV = "JOB_CREDENTIAL_DIR"
 
@@ -39,7 +40,8 @@ def deliver_job_credential(model_id: str, credential: str | None) -> None:
 
     Raises:
         HTTPException: 500 when a credential was sent and ``JOB_CREDENTIAL_DIR`` is not set, since the hub
-            would refuse everything the job reported; 400 when ``model_id`` would name a path outside it.
+            would refuse everything the job reported, or when that path is not a directory (a link is not
+            followed); 400 when ``model_id`` is not one file name.
     """
     if credential is None:
         return
@@ -49,11 +51,32 @@ def deliver_job_credential(model_id: str, credential: str | None) -> None:
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"{JOB_CREDENTIAL_DIR_ENV} is not set: the job could not report to the hub.",
         )
+    # Checked before anything is touched, so a refused name leaves the earlier credential in place. The name
+    # is checked as text: resolving it would follow a link left under that name.
+    if "/" in model_id or model_id in {"", ".", ".."}:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Unsafe model id {model_id!r}.")
     directory = Path(root)
-    # Checked before anything is touched, so a refused name leaves the earlier credential in place.
-    target = safe_join(directory, model_id)
-    directory.mkdir(parents=True, exist_ok=True)
-    # A net runs one job at a time, so any other credential here belongs to a job that has ended.
-    for other in directory.iterdir():
-        other.unlink()
-    target.write_text(credential)
+    # The FL server can write the volume this directory is on, so job code can put a link in its place:
+    # the directory is opened without following one, and everything below goes through that descriptor.
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as err:
+        logger.error(f"{JOB_CREDENTIAL_DIR_ENV} could not be opened as a directory: {err}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"{JOB_CREDENTIAL_DIR_ENV} is not a directory: the job could not report to the hub.",
+        ) from err
+    try:
+        # A net runs one job at a time, so any other entry here belongs to a job that has ended.
+        with os.scandir(directory_fd) as entries:
+            for entry in list(entries):
+                if entry.is_dir(follow_symlinks=False):
+                    shutil.rmtree(entry.name, dir_fd=directory_fd)
+                else:
+                    os.unlink(entry.name, dir_fd=directory_fd)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        with os.fdopen(os.open(model_id, flags, 0o644, dir_fd=directory_fd), "w") as file:
+            file.write(credential)
+    finally:
+        os.close(directory_fd)

@@ -10,9 +10,9 @@
 # limitations under the License.
 #
 
-.PHONY: build up down prepare-artifacts up-trust down-trust create-trust-network selftest-node check-node _declared-hashes restart-trust xnat-first-install-guard upgrade-trust _upgrade-trust-apply up-trust-ec2 down-trust-ec2 \
+.PHONY: build up _dev-host-ready down prepare-artifacts up-trust down-trust create-trust-network selftest-node check-node _declared-hashes restart-trust reset-data reset-data-kit xnat-first-install-guard upgrade-trust _upgrade-trust-apply up-trust-ec2 down-trust-ec2 \
 	up-fl-clients up-fl-clients-kit down-fl-clients down-fl-clients-kit onboard-onprem-trust \
-	create-networks remove-networks recreate-networks tests \
+	create-networks remove-networks recreate-networks migrate-trust-layout tests \
 	seed-omop seed-orthanc seed seed-trusts remove-stray-studies ensure-seeded wait-omop-db omop-db-roles wait-pacs load-synthea-ehr load-adni-cohort \
 	publish-trust-data test-trust-data-tools integration_test require-xnat-aetitle check-governance reload-governance prepare-host-dirs \
 	reconvert-nifti install-kit rotate-internal-service-key require-kit-file help
@@ -38,7 +38,32 @@ ifeq ($(origin KIT_FILE),undefined)
 KIT_FILE := $(call kit_file,,$(KIT))
 endif
 -include $(KIT_FILE)
+# Orthanc's plain HTTP, on the host's loopback only: PACS_UI_PORT is web-proxy's HTTPS listener for its UI,
+# which is not up before the XNAT stack (FLIP#2549). PACS_UI_PORT + 10000 unless the kit sets it, as
+# XNAT_LOOPBACK_PORT is for xnat-web. Exported for the compose files, which read it.
+export PACS_LOOPBACK_PORT := $(or $(PACS_LOOPBACK_PORT),$(if $(PACS_UI_PORT),$(shell expr $(PACS_UI_PORT) + 10000 2>/dev/null)))
+ifneq ($(strip $(PACS_UI_PORT)$(PACS_LOOPBACK_PORT)),)
+ifeq ($(shell [ "$(PACS_LOOPBACK_PORT)" -ge 1 ] 2>/dev/null && [ "$(PACS_LOOPBACK_PORT)" -le 65535 ] && echo ok),)
+$(error PACS_LOOPBACK_PORT is '$(PACS_LOOPBACK_PORT)' (PACS_UI_PORT is '$(PACS_UI_PORT)'), not a port: set PACS_UI_PORT to a port below 55536, or PACS_LOOPBACK_PORT to a free one, in $(or $(KIT_FILE),the kit file))
+endif
+endif
+# MONAI_LABEL_PORT is web-proxy's HTTPS listener, and the https viewer blocks an http MONAI Label as
+# mixed content, so a kit's old http address is refused rather than left to fail in the browser (FLIP#2549).
+ifeq ($(strip $(MONAI_LABEL)),true)
+ifneq ($(filter http://%,$(strip $(MONAI_LABEL_PUBLIC_URL))),)
+$(error MONAI_LABEL_PUBLIC_URL is $(strip $(MONAI_LABEL_PUBLIC_URL)), but web-proxy serves MONAI Label over https: set it to $(patsubst http://%,https://%,$(strip $(MONAI_LABEL_PUBLIC_URL))) in $(or $(KIT_FILE),the kit file))
+endif
+endif
 include ../deploy/data_root.mk
+
+# The fl-client runs researcher code, so it never holds the trust-internal key: it gets this
+# one-way derivative, which opens only its job's data routes. Must match fl_client_key() in
+# imaging-api and data-access-api (utils/internal_auth.py) and the Helm chart's secrets.yaml.
+# Hashed from the key as compose reads the kit line, which is what the two services get: make keeps a line's
+# quotes, trailing blanks and CR, compose drops them.
+# The value is quoted for the shell, so a key holding a quote is hashed, not run.
+FL_CLIENT_KEY_SOURCE := $(shell printf '%s' '$(subst ','"'"',$(TRUST_INTERNAL_SERVICE_KEY))' | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$$//' -e 's/^"\(.*\)"$$/\1/' -e "s/^'\(.*\)'$$/\1/")
+export TRUST_FL_CLIENT_KEY := $(if $(FL_CLIENT_KEY_SOURCE),$(shell printf '%s' 'flip-fl-client:$(subst ','"'"',$(FL_CLIENT_KEY_SOURCE))' | (sha256sum 2>/dev/null || shasum -a 256) | cut -d' ' -f1))
 KIT_FILE_LABEL = $(if $(filter /%,$(KIT_FILE)),$(KIT_FILE),trust/$(KIT_FILE))
 # A KIT_FILE given on the command line reaches every sub-make as typed, and trust/xnat would resolve
 # a relative one against its own directory, find no kit and fall back to defaults: hand it the full path.
@@ -92,9 +117,15 @@ export DOCKER_GID := $(shell id -g)
 # host no playbook prepared the checkout's own tree, which is what that role copies (FLIP#2246).
 # Without this default Docker created the missing /opt path as root-owned empty directories, which is
 # why the test is for a file: a host that failed that way has a directory named config.alloy.
+# The playbook's copy is used only while its Alloy and Loki configs are the checkout's: what Alloy
+# collects and what Loki accepts are set there, and an upgrade does not re-run the playbook.
 OBSERVABILITY_PLAYBOOK_DIR ?= /opt/flip/config/observability
+OBSERVABILITY_CHECKOUT_DIR ?= $(CURDIR)/observability
+observability_copy_is_current = $(shell [ -f '$(OBSERVABILITY_PLAYBOOK_DIR)/alloy/config.alloy' ] \
+	&& cmp -s '$(OBSERVABILITY_PLAYBOOK_DIR)/alloy/config.alloy' '$(OBSERVABILITY_CHECKOUT_DIR)/alloy/config.alloy' \
+	&& cmp -s '$(OBSERVABILITY_PLAYBOOK_DIR)/loki/loki-config.yml' '$(OBSERVABILITY_CHECKOUT_DIR)/loki/loki-config.yml' && echo y)
 ifeq ($(strip $(OBSERVABILITY_CONFIG_DIR)),)
-OBSERVABILITY_CONFIG_DIR := $(if $(shell [ -f '$(OBSERVABILITY_PLAYBOOK_DIR)/alloy/config.alloy' ] && echo y),$(OBSERVABILITY_PLAYBOOK_DIR),$(CURDIR)/observability)
+OBSERVABILITY_CONFIG_DIR := $(if $(observability_copy_is_current),$(OBSERVABILITY_PLAYBOOK_DIR),$(OBSERVABILITY_CHECKOUT_DIR))
 endif
 export OBSERVABILITY_CONFIG_DIR
 
@@ -205,14 +236,6 @@ endef
 # (compose tolerates absence of --env-file just fine).
 __ENV_FILE_FLAG := $(if $(wildcard $(KIT_FILE)),--env-file $(KIT_FILE),)
 DOCKER_COMPOSE_CMD=docker compose $(__ENV_FILE_FLAG) --project-directory . -f $(COMMON_COMPOSE_FILE) -f $(FL_BACKEND_COMPOSE_FILE) $(SITE_CA_OVERRIDE) $(OMOP_OVERRIDE)
-# $(MONAILABEL_OVERRIDE) is load-bearing here even though nothing in the debug override
-# touches monailabel: the debug targets run `up --remove-orphans`, so a compose invocation
-# that omits this overlay sees the running monailabel container as an orphan and DELETES it.
-# GPU_OVERRIDE / TRUST_OVERRIDE only ever modify existing services, which is why omitting
-# them was harmless; MONAILABEL_OVERRIDE is the first overlay here that ADDS one. Defined
-# below at MONAILABEL_OVERRIDE — safe to reference here because this is a recursive (`=`)
-# assignment, expanded when the recipe runs.
-DEBUG_OVERRIDE_COMPOSE_COMMAND=$(DOCKER_COMPOSE_CMD) $(MONAILABEL_OVERRIDE) -f deploy/compose/compose_trust.development.debug.override.yml
 
 # UP_PULL_FLAGS controls the pull/build behaviour of the up-trust targets.
 #
@@ -248,17 +271,12 @@ endif
 # reaches compose through --env-file (DOCKER_COMPOSE_CMD).
 # The kit file is authoritative: operators customise ports/paths there, not via make overrides.
 
-# Numeric suffix of the ASSIGNED FL kit slot (Trust_1 -> 1), read from the
-# included kit file — drives both the per-trust overlay network
-# (deploy_trust-network-<N>) and the compose project name (trust<N>), preserving
-# the existing scheme. Decoupled from the kit FILENAME (now the trust CODE) so
-# the slot the hub assigned governs the runtime topology, not the handle.
+# Numeric suffix of the ASSIGNED FL kit slot (Trust_1 -> 1), read from the included kit file.
+# Decoupled from the kit FILENAME (now the trust CODE) so the slot the hub assigned governs the
+# runtime topology, not the handle. deploy/instance.mk turns it into the trust's Compose project
+# (TRUST_PROJECT), its network (TRUST_NETWORK) and its XNAT's project (XNAT_STACK): fixed names on a
+# deployed host, slot-numbered ones in development, where two trusts share a host.
 TRUST_NUM := $(FL_KIT_SLOT_NUMBER)
-# Instance-scoped for the same reason the trust network is: FL kit slots are handed out
-# per hub, so a second hub restarts numbering at 1 and its trusts would otherwise land in
-# the default stack's compose projects (`trust1`, `trust2`) — adopting or clobbering another
-# hub's trust rather than standing up their own. Unset FLIP_INSTANCE leaves `trust<N>`.
-TRUST_PROJECT := $(INSTANCE_PREFIX)trust$(TRUST_NUM)
 # The approved-cohort membership store (FLIP#857): ONE resolved host path, handed to compose in
 # TRUST_VARS so the directory $(ensure_snapshot_dir) prepares is the one compose mounts. The
 # deployed default is absolute, like the OMOP and Orthanc dirs, so it names the same place on a
@@ -269,8 +287,9 @@ TRUST_PROJECT := $(INSTANCE_PREFIX)trust$(TRUST_NUM)
 COHORT_SNAPSHOT_DIR_HOST := $(or $(COHORT_SNAPSHOT_STORAGE_DIR),$(call data_root_or,cohort-snapshots,$(if $(filter prod,$(__DCKR_SUFFIX)),/opt/flip/cohort-snapshots/trust-$(TRUST_NUM),./data-access-api/.snapshots/Trust_$(TRUST_NUM))))
 COHORT_SNAPSHOT_OWNER := $(if $(filter prod,$(__DCKR_SUFFIX)),$(API_UID):$(API_GID),$(shell id -u):$(shell id -g))
 # Dev only: expose this trust's APIs on the host. The override binds a single
-# fixed host-port set, so only the trust assigned slot Trust_1 claims it.
-TRUST_OVERRIDE := $(if $(filter Trust_1,$(FL_KIT_SLOT)),-f deploy/compose/compose_trust-1_override.yml,)
+# fixed host-port set, so only the trust assigned slot Trust_1 claims it. A deployed
+# trust publishes them from compose_trust.prod.yml, whatever its slot.
+TRUST_OVERRIDE := $(if $(IS_DEPLOYED),,$(if $(filter Trust_1,$(FL_KIT_SLOT)),-f deploy/compose/compose_trust-1_override.yml,))
 
 # A site whose proxy re-signs HTTPS with its own CA names the host's CA bundle in the kit, and
 # the overlay mounts it into trust-api. Part of DOCKER_COMPOSE_CMD (a recursive assignment, so
@@ -354,7 +373,7 @@ define rebind_monailabel_archive
 	$(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) up -d --force-recreate --no-deps monailabel
 endef
 
-MONAI_LABEL_STATUS_MSG :=$(if $(MONAILABEL_OVERRIDE),🧠 MONAI Label on — serving $(or $(strip $(MONAI_LABEL_MODELS)),deepedit) at $(or $(strip $(MONAI_LABEL_PUBLIC_URL)),http://localhost:$(or $(strip $(MONAI_LABEL_PORT)),8030)),)
+MONAI_LABEL_STATUS_MSG :=$(if $(MONAILABEL_OVERRIDE),🧠 MONAI Label on — serving $(or $(strip $(MONAI_LABEL_MODELS)),deepedit) at $(or $(strip $(MONAI_LABEL_PUBLIC_URL)),https://localhost:$(or $(strip $(MONAI_LABEL_PORT)),8030)),)
 
 # TRUST_NAME (passed to trust-api for display/logging) prefers the kit's
 # registered name, falling back to the assigned slot then the CODE so a
@@ -377,8 +396,9 @@ TRUST_DATA_DIR_VARS = $(if $(FLIP_DATA_ROOT),\
 	$(if $(KIT),$(if $(ORTHANC_STORAGE_DIR),,ORTHANC_STORAGE_DIR="$(ORTHANC_STORAGE_ABS)")))
 
 TRUST_VARS = \
-	TRUST_NETWORK_NAME=$(INSTANCE_PREFIX)deploy_trust-network-$(TRUST_NUM) \
+	TRUST_NETWORK_NAME=$(TRUST_NETWORK) \
 	TRUST_NUMBER=$(TRUST_NUM) \
+	XNAT_PROJECT_NAME=$(XNAT_STACK) \
 	COHORT_SNAPSHOT_STORAGE_DIR="$(COHORT_SNAPSHOT_DIR_HOST)" \
 	$(TRUST_DATA_DIR_VARS) \
 	TRUST_NAME="$(or $(TRUST_NAME),$(FL_KIT_SLOT),$(KIT))"
@@ -545,7 +565,7 @@ help: ## Show a trust operator's commands
 	@echo ""
 	@echo "Data (make -C trust <verb> KIT= HUB=):"
 	@echo "  seed PROJECTS=\"...\" [CLEAR=1]                                load the published sample data"
-	@echo "  load-synthea-ehr TRUST_INDEX=<i> NUM_TRUSTS=<n>              load this site's share of the Synthea health records"
+	@echo "  load-synthea-ehr [TRUST_INDEX=<i> NUM_TRUSTS=<n>]            load this site's share of the Synthea health records"
 	@echo "  unseed PROJECTS=\"...\"                                        REMOVES those projects' rows and studies"
 	@echo "                                                               (DRY_RUN=1: counts the PACS half, skips OMOP)"
 	@echo "  remove-stray-studies PROJECTS=\"...\" [DRY_RUN=1]              REMOVES the rows an older loader left"
@@ -637,17 +657,21 @@ define check_slot_not_taken
 	owner=$$(basename "$$occupied"); same=; \
 	for name in "$$(basename "$$kit_file")" $(call kit_names,$(KIT)); do [ "$$owner" = "$$name" ] && same=1; done; \
 	if [ -n "$$occupied" ] && [ -z "$$same" ]; then \
-		echo "❌ FL kit slot $(TRUST_NUM) is already in use on this host."; \
+		echo "❌ $(if $(IS_DEPLOYED),This host already runs a trust,FL kit slot $(TRUST_NUM) is already in use on this host)."; \
 		echo "   Compose project '$(TRUST_PROJECT)' is held by trust $$owner,"; \
 		echo "   but you asked to operate on $$kit_file. Acting on this project would hand those"; \
 		echo "   containers to the wrong kit — recreating or tearing down another trust's stack."; \
 		echo ""; \
 		echo "   If $$owner is this trust's own kit under another name, do not move slots: that"; \
 		echo "   starts a second stack for the same trust. Re-run with KIT_FILE=<that kit> instead."; \
-		echo "   Otherwise: slots are assigned per-hub, so a second stack (FLIP_INSTANCE) restarts"; \
-		echo "   at 1 and collides with the default stack. Pick a free slot:"; \
-		echo "       docker ps -a --format '{{.Label \"com.docker.compose.project\"}}' | sort -u"; \
-		echo "   then set FL_KIT_SLOT_NUMBER=<free> in $$kit_label and re-run."; \
+		if [ -n "$(IS_DEPLOYED)" ]; then \
+		  echo "   Otherwise give the trust in $$kit_label its own FLIP_INSTANCE, which prefixes its names."; \
+		else \
+		  echo "   Otherwise: slots are assigned per-hub, so a second stack (FLIP_INSTANCE) restarts"; \
+		  echo "   at 1 and collides with the default stack. Pick a free slot:"; \
+		  echo "       docker ps -a --format '{{.Label \"com.docker.compose.project\"}}' | sort -u"; \
+		  echo "   then set FL_KIT_SLOT_NUMBER=<free> in $$kit_label and re-run."; \
+		fi; \
 		exit 1; \
 	fi
 endef
@@ -664,13 +688,13 @@ build:
 # Its drift row compares the running containers with what the compose files and this kit render to now
 # (`docker compose config --hash`, with the files and variables up-trust uses), so run it from the checkout
 # the stack was started from.
-DECLARED_HASHES = $(TRUST_VARS) DEBUG=${DEBUG} ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) \
+DECLARED_HASHES = $(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) \
 	$(TRUST_OVERRIDE) -p $(TRUST_PROJECT) config --hash '*'
 check-node:
 	$(require_kit_file)
 	@$(DECLARED_HASHES) \
 	| python3 deploy/scripts/check_node.py --site --project $(TRUST_PROJECT) \
-	  --xnat-stack $(INSTANCE_PREFIX)xnat$(TRUST_NUM) --backend $(FL_BACKEND) --title 'Trust node check: $(KIT)' \
+	  --xnat-stack $(XNAT_STACK) --backend $(FL_BACKEND) --title 'Trust node check: $(KIT)' \
 	  --kit-file '$(subst ','"'"',$(if $(filter /%,$(KIT_FILE)),$(KIT_FILE),$(CURDIR)/$(KIT_FILE)))' \
 	  --out '$(subst ','"'"',$(CHECKS_OUT))' --declared-hashes /dev/stdin
 
@@ -701,9 +725,9 @@ install-kit:
 
 # Prepare the third-party artifacts a development trust needs before `make up` (FLIP#1292): the
 # XNAT plugins its dev stack bind-mounts. They are public upstream downloads, pinned with their
-# checksums in xnat/artifacts.manifest, so no AWS access is involved. `make up` only checks the
-# cache and fails pointing here. ARTIFACTS_DIR=<dir> copies the files from a local directory
-# instead, for a host with no internet route. Run it again after a pull that changes the manifest.
+# checksums in xnat/artifacts.manifest, so no AWS access is involved. `make up` runs it (`_dev-host-ready`),
+# keeping every file that already matches. ARTIFACTS_DIR=<dir> copies the files from a local directory
+# instead, for a host with no internet route.
 prepare-artifacts:
 	$(MAKE) -C xnat xnat-plugins-download
 
@@ -755,7 +779,7 @@ up-trust: require-kit-file require-xnat-aetitle create-networks create-trust-net
 	$(ensure_snapshot_dir)
 	@echo "$(GPU_STATUS_MSG)"
 	@$(if $(MONAILABEL_OVERRIDE),echo "$(MONAI_LABEL_STATUS_MSG)",:)
-	$(TRUST_VARS) DEBUG=${DEBUG} ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) up -d $(UP_PULL_FLAGS)
+	$(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) up -d $(UP_PULL_FLAGS)
 	$(MAKE) ensure-seeded KIT=$(KIT) HUB=$(HUB)
 	@echo "🩻 Starting XNAT for $(KIT)..."
 	$(MAKE) -C xnat up-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
@@ -885,7 +909,7 @@ reload-governance: check-governance
 	    $(resolve_fl_clients); \
 	    services="$$services $(GOVERNANCE_INIT) $(FL_CLIENT_INIT) $$clients"; \
 	  fi; \
-	  $(TRUST_VARS) SERVICES="$$services" UP_DEBUG="${DEBUG}" \
+	  $(TRUST_VARS) SERVICES="$$services" \
 	  COMPOSE="${DOCKER_COMPOSE_CMD} -p $(TRUST_PROJECT)" \
 	  COMPOSE_UP="${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT)" \
 	  TRUST_PROJECT=$(TRUST_PROJECT) \
@@ -920,6 +944,24 @@ else
 	$(MAKE) -C xnat down-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
 endif
 
+# Delete what the development trusts stored (FLIP#2493), for `make reset`: each kit's containers
+# and volumes, then its OMOP, PACS, XNAT, image and cohort snapshot directories, so its next `up`
+# seeds it afresh. The kit files stay, and nothing needs sudo (remove_trees). Development only.
+reset-data:
+	@[ -z "$(IS_DEPLOYED)" ] || { echo "❌ reset-data deletes trust data and is for development trusts only." >&2; exit 1; }
+	@$(call old_kits_hint,)rc=0; for kit in $(call kit_codes,); do $(MAKE) reset-data-kit KIT=$$kit || rc=1; done; exit $$rc
+
+reset-data-kit:
+	$(require_kit)
+ifneq ($(filter <%,$(TRUST_NUM)),)
+	@echo "ℹ️  $(KIT) has no FL kit slot yet (never registered), so it holds no data."
+else
+	$(check_slot_not_taken)
+	$(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) down --volumes --remove-orphans
+	$(MAKE) -C xnat reset-data-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
+	$(call remove_trees,"$(OMOP_DATA_ABS)" "$(ORTHANC_STORAGE_ABS)" "$(abspath $(IMAGES_BASE))" "$(abspath $(COHORT_SNAPSHOT_DIR_HOST))")
+endif
+
 # The guard runs first here: down-trust would otherwise stop a live trust before up-trust refused to reset it.
 # Steps in the recipe, not prerequisites, so `make -j` cannot start down-trust beside the guard.
 restart-trust:
@@ -952,14 +994,18 @@ xnat-first-install-guard:
 # that re-reads the kit so every $(DOCKER_TAG) below is the new one. `docker compose`
 # itself reads the kit through --env-file, so the images it pulls are the new ones too.
 #   make -C trust upgrade-trust KIT=<CODE> HUB=<env> [TAG=vX.Y.Z] [FL_TAG=vX.Y.Z] [FORCE=1] [YES=1]
+# The XNAT running now: a trust that migrate-trust-layout has not moved yet still runs it as its
+# slot-numbered swarm stack, which the port check and the backup before the move must look at.
+LIVE_XNAT_STACK = $(if $(shell docker service ls -q --filter label=com.docker.stack.namespace=$(LEGACY_XNAT_STACK) 2>/dev/null),$(LEGACY_XNAT_STACK),$(XNAT_STACK))
+
 upgrade-trust: require-xnat-aetitle
 	$(require_kit_file)
 	$(check_slot_not_taken)
 	$(refuse_remote_governance)
 	$(refuse_gpu_driver_mismatch)
-	@$(MAKE) --no-print-directory -C xnat xnat-check-ports KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
+	@$(MAKE) --no-print-directory -C xnat xnat-check-ports KIT=$(KIT) HUB=$(HUB) XNAT_STACK=$(LIVE_XNAT_STACK) $(XNAT_KIT_FILE_ARG)
 	uv run --no-config deploy/scripts/site_upgrade.py plan --kit-file $(KIT_FILE) $(if $(TAG),--tag $(TAG)) $(if $(FL_TAG),--fl-tag $(FL_TAG)) $(if $(FORCE),--force) $(if $(YES),--yes) $(if $(ALLOW_CHECKOUT_DRIFT),--allow-checkout-drift)
-	$(MAKE) _upgrade-trust-apply KIT=$(KIT) HUB=$(HUB) DEBUG=$(DEBUG)
+	$(MAKE) _upgrade-trust-apply KIT=$(KIT) HUB=$(HUB)
 
 # A GPU kit (GPU_OVERRIDE) refuses to upgrade while this host's nvidia-smi fails, typically NVIDIA libraries updated
 # without a reboot (FLIP#2309): checked before the kit is pinned, so the running FL client is left as it is.
@@ -1004,16 +1050,73 @@ _upgrade-trust-apply:
 	# A site upgrading from before the membership store (FLIP#857) has no directory for it yet.
 	$(ensure_snapshot_dir)
 	$(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) pull
-	$(TRUST_VARS) DEBUG=${DEBUG} ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) up -d
+	# Back XNAT up while it runs, before anything below can stop it. XNAT_PREPARED=1 resumes an upgrade
+	# whose layout move stopped after this backup, with XNAT already down (migrate-trust-layout says so).
+	$(if $(XNAT_PREPARED),@echo "⏭️  XNAT was backed up by the upgrade this resumes (XNAT_PREPARED=1).",$(MAKE) --no-print-directory -C xnat xnat-upgrade-prepare KIT=$(KIT) HUB=$(HUB) XNAT_STACK=$(LIVE_XNAT_STACK) $(XNAT_KIT_FILE_ARG))
+	$(MAKE) --no-print-directory migrate-trust-layout KIT=$(KIT) HUB=$(HUB)
+	$(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) up -d
 	# The database outlives the upgrade, and its read-only role was provisioned by the image the site
 	# was installed with: re-apply the grants from the image just pulled. Reported, not fatal, if it
 	# fails — the services are already on the new release and the operator can run it again.
 	@$(if $(LOCAL_OMOP),$(MAKE) --no-print-directory omop-db-roles KIT=$(KIT) HUB=$(HUB) || \
 	  echo "⚠️  The read-only role's grants were not re-applied. Run: make -C trust omop-db-roles KIT=$(KIT) HUB=$(HUB)",:)
 	@echo "🩻 Upgrading XNAT for $(KIT) in place (no reset)..."
-	$(MAKE) -C xnat upgrade-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
+	$(MAKE) -C xnat upgrade-xnat KIT=$(KIT) HUB=$(HUB) XNAT_PREPARED=1 $(XNAT_KIT_FILE_ARG)
 	@echo "⬆️  $(KIT): kit pinned to $(DOCKER_TAG), images pulled, containers recreated and XNAT upgraded. The trust containers were not checked."
 	@echo "   Verify: every container is up (docker compose -p $(TRUST_PROJECT) ps) and trust-api /health reports the new version and hub_key_match=true."
+
+# A trust installed before FLIP#2356 runs on a swarm overlay network, which its XNAT needed as a
+# swarm stack, and a deployed one under slot-numbered names (deploy/instance.mk). After a Docker
+# restart (a reboot, a containerd update) Docker restarts an overlay's containers only once the swarm
+# is up, and one also attached to another network not at all, so a trust could stay offline after a
+# routine reboot. Run by _upgrade-trust-apply after xnat-upgrade-prepare has backed XNAT up: it
+# removes the XNAT swarm stack and the trust's containers, which come back with the rest of the
+# upgrade, replaces the overlay with a bridge, and copies the trust's named volumes (Loki's logs,
+# Grafana's state) to the new project's. The old volumes stay, for a rollback. A no-op once moved.
+# It refuses before stopping anything while a container from outside the trust is on the overlay. A
+# failure after the stop leaves XNAT down but already backed up, so each one names the resume: the
+# same upgrade with XNAT_PREPARED=1, which skips the backup it can no longer take. `docker network rm`
+# returns before a swarm overlay has left the node's own list, so the step waits for it: the bridge
+# of the same name cannot be created while the overlay is still listed.
+TRUST_NAMED_VOLUMES := trust-local-loki-data trust-local-grafana-data
+# The sub-make below is named through XNAT_MAKE, not $(MAKE): make runs a recipe line naming $(MAKE) even
+# under `make -n`, and this line stops the trust.
+XNAT_MAKE = $(MAKE) --no-print-directory -C xnat
+MIGRATE_RESUME = echo "   XNAT, if stopped, was backed up first. Once fixed, run the same upgrade-trust again with XNAT_PREPARED=1."
+migrate-trust-layout:
+	$(require_kit)
+	@driver="$$(docker network inspect -f '{{.Driver}}' $(LEGACY_TRUST_NETWORK) 2>/dev/null)"; \
+	[ "$$driver" = overlay ] || { [ -n "$$driver" ] && [ "$(LEGACY_TRUST_NETWORK)" != "$(TRUST_NETWORK)" ]; } || exit 0; \
+	others="$$(docker ps -a --filter network=$(LEGACY_TRUST_NETWORK) \
+	  --format '{{.Names}} {{.Label "com.docker.compose.project"}}{{.Label "com.docker.stack.namespace"}}' \
+	  | awk '$$2 != "$(LEGACY_TRUST_PROJECT)" && $$2 != "$(LEGACY_XNAT_STACK)" { printf "%s ", $$1 }')"; \
+	if [ -n "$$others" ]; then \
+	  echo "❌ Containers outside the trust are on $(LEGACY_TRUST_NETWORK): $$others"; \
+	  echo "   Disconnect them (docker network disconnect $(LEGACY_TRUST_NETWORK) <name>), then run upgrade-trust again."; \
+	  echo "   Nothing was stopped."; exit 1; \
+	fi; \
+	echo "🔀 Moving $(KIT) off $(LEGACY_TRUST_NETWORK) to $(TRUST_NETWORK), a bridge, with XNAT as Compose project $(XNAT_STACK) (FLIP#2356)..."; \
+	$(XNAT_MAKE) xnat-stack-down STACK=$(LEGACY_XNAT_STACK) && \
+	$(TRUST_VARS) TRUST_NETWORK_NAME=$(LEGACY_TRUST_NETWORK) \
+	  ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(LEGACY_TRUST_PROJECT) down && \
+	docker network rm $(LEGACY_TRUST_NETWORK) >/dev/null || { $(MIGRATE_RESUME); exit 1; }; \
+	i=0; while docker network inspect $(LEGACY_TRUST_NETWORK) >/dev/null 2>&1; do \
+	  [ $$i -lt 60 ] || { echo "❌ $(LEGACY_TRUST_NETWORK) is still there 60s after its removal."; $(MIGRATE_RESUME); exit 1; }; \
+	  sleep 1; i=$$((i + 1)); \
+	done
+	@[ "$(LEGACY_TRUST_PROJECT)" != "$(TRUST_PROJECT)" ] || exit 0; \
+	for v in $(TRUST_NAMED_VOLUMES); do \
+	  docker volume inspect $(LEGACY_TRUST_PROJECT)_$$v >/dev/null 2>&1 || continue; \
+	  ! docker volume inspect $(TRUST_PROJECT)_$$v >/dev/null 2>&1 || continue; \
+	  docker volume create --label com.docker.compose.project=$(TRUST_PROJECT) --label com.docker.compose.volume=$$v \
+	    $(TRUST_PROJECT)_$$v >/dev/null && \
+	  docker run --rm --user 0 --entrypoint cp -v $(LEGACY_TRUST_PROJECT)_$$v:/from:ro -v $(TRUST_PROJECT)_$$v:/to \
+	    $(HOST_TOOLS_IMAGE) -a /from/. /to/ || { \
+	    echo "❌ Could not copy volume $(LEGACY_TRUST_PROJECT)_$$v to $(TRUST_PROJECT)_$$v."; $(MIGRATE_RESUME); \
+	    docker volume rm $(TRUST_PROJECT)_$$v >/dev/null 2>&1; exit 1; }; \
+	  echo "   Copied volume $(LEGACY_TRUST_PROJECT)_$$v to $(TRUST_PROJECT)_$$v (the old one stays until you remove it)."; \
+	done
+	@$(MAKE) --no-print-directory create-trust-network KIT=$(KIT) HUB=$(HUB) || { $(MIGRATE_RESUME); exit 1; }
 
 # EC2 variant — no host-port override, --pull always. Networks and the trust's
 # data are provisioned on the instance by trust/deploy/ansible/aws-ec2.yml, so the
@@ -1057,7 +1160,7 @@ up-trust-ec2: require-xnat-aetitle
 	fi
 	$(ensure_snapshot_dir)
 	$(MAKE) create-networks create-trust-network KIT=$(KIT) HUB=$(HUB)
-	$(TRUST_VARS) NUM_AVAILABLE_GPUS=0 DEBUG=${DEBUG} ${DOCKER_COMPOSE_CMD} -p $(TRUST_PROJECT) up -d --pull always
+	$(TRUST_VARS) NUM_AVAILABLE_GPUS=0 ${DOCKER_COMPOSE_CMD} -p $(TRUST_PROJECT) up -d --pull always
 	@echo "🩻 Starting XNAT for $(KIT)..."
 	$(MAKE) -C xnat up-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
 
@@ -1069,10 +1172,22 @@ down-trust-ec2:
 	@echo "🩻 Stopping XNAT for $(KIT)..."
 	$(MAKE) -C xnat down-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
 
+# What a development host needs before its trusts' XNATs start (FLIP#2492): the plugin cache, fetched once
+# (a no-op while it matches xnat/artifacts.manifest), and Docker in Swarm mode, where XNAT's Container Service
+# runs its jobs. The swarm listens on loopback only: --advertise-addr alone leaves 2377 open on every interface.
+# A deployed trust's host is prepared by its installer instead.
+_dev-host-ready:
+ifeq ($(IS_DEPLOYED),)
+	@$(MAKE) --no-print-directory prepare-artifacts
+	@[ "$$(docker info --format '{{.Swarm.LocalNodeState}}' 2>/dev/null)" = active ] || { \
+		echo "🐝 Enabling Docker Swarm mode on this host, for XNAT's Container Service jobs"; \
+		docker swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377 >/dev/null; }
+endif
+
 # Dev convenience: bring up every registered dev trust. The kit files
 # (trust/.env.<CODE>.$(ENV), written by `make register-trusts`) ARE the list —
 # each is a separate sub-make so its `-include` loads only that trust's kit.
-up: create-networks
+up: create-networks _dev-host-ready
 	@$(call old_kits_hint,)[ -n "$(call kit_codes,)" ] || echo "ℹ️  No trust/.env.*.$(ENV) kits found — run 'make register-trusts' (from repo root) first."
 	@for kit in $(call kit_codes,); do \
 	  $(MAKE) up-trust KIT=$$kit || { echo "❌ Failed to start trust $$kit"; exit 1; }; \
@@ -1089,7 +1204,7 @@ clients=$$($(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(TRUST_OVERRIDE)
 	  config --services | grep -x 'fl-client-net-[0-9]*' | tr '\n' ' '); \
 	if [ -z "$$clients" ]; then \
 	  echo "❌ No fl-client-net-N service in the composed config. Check it renders:"; \
-	  echo "   docker compose --env-file $(KIT_FILE) --project-directory . \\"; \
+	  echo "   TRUST_FL_CLIENT_KEY=x docker compose --env-file $(KIT_FILE) --project-directory . \\"; \
 	  echo "       -f $(COMMON_COMPOSE_FILE) -f $(FL_BACKEND_COMPOSE_FILE) config --services"; \
 	  exit 1; \
 	fi
@@ -1111,7 +1226,7 @@ up-fl-clients-kit:
 	@echo "$(GPU_STATUS_MSG)"
 	$(ensure_net_dirs)
 	@$(resolve_fl_clients); \
-	  $(TRUST_VARS) DEBUG=${DEBUG} ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) \
+	  $(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) \
 	    up -d --no-deps $(UP_PULL_FLAGS) $(GOVERNANCE_INIT) $(FL_CLIENT_INIT) $$clients
 
 down-fl-clients:
@@ -1166,9 +1281,9 @@ omop-db-roles: wait-omop-db
 
 wait-pacs:
 	$(require_kit)
-	@echo "⏳ Waiting for Orthanc ($(KIT)) on 127.0.0.1:$(PACS_UI_PORT)..."
+	@echo "⏳ Waiting for Orthanc ($(KIT)) on 127.0.0.1:$(PACS_LOOPBACK_PORT)..."
 	@for i in $$(seq 1 60); do \
-	  curl -fs -u "$(ORTHANC_USERNAME):$(ORTHANC_PASSWORD)" "http://127.0.0.1:$(PACS_UI_PORT)/system" >/dev/null 2>&1 && exit 0; \
+	  curl -fs -u "$(ORTHANC_USERNAME):$(ORTHANC_PASSWORD)" "http://127.0.0.1:$(PACS_LOOPBACK_PORT)/system" >/dev/null 2>&1 && exit 0; \
 	  sleep 2; \
 	done; echo "❌ Orthanc ($(KIT)) not ready after 120s — docker logs $(call trust_container,orthanc)"; exit 1
 
@@ -1199,7 +1314,7 @@ else
 	else \
 	  $(MAKE) seed-omop KIT=$(KIT) HUB=$(HUB) PROJECTS="$(PROJECTS)" SOURCE_TRUST=$(SOURCE_TRUST) SOURCE_TRUST_IS_DEFAULT=$(SOURCE_TRUST_IS_DEFAULT) || exit 1; \
 	fi; \
-	if curl -fs --max-time 30 -u "$(ORTHANC_USERNAME):$(ORTHANC_PASSWORD)" "http://127.0.0.1:$(PACS_UI_PORT)/statistics" 2>/dev/null \
+	if curl -fs --max-time 30 -u "$(ORTHANC_USERNAME):$(ORTHANC_PASSWORD)" "http://127.0.0.1:$(PACS_LOOPBACK_PORT)/statistics" 2>/dev/null \
 	    | grep -Eq '"CountStudies"[[:space:]]*:[[:space:]]*[1-9]'; then \
 	  echo "✅ PACS ($(KIT)) already holds studies, left as they are (re-seed: make -C trust seed-orthanc KIT=$(KIT) CLEAR=1)"; \
 	else \
@@ -1207,16 +1322,15 @@ else
 	fi
 endif
 
-# Load the public Synthea-in-OMOP EHR cohort into a running trust omop-db — the populate step for
+# Load the synthetic Synthea EHR cohort into a running trust omop-db — the populate step for
 # the EHR risk-prediction tutorial (fl-tutorials/.../ehr_risk_prediction; the shipped mock OMOP has
 # no condition rows). On any trust, from its kit: the kit's OMOP port and credentials, and its
 # SOURCE_TRUST (the slot, wrapped round the NUM_TRUSTS halves, unless given) as the Synthea half.
 # Slots 1 and 3 then load the same people, so a pilot names both: TRUST_INDEX=<i> NUM_TRUSTS=<n>.
 # Refused where the kit turns the sample data off, as the seed verbs are (FLIP#2107):
+#   make -C trust load-synthea-ehr KIT=GSTT            # the dev stack (and KIT=KCH)
 #   make -C trust load-synthea-ehr KIT=BDMS HUB=prod
-# Without KIT, a dev trust by its index + published OMOP port, as before:
-#   make -C trust load-synthea-ehr TRUST_INDEX=1 OMOP_DB_PORT=5434   # GSTT
-#   make -C trust load-synthea-ehr TRUST_INDEX=2 OMOP_DB_PORT=5436   # KCH
+# Without KIT it takes TRUST_INDEX= and OMOP_DB_PORT= for an omop-db that has no kit.
 load-synthea-ehr:
 	$(if $(KIT),$(require_local_omop))
 	$(if $(KIT),$(refuse_seed_when_off))
@@ -1314,7 +1428,7 @@ seed-orthanc:
 	$(refuse_seed_when_off)
 	$(note_shared_partition)
 	$(ORTHANC_CMD) seed-orthanc TRUST_INDEX=$(TRUST_NUM) SOURCE_TRUST=$(SOURCE_TRUST) \
-	  PACS_UI_PORT=$(PACS_UI_PORT) \
+	  PACS_LOOPBACK_PORT=$(PACS_LOOPBACK_PORT) \
 	  ORTHANC_USERNAME=$(ORTHANC_USERNAME) ORTHANC_PASSWORD='$(ORTHANC_PASSWORD)' \
 	  PROJECTS="$(PROJECTS)" \
 	  $(if $(DICOM_SOURCE),DICOM_SOURCE=$(DICOM_SOURCE)) $(if $(TABLES_DIR),TABLES_DIR=$(TABLES_DIR)) \
@@ -1357,7 +1471,7 @@ unseed-orthanc:
 	$(refuse_seed_when_off)
 	$(note_shared_partition)
 	$(ORTHANC_CMD) unseed-orthanc TRUST_INDEX=$(TRUST_NUM) SOURCE_TRUST=$(SOURCE_TRUST) \
-	  PACS_UI_PORT=$(PACS_UI_PORT) \
+	  PACS_LOOPBACK_PORT=$(PACS_LOOPBACK_PORT) \
 	  ORTHANC_USERNAME=$(ORTHANC_USERNAME) ORTHANC_PASSWORD='$(ORTHANC_PASSWORD)' \
 	  PROJECTS="$(PROJECTS)" \
 	  $(if $(TABLES_DIR),TABLES_DIR=$(TABLES_DIR)) $(if $(IS_DRY_RUN),DRY_RUN=1)
@@ -1384,7 +1498,7 @@ remove-stray-studies:
 	  OMOP_POSTGRES_DB=$(OMOP_POSTGRES_DB) PROJECTS="$(PROJECTS)" \
 	  $(if $(CANONICAL_DIR),CANONICAL_DIR=$(CANONICAL_DIR)) $(if $(IS_DRY_RUN),DRY_RUN=1)
 
-# Publish a new data version to aicentreflip/trust-data (FLIP#1100): ONE commit on
+# Publish a new data version to londonaicentre/trust-data (FLIP#1100): ONE commit on
 # main that replaces exactly the artefacts passed, then ONE tag = VERSION. The
 # dataset holds one copy of everything at unversioned paths — the version is the
 # tag, which trust/.data_version pins (bump it afterwards). The artefacts are the
@@ -1424,70 +1538,38 @@ create-networks-core:
 	$(call ensure_bridge_network,$(INSTANCE_PREFIX)deploy_fl-net-1)
 	$(call ensure_bridge_network,$(INSTANCE_PREFIX)deploy_fl-net-2)
 
-# Overlay, not bridge: XNAT attaches from a swarm stack, so these cannot use the
-# ensure_bridge_network macro. Prefixed like every other per-instance network — a trust
-# number alone does not isolate them, since a second hub hands out slot 1 again.
-create-networks-trust-1:
-	@{ docker network inspect $(INSTANCE_PREFIX)deploy_trust-network-1 >/dev/null 2>&1 || docker network create --driver overlay --attachable $(INSTANCE_PREFIX)deploy_trust-network-1; }
+# The dev trusts' networks: bridges, shared by each trust's services and its XNAT (FLIP#2356).
+# Prefixed like every other per-instance network — a trust number alone does not isolate them,
+# since a second hub hands out slot 1 again. The loaded kit's TRUST_NETWORK_SUBNET applies to its
+# own slot's network only.
+create-networks-trust-%:
+	$(call ensure_trust_network,$(call slot_trust_network,$*),$(if $(filter $*,$(TRUST_NUM)),$(TRUST_NETWORK_SUBNET)))
 
-create-networks-trust-2:
-	@{ docker network inspect $(INSTANCE_PREFIX)deploy_trust-network-2 >/dev/null 2>&1 || docker network create --driver overlay --attachable $(INSTANCE_PREFIX)deploy_trust-network-2; }
+# A deployed host runs one trust, on its own fixed-name network (create-trust-network), so it gets
+# no development trust networks.
+create-networks: create-networks-core $(if $(IS_DEPLOYED),,create-networks-trust-1 create-networks-trust-2)
 
-create-networks: create-networks-core create-networks-trust-1 create-networks-trust-2
-
-# The loaded kit's own overlay network, whatever slot the hub assigned. create-networks makes
+# The loaded kit's own network, whatever slot the hub assigned. create-networks makes
 # only the two dev trusts' (1 and 2); a trust on Trust_3 or above (an on-prem or Azure node,
 # FLIP#1390) otherwise created every container and then failed "network
 # deploy_trust-network-3 not found".
 create-trust-network:
 	@[ -n "$(TRUST_NUM)" ] || { echo "❌ KIT=<CODE> with FL_KIT_SLOT_NUMBER set is required"; exit 1; }
-	@{ docker network inspect $(INSTANCE_PREFIX)deploy_trust-network-$(TRUST_NUM) >/dev/null 2>&1 || docker network create --driver overlay --attachable $(INSTANCE_PREFIX)deploy_trust-network-$(TRUST_NUM); }
+	$(call ensure_trust_network,$(TRUST_NETWORK),$(TRUST_NETWORK_SUBNET))
 
 # Every network here carries the instance prefix, so an instance owns all of them and
 # removing them is unconditional. (Before the trust networks were prefixed they were
 # shared across instances, and this target had to refuse to delete them — that guard
-# would now leak one overlay network per instance instead of protecting anything.)
+# would now leak one network per instance instead of protecting anything.)
 remove-networks:
 	@echo "🗑️  Removing all trust networks..."
 	@docker network rm $(INSTANCE_PREFIX)deploy_central-hub-trust-apis-network $(INSTANCE_PREFIX)deploy_fl-net-1 $(INSTANCE_PREFIX)deploy_fl-net-2 2>/dev/null || true
-	@docker network rm $(INSTANCE_PREFIX)deploy_trust-network-1 $(INSTANCE_PREFIX)deploy_trust-network-2 $(if $(TRUST_NUM),$(INSTANCE_PREFIX)deploy_trust-network-$(TRUST_NUM)) 2>/dev/null || true
+	@docker network rm $(call slot_trust_network,1) $(call slot_trust_network,2) $(if $(TRUST_NUM),$(TRUST_NETWORK)) 2>/dev/null || true
 	@echo "✅ Trust networks removed!"
 
-# With a KIT on slot 3 or above, its own network comes back too (create-trust-network).
-recreate-networks: remove-networks create-networks $(if $(filter-out 1 2,$(TRUST_NUM)),create-trust-network)
-	@echo "✅ All trust networks recreated with swarm support!"
-
-# First registered dev trust — the default KIT for the debug targets when none
-# is given (pass KIT=<CODE> to debug a specific trust).
-FIRST_DEV_KIT := $(firstword $(patsubst .env.%.$(ENV),%,$(wildcard .env.*.$(ENV))))
-
-# Debug targets operate on one trust stack (KIT=<CODE>, default the first dev
-# kit). They recurse so the sub-make's `-include` loads that kit (the -include
-# is parse-time, so KIT must be set at make-invocation, not target-local).
-debug:
-	$(MAKE) DEBUG=true restart-trust KIT=$(or $(KIT),$(FIRST_DEV_KIT))
-debug-off:
-	$(MAKE) DEBUG=false restart-trust KIT=$(or $(KIT),$(FIRST_DEV_KIT))
-debug-data-access-api:
-	$(MAKE) _debug-service KIT=$(or $(KIT),$(FIRST_DEV_KIT)) DEBUG=true SVC=data-access-api
-debug-imaging-api:
-	$(MAKE) _debug-service KIT=$(or $(KIT),$(FIRST_DEV_KIT)) DEBUG=true SVC=imaging-api
-debug-trust-api:
-	$(MAKE) _debug-service KIT=$(or $(KIT),$(FIRST_DEV_KIT)) DEBUG=true SVC=trust-api
-debug-data-access-api-off:
-	$(MAKE) _debug-service KIT=$(or $(KIT),$(FIRST_DEV_KIT)) DEBUG=false SVC=data-access-api
-debug-imaging-api-off:
-	$(MAKE) _debug-service KIT=$(or $(KIT),$(FIRST_DEV_KIT)) DEBUG=false SVC=imaging-api
-debug-trust-api-off:
-	$(MAKE) _debug-service KIT=$(or $(KIT),$(FIRST_DEV_KIT)) DEBUG=false SVC=trust-api
-
-# Internal helper — brings one service up under the debug compose override. Guarded like the
-# rest: it drives `-p $(TRUST_PROJECT)` with `--remove-orphans`, which under a colliding kit
-# would delete the other instance's containers as "orphans" of this compose file.
-_debug-service:
-	$(check_slot_not_taken)
-	DEBUG=$(DEBUG) $(TRUST_VARS) ${DEBUG_OVERRIDE_COMPOSE_COMMAND} -p $(TRUST_PROJECT) up --remove-orphans -d $(SVC)
-
+# With a KIT on slot 3 or above, or on a deployed host, its own network comes back too (create-trust-network).
+recreate-networks: remove-networks create-networks $(if $(or $(IS_DEPLOYED),$(filter-out 1 2,$(TRUST_NUM))),create-trust-network)
+	@echo "✅ All trust networks recreated!"
 
 # Trust-side integration tests (issue #369, B3). Each delegated target brings up
 # the shared trust/deploy/compose/compose.test.yml stack via Testcontainers — run them serially

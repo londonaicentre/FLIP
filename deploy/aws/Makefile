@@ -23,7 +23,7 @@ include ../env_mode.mk
 # deploy env files can run them. Any other goal, alone or beside these, keeps every guard (FLIP#1440).
 # `override`, and trusting MAKECMDGOALS only when make set it, keep the switch out of reach of the
 # command line, MAKEFLAGS and the environment: one variable must not turn off the account guard.
-override STATIC_GOALS := lint fmt-check tflint-lint checkov-lint help trigger-builds
+override STATIC_GOALS := lint fmt-check tflint-lint checkov-lint test help trigger-builds
 _GOALS_FROM_OUTSIDE := $(or $(findstring environment,$(origin MAKECMDGOALS)),$(findstring command,$(origin MAKECMDGOALS)),$(findstring override,$(origin MAKECMDGOALS)))
 override STATIC_ONLY := $(if $(_GOALS_FROM_OUTSIDE),,$(if $(MAKECMDGOALS),$(if $(filter-out $(STATIC_GOALS),$(MAKECMDGOALS)),,yes)))
 # Goals that hand TF_VAR inputs to Terraform. An input only Terraform reads is checked for these alone, so
@@ -35,10 +35,9 @@ ifeq ($(STATIC_ONLY),)
 $(if $(IS_DEPLOYED),,$(error HUB=stag or HUB=prod is required: these targets act on a deployed hub, and an unset HUB means development))
 endif
 
-# The trust node's two deployment shapes live beside the trust compose files, not in
-# this provider (#1213). Spelled once; every recipe that reaches them goes through these.
+# The on-prem trust's Ansible lives beside the trust compose files, not in this
+# provider (#1213). Spelled once; every recipe that reaches it goes through this.
 REPO_ROOT := $(abspath $(dir $(firstword $(MAKEFILE_LIST)))../..)
-HELM_CHART_DIR := $(REPO_ROOT)/trust/deploy/helm
 ONPREM_ANSIBLE_DIR := $(REPO_ROOT)/trust/deploy/ansible
 
 ifneq ($(IS_DEPLOYED),)
@@ -111,14 +110,13 @@ KIT_FILE := $(call kit_file,$(REPO_ROOT)/trust/,$(KIT))
 endif
 KIT_FILE_LABEL := $(patsubst $(REPO_ROOT)/%,%,$(KIT_FILE))
 $(if $(KIT),$(call kit_hint,$(KIT_FILE_LABEL)))
-export TF_VAR_flip_keypair=~/.ssh/host-aws
 export TF_VAR_flip_user_pool_name=flip-user-pool
 export TF_VAR_flip_cognito_client=flip-cognito-client
 export TF_VAR_FLIP_MODEL_FILES_UPLOADS_BUCKET_NAME=${FLIP_MODEL_FILES_UPLOADS_BUCKET_NAME}
 export TF_VAR_FLIP_FL_RESULTS_BUCKET_NAME=${FLIP_FL_RESULTS_BUCKET_NAME}
 export TF_VAR_FLIP_APP_BUNDLES_BUCKET_NAME=${FLIP_APP_BUNDLES_BUCKET_NAME}
 export TF_VAR_AICENTRE_BUCKET_NAME=${AICENTRE_BUCKET_NAME}
-# Optional access-log bucket name override (empty = derived from flip_alb_subdomain; see variables.tf)
+# Optional access-log bucket name override (empty = derived from hub_domain; see variables.tf)
 export TF_VAR_ACCESS_LOGS_BUCKET_NAME=${ACCESS_LOGS_BUCKET_NAME}
 # A copied-but-unedited .env leaves `<your-...>` placeholders in place. Those are non-empty, so an
 # emptiness check passes them straight through to Terraform, which fails much later with an opaque
@@ -236,7 +234,10 @@ endif
 ifneq ($(COGNITO_EMAIL_VIA_SES),)
 export TF_VAR_cognito_email_via_ses=${COGNITO_EMAIL_VIA_SES}
 endif
-export TF_VAR_flip_alb_subdomain=${ALB_SUBDOMAIN}
+# The hub's public domain. A Terraform goal stops without it rather than plan the hub with an empty domain,
+# which is what an env file written before v0.18, where the key was ALB_SUBDOMAIN, would otherwise do.
+$(if $(TF_INPUT_RUN),$(if $(strip $(HUB_DOMAIN)),,$(error HUB_DOMAIN must be set in $(MAIN_ENV_FILE)$(if $(strip $(ALB_SUBDOMAIN)), (it was called ALB_SUBDOMAIN before v0.18: rename that key)))))
+export TF_VAR_hub_domain=${HUB_DOMAIN}
 export TF_VAR_flip_nlb_subdomain=${NLB_SUBDOMAIN}
 export TF_VAR_FLIP_UI_BUCKET_NAME=${FLIP_UI_BUCKET_NAME}
 # Optional: the public demo's own bucket (FLIP#2012). Unset => no demo bucket.
@@ -244,7 +245,7 @@ export TF_VAR_FLIP_DEMO_BUCKET_NAME=${FLIP_DEMO_BUCKET_NAME}
 # flip-api / fl-* env vars consumed by the ECS task definitions (locals.tf) —
 # the canonical definition of production container config (#936). The prod
 # compose files mirror a subset as the local prod-image harness only; the hub
-# no longer deploys on EC2+compose.
+# does not deploy on EC2+compose.
 export TF_VAR_TRUST_API_KEY_HEADER=${TRUST_API_KEY_HEADER}
 export TF_VAR_FL_ADMIN_DIRECTORY=${FL_ADMIN_DIRECTORY}
 export TF_VAR_ENFORCE_MFA=${ENFORCE_MFA}
@@ -281,8 +282,6 @@ check-ssm-ready: ## Verify SSM Session Manager prerequisites are installed
 	@echo "🔍 Checking SSM Session Manager prerequisites..."
 	@command -v aws >/dev/null 2>&1 || { echo "❌ AWS CLI not found. Install: brew install awscli or apt-get install awscli"; exit 1; }
 	@session-manager-plugin --version >/dev/null 2>&1 || { echo "❌ Session Manager plugin not found. Install: brew install session-manager-plugin (macOS) or see README.md"; exit 1; }
-	@ssh-add -l >/dev/null 2>&1 || echo "⚠️  SSH agent has no keys (this is OK, SSM uses AWS credentials instead)"
-	@[ -f ~/.ssh/host-aws ] || { echo "⚠️  SSH key ~/.ssh/host-aws not found (will be needed for Ansible)"; }
 	@echo "✅ SSM prerequisites verified!"
 
 prettier: ## Format Terraform files. YAML files are formatted by the prettier pre-commit hook.
@@ -296,6 +295,13 @@ fmt-check: ## terraform fmt -check over this tree (CI's fmt step)
 
 tflint-lint: ## Static tflint lint (terraform recommended preset + AWS ruleset, .tflint.hcl) — no credentials needed
 	bash scripts/tflint_lint.sh
+
+# The packages are named here, not synced from pyproject.toml: its dev group pulls ansible-core and
+# pyqt5, which the suite does not use. diagrams is imported when test_architecture_diagram.py is collected.
+PYTEST_ARGS ?= -q
+.PHONY: test
+test: ## The pytest suite under tests/ (static checks on templates, scripts and Terraform source) — no env file or credentials needed
+	uv run --no-project --with pytest --with jinja2 --with click --with diagrams --with pyyaml pytest tests/ $(PYTEST_ARGS)
 
 .PHONY: checkov-lint
 checkov-lint: ## Static checkov security lint (IAM policy content + promoted posture checks) over this Terraform tree — no credentials or init needed (FLIP#1052, FLIP#1058)
@@ -331,8 +337,8 @@ init: ## Initialize Terraform configuration
 # Hand the resolved TF_VAR_* environment to a caller that runs terraform directly.
 #
 # The Terraform-input mapping lives in this Makefile and nowhere else: it derives
-# TF_VAR_environment from HUB, hard-codes the VPC/subnet CIDRs, resolves the FL
-# image names through deploy/fl_backend.mk and picks the kit date for FL_BACKEND.
+# TF_VAR_environment from HUB, resolves the FL image names through
+# deploy/fl_backend.mk and picks the kit date for FL_BACKEND.
 # CI runs `op5dev/tf-via-pr`, which invokes terraform directly rather than through
 # make, so it needs those values in its own environment — this target hands them
 # over instead of CI re-deriving the mapping and drifting from a laptop plan:
@@ -404,30 +410,14 @@ apply: ## Apply Terraform configuration to update AWS infrastructure (with envir
 	@echo "🛠️ Applying Terraform configuration..."
 	@$(_TF) apply plan.tfplan
 
-.PHONY: ssh-config
-ssh-config: check-ssm-ready ## Update local .ssh/config for flip contexts (requires SSM plugin)
-	@echo "⚙️  Configure .ssh/config for flip context..."
-	@unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN; AWS_PROFILE=${AWS_PROFILE} terraform output
-	@unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN; AWS_PROFILE=${AWS_PROFILE} uv run ./update_ssm_ssh_config.py --aws-profile ${AWS_PROFILE}
-	@echo "✅ .ssh/config updated!"
+.PHONY: bastion-shell
+bastion-shell: check-ssm-ready ## Open a shell on the Central Hub SSM bastion (Session Manager; no SSH key)
+	@$(_AWS_ENV) aws ssm start-session --target "$$($(_TF) output -raw Ec2InstanceId)"
 
 .PHONY: update-env
 update-env: ## Update environment file with Terraform outputs
 	@echo "🔄 Updating environment file with infrastructure values..."
 	@unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN; uv run ./update_env.py $(MAIN_ENV_FILE)
-
-.PHONY: ansible-init
-ansible-init: ## Configure the Central Hub SSM bastion: package upgrades, then the PostgreSQL client (retry if SSM drops)
-	@echo "☁️🔗 Configure the Central Hub SSM bastion"
-	@uv sync
-	@unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN; uv run ansible-playbook bastion.yml
-
-.PHONY: provision-bastion
-provision-bastion: ssh-config ## Install the minimal operator tooling on the Central Hub SSM bastion only
-	@echo "🔧 Provisioning the Central Hub SSM bastion..."
-	@uv sync
-	@uv run ansible-playbook bastion.yml --tags bastion --limit localhost,flip
-	@echo "✅ Central Hub SSM bastion provisioned."
 
 .PHONY: deploy-centralhub
 # Immutable deploy (FLIP#751): new task-definition revisions at TAG (default: the env branch tip's
@@ -535,8 +525,8 @@ destroy: ## Destroy ephemeral infrastructure (EC2, RDS) - preserves Cognito, Sec
 	@echo "   ✓ The platform's VPC (never this stack's)"
 	@echo ""
 	@echo "🗑️  DESTROYING:"
-	@echo "   • RDS database (PostgreSQL) — no final snapshot"
-	@echo "   • The SSM bastion EC2, its key pair and instance role"
+	@echo "   • RDS database (PostgreSQL) — $(if $(filter prod,$(ENV_CLASS)),after a final snapshot (flip-database-final-<UTC time>),no final snapshot on $(ENV_CLASS))"
+	@echo "   • The SSM bastion EC2 and its instance role"
 	@echo "   • Security groups"
 	@echo "   • SES email templates"
 	@echo ""
@@ -549,16 +539,14 @@ destroy: ## Destroy ephemeral infrastructure (EC2, RDS) - preserves Cognito, Sec
 # help prints every `## ` description, grouped, from the HELP_* lists. HELP_CHANGES are the verbs that change the
 # hub HUB names (on HUB=prod, production), marked with a `!`. tests/test_help.py fails on a described target in no
 # group.
-HELP_SIGN_IN := aws-login github-login check-ssm-ready ssh-config
+HELP_SIGN_IN := aws-login github-login check-ssm-ready bastion-shell
 HELP_TERRAFORM := init plan apply refresh force-unlock print-tf-env update-env plan-cert apply-cert destroy-cert \
 	destroy full-deploy
 HELP_DEPLOY := trigger-builds deploy-centralhub rollback-centralhub deploy-ui deploy-demo status
 HELP_TRUSTS := register-trusts rotate-trust-keys delete-trust package-onprem-trust-kit add-fl-kits provision-local-trust
-HELP_BASTION := ansible-init provision-bastion
-HELP_CHECKS := lint fmt-check tflint-lint checkov-lint prettier help
+HELP_CHECKS := lint fmt-check tflint-lint checkov-lint test prettier help
 HELP_CHANGES := apply refresh force-unlock apply-cert destroy-cert destroy full-deploy deploy-centralhub \
-	rollback-centralhub deploy-ui deploy-demo register-trusts rotate-trust-keys delete-trust add-fl-kits \
-	ansible-init provision-bastion
+	rollback-centralhub deploy-ui deploy-demo register-trusts rotate-trust-keys delete-trust add-fl-kits
 
 help_group = @printf '\n%s\n' '$(1)'; for t in $(2); do \
 	d=$$(grep -hE "^$$t:.*\#\# " $(MAKEFILE_LIST) | head -1 | sed 's/^[^\#]*\#\# *//'); \
@@ -573,8 +561,7 @@ help: ## Show this help message
 	$(call help_group,Terraform:,$(HELP_TERRAFORM))
 	$(call help_group,Images and services:,$(HELP_DEPLOY))
 	$(call help_group,Trusts and FL kits:,$(HELP_TRUSTS))
-	$(call help_group,SSM bastion:,$(HELP_BASTION))
-	$(call help_group,Checks (lint and its parts need no credentials):,$(HELP_CHECKS))
+	$(call help_group,Checks (lint, its parts and test need no credentials):,$(HELP_CHECKS))
 
 REGISTER_KIT_FILES = $(if $(KIT),$(KIT_FILE),$(sort $(wildcard $(REPO_ROOT)/trust/.env.*.$(ENV))))
 
@@ -625,12 +612,13 @@ package-onprem-trust-kit: ## Tarball trust/.env.<KIT>.<env> + FL kit slice for a
 
 .PHONY: delete-trust
 # Runs flip_api.scripts.delete_trust as a one-off ECS task. Removes the trust row
-# entirely, NULLs its fl_kit_slot.assigned_to_trust_id, and deletes rows from the
+# entirely, retires its fl_kit_slot (never claimed again, FLIP#2550), and deletes rows from the
 # eight tables holding non-cascading trust.id FKs (trust_task, fl_metrics, fl_logs,
 # fl_job_trust, model_trust_intersect, project_trust_intersect, query_result,
-# xnat_project_status). Operator can then UI-add a new trust with the freed name.
+# xnat_project_status). Operator can then UI-add a new trust with the freed name, on a new slot.
+# Refused, changing nothing, while the trust is in a queued or running FL job.
 # Required: NAME=<trust-name> matching trust.name exactly.
-delete-trust: ## Hard-delete a trust on the hub (frees the name + FL kit slot; cascades through dependent tables)
+delete-trust: ## Hard-delete a trust on the hub (frees the name, retires its FL kit slot; cascades through dependent tables)
 	@[ -n "$(NAME)" ] || (echo "❌ NAME=<trust-name> is required"; exit 1)
 	@NAME="$(NAME)" bash scripts/delete-trust.sh
 
@@ -639,13 +627,12 @@ delete-trust: ## Hard-delete a trust on the hub (frees the name + FL kit slot; c
 # 1. login + init: auth and Terraform init
 # 2. plan+apply: provision the hub's AWS infrastructure (ECS, RDS, bastion, secrets)
 # 3. update-env: refresh .env with Terraform outputs (the two Cognito IDs)
-# 4. ssh-config + ansible-init: configure the SSM bastion
-# 5. deploy-centralhub: deploy Central Hub ECS services at the env branch tip (new task-def revisions) + publish the UI
-# 6. register-trusts: register every live trust/.env.*.<env> kit present (none yet is fine)
-# 7. status: verify
+# 4. deploy-centralhub: deploy Central Hub ECS services at the env branch tip (new task-def revisions) + publish the UI
+# 5. register-trusts: register every live trust/.env.*.<env> kit present (none yet is fine)
+# 6. status: verify
 # Each trust then joins with its kit, from its own shape under trust/deploy/ (on-prem, Helm,
 # trust/deploy/terraform/aws/{ec2,eks}, trust/deploy/terraform/azure), FLIP#1438:
 #   1. make new-trust TRUST_CODE=<CODE> ... HUB=$(HUB) && make register-trusts KIT=<CODE> HUB=$(HUB)
 #   2. make package-onprem-trust-kit KIT=<CODE> HUB=$(HUB), and hand the tarball to its operator
 full-deploy: ## Full AWS deployment of the Central Hub; trusts deploy from trust/deploy/ (honours HUB)
-full-deploy: github-login aws-login init plan apply update-env ssh-config ansible-init deploy-centralhub register-trusts status
+full-deploy: github-login aws-login init plan apply update-env deploy-centralhub register-trusts status

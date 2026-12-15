@@ -124,9 +124,9 @@ fl-api or fl-server crash-loops with ``LoadResult.INVALID_SIGNATURE``
 The same fault can show at a trust as a TLS failure: ``SSLV3_ALERT_BAD_CERTIFICATE`` or
 ``CERTIFICATE_VERIFY_FAILED``.
 
-**Cause.** NVIDIA FLARE signs every file of a participant kit when it is provisioned. The signature breaks if a kit
-file is edited afterwards, or if a copy mixes files from two provisioning runs (a fresh ``signature.json`` beside an
-older ``rootCA.pem``).
+**Cause.** A participant kit that carries ``startup/signature.json`` (made by an NVIDIA FLARE provisioner older than
+2.9, which signed every file; 2.9 does not sign a plain kit) fails its check if a kit file is edited afterwards. Any
+kit fails if a copy mixes files from two provisioning runs (certificates beside an older ``rootCA.pem``).
 
 **Fix.**
 
@@ -137,18 +137,27 @@ older ``rootCA.pem``).
    .. code-block:: shell
 
       make -C deploy/aws apply HUB=<env>                     # hub: FL server and FL API storage
-      make -C trust/deploy/terraform/aws/ec2 stage-kit KIT=<CODE> KIT_BUCKET=<bucket>   # an AWS EC2 node
+      make -C trust/deploy/terraform/aws/ec2 stage-kit KIT=<CODE> HUB=<env> KIT_BUCKET=<bucket>   # an AWS EC2 node
 
 .. warning::
 
    Do not use a node's ``make deploy`` to recopy a kit on a live trust. It is a first-install command that wipes
-   its XNAT archive (see :ref:`admin-upgrading-sites`).
+   its XNAT archive, and refuses a node whose XNAT holds data unless ``RESET_XNAT=1`` (see
+   :ref:`admin-upgrading-sites`).
 
 .. _ts-hub-fl-clients-lost:
 
-Trusts lose their FL connection after a hub deployment
-======================================================
+Training stopped, or trusts lost their FL connection, after a hub deployment
+============================================================================
 
-**Cause.** Deploying the hub restarts the FL server. NVIDIA FLARE clients reconnect on their own.
+**Cause.** Deploying the hub replaces the FL server. Any training run under way is lost with it: its model stays at
+*Running* and its FL net stays busy, so no queued job can use that net. The trusts' FL clients reconnect on
+their own.
 
-**Fix.** Usually none. If a trust does not come back, see :ref:`ts-fl-target-unreachable`.
+**Prevention.** Turn on :ref:`deployment-mode` before a hub deploy and wait for the running job, if any, to finish.
+
+**Fix.**
+
+- For a model stuck at *Running*, click **Stop Training** on its page (:ref:`user-training`). The new FL
+  server knows no such run, so this frees the net. Then start training again.
+- If a trust does not reconnect, see :ref:`ts-fl-target-unreachable`.

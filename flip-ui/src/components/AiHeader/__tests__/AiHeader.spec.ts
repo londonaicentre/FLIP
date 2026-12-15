@@ -91,7 +91,7 @@ describe("AiHeader", () => {
     test("Renders the top nav with required props", () => {
         const component = mountHeader();
 
-        // The page now owns its own H1, so the header renders only the top nav
+        // The page owns its own H1, so the header renders only the top nav
         // (no visible title element).
         expect(component.find("[data-test='top-nav']").exists()).toBe(true);
     });

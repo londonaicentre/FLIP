@@ -84,14 +84,12 @@
                     </MenuItem>
                 </div>
                 <!-- Account actions are hidden in the public demo: it holds no
-                     session of its own, so neither does anything useful, and
-                     Sign Out is actively harmful. The demo is served same-origin
-                     with the real app, so its Sign Out reached the real
-                     localStorage — a signed-in FLIP user who opened the demo in
-                     the same browser and clicked it got a GlobalSignOut on every
-                     device, and the failure path clears the shared origin's
-                     storage regardless (FLIP#794 review). src/main.ts leaves
-                     Amplify unconfigured in demo builds for the same reason. -->
+                     session of its own, so neither does anything useful. Sign Out
+                     must never run there: on Cognito it issues a GlobalSignOut, and
+                     its failure path clears the origin's storage. Both are harmless
+                     only while the demo keeps its own origin (FLIP#2012) and
+                     configures no identity provider; src/main.ts leaves it
+                     unconfigured in demo builds (FLIP#794). -->
                 <div v-if="!IS_DEMO" class="px-1 py-1">
                     <MenuItem v-slot="{ active }">
                         <button

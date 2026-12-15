@@ -39,8 +39,8 @@ other call stays on the Trust's private container network:
                                                           |
                                                     omop-db (read-only role)
 
-   fl-client-net-N ---- TRUST_INTERNAL_SERVICE_KEY ---->  imaging-api / data-access-api
-                        (no hub URL, no hub credential)
+   fl-client-net-N ---- derived FL client key ---->  imaging-api / data-access-api
+                        (job routes only; no hub URL, no hub credential)
 
 All of a Trust's configuration comes from one kit file, ``trust/.env.<CODE>.<env>``, written when the Trust is
 registered.
@@ -56,7 +56,8 @@ Trust's credentials can act as that Trust. Two keys protect two boundaries:
 - The **Trust API key** authenticates the Trust to the hub. It lives only in the Trust's kit file, and as a hash
   on the hub.
 - The **Trust-internal service key** authenticates every call inside the Trust, to ``imaging-api`` and
-  ``data-access-api``. It never leaves the Trust. Only ``/health`` endpoints are exempt. The threat model is on
+  ``data-access-api``. It never leaves the Trust. Only ``/health`` endpoints are exempt. The FL client gets a
+  one-way derivative of it instead, which opens only its job's routes. The threat model is on
   :ref:`trust-internal-service-authentication`.
 
 The kit file carries the settings for both keys, and the other values the Trust needs to reach the hub:
@@ -72,7 +73,7 @@ The kit file carries the settings for both keys, and the other values the Trust 
    * - ``TRUST_API_KEY_HEADER``
      - The header it is sent in. It must match the hub's; the platform default is ``Authorization``.
    * - ``CENTRAL_HUB_API_URL``
-     - The public hub URL the Trust polls, e.g. ``https://app.flip.aicentre.co.uk``.
+     - The public hub API URL the Trust polls, e.g. ``https://app.flip.aicentre.co.uk/api``.
    * - ``AES_KEY_BASE64``
      - The key shared with the hub for task payloads (AES-256-GCM). It must match the hub's key exactly; a mismatch
        fails every task with ``failed authentication``. Payloads in the older CBC format are not accepted, so a
@@ -155,7 +156,8 @@ Every 30 seconds the collector checks the Trust's own services and grades each o
 - ``imaging-api`` and ``data-access-api``, through their health endpoints;
 - XNAT;
 - the PACS, through ``imaging-api``'s DICOM ping;
-- the OMOP database, with a plain network connection check.
+- the OMOP database, with a plain network connection check (on Snowflake, through ``data-access-api``'s
+  ``/health/omop``).
 
 The snapshot travels with the next heartbeat and is what the hub's connection-status drawer shows. If a check
 cycle fails or hangs, the snapshot is dropped rather than resent, so the hub shows *no data* instead of a stale
@@ -167,28 +169,39 @@ Imaging API
 ***********
 
 The ``imaging-api`` is the only FLIP service that reads or changes anything in XNAT; ``trust-api`` only checks
-that XNAT is up. Every route except ``/health`` requires the Trust-internal service key.
+that XNAT is up. Every route except ``/health`` needs a key, and each router takes exactly one of the two: the
+Trust-internal service key, or the FL client's key (``TRUST_FL_CLIENT_KEY``, derived from it). The FL client runs
+researcher code, so it holds only its own key, which opens ``/download`` and ``/upload`` and nothing else.
 
 .. list-table::
    :header-rows: 1
-   :widths: 18 82
+   :widths: 16 16 68
 
    * - Router
+     - Key
      - Purpose
    * - ``/projects``
-     - Create, list, inspect and delete XNAT projects; the hub-driven create is
-       ``POST /projects/create-project-from-central-hub-project``.
+     - Trust-internal
+     - Create a hub project's XNAT project (``POST /projects/create-project-from-central-hub-project``) and delete
+       it (``DELETE /projects/{id}``).
    * - ``/retrieval``
+     - Trust-internal
      - Import status counts and study re-import for a project. Counts come from XNAT's REST API;
        ``imaging-api`` has no access to XNAT's database.
    * - ``/imaging``
-     - Ping the PACS, query it by accession number, queue an import.
+     - Trust-internal
+     - Ping the PACS.
    * - ``/download``
+     - FL client
      - Fetch a study's resources out of XNAT for FL training (``POST /download/images/{net_id}``).
+       ``GET /download/project/{hub project id}`` tells the NVFLARE job launcher which XNAT project this trust
+       holds for a hub project, and whether a session is archived in it.
    * - ``/upload``
+     - FL client
      - Write result files back into an XNAT experiment (``PUT /upload/images/{net_id}``).
    * - ``/users``
-     - Create and update XNAT users and add them to projects.
+     - Trust-internal
+     - Update a hub user's XNAT profile (``PUT /users``). Creating a project creates its users and adds them to it.
 
 Creating a project from the hub
 ===============================
@@ -197,9 +210,10 @@ The ``create_imaging`` task runs these steps:
 
 1. Create the XNAT project and set its prearchive rules.
 2. Subscribe the project to the XNAT event that converts new DICOM scans to NIfTI. The subscription is active
-   only when the project has DICOM-to-NIfTI conversion on, and it fires on new scans only; scans already archived
-   are converted with ``make -C trust reconvert-nifti KIT=<CODE> LAUNCH=1``; without ``LAUNCH=1`` it only reports
-   (see :doc:`component-xnat`).
+   only when the project has DICOM-to-NIfTI conversion on, and it fires on new scans only; on a Compose Trust, scans
+   already archived are converted with ``make -C trust reconvert-nifti KIT=<CODE> HUB=<env> LAUNCH=1``; without
+   ``LAUNCH=1`` it only reports (see :doc:`component-xnat`). A Snowflake node has no XNAT Container Service and skips
+   this step; its scans are converted by ``make -C trust/deploy/snowflake reconvert-nifti``.
 3. Create or add the hub project's members as XNAT users. The hub then emails each new user a link to set
    their XNAT password, and tells existing users they have been added.
 4. Start retrieval in the background. ``imaging-api`` asks ``data-access-api`` for the cohort's **accession
@@ -253,21 +267,27 @@ Nothing is removed while ``data-access-api`` cannot say what the list is. Both t
 Data Access API
 ***************
 
-The ``data-access-api`` runs the project's cohort query against the Trust's OMOP database in three ways:
+The ``data-access-api`` runs the project's cohort query against the Trust's OMOP database in three ways. As in
+``imaging-api``, each route takes one key: the FL client's key opens only ``/cohort/dataframe``.
 
 .. list-table::
    :header-rows: 1
-   :widths: 32 68
+   :widths: 30 16 54
 
    * - Endpoint
+     - Key
      - Returns
    * - ``POST /cohort``
-     - Aggregate statistics the researcher sees while refining the query: the record count and the age, sex and
-       modality breakdowns. Only ``trust-api`` may call it: it needs the same second proof as the routes that
-       record a frozen cohort, which the FL client does not hold.
+     - Trust-internal
+     - Aggregate statistics the researcher sees while refining the query: the record count, the age, sex,
+       ethnicity and condition-category breakdowns of its patients, and the modality, body site, study year and
+       studies-per-patient breakdowns of its imaging. Called by ``trust-api``; researcher code cannot run live
+       queries against OMOP.
    * - ``POST /cohort/dataframe``
+     - FL client
      - The row-level table an FL client trains on (``flip.get_dataframe``).
    * - ``POST /cohort/accession-ids``
+     - Trust-internal
      - The accession numbers whose imaging is pulled into XNAT.
 
 Query validation
@@ -302,7 +322,8 @@ Disclosure threshold
 ``COHORT_QUERY_THRESHOLD`` (default 10), set in the kit file, is the Trust's own **disclosure floor**:
 
 - Aggregate statistics are suppressed when the cohort has fewer distinct patients than the threshold, and
-  smaller categories are folded into *Other*.
+  smaller categories are folded into *Other (grouped)*. When those come to less than the threshold, the smallest
+  category shown joins them, so a hidden count cannot be worked out by subtracting the rest from the total.
 - Patients are counted from the query's ``person_id`` or ``accession_id`` column. A query whose SELECT list names
   neither is refused as invalid before it runs, with a reason naming the column to add; one that selects ``*``
   from a table with neither is suppressed like a small cohort.
@@ -322,9 +343,9 @@ Approved cohort membership
 
 The row-level endpoints serve only the cohort **as it stood at project approval**. At approval, each Trust runs the
 approved query once (the ``persist_cohort`` task) and records which patients and studies it returned; it stores
-identifiers only, not their data. Recording or deleting a cohort needs proof that the caller holds ``AES_KEY_BASE64``
-(the key shared with the hub) as well as the Trust-internal key. FL training code does not hold the AES key, so it
-cannot change the recorded cohort. After that:
+identifiers only, not their data. Recording or deleting a cohort (``/cohort/snapshot`` and
+``/cohort/snapshot/delete``) takes the Trust-internal key, which the FL client never holds, so training code cannot
+change the recorded cohort. After that:
 
 - ``/cohort/dataframe`` re-runs the approved query and keeps only the approved patients and studies.
 - ``/cohort/accession-ids`` serves the approved studies that are still in OMOP.

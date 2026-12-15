@@ -13,14 +13,13 @@
 #
 
 
-# Receive the DEBUG and ENV from the environment variable
+# Receive ENV from the environment variable
 ENV=${ENV:-development}
 echo "🚀 Starting imaging-api entrypoint script..."
 echo "🌍 Environment: $ENV"
-echo "🐛 Debug mode: $DEBUG on port ${DEBUG_PORT}"
 
-# Debug mode uses debugpy + fastapi dev (autoreload) for iteration speed.
-# Normal mode uses uvicorn directly (stable, production-grade).
+# Development uses fastapi dev (autoreload) for iteration speed; production and staging use
+# fastapi run (no reload).
 #
 # Deliberately no --workers: the image-cache write path relies on imaging-api running as a single
 # worker (see the concurrency invariant in imaging_api/services/download.py). Adding workers here
@@ -31,14 +30,6 @@ if [ "$ENV" = "production" ] || [ "$ENV" = "staging" ]; then
 else
     FAST_API_CMD="-m fastapi dev imaging_api/main.py --host 0.0.0.0 --port 8000 --reload"
 fi
-DEBUG_CMD="-Xfrozen_modules=off -m debugpy --listen 0.0.0.0:${DEBUG_PORT} --wait-for-client"
 
-if [ "$DEBUG" = "true" ]; then
-    echo "🚨 Starting API in debug mode... 🐛"
-    echo "🚨 Running command: uv run python ${DEBUG_CMD} ${FAST_API_CMD}"
-    exec uv run python ${DEBUG_CMD} ${FAST_API_CMD}
-else
-    echo "🚢 Starting API in normal mode..."
-    echo "🚢 Running command: uv run python ${FAST_API_CMD}"
-    exec uv run python ${FAST_API_CMD}
-fi
+echo "🚢 Running command: uv run python ${FAST_API_CMD}"
+exec uv run python ${FAST_API_CMD}
