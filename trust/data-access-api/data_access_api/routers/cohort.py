@@ -540,10 +540,11 @@ def get_accession_ids(query_input: AccessionIdsQuery) -> AccessionIdsResponse:
     attributes. It never runs the cohort SQL: it takes the accession ids frozen at approval
     (FLIP#857) and keeps those that resolve through ``omop.image_occurrence``
     (``keep_imaging_accessions``), so the pointer set cannot grow. That lookup is saved with the
-    cohort's rows and made again only with them (FLIP#2594): the imaging status poll, roughly every
-    10 s while a project page is open, reads no OMOP, and a study removed from OMOP drops out when
-    training next reads the cohort afresh. ``fresh`` makes the lookup now and saves its answer:
-    imaging-api asks for it before it deletes a study from XNAT. Values that never resolved to an
+    cohort's rows, and made again with them or once it is ``COHORT_REFRESH_DAYS`` old (FLIP#2594):
+    the imaging status poll, roughly every 10 s while a project page is open, reads no OMOP in
+    between, and a study removed from OMOP drops out within that time, trained on or not. ``fresh``
+    makes the lookup now and saves its answer: imaging-api asks for it before it deletes a study
+    from XNAT. Values that never resolved to an
     imaging study are never released, so nothing can ride out under the ``accession_id`` alias
     past a ``cohort.dataframe`` deny (FLIP#1259).
 

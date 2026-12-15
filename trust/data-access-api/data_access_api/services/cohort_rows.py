@@ -22,8 +22,9 @@ the record is deleted:
 - ``rows.json``: the rows as ``/cohort/dataframe`` answers them. Patient data. Served until it is
   ``COHORT_REFRESH_DAYS`` old; the route then runs the query again. The file is deleted at that age, so the
   rows of a project nobody trains on, or that has been deleted, do not stay.
-- ``imaging.json``: the approved accessions that are imaging studies. Identifiers, like the membership. It
-  does not expire; it is written again with the rows.
+- ``imaging.json``: the approved accessions that are imaging studies. Identifiers, like the membership. It is
+  written again with the rows, and looked up again on its own at the same age: imaging-api asks for it all the
+  time, so a patient who has left OMOP leaves XNAT too in a project nobody trains on.
 
 Neither is the approved cohort. Who may be served is ``membership.json`` alone, so a copy that is missing,
 unreadable or could not be written costs a query and nothing else: reads answer None, and writes log rather
@@ -135,9 +136,10 @@ def save_rows(project_id: str, columns: dict[str, list[Any]], subject_count: int
 
 
 def load_imaging(project_id: str) -> SavedImaging | None:
-    """The project's saved imaging accessions, whatever their age, or None when there are none."""
+    """The project's saved imaging accessions, or None when there are none or they are due again."""
     directory = record_dir(project_id)
-    return _read(directory / _IMAGING_FILENAME, SavedImaging) if directory and _max_age() else None
+    saved = _read(directory / _IMAGING_FILENAME, SavedImaging) if directory else None
+    return None if saved is None or _expired(saved.saved_at) else saved
 
 
 def save_imaging(project_id: str, accession_ids: Sequence[str], subject_count: int) -> None:

@@ -13,8 +13,8 @@
 """Keeps each project's imaging to its approved cohort as it stands now (FLIP#1860).
 
 data-access-api serves a project's frozen membership (FLIP#857) as it last found it in OMOP: the list is saved, and
-made again when training next reads the cohort afresh (FLIP#2594). A patient who has left OMOP is off it from then,
-and their imaging follows here, from the same list:
+made again within ``COHORT_REFRESH_DAYS`` whether or not anyone trains (FLIP#2594). A patient who has left OMOP is off
+it from then, and their imaging follows here, from the same list:
 
 - a download is refused (404) for an accession the list does not hold (``is_served``);
 - ``reconcile`` removes such an accession's cached copies at once, and its XNAT session once it has been off the list
@@ -232,8 +232,8 @@ async def _reconcile_project(project: Project, headers: dict[str, str], grace_se
             )
     due = [accession for accession in left if now - _left_at[project.ID, accession] >= grace_seconds]
     if due:
-        # The list can have been saved while the trust's OMOP was half loaded, and stands until training next reads
-        # the cohort. Only a PACS pull undoes a removal, so OMOP is asked first; its answer is the list from now on.
+        # The list can have been saved while the trust's OMOP was half loaded, and then stands for days. Only a PACS
+        # pull undoes a removal, so OMOP is asked first; its answer is the list from now on.
         served = await served_accessions(hub_id, max_age=0, fresh=True)
         due = [accession for accession in due if served is not None and accession not in served]
     if due:

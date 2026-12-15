@@ -223,7 +223,7 @@ logged when it differs). Consequences:
   below);
 - `/cohort/accession-ids` never runs the cohort SQL: it serves the frozen accession ids that resolve
   through `omop.image_occurrence`, looked up when the rows are read and saved with them, so the imaging
-  status poll reads no OMOP. `fresh: true` looks them up now and saves the answer: imaging-api asks for
+  status poll reads no OMOP until that answer is `COHORT_REFRESH_DAYS` old. `fresh: true` looks them up now and saves the answer: imaging-api asks for
   it before it deletes a study from XNAT;
 - researcher FL code calling `flip.get_dataframe(...)` cannot choose the SQL executed against
   OMOP — the arbitrary-SQL exposure on `/cohort/dataframe` is closed;
@@ -274,11 +274,11 @@ project's directory beside `membership.json`:
 | File | Holds | Until |
 | --- | --- | --- |
 | `rows.json` | The rows as `/cohort/dataframe` answers them: **patient data** | `COHORT_REFRESH_DAYS` (10) after they were read. An hourly sweep then deletes the file, so the rows of a project nobody trains on, or that was deleted on the hub, do not stay |
-| `imaging.json` | The approved accessions that are imaging studies: identifiers | Replaced with the rows; deleted with the record |
+| `imaging.json` | The approved accessions that are imaging studies: identifiers | Replaced with the rows, or by two `image_occurrence` lookups the first time it is asked for once it is `COHORT_REFRESH_DAYS` old; deleted with the record |
 
 - **Nothing runs on a timer against OMOP.** The rows are read again by the first training read after
   they expire; others that arrive meanwhile wait for that one query. A project nobody trains on costs
-  nothing.
+  two accession lookups every `COHORT_REFRESH_DAYS`, so that someone who has left OMOP leaves XNAT too.
 - **Models of one project share the copy**, and the rounds of a run see the same rows unless the copy
   expires during it.
 - **A read that fails, or finds fewer subjects than the threshold, replaces nothing** and is refused;

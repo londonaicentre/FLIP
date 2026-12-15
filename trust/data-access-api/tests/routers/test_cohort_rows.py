@@ -87,9 +87,9 @@ def accessions():
     return client.post("/cohort/accession-ids", json=BODY, headers=AUTH_HEADERS)
 
 
-def age(record, days: float) -> None:
-    """Make the saved rows ``days`` old, in the file and on disk."""
-    path = record / "rows.json"
+def age(record, days: float, filename: str = "rows.json") -> None:
+    """Make a saved file ``days`` old, in its contents and on disk."""
+    path = record / filename
     saved_at = datetime.now(UTC) - timedelta(days=days)
     path.write_text(json.dumps({**json.loads(path.read_text()), "saved_at": saved_at.isoformat()}))
     os.utime(path, (saved_at.timestamp(), saved_at.timestamp()))
@@ -253,6 +253,21 @@ def test_an_imaging_list_that_fell_below_the_threshold_is_not_saved(omop, record
         assert train().status_code == 200
 
     assert accessions().json()["accession_ids"] == list(everyone["accession_id"])
+
+
+def test_the_imaging_list_of_a_project_nobody_trains_on_is_looked_up_again_after_the_interval(omop, record):
+    """Otherwise the scans of a patient who opted out would stay in XNAT for as long as nobody trained."""
+    approve()
+    omop.rows = omop.rows.iloc[1:]
+    omop.forget_calls()
+    age(record, 9.9, "imaging.json")
+    assert "A00" in accessions().json()["accession_ids"], "not due yet"
+
+    age(record, 10.1, "imaging.json")
+    for _ in range(3):
+        assert "A00" not in accessions().json()["accession_ids"]
+
+    assert (omop.cohort_queries, omop.lookups) == (0, 2)
 
 
 def test_a_fresh_accession_list_is_read_from_omop_and_saved(omop):

@@ -251,7 +251,7 @@ Imaging follows the approved cohort
 ===================================
 
 A patient who has left a project's approved cohort, for example through the national data opt-out, stops being served
-by ``data-access-api`` when training next reads the cohort from OMOP (``COHORT_REFRESH_DAYS``, below). From then
+by ``data-access-api`` within 10 days, when it next looks in OMOP (``COHORT_REFRESH_DAYS``, below). From then
 ``imaging-api`` keeps the project's imaging to the same list:
 
 - **Downloads** of that patient's studies are refused within a minute.
@@ -359,7 +359,8 @@ change the recorded cohort. After that:
 - ``/cohort/dataframe`` serves the saved rows to every model and every round of training. Once they are 10 days old
   (``COHORT_REFRESH_DAYS``), the next training read runs the approved query again, keeps only the approved patients
   and studies, and saves the result in their place.
-- ``/cohort/accession-ids`` serves the approved studies that were in OMOP when the rows were last read.
+- ``/cohort/accession-ids`` serves the approved studies that were in OMOP when it last looked: with the rows, and at
+  least every 10 days even if nobody trains.
 - Both ignore any SQL the caller sends, and refuse a project with no recorded membership.
 
 So a cohort can **shrink but never grow**. A patient removed from OMOP, for example after an opt-out, drops out

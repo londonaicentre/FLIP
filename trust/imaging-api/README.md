@@ -330,7 +330,7 @@ Update a hub user's XNAT profile (`PUT /users`). Creating a project creates its 
 #### Imaging follows the approved cohort
 
 A patient who has left a project's approved cohort (the national data opt-out, a removal from OMOP) stops being served
-by data-access-api when training next reads the cohort from OMOP, at most every `COHORT_REFRESH_DAYS` (FLIP#2594).
+by data-access-api within `COHORT_REFRESH_DAYS` (10), when it next looks in OMOP, trained on or not (FLIP#2594).
 Their imaging follows (FLIP#1860), from the same list: the accessions data-access-api serves for the project
 (`/cohort/accession-ids`). The times below run from then.
 
