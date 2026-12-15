@@ -293,6 +293,39 @@ Two consequences:
    Trust's real OMOP schema (``POSTGRES_SCHEMA`` or ``SNOWFLAKE_SCHEMA``; ``omop`` unless the Trust sets it). See :ref:`create-cohort-query` for
    the user workflow.
 
+.. _omop-backends:
+
+******************************
+Where a Trust's OMOP can live
+******************************
+
+FLIP reads a Trust's OMOP through one configured **backend**, chosen in the Trust's own deployment and
+nowhere else. The Central Hub is not involved: where a Trust's clinical data lives, and what credentials reach
+it, are the Trust's decisions.
+
+.. list-table::
+   :widths: 18 30 52
+   :header-rows: 1
+
+   * - ``OMOP_BACKEND``
+     - Where OMOP is
+     - Notes
+   * - ``postgres`` (default)
+     - The PostgreSQL database on the Trust node, or another PostgreSQL the node can reach on port 5432
+     - The shipped default and the dev/CI path. A kit file that names no backend selects this, so an existing
+       Trust needs no change at all.
+   * - ``snowflake``
+     - The Trust's own Snowflake warehouse
+     - For a Trust that has migrated its OMOP into Snowflake. The query executes in the Trust's own Snowflake
+       tenancy, reached over outbound HTTPS on 443.
+
+**One query, every backend.** Cohort queries are authored once, in PostgreSQL dialect, and the hub fans the same
+string out to every Trust in a project. Each Trust parses it, applies the identical safety rules, and re-emits
+it for its own engine with ``sqlglot``. There is no per-Trust query authoring and no hub-side change when a
+Trust migrates. Result column names also come back as PostgreSQL names them on every backend (Snowflake's
+upper-cased unquoted names are folded back to lower case), so ``flip.get_dataframe`` consumers and the tutorial
+transform chains cannot tell the difference.
+
 .. _omop-schema-mapping:
 
 Where ``omop`` points at each Trust
@@ -326,39 +359,6 @@ OMOP names, in the schema FLIP reads, over its own tables:
 
 That keeps one query meaning the same thing at every Trust, and FLIP's read-only role sees only what the Trust put
 in those views.
-
-.. _omop-backends:
-
-******************************
-Where a Trust's OMOP can live
-******************************
-
-FLIP reads a Trust's OMOP through one configured **backend**, chosen in the Trust's own deployment and
-nowhere else. The Central Hub is not involved: where a Trust's clinical data lives, and what credentials reach
-it, are the Trust's decisions.
-
-.. list-table::
-   :widths: 18 30 52
-   :header-rows: 1
-
-   * - ``OMOP_BACKEND``
-     - Where OMOP is
-     - Notes
-   * - ``postgres`` (default)
-     - The PostgreSQL database on the Trust node, or another PostgreSQL the node can reach on port 5432
-     - The shipped default and the dev/CI path. A kit file that names no backend selects this, so an existing
-       Trust needs no change at all.
-   * - ``snowflake``
-     - The Trust's own Snowflake warehouse
-     - For a Trust that has migrated its OMOP into Snowflake. The query executes in the Trust's own Snowflake
-       tenancy, reached over outbound HTTPS on 443.
-
-**One query, every backend.** Cohort queries are authored once, in PostgreSQL dialect, and the hub fans the same
-string out to every Trust in a project. Each Trust parses it, applies the identical safety rules, and re-emits
-it for its own engine with ``sqlglot``. There is no per-Trust query authoring and no hub-side change when a
-Trust migrates. Result column names also come back as PostgreSQL names them on every backend (Snowflake's
-upper-cased unquoted names are folded back to lower case), so ``flip.get_dataframe`` consumers and the tutorial
-transform chains cannot tell the difference.
 
 Configuring a Snowflake Trust
 =============================
