@@ -58,6 +58,17 @@ const trustLabel = (trustId: string, trustName: string): string => {
     return trust?.code || trustName;
 };
 
+// A category label longer than this slants the chart's x-axis labels (see ``slanted`` below).
+const LONG_CATEGORY_LABEL = 10;
+
+// Every label shown (interval 0), at an angle, cut short past ``width`` pixels.
+const SLANTED_LABEL = {
+    interval: 0,
+    rotate: 30,
+    width: 120,
+    overflow: "truncate" as const
+};
+
 // Natural sort: age bands run 10-19, 20-29, …, 100-109 rather than 10-19, 100-109, 20-29.
 const naturalOrder = new Intl.Collator(undefined, { numeric: true });
 const byCategory = (a: unknown, b: unknown): number => naturalOrder.compare(String(a), String(b));
@@ -101,6 +112,11 @@ onMounted(() => {
         }).flat();
 
         const xAxisValues = [...new Set(xAxisData)].sort(byCategory);
+
+        // Concept names (conditions, ethnic groups, body sites, modalities) are too long to sit side by side under the
+        // bars, and echarts hides every label that would overlap its neighbour. Slanted, every bar keeps its label;
+        // one too long for the slant is cut short, and the tooltip names the bar in full.
+        const slanted = xAxisValues.some(value => String(value).length > LONG_CATEGORY_LABEL);
 
         const chart = echarts.init(containerRef.value);
 
@@ -155,6 +171,9 @@ onMounted(() => {
                 },
                 tooltip: {
                     trigger: "axis",
+                    // Kept inside the chart: the card clips anything drawn past its edge, and the tooltip's header is
+                    // the only place a cut-short slanted label is shown in full.
+                    confine: true,
                     axisPointer: {
                         type: "cross",
                         snap: true,
@@ -188,8 +207,11 @@ onMounted(() => {
                     axisLabel: {
                         fontWeight: 700,
                         fontFamily: "Inter",
-                        color: chrome.axisLabel
+                        color: chrome.axisLabel,
+                        ...(slanted ? SLANTED_LABEL : {})
                     },
+                    // The pointer's own label would lie across the slanted ones; the tooltip names the bar instead.
+                    axisPointer: { label: { show: !slanted } },
                     axisTick: {
                         show: true,
                         inside: true,

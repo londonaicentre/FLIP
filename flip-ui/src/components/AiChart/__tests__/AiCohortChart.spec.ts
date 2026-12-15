@@ -206,6 +206,40 @@ describe("AiCohortChart", () => {
         expect(opts.series[0].data.map(([value]: [string, number]) => value)).toEqual(ordered);
     });
 
+    it("keeps short category labels level and lets echarts space them", async () => {
+        const opts = await firstOption();
+        expect(opts.xAxis.axisLabel.rotate).toBeUndefined();
+        expect(opts.xAxis.axisLabel.interval).toBeUndefined();
+        expect(opts.xAxis.axisPointer.label.show).toBe(true);
+    });
+
+    it("slants long category labels so every bar keeps one, and names the bar in the tooltip", async () => {
+        const opts = await firstOption({
+            data: {
+                name: "Condition Distribution",
+                results: [{
+                    trustId: "t1",
+                    trustName: "Trust One",
+                    data: ["Disorder of respiratory system", "Neoplastic disease"].map(value => ({
+                        value,
+                        count: 10
+                    }))
+                }]
+            }
+        });
+        expect(opts.xAxis.type).toBe("category");
+        expect(opts.xAxis.axisLabel).toMatchObject({
+            interval: 0,
+            rotate: 30,
+            overflow: "truncate"
+        });
+        // The tooltip's header carries the full name; it must stay inside the card, and the pointer's own
+        // label must not lie across the slanted ones.
+        expect(opts.tooltip.trigger).toBe("axis");
+        expect(opts.tooltip.confine).toBe(true);
+        expect(opts.xAxis.axisPointer.label.show).toBe(false);
+    });
+
     it("keeps the user's line-plot toggle across option re-pushes", async () => {
         const wrapper = mountChart();
         await nextTick();
