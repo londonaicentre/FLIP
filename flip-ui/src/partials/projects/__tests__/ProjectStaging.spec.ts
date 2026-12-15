@@ -48,7 +48,12 @@ const trustNew = {
     project_count: 0
 };
 
-function mountStaging(stageableTrustIds: string[] | undefined, trusts = [trustA, trustB, trustNew], hasQuery = true) {
+function mountStaging(
+    stageableTrustIds: string[] | undefined,
+    trusts = [trustA, trustB, trustNew],
+    hasQuery = true,
+    highlighted = false
+) {
     const pinia = createTestingPinia({
         createSpy: vi.fn,
         stubActions: false,
@@ -59,7 +64,8 @@ function mountStaging(stageableTrustIds: string[] | undefined, trusts = [trustA,
         props: {
             hasQuery,
             staging: false,
-            stageableTrustIds
+            stageableTrustIds,
+            highlighted
         },
         global: { plugins: [pinia] }
     });
@@ -206,5 +212,52 @@ describe("ProjectStaging — trust selection schema", () => {
         await expect(schema().validate({ trusts })).rejects.toThrow(
             "You must select a minimum of one trust when staging."
         );
+    });
+});
+
+describe("ProjectStaging — arriving from the cohort query page", () => {
+    beforeEach(() => {
+        vi.restoreAllMocks();
+        vi.useRealTimers();
+    });
+
+    it("carries the project-staging anchor id", () => {
+        const wrapper = mountStaging([trustA.id]);
+
+        expect(wrapper.find("[data-test=project-staging-card]").attributes("id")).toBe("project-staging");
+    });
+
+    it("is not outlined on an ordinary visit", () => {
+        const wrapper = mountStaging([trustA.id]);
+
+        expect(wrapper.find("[data-test=project-staging-card]").attributes("data-highlighted")).toBeUndefined();
+    });
+
+    it("scrolls into view and is outlined for a few seconds when highlighted", async () => {
+        vi.useFakeTimers();
+        const scrollIntoView = vi.fn();
+        Element.prototype.scrollIntoView = scrollIntoView;
+
+        const wrapper = mountStaging([trustA.id], [trustA], true, true);
+        const card = () => wrapper.find("[data-test=project-staging-card]");
+        // The outline is switched on in onMounted, so it paints on the next render.
+        await wrapper.vm.$nextTick();
+
+        expect(scrollIntoView).toHaveBeenCalledWith({
+            behavior: "smooth",
+            block: "nearest"
+        });
+        expect(card().attributes("data-highlighted")).toBe("true");
+        expect(card().classes()).toContain("ring-primary-500");
+
+        vi.advanceTimersByTime(3_000);
+        await wrapper.vm.$nextTick();
+
+        expect(card().attributes("data-highlighted")).toBeUndefined();
+        expect(card().classes()).not.toContain("ring-primary-500");
+
+        // @ts-expect-error -- jsdom has no scrollIntoView; remove the one this test added.
+        delete Element.prototype.scrollIntoView;
+        vi.useRealTimers();
     });
 });

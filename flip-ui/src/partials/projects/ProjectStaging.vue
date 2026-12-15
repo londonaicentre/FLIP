@@ -12,7 +12,16 @@
 -->
 
 <template>
-    <AiCard class="flex flex-col h-full">
+    <AiCard
+        :id="PROJECT_STAGING_ANCHOR"
+        ref="card"
+        data-test="project-staging-card"
+        :data-highlighted="outlined || undefined"
+        :class="[
+            'flex flex-col h-full scroll-mt-4 transition-shadow duration-500',
+            outlined && 'ring-2 ring-primary-500 dark:ring-primary-400 ring-offset-2 ring-offset-body dark:ring-offset-dark-surface'
+        ]"
+    >
         <div class="p-4 shrink-0">
             <h2 class="text-lg font-semibold grow leading-loose">
                 Project Staging
@@ -129,7 +138,7 @@
 
 <script setup lang="ts">
 import { Form } from "vee-validate";
-import { ref, watch } from "vue";
+import { ComponentPublicInstance, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { array, object, string } from "yup";
 
 import AiAlert from "@/components/AiAlert/AiAlert.vue";
@@ -138,7 +147,7 @@ import AiCard from "@/components/AiCard/AiCard.vue";
 import { usePermissions } from "@/composables/usePermissions";
 import { ITrustResponse } from "@/services/trust-service";
 import { useTrustStore } from "@/store/trusts";
-import { filterByQueriedTrustIds } from "@/utils/cohort/query";
+import { filterByQueriedTrustIds, PROJECT_STAGING_ANCHOR } from "@/utils/cohort/query";
 
 interface IProjectStagingProps {
     staging: boolean;
@@ -149,6 +158,9 @@ interface IProjectStagingProps {
     // excluded because we have no usable cohort count for them. Computed by
     // the parent as `respondedTrustIds − erroredTrustIds − emptyTrustIds`.
     stageableTrustIds?: string[];
+    // Set when the researcher arrived from the cohort query page's "Next: stage project" link: the
+    // card scrolls into view and is outlined for a few seconds.
+    highlighted?: boolean;
 }
 
 interface IFormValue {
@@ -156,6 +168,34 @@ interface IFormValue {
 }
 
 const props = defineProps<IProjectStagingProps>();
+
+const HIGHLIGHT_MS = 3_000;
+
+const card = ref<ComponentPublicInstance | null>(null);
+const outlined = ref(false);
+let highlightTimer: ReturnType<typeof setTimeout> | undefined;
+
+const highlight = () => {
+    outlined.value = true;
+    // jsdom has no scrollIntoView, hence the optional call.
+    (card.value?.$el as HTMLElement | undefined)?.scrollIntoView?.({
+        behavior: "smooth",
+        block: "nearest"
+    });
+    clearTimeout(highlightTimer);
+    highlightTimer = setTimeout(() => { outlined.value = false; }, HIGHLIGHT_MS);
+};
+
+// On mount rather than an immediate watch: the card has to be in the DOM to scroll to it.
+onMounted(() => {
+    if (props.highlighted) highlight();
+});
+
+watch(() => props.highlighted, (highlighted) => {
+    if (highlighted) highlight();
+});
+
+onBeforeUnmount(() => clearTimeout(highlightTimer));
 
 const emits = defineEmits(["staged"]);
 

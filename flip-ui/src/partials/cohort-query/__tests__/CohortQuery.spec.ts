@@ -176,7 +176,11 @@ function mountCohortQueryPage(options: {
             emits: ["update-project", "submitting-change"],
             template: "<div data-test='cohort-query-partial-stub' />"
         },
-        "router-link": { template: "<a><slot /></a>" }
+        // Exposes the target so tests can check where "Next: stage project" goes.
+        "router-link": {
+            props: ["to"],
+            template: "<a :data-to=\"typeof to === 'string' ? to : `${to.path}${to.hash ?? ''}`\"><slot /></a>"
+        }
     };
 
     return mount(CohortQueryPageWrapper, {
@@ -331,6 +335,75 @@ describe("CohortQuery", () => {
             });
 
             expect(wrapper.find(CohortQueryPage.runCohortQueryButton).exists()).toBe(false);
+        });
+    });
+
+    describe("Next: stage project", () => {
+        const nextButton = "[data-test=next-stage-project-btn]";
+        const readyStatus = "[data-test=stage-ready-status]";
+
+        it("offers no next step before any trust has a usable cohort", () => {
+            const wrapper = mountCohortQueryPage({ project: unstagedProjectWithQuery });
+
+            expect(wrapper.find(nextButton).exists()).toBe(false);
+            expect(wrapper.find(readyStatus).exists()).toBe(false);
+            expect(wrapper.find(CohortQueryPage.runCohortQueryButton).text()).toContain("Run on all trusts");
+        });
+
+        it("offers staging as soon as one trust is ready, without waiting for the rest", () => {
+            // trust-2 has not answered: it must not hold the researcher back.
+            const wrapper = mountCohortQueryPage({ project: withQuery({ respondedTrustIds: ["trust-1"] }) });
+
+            const next = wrapper.find(nextButton);
+            expect(next.exists()).toBe(true);
+            expect(next.text()).toContain("Next: stage project");
+            expect(next.attributes("data-to")).toBe("/project/test-project-id#project-staging");
+            expect(wrapper.find(readyStatus).text()).toBe("1 of 2 trusts ready");
+            expect(wrapper.find(CohortQueryPage.runCohortQueryButton).text()).toContain("Re-run query");
+        });
+
+        it("does not count errored or empty trusts as ready", () => {
+            const wrapper = mountCohortQueryPage({
+                project: withQuery({
+                    respondedTrustIds: ["trust-1", "trust-2"],
+                    erroredTrustIds: ["trust-1"],
+                    emptyTrustIds: ["trust-2"]
+                })
+            });
+
+            expect(wrapper.find(nextButton).exists()).toBe(false);
+        });
+
+        it("hides the next step while a new run is in flight", async () => {
+            const wrapper = mountCohortQueryPage({ project: withQuery({ respondedTrustIds: ["trust-1"] }) });
+            const partial = wrapper.findComponent({ name: "CohortQuery" });
+
+            await partial.vm.$emit("submitting-change", true);
+            expect(wrapper.find(nextButton).exists()).toBe(false);
+            expect(wrapper.find(CohortQueryPage.runCohortQueryButton).text()).toContain("Run on all trusts");
+
+            await partial.vm.$emit("submitting-change", false);
+            expect(wrapper.find(nextButton).exists()).toBe(true);
+        });
+
+        it("is not shown to a viewer", () => {
+            const wrapper = mountCohortQueryPage({
+                project: withQuery({ respondedTrustIds: ["trust-1"] }),
+                permissions: []
+            });
+
+            expect(wrapper.find(nextButton).exists()).toBe(false);
+        });
+
+        it("is not shown once the project is staged", () => {
+            const wrapper = mountCohortQueryPage({
+                project: {
+                    ...withQuery({ respondedTrustIds: ["trust-1"] }),
+                    status: "STAGED"
+                }
+            });
+
+            expect(wrapper.find(nextButton).exists()).toBe(false);
         });
     });
 

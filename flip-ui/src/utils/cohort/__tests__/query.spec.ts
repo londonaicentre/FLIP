@@ -14,7 +14,7 @@
 
 
 
-import { filterByQueriedTrustIds } from "@/utils/cohort/query";
+import { filterByQueriedTrustIds, stageableTrustIds } from "@/utils/cohort/query";
 
 describe("Query", () => {
     describe("filterByQueriedTrustIds", () => {
@@ -30,6 +30,38 @@ describe("Query", () => {
 
         it("filters everything out when the queried list is empty", () => {
             expect(filterByQueriedTrustIds(trusts, [])).toEqual([]);
+        });
+    });
+
+    describe("stageableTrustIds", () => {
+        it("is undefined when there is no query", () => {
+            expect(stageableTrustIds(undefined)).toBeUndefined();
+            expect(stageableTrustIds(null)).toBeUndefined();
+        });
+
+        it("keeps responded trusts and drops errored and empty ones", () => {
+            expect(stageableTrustIds({
+                respondedTrustIds: ["a", "b", "c"],
+                erroredTrustIds: ["b"],
+                emptyTrustIds: ["c"]
+            })).toEqual(["a"]);
+        });
+
+        it("does not wait for a trust that has not answered", () => {
+            // "b" was queried but is still running: it is simply not in respondedTrustIds.
+            expect(stageableTrustIds({
+                respondedTrustIds: ["a"],
+                erroredTrustIds: [],
+                emptyTrustIds: []
+            })).toEqual(["a"]);
+        });
+
+        it("is empty, not undefined, when the query has no usable response yet", () => {
+            expect(stageableTrustIds({
+                respondedTrustIds: [],
+                erroredTrustIds: [],
+                emptyTrustIds: []
+            })).toEqual([]);
         });
     });
 });
