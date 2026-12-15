@@ -873,7 +873,7 @@ def test_validate_query_allows_a_quoted_omop_schema():
     """The rejection above is about case, not quoting -- ``"omop"`` binds to the allowed schema."""
     emitted = validate_query('SELECT * FROM "omop".person')
 
-    assert '"omop".person' in emitted
+    assert "omop.person" in emitted
 
 
 @pytest.mark.parametrize(

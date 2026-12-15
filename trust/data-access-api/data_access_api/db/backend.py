@@ -13,10 +13,11 @@
 """The OMOP backends: one per place a trust's OMOP can live (FLIP#13).
 
 Each backend is a settings model. It reads its own connection settings from the environment
-(the kit file's ``*POSTGRES*`` or ``SNOWFLAKE_*`` lines), so a missing or empty one fails
-validation with the field's name, and it carries everything dialect-specific about its target:
+(``POSTGRES_*`` or ``SNOWFLAKE_*``), so a missing or empty one fails validation with the field's
+name, and it carries everything dialect-specific about its target:
 
 - how to build the SQLAlchemy engine,
+- which schema the OMOP tables are in (cohort SQL always calls it ``omop``),
 - which **sqlglot dialect** the validated cohort AST is emitted in,
 - which **dangerous surface** the cohort validator allowlists against,
 - how unquoted identifiers fold (lower case on PostgreSQL, upper case on Snowflake) and which
@@ -43,7 +44,7 @@ from sqlalchemy import URL, Engine, create_engine, event
 from sqlalchemy.exc import DisconnectionError
 from sqlglot import exp
 
-from data_access_api.config import ENV_FILES, get_settings
+from data_access_api.config import get_settings
 from data_access_api.utils.logger import logger
 from data_access_api.utils.sql_parsers import extract_missing_identifier
 
@@ -54,18 +55,26 @@ MissingIdentifier = tuple[Literal["table", "column"], str]
 # as unset, so it fails the same way a missing one does.
 Required = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
+# The schema the OMOP tables are in. A plain name, so it is emitted unquoted and resolves the way
+# the engine folds it: ``omop`` and ``OMOP`` are the same schema on either engine.
+SchemaName = Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
+
 
 class OmopBackend(BaseSettings, ABC):
     """One place a trust's OMOP CDM can live: its connection settings and its dialect."""
 
+    # The process environment only, never the repo-root .env.development: that is the hub's file,
+    # and its POSTGRES_* lines are flip-db's credentials.
     model_config = SettingsConfigDict(
-        env_file=ENV_FILES,
-        env_file_encoding="utf-8",
         env_ignore_empty=True,
         extra="ignore",
         frozen=True,
         validate_by_name=True,
     )
+
+    #: The schema the OMOP tables are in, on this engine. Cohort SQL calls it ``omop`` whatever its
+    #: real name, so one query serves every trust; the validator points each reference here.
+    schema_name: SchemaName = "omop"
 
     #: Short name, as carried by ``OMOP_BACKEND`` and reported by ``/health/omop``.
     name: ClassVar[str]
@@ -250,12 +259,16 @@ class PostgresOmopBackend(OmopBackend):
     # pure constructor.
     allowed_functions = allowed_table_functions | frozenset({"age", "make_date"})
 
-    # The kit's existing variable names, so every kit file keeps working unchanged.
-    host: Required = Field("omop-db", validation_alias="OMOP_DB_SERVICE_NAME")
-    port: int = Field(5432, validation_alias="OMOP_DB_PORT")
-    database: Required = Field(validation_alias="OMOP_POSTGRES_DB")
-    user: Required = Field(validation_alias="DATA_ACCESS_POSTGRES_USER")
-    password: SecretStr = Field(validation_alias="DATA_ACCESS_POSTGRES_PASSWORD", min_length=1)
+    # The container's names. Compose and Helm map the kit's lines onto them (DATA_ACCESS_POSTGRES_USER
+    # onto POSTGRES_USER, OMOP_POSTGRES_DB onto POSTGRES_DB, ...), so no kit file changes.
+    model_config = SettingsConfigDict(env_prefix="POSTGRES_")
+
+    host: Required = "omop-db"
+    port: int = 5432
+    db: Required
+    user: Required
+    password: SecretStr = Field(min_length=1)
+    schema_name: SchemaName = Field("omop", validation_alias="POSTGRES_SCHEMA")
 
     @property
     def url(self) -> URL:
@@ -270,7 +283,7 @@ class PostgresOmopBackend(OmopBackend):
             password=self.password.get_secret_value(),
             host=self.host,
             port=self.port,
-            database=self.database,
+            database=self.db,
         )
 
     def create_engine(self) -> Engine:
@@ -286,13 +299,13 @@ class PostgresOmopBackend(OmopBackend):
         return engine
 
     def reject_statement(self, sql: str) -> str | None:
-        """Require that PostgreSQL's own parser reads the text as one SELECT over ``omop``.
+        """Require that PostgreSQL's own parser reads the text as one SELECT over the OMOP schema.
 
         pglast wraps libpg_query, the parser the server itself is built from, so this is the
         server's reading of the text rather than sqlglot's: how many statements it holds, and
         which relations it names. psycopg2 sends a query with the simple protocol, where the
         server runs every statement in the string, so "exactly one" is checked here and not
-        left to the driver. Every relation must be ``omop``-qualified, or unqualified and the
+        left to the driver. Every relation must be qualified with the OMOP schema, or unqualified and the
         name of a CTE in the statement: the validator qualifies every other reference, so an
         unqualified name that is not a CTE is text the validator did not put there.
         """
@@ -326,10 +339,10 @@ class PostgresOmopBackend(OmopBackend):
         found = Relations()
         found(statement)
         for relation in found.relations:
-            in_omop = relation.schemaname == "omop" and relation.catalogname is None
+            in_omop = relation.schemaname == self.fold(self.schema_name) and relation.catalogname is None
             is_cte = relation.schemaname is None and relation.relname in found.ctes
             if not (in_omop or is_cte):
-                return "A table reference is outside the 'omop' schema."
+                return "A table reference is outside the OMOP schema."
         return None
 
     def classify_error(self, orig: BaseException | None, message: str) -> MissingIdentifier | None:
@@ -413,6 +426,7 @@ class SnowflakeOmopBackend(OmopBackend):
     account: Required
     warehouse: Required
     database: Required
+    schema_name: SchemaName = Field("OMOP", validation_alias="SNOWFLAKE_SCHEMA")
     role: Required
     user: str | None = None
     private_key_file: FilePath | None = None
@@ -478,7 +492,7 @@ class SnowflakeOmopBackend(OmopBackend):
             "account": self.account,
             "warehouse": self.warehouse,
             "database": self.database,
-            "schema": "OMOP",
+            "schema": self.schema_name,
             "role": self.role,
             # Left False so an idle session lapses with an auto-suspending warehouse rather than
             # holding it open. The statement guard is the warehouse's own

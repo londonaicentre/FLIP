@@ -55,20 +55,22 @@ It requires the [OMOP database](../omop-db/) to be running and populated with da
 
 ## Configuration
 
-Key environment variables. Most come from the trust kit file — template at [`../.env.example`](../.env.example), copied per trust to `trust/.env.<CODE>.<env>` — but `OMOP_DB_SERVICE_NAME` is an internal-topology constant with a default in `data_access_api/db/backend.py` (`"omop-db"`); it is deliberately absent from the kit template and must not be injected.
+Key environment variables. Most come from the trust kit file — template at [`../.env.example`](../.env.example), copied per trust to `trust/.env.<CODE>.<env>`. The Postgres backend's are the container's own `POSTGRES_*` names, which Compose and Helm fill from the kit lines named below; `POSTGRES_HOST` is an internal-topology constant with a default in `data_access_api/db/backend.py` (`"omop-db"`), which only Helm's external OMOP sets.
 
 | Variable | Description |
 | --- | --- |
 | `OMOP_BACKEND` | Which OMOP backend to read: `postgres` (default) or `snowflake`. Unset or empty = `postgres`, so a kit file carrying only the `*POSTGRES*` variables keeps working untouched. See [OMOP backends](#omop-backends) |
-| `OMOP_DB_SERVICE_NAME` | Docker service name or hostname of the OMOP database (`postgres` backend) |
-| `OMOP_DB_PORT` | Port of the OMOP database (`postgres` backend) |
-| `DATA_ACCESS_POSTGRES_USER` | PostgreSQL username for OMOP database access |
-| `DATA_ACCESS_POSTGRES_PASSWORD` | PostgreSQL password for OMOP database access. Give it raw, never percent-encoded: the service URL-escapes it when it builds the connection URL |
-| `OMOP_POSTGRES_DB` | Name of the OMOP PostgreSQL database |
+| `POSTGRES_HOST` | Docker service name or hostname of the OMOP database (`postgres` backend; default `omop-db`) |
+| `POSTGRES_PORT` | Port of the OMOP database (`postgres` backend; default 5432) |
+| `POSTGRES_USER` | PostgreSQL username for OMOP database access (kit: `DATA_ACCESS_POSTGRES_USER`) |
+| `POSTGRES_PASSWORD` | PostgreSQL password for OMOP database access (kit: `DATA_ACCESS_POSTGRES_PASSWORD`). Give it raw, never percent-encoded: the service URL-escapes it when it builds the connection URL |
+| `POSTGRES_DB` | Name of the OMOP PostgreSQL database (kit: `OMOP_POSTGRES_DB`) |
+| `POSTGRES_SCHEMA` | Schema the OMOP tables are in (default `omop`). Cohort SQL calls it `omop` whatever it is; see [OMOP backends](#omop-backends) |
 | `SNOWFLAKE_ACCOUNT` | Snowflake account locator (`snowflake` backend) |
 | `SNOWFLAKE_HOST` | Hostname SPCS injects inside a container service; unset off SPCS |
 | `SNOWFLAKE_WAREHOUSE` | Warehouse the cohort query runs on |
 | `SNOWFLAKE_DATABASE` | Database holding the OMOP schema (`FLIP_TRUST_<CODE>`) |
+| `SNOWFLAKE_SCHEMA` | Schema holding the OMOP views (default `OMOP`). Cohort SQL calls it `omop` whatever it is |
 | `SNOWFLAKE_ROLE` | Read-only role to run as (`FLIP_<CODE>_OMOP_READER`) |
 | `SNOWFLAKE_USER` | Service user for key-pair auth; unset on SPCS, where the token carries the identity |
 | `SNOWFLAKE_PRIVATE_KEY_FILE` | Unencrypted PKCS#8 PEM private key for key-pair auth, as a path in the container; when set, the service signs in with it, otherwise with the SPCS token. In a kit file it is the key's path on the trust host (Compose) or on the machine that runs the deploy (Helm), and the deployment mounts it. Unset on SPCS |
@@ -93,11 +95,17 @@ has no effect.
 
 A trust's OMOP is read through one configured backend (`data_access_api/db/backend.py`), selected by the
 `OMOP_BACKEND` environment variable of this service; the hub is not involved. Each backend is a settings
-model that reads its own variables from the table above (`*POSTGRES*` and `OMOP_DB_*`, or `SNOWFLAKE_*`).
-The service builds it once at start-up, so a missing or empty setting stops the service with that setting's
-name; the engine itself is built on first use. Snowflake tables are always read from the schema `OMOP`,
-the one name the cohort validator admits. The connector reads the key file or the SPCS token file itself,
-on every new session, so a token SPCS rotates is picked up without a restart.
+model that reads its own variables from the table above (`POSTGRES_*` or `SNOWFLAKE_*`), from the process
+environment only: the repo-root `.env.development` is the hub's file, and its `POSTGRES_*` lines are
+flip-db's. The service builds it once at start-up, so a missing or empty setting stops the service with that
+setting's name; the engine itself is built on first use. The connector reads the key file or the SPCS token
+file itself, on every new session, so a token SPCS rotates is picked up without a restart.
+
+Cohort SQL always names the OMOP schema `omop`, so the hub's one query string serves every trust. Its real
+name is the backend's `POSTGRES_SCHEMA` (default `omop`) or `SNOWFLAKE_SCHEMA` (default `OMOP`): the
+validator admits `omop` only, then points every table and column reference at the real schema before it
+emits the SQL, and FLIP's own statistics SQL is rewritten the same way (`_omop_sql`). A query that names the
+real schema directly is refused, so there is one name to check and one to grant.
 
 Every node shape sets it from the kit. The SPCS service spec (`trust/deploy/snowflake/spec_templates.py`)
 derives it and the `SNOWFLAKE_*` variables from the trust's object names. On Compose, `trust/Makefile` adds

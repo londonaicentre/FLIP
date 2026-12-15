@@ -417,6 +417,8 @@ dataAccessApi:
       account: ""
       warehouse: ""
       database: ""
+      # The schema the site's OMOP views are in. Cohort SQL calls it omop either way.
+      schema: "OMOP"
       role: ""
       user: ""
       # The Secret in the release namespace holding the user's unencrypted PKCS#8 PEM private key
@@ -677,6 +679,8 @@ omopDb:
   external:
     host: ""
     port: 5432
+    # The schema its OMOP tables are in. Empty means omop. Cohort SQL calls it omop either way.
+    schema: ""
   image:
     repository: ghcr.io/londonaicentre/omop-db
     # Tracks the develop build like every other service in this file. The tag is

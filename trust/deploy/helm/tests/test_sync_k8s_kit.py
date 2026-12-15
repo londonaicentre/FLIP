@@ -736,6 +736,11 @@ def test_render_override_carries_a_snowflake_omop_and_never_its_key():
     assert "snowflake.p8" not in out
 
 
+def test_render_override_passes_on_a_schema_the_kit_names():
+    out = sync_k8s_kit.render_override({**_SNOWFLAKE_KIT, "SNOWFLAKE_SCHEMA": "CDM"}, "Trust_K8s", "eu-west-2")
+    assert yaml.safe_load(out)["dataAccessApi"]["omop"]["snowflake"]["schema"] == "CDM"
+
+
 @pytest.mark.parametrize("missing", ["SNOWFLAKE_ACCOUNT", "SNOWFLAKE_USER", "SNOWFLAKE_PRIVATE_KEY_FILE"])
 def test_render_override_refuses_a_snowflake_kit_with_a_line_unset(missing):
     kit = {key: value for key, value in _SNOWFLAKE_KIT.items() if key != missing}

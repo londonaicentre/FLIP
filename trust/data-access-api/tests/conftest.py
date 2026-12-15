@@ -39,9 +39,9 @@ def auth_headers_for(path: str) -> dict[str, str]:
 # is imported.  These are only used in tests; real values come from Docker
 # Compose environment or .env files in deployed environments.
 _TEST_ENV_DEFAULTS = {
-    "DATA_ACCESS_POSTGRES_USER": "test_user",
-    "DATA_ACCESS_POSTGRES_PASSWORD": "test_password",  # pragma: allowlist secret
-    "OMOP_POSTGRES_DB": "test_omop_db",
+    "POSTGRES_USER": "test_user",
+    "POSTGRES_PASSWORD": "test_password",  # pragma: allowlist secret
+    "POSTGRES_DB": "test_omop_db",
 }
 # The keys the test request headers are built from are pinned, not defaulted: a developer's exported key (a dev
 # instance's env file mints a real one) would otherwise win and every authenticated route would answer 403.

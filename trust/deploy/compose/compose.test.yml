@@ -61,11 +61,11 @@ services:
     # the healthcheck and fixture wait deterministically.
     command: ["uv", "run", "uvicorn", "data_access_api.main:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
-      OMOP_DB_SERVICE_NAME: omop-db-test
-      OMOP_DB_PORT: "5432"
-      DATA_ACCESS_POSTGRES_USER: test_user
-      DATA_ACCESS_POSTGRES_PASSWORD: test_password  # pragma: allowlist secret
-      OMOP_POSTGRES_DB: test_omop_db
+      POSTGRES_HOST: omop-db-test
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: test_user
+      POSTGRES_PASSWORD: test_password  # pragma: allowlist secret
+      POSTGRES_DB: test_omop_db
       AES_KEY_BASE64: "QgZ+TBA0lUxcuCiRPLneFe/JjMaUEUJWHACHHGz2gGA="  # pragma: allowlist secret
       ENV: production
       LOG_LEVEL: INFO

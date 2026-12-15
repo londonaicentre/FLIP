@@ -716,6 +716,10 @@ def omop_values(kit: dict[str, str]) -> list[str]:
         raise ValueError(f"OMOP_BACKEND=snowflake needs {', '.join(missing)}")
     lines = ["  omop:", "    backend: snowflake", "    snowflake:"]
     lines += [f"      {value_key}: {yaml_quote(kit[key].strip())}" for key, value_key in SNOWFLAKE_OMOP_VALUES]
+    # Optional: the chart's default, OMOP, stands when the kit leaves it out.
+    schema = kit.get("SNOWFLAKE_SCHEMA", "").strip()
+    if not _is_placeholder(schema):
+        lines.append(f"      schema: {yaml_quote(schema)}")
     return lines
 
 

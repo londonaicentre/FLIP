@@ -23,11 +23,6 @@ from data_access_api.policy import Policy, load_policy
 DEFAULT_COHORT_QUERY_THRESHOLD = 10
 DEFAULT_SNAPSHOT_MAX_BYTES = 536_870_912  # 512 MiB
 
-# The repo-root .env.development, read by Settings and by the OMOP backends' own settings
-# (db/backend.py). A .parent chain, not parents[3]: in the image (/app/<pkg>/config.py) the
-# path is too shallow for the index.
-ENV_FILES = [str(Path(__file__).parent.parent.parent.parent / ".env.development")]
-
 
 class Settings(BaseSettings):
     """Common settings shared across all environments (development and production)."""
@@ -43,9 +38,10 @@ class Settings(BaseSettings):
             return "development"
         return v
 
-    # Fixed at class definition, not chosen by ENV.
+    # Repo-root .env.development; fixed at class definition, not chosen by ENV. A .parent chain, not
+    # parents[3]: in the image (/app/<pkg>/config.py) the path is too shallow for the index.
     model_config = SettingsConfigDict(
-        env_file=ENV_FILES,
+        env_file=[str(Path(__file__).parent.parent.parent.parent / ".env.development")],
         env_file_encoding="utf-8",
         extra="allow",
     )

@@ -30,9 +30,19 @@ metadata:
     app.kubernetes.io/component: data-access-api
 data:
   {{- if ne (include "flip-trust.omopBackend" .) "snowflake" }}
-  OMOP_DB_SERVICE_NAME: {{ if .Values.omopDb.enabled }}omop-db{{ else }}{{ .Values.omopDb.external.host }}{{ end }}
-  OMOP_POSTGRES_DB: {{ .Values.dataAccessApi.env.OMOP_POSTGRES_DB | quote }}
-  DATA_ACCESS_POSTGRES_USER: {{ .Values.dataAccessApi.env.DATA_ACCESS_POSTGRES_USER | quote }}
+  {{- if .Values.omopDb.enabled }}
+  POSTGRES_HOST: omop-db
+  {{- else }}
+  # An external OMOP is dialled directly, so its own port: the omop-db ExternalName Service is a
+  # DNS alias and maps no port.
+  POSTGRES_HOST: {{ .Values.omopDb.external.host | quote }}
+  POSTGRES_PORT: {{ .Values.omopDb.external.port | quote }}
+  {{- with .Values.omopDb.external.schema }}
+  POSTGRES_SCHEMA: {{ . | quote }}
+  {{- end }}
+  {{- end }}
+  POSTGRES_DB: {{ .Values.dataAccessApi.env.OMOP_POSTGRES_DB | quote }}
+  POSTGRES_USER: {{ .Values.dataAccessApi.env.DATA_ACCESS_POSTGRES_USER | quote }}
   {{- end }}
   ENV: {{ .Values.environment | quote }}
   LOG_LEVEL: {{ .Values.logLevel | quote }}
@@ -121,6 +131,8 @@ spec:
               value: {{ required "dataAccessApi.omop.snowflake.warehouse is required when dataAccessApi.omop.backend is snowflake" $sf.warehouse | quote }}
             - name: SNOWFLAKE_DATABASE
               value: {{ required "dataAccessApi.omop.snowflake.database is required when dataAccessApi.omop.backend is snowflake" $sf.database | quote }}
+            - name: SNOWFLAKE_SCHEMA
+              value: {{ $sf.schema | default "OMOP" | quote }}
             - name: SNOWFLAKE_ROLE
               value: {{ required "dataAccessApi.omop.snowflake.role is required when dataAccessApi.omop.backend is snowflake" $sf.role | quote }}
             - name: SNOWFLAKE_USER
@@ -128,7 +140,7 @@ spec:
             - name: SNOWFLAKE_PRIVATE_KEY_FILE
               value: /run/secrets/snowflake/private-key
             {{- else }}
-            - name: DATA_ACCESS_POSTGRES_PASSWORD
+            - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: {{ if .Values.secrets.create }}{{ include "flip-trust.fullname" . }}-secrets{{ else }}{{ .Values.secrets.existingName }}{{ end }}

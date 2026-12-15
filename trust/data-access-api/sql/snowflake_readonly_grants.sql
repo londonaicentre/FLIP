@@ -35,7 +35,7 @@
 -- Object names follow the FLIP Snowflake naming contract (epic #1589):
 --   role       FLIP_<CODE>_OMOP_READER
 --   database   FLIP_TRUST_<CODE>
---   schema     OMOP
+--   schema     OMOP, unless the kit's SNOWFLAKE_SCHEMA names another
 --   warehouse  FLIP_<CODE>_WH
 -- Replace <CODE> with the trust code from the FLIP kit (KIT=<CODE>), upper-cased, e.g. GSTT.
 -- SET statements below do that in one place.
@@ -52,10 +52,11 @@
 -- =====================================================================================
 
 SET trust_code = 'GSTT';  -- <<< EDIT: the trust code from the FLIP kit, upper-cased
+SET schema_name = 'OMOP';  -- <<< EDIT if the OMOP views are in another schema; the kit's SNOWFLAKE_SCHEMA
 
 SET reader_role = 'FLIP_' || $trust_code || '_OMOP_READER';
 SET omop_database = 'FLIP_TRUST_' || $trust_code;
-SET omop_schema = $omop_database || '.OMOP';
+SET omop_schema = $omop_database || '.' || $schema_name;
 SET omop_warehouse = 'FLIP_' || $trust_code || '_WH';
 
 -- The number of seconds a single cohort query may run. Mirrors the Postgres role's

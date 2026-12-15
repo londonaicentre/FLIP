@@ -73,7 +73,7 @@ def test_the_default_release_reads_its_own_omop_db():
     docs = _docs()
     pod, env = _data_access(docs)
     assert {d["kind"] for d in _component(docs, "omop-db")} >= {"StatefulSet", "Service"}
-    assert "DATA_ACCESS_POSTGRES_PASSWORD" in env
+    assert "POSTGRES_PASSWORD" in env
     assert not [name for name in env if name.startswith("SNOWFLAKE_") or name == "OMOP_BACKEND"]
     assert "snowflake-key" not in [v["name"] for v in pod.get("volumes", [])]
     assert _trust_api_config(docs)["OMOP_BACKEND"] == "postgres"
@@ -86,14 +86,49 @@ def test_a_snowflake_trust_gets_its_account_and_no_postgres_settings():
         "SNOWFLAKE_ACCOUNT": "ORG-ACCT.privatelink",
         "SNOWFLAKE_WAREHOUSE": "FLIP_WH",
         "SNOWFLAKE_DATABASE": "FLIP_DB",
+        "SNOWFLAKE_SCHEMA": "OMOP",
         "SNOWFLAKE_ROLE": "FLIP_OMOP_READER",
         "SNOWFLAKE_USER": "FLIP_DATA_ACCESS_USER",
         "SNOWFLAKE_PRIVATE_KEY_FILE": "/run/secrets/snowflake/private-key",
     }
     assert env["OMOP_BACKEND"]["value"] == "snowflake"
-    assert "DATA_ACCESS_POSTGRES_PASSWORD" not in env
+    assert "POSTGRES_PASSWORD" not in env
     (config,) = [d for d in _component(docs, "data-access-api") if d["kind"] == "ConfigMap"]
     assert not [key for key in config["data"] if "POSTGRES" in key or key.startswith("OMOP_DB")]
+
+
+def test_a_snowflake_trust_can_name_its_omop_schema():
+    _, env = _data_access(_docs(*SNOWFLAKE, "dataAccessApi.omop.snowflake.schema=CDM"))
+    assert env["SNOWFLAKE_SCHEMA"]["value"] == "CDM"
+
+
+def _data_access_config(docs: list[dict]) -> dict:
+    (config,) = [d for d in _component(docs, "data-access-api") if d["kind"] == "ConfigMap"]
+    return config["data"]
+
+
+def test_the_local_omop_db_is_dialled_on_the_default_port_and_schema():
+    config = _data_access_config(_docs())
+    assert config["POSTGRES_HOST"] == "omop-db"
+    assert "POSTGRES_PORT" not in config
+    assert "POSTGRES_SCHEMA" not in config
+
+
+def test_an_external_postgres_omop_is_dialled_on_its_own_port_and_schema():
+    """The omop-db ExternalName Service is a DNS alias: it maps no port, so the port must travel."""
+    config = _data_access_config(
+        _docs(
+            "omopDb.enabled=false",
+            "omopDb.external.host=omop.site.internal",
+            "omopDb.external.port=6543",
+            "omopDb.external.schema=cdm",
+        )
+    )
+    assert (config["POSTGRES_HOST"], config["POSTGRES_PORT"], config["POSTGRES_SCHEMA"]) == (
+        "omop.site.internal",
+        "6543",
+        "cdm",
+    )
 
 
 def test_the_private_key_is_a_read_only_file_from_its_own_secret():

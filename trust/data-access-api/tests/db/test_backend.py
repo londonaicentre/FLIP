@@ -97,15 +97,17 @@ def test_snowflake_is_selected_by_configuration_alone(monkeypatch):
 # ── Connection ───────────────────────────────────────────────────────────────────────
 
 
-def test_the_postgres_backend_reads_the_kits_existing_variable_names(monkeypatch):
-    """Every kit file written before the backends read their own settings keeps working."""
-    monkeypatch.setenv("OMOP_DB_SERVICE_NAME", "omop.example.internal")
-    monkeypatch.setenv("OMOP_DB_PORT", "6543")
-    monkeypatch.setenv("OMOP_POSTGRES_DB", "trustomopdb")
-    monkeypatch.setenv("DATA_ACCESS_POSTGRES_USER", "data_analyst_reader")
-    monkeypatch.setenv("DATA_ACCESS_POSTGRES_PASSWORD", "pw")  # pragma: allowlist secret
+def test_the_postgres_backend_reads_postgres_prefixed_settings(monkeypatch):
+    """The container's names: Compose and Helm map the kit's lines onto them."""
+    monkeypatch.setenv("POSTGRES_HOST", "omop.example.internal")
+    monkeypatch.setenv("POSTGRES_PORT", "6543")
+    monkeypatch.setenv("POSTGRES_DB", "trustomopdb")
+    monkeypatch.setenv("POSTGRES_USER", "data_analyst_reader")
+    monkeypatch.setenv("POSTGRES_PASSWORD", "pw")  # pragma: allowlist secret
+    monkeypatch.setenv("POSTGRES_SCHEMA", "cdm")
 
-    url = PostgresOmopBackend().url
+    backend = PostgresOmopBackend()
+    url = backend.url
 
     assert (url.host, url.port, url.database, url.username, url.password) == (
         "omop.example.internal",
@@ -114,6 +116,25 @@ def test_the_postgres_backend_reads_the_kits_existing_variable_names(monkeypatch
         "data_analyst_reader",
         "pw",
     )
+    assert backend.schema_name == "cdm"
+
+
+def test_the_backends_do_not_read_the_hubs_env_file():
+    """The repo-root .env.development is the hub's, and its POSTGRES_* lines are flip-db's."""
+    assert PostgresOmopBackend.model_config.get("env_file") is None
+    assert SnowflakeOmopBackend.model_config.get("env_file") is None
+
+
+@pytest.mark.parametrize(("backend", "default"), [(PostgresOmopBackend, "omop"), (SnowflakeOmopBackend, "OMOP")])
+def test_the_omop_schema_defaults_to_omop(backend, default):
+    assert backend.model_fields["schema_name"].default == default
+
+
+@pytest.mark.parametrize("schema", ["omop.person", "cdm; drop", "two words", '"cdm"', "1cdm", "cdm$x"])
+def test_the_omop_schema_must_be_a_plain_name(schema):
+    """Emitted unquoted, so only a name that needs no quoting is accepted."""
+    with pytest.raises(ValidationError):
+        PostgresOmopBackend(schema_name=schema)
 
 
 def test_the_postgres_url_names_the_psycopg2_driver():
@@ -257,7 +278,7 @@ def test_key_pair_auth_is_used_when_a_key_file_is_set(tmp_path):
 
 
 def test_the_session_is_pinned_to_the_omop_schema(snowflake_backend):
-    """The validator admits ``OMOP`` and nothing else, so there is no schema to configure."""
+    """``OMOP`` unless the trust names another schema."""
     args = snowflake_backend.connect_args()
 
     assert (args["database"], args["schema"], args["warehouse"], args["role"]) == (
@@ -266,6 +287,12 @@ def test_the_session_is_pinned_to_the_omop_schema(snowflake_backend):
         "FLIP_GSTT_WH",
         "FLIP_GSTT_OMOP_READER",
     )
+
+
+def test_the_session_uses_the_configured_schema(monkeypatch):
+    monkeypatch.setenv("SNOWFLAKE_SCHEMA", "CDM")
+
+    assert make_snowflake().connect_args()["schema"] == "CDM"
 
 
 def test_every_new_connection_hands_the_connector_the_token_file():
@@ -318,7 +345,7 @@ def test_an_empty_kit_line_counts_as_missing(monkeypatch):
         SnowflakeOmopBackend()
 
 
-@pytest.mark.parametrize("missing", ["database", "user", "password"])
+@pytest.mark.parametrize("missing", ["db", "user", "password"])
 def test_the_postgres_settings_are_required_on_the_postgres_backend(missing):
     with pytest.raises(ValidationError, match=missing):
         PostgresOmopBackend(**{missing: ""})
@@ -407,13 +434,13 @@ def test_postgres_accepts_one_select_over_omop(sql):
         ("DELETE FROM omop.person", "Only SELECT"),
         ("COPY omop.person TO STDOUT", "Only SELECT"),
         ("SELECT person_id FROM", "Could not validate"),
-        ("SELECT rolname FROM pg_roles", "outside the 'omop' schema"),
-        ("SELECT rolname FROM pg_catalog.pg_roles", "outside the 'omop' schema"),
-        ("SELECT person_id FROM otherdb.omop.person", "outside the 'omop' schema"),
-        ("SELECT person_id FROM omop.person WHERE EXISTS (SELECT 1 FROM public.secrets)", "outside the 'omop' schema"),
+        ("SELECT rolname FROM pg_roles", "outside the OMOP schema"),
+        ("SELECT rolname FROM pg_catalog.pg_roles", "outside the OMOP schema"),
+        ("SELECT person_id FROM otherdb.omop.person", "outside the OMOP schema"),
+        ("SELECT person_id FROM omop.person WHERE EXISTS (SELECT 1 FROM public.secrets)", "outside the OMOP schema"),
         ("SELECT person_id FROM omop.person FETCH FIRST (SELECT count(*) FROM pg_roles) ROWS ONLY", "outside"),
         # What PostgreSQL makes of an escape string that swallows the next literal's quote.
-        (r"SELECT e'a\' AS person_id, ' FROM pg_authid --' AS y FROM omop.person", "outside the 'omop' schema"),
+        (r"SELECT e'a\' AS person_id, ' FROM pg_authid --' AS y FROM omop.person", "outside the OMOP schema"),
     ],
 )
 def test_postgres_refuses_text_its_own_parser_reads_as_more(sql, reason):
