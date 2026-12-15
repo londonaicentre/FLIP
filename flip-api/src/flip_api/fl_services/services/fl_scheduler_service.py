@@ -48,6 +48,7 @@ from flip_api.domain.schemas.types import FLBackend, FLLogEvent
 from flip_api.fl_services.services.fl_service import (
     ResearcherFacingError,
     _raise_if_job_aborted,
+    abort_job,
     bundle_flower_application,
     bundle_nvflare_application,
     fl_api_is_serving,
@@ -348,6 +349,79 @@ def release_scheduler_for_model(model_id: UUID, session: Session) -> int:
         revert_scheduler_pickup(scheduler.id, session)
 
     return len(schedulers)
+
+
+def hold_net_for_run(fl_job_id: UUID, endpoint: str, session: Session) -> bool:
+    """
+    Hold a net for a run the hub has ended but could not abort, so that no other job is started on it.
+
+    The job is set DELETED and the net BUSY with it. The stale-BUSY recovery leaves such a net alone
+    (``run_jobs``), a Stop can still reach the run through it (``abort_model_training``), and the job
+    watchdog retries the abort and frees the net once the FL server no longer runs the job
+    (``watch_jobs``).
+
+    Args:
+        fl_job_id (UUID): The job, which has a backend job id.
+        endpoint (str): The endpoint of the net the job was submitted to.
+        session (Session): SQLModel session.
+
+    Returns:
+        bool: False if the net has meanwhile been taken by another job, and so could not be held.
+
+    Raises:
+        DatabaseError: If the update fails at the DB layer.
+    """
+    try:
+        job = session.get(FLJob, fl_job_id)
+        if job is not None and job.status != JobStatus.DELETED:
+            job.status = JobStatus.DELETED
+            job.completed = job.completed or datetime.utcnow()
+        scheduler = session.exec(
+            select(FLScheduler).join(FLNets).where(FLNets.endpoint == endpoint).with_for_update()
+        ).first()
+        held = scheduler is not None and (scheduler.status == NetStatus.AVAILABLE or scheduler.job_id == fl_job_id)
+        if scheduler is not None and held:
+            scheduler.status = NetStatus.BUSY
+            scheduler.job_id = fl_job_id
+        session.commit()
+    except SQLAlchemyError as e:
+        session.rollback()
+        logger.error(f"Error holding the net on {endpoint} for job {fl_job_id}: {e}")
+        raise DatabaseError("Error holding the net for a run") from e
+    return held
+
+
+def release_held_net(scheduler_id: UUID, fl_job_id: UUID, session: Session) -> bool:
+    """
+    Free a net held for a job, unless it has been freed or has taken another job meanwhile.
+
+    Args:
+        scheduler_id (UUID): The net's scheduler.
+        fl_job_id (UUID): The job the net was held for.
+        session (Session): SQLModel session.
+
+    Returns:
+        bool: True when the net was freed.
+
+    Raises:
+        DatabaseError: If the update fails at the DB layer.
+    """
+    try:
+        result = session.execute(
+            update(FLScheduler)
+            .where(
+                col(FLScheduler.id) == scheduler_id,
+                col(FLScheduler.job_id) == fl_job_id,
+                col(FLScheduler.status) == NetStatus.BUSY,
+            )
+            .values(status=NetStatus.AVAILABLE, job_id=None)
+        )
+        session.commit()
+    except SQLAlchemyError as e:
+        session.rollback()
+        logger.error(f"Error freeing the net held for job {fl_job_id}: {e}")
+        raise DatabaseError("Error freeing a held net") from e
+    return result.rowcount == 1  # type: ignore[attr-defined]
 
 
 def get_net_by_job_id(job_id: UUID, session: Session) -> INetDetails:
@@ -811,6 +885,48 @@ def offline_trusts_message(trust_names: list[str], net_name: str, fl_backend: FL
     return f"Not connected to '{net_name}' when training was submitted: {', '.join(trust_names)}. {waits}"
 
 
+def _stop_submitted_run(model_id: UUID, fl_job_id: UUID, endpoint: str | None, session: Session) -> bool:
+    """
+    Abort the run of a job that was submitted but is not to be left running (#2553).
+
+    Args:
+        model_id (UUID): The job's model.
+        fl_job_id (UUID): The job.
+        endpoint (str | None): The endpoint of the net the job was given, None if it was not looked up.
+        session (Session): The database session.
+
+    Returns:
+        bool: True when the job has no run or its run was aborted. False when the abort failed: the
+            net is then held for the run (``hold_net_for_run``), and must not be released.
+    """
+    fl_backend_job_id = session.exec(select(FLJob.fl_backend_job_id).where(FLJob.id == fl_job_id)).one_or_none()
+    if fl_backend_job_id is None or endpoint is None:
+        return True
+
+    model = session.get(Model, model_id)
+    study = str(model.project_id) if model is not None and model.project_id is not None else None
+    try:
+        abort_job(endpoint, fl_backend_job_id, study=study)
+        logger.info(f"Aborted run {fl_backend_job_id} of job {fl_job_id}, which was not to be left running.")
+        return True
+    except Exception:
+        logger.exception(f"Could not abort run {fl_backend_job_id} of model {model_id} on {endpoint}")
+
+    if not hold_net_for_run(fl_job_id, endpoint, session):
+        logger.error(f"The net on {endpoint} took another job; run {fl_backend_job_id} is left on it unwatched.")
+    try:
+        add_log(
+            model_id,
+            "The FL server did not confirm that it stopped this model's run, which may still be going. FLIP keeps "
+            "asking it to; until then the run's net takes no other job.",
+            session,
+            success=False,
+        )
+    except Exception:
+        logger.exception(f"Could not log the unconfirmed abort on model {model_id}")
+    return False
+
+
 def prepare_and_start_training(model_id: UUID, fl_job_id: UUID, trust_ids: list[UUID], session: Session) -> bool:
     """
     Prepares and starts the training process for a given model.
@@ -827,7 +943,8 @@ def prepare_and_start_training(model_id: UUID, fl_job_id: UUID, trust_ids: list[
         bool: True when the job was submitted to the fl-server and left running. False when it was
             not, and the net is released: a concurrent abort (#787) deleted the job before or during
             prepare (an abort gate at the top of the function catches aborts landed since the pickup
-            commit) or during the submit, whose run is then aborted (#2553); or a request to the FL
+            commit) or during the submit, whose run is then aborted (#2553; if that abort fails, the
+            net is held for the run instead, ``hold_net_for_run``); or a request to the FL
             API could not connect (#1962) — it never reached the FL API, so nothing started, and the
             job goes back in the queue for the next pass.
 
@@ -835,9 +952,10 @@ def prepare_and_start_training(model_id: UUID, fl_job_id: UUID, trust_ids: list[
         Exception: If the FL backend is unsupported, the net endpoint cannot be resolved, or
             training fails to start. A selected trust that is not connected is not a failure: it is
             logged on the model and the backend waits for it (#1133). On failure the job is
-            removed, the model is marked as errored, the net is released, and the original
-            exception is re-raised.
+            removed, the model is marked as errored, a run the submit created is aborted, the net
+            is released (held instead if that abort fails), and the original exception is re-raised.
     """
+    endpoint: str | None = None
     try:
         logger.debug("Attempting to prepare and start training...")
 
@@ -857,6 +975,7 @@ def prepare_and_start_training(model_id: UUID, fl_job_id: UUID, trust_ids: list[
             raise
         if not net_details.endpoint:
             raise Exception("Failed to get the net endpoint")
+        endpoint = net_details.endpoint
 
         fl_backend = resolve_backend(session, net_details)
 
@@ -912,10 +1031,11 @@ def prepare_and_start_training(model_id: UUID, fl_job_id: UUID, trust_ids: list[
 
     except JobAbortedError:
         # The job stopped being IN_PROGRESS while it was prepared or submitted (a Stop, #787, or
-        # the watchdog): not a scheduler error. start_training has aborted any run it created —
-        # just make sure the net is free (usually released already; this is idempotent).
+        # the watchdog): not a scheduler error. Abort any run the submit created, then make sure
+        # the net is free (usually released already; this is idempotent).
         logger.info(f"Job {fl_job_id} for model {model_id} ended while it was prepared or submitted; not started.")
-        release_scheduler_for_model(model_id, session)
+        if _stop_submitted_run(model_id, fl_job_id, endpoint, session):
+            release_scheduler_for_model(model_id, session)
         return False
 
     except (httpx.ConnectError, httpx.ConnectTimeout) as e:
@@ -939,6 +1059,10 @@ def prepare_and_start_training(model_id: UUID, fl_job_id: UUID, trust_ids: list[
 
     except Exception as e:
         logger.exception("Failed to start training for model %s (job %s)", model_id, fl_job_id)
+        # A failed query leaves the transaction aborted; the clean-up below needs a usable session.
+        session.rollback()
+        # A failure after the submit (the gate's query, a log line) must not leave the run going unwatched.
+        run_stopped = _stop_submitted_run(model_id, fl_job_id, endpoint, session)
         if isinstance(e, httpx.HTTPStatusError):
             error_message = fl_api_error_message(e)
         elif isinstance(e, ResearcherFacingError):
@@ -949,8 +1073,10 @@ def prepare_and_start_training(model_id: UUID, fl_job_id: UUID, trust_ids: list[
         add_log(model_id, error_message, session, success=False)
         update_model_status(model_id, ModelStatus.ERROR, session)
         # update_model_status(ERROR) can't free the net (its scheduler lookup only considers
-        # non-DELETED jobs and remove_job just DELETEd this one), so release it explicitly.
-        release_scheduler_for_model(model_id, session)
+        # non-DELETED jobs and remove_job just DELETEd this one), so release it explicitly,
+        # unless it is held for a run that could not be aborted.
+        if run_stopped:
+            release_scheduler_for_model(model_id, session)
 
         logger.debug("Reverted job and released scheduler pickup")
         raise

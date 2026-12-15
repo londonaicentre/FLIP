@@ -25,16 +25,21 @@ from datetime import datetime, timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
+import httpx
 import pytest
 from sqlmodel import select
 
 from flip_api.db.models.main_models import FLJob, FLLogs, FLNets, FLScheduler, Model
-from flip_api.domain.interfaces.fl import IRequiredTrainingInformation
+from flip_api.domain.interfaces.fl import IJobMetaData, IRequiredTrainingInformation
 from flip_api.domain.schemas.status import JobStatus, ModelStatus, NetStatus, ProjectStatus
 from flip_api.domain.schemas.types import FLBackend
-from flip_api.fl_services.services.fl_scheduler_service import release_scheduler_for_model
-from flip_api.fl_services.services.fl_service import abort_model_training, get_submitted_job, start_training
-from flip_api.utils.exceptions import JobAbortedError
+from flip_api.fl_services.run_jobs import _recover_stale_busy_schedulers
+from flip_api.fl_services.services.fl_scheduler_service import (
+    prepare_and_start_training,
+    release_scheduler_for_model,
+)
+from flip_api.fl_services.services.fl_service import abort_model_training, get_submitted_job
+from flip_api.fl_services.watch_jobs import JobWatchdog
 
 
 @pytest.fixture
@@ -457,15 +462,17 @@ def test_stop_aborts_a_job_submitted_between_its_lookup_and_its_dequeue(session,
     assert scheduler.status == NetStatus.AVAILABLE
 
 
-def test_stop_during_the_submit_request_aborts_the_run(session, scheduled_pre_running_job):
-    """A Stop that lands while the job is being submitted ends with the run aborted on the FL server (#2553).
+def _prepare_with_a_stop_mid_submit(session, ctx, abort_error=None):
+    """Run the scheduler's prepare and start, with a Stop landing inside the submit request.
 
     The Stop finds no backend job id, so it removes the job and frees the net without asking the
-    server. The submit then returns the run's id, and the scheduler aborts that run itself.
+    server. The submit then returns the run's id ``backend-job-id``.
+
+    Returns:
+        tuple: What ``prepare_and_start_training`` returned, and the mock of the abort it sent.
     """
-    ctx = scheduled_pre_running_job
     model_id, job_id = ctx["model"].id, ctx["job"].id
-    endpoint, study = ctx["net"].endpoint, str(ctx["project"].id)
+    sched = "flip_api.fl_services.services.fl_scheduler_service"
     svc = "flip_api.fl_services.services.fl_service"
 
     def stop_lands_mid_submit(*args, **kwargs):
@@ -474,27 +481,30 @@ def test_stop_during_the_submit_request_aborts_the_run(session, scheduled_pre_ru
 
     with (
         patch(
-            "flip_api.fl_services.services.fl_scheduler_service.get_required_training_details",
-            return_value=IRequiredTrainingInformation(project_id=study, cohort_query="SELECT 1"),
+            f"{sched}.get_required_training_details",
+            return_value=IRequiredTrainingInformation(project_id=str(ctx["project"].id), cohort_query="SELECT 1"),
         ),
+        patch(f"{sched}.bundle_nvflare_application", return_value="s3://bundle"),
+        patch(f"{sched}.unavailable_clients", return_value=[]),
+        patch(f"{sched}.get_bundle_urls", return_value=["url"]),
         patch(f"{svc}.upload_app", return_value={}),
         patch(f"{svc}.http_post", side_effect=stop_lands_mid_submit),
-        patch(f"{svc}.abort_job") as abort,
-        pytest.raises(JobAbortedError),
+        patch(f"{sched}.abort_job", side_effect=abort_error) as abort,
     ):
-        start_training(
-            model_id=model_id,
-            fl_job_id=job_id,
-            clients=["Trust_1"],
-            endpoint=endpoint,
-            bundle_urls=["url"],
-            session=session,
-            fl_backend=FLBackend.NVFLARE,
-        )
+        started = prepare_and_start_training(model_id, job_id, [], session)
+    return started, abort
 
-    abort.assert_called_once_with(endpoint, "backend-job-id", study=study)
+
+def test_stop_during_the_submit_request_aborts_the_run(session, scheduled_pre_running_job):
+    """A Stop that lands while the job is being submitted ends with the run aborted on the FL server (#2553)."""
+    ctx = scheduled_pre_running_job
+
+    started, abort = _prepare_with_a_stop_mid_submit(session, ctx)
+
+    assert started is False
+    abort.assert_called_once_with(ctx["net"].endpoint, "backend-job-id", study=str(ctx["project"].id))
     session.expire_all()
-    job = session.get(FLJob, job_id)
+    job = session.get(FLJob, ctx["job"].id)
     scheduler = session.get(FLScheduler, ctx["scheduler"].id)
     assert job is not None
     assert job.status == JobStatus.DELETED
@@ -502,6 +512,76 @@ def test_stop_during_the_submit_request_aborts_the_run(session, scheduled_pre_ru
     assert scheduler is not None
     assert scheduler.status == NetStatus.AVAILABLE
     assert scheduler.job_id is None
+
+
+def test_a_run_whose_abort_failed_holds_its_net_until_it_is_stopped(session, scheduled_pre_running_job):
+    """If the run created during a Stop cannot be aborted, its net stays BUSY with the job (#2553).
+
+    The stale-BUSY recovery leaves it so, and a retried Stop reaches the run through it.
+    """
+    ctx = scheduled_pre_running_job
+    svc = "flip_api.fl_services.services.fl_service"
+
+    started, _ = _prepare_with_a_stop_mid_submit(session, ctx, abort_error=httpx.ReadTimeout("slow"))
+
+    assert started is False
+    session.expire_all()
+    job = session.get(FLJob, ctx["job"].id)
+    scheduler = session.get(FLScheduler, ctx["scheduler"].id)
+    assert job is not None
+    assert job.status == JobStatus.DELETED
+    assert scheduler is not None
+    assert (scheduler.status, scheduler.job_id) == (NetStatus.BUSY, job.id)
+    failures = session.exec(
+        select(FLLogs).where(FLLogs.model_id == ctx["model"].id, FLLogs.success == False)  # noqa: E712
+    ).all()
+    assert [log.log for log in failures] == [
+        "The FL server did not confirm that it stopped this model's run, which may still be going. FLIP keeps "
+        "asking it to; until then the run's net takes no other job."
+    ]
+
+    assert _recover_stale_busy_schedulers(session) == 0
+
+    with (
+        patch(f"{svc}.fetch_server_status", return_value={"status": "started"}),
+        patch(f"{svc}.extract_current_job_data", return_value=object()),
+        patch(f"{svc}.abort_job") as abort,
+    ):
+        abort_model_training(ctx["model"].id, session)
+
+    abort.assert_called_once_with(ctx["net"].endpoint, "backend-job-id", study=str(ctx["project"].id))
+    session.expire_all()
+    scheduler = session.get(FLScheduler, ctx["scheduler"].id)
+    assert scheduler is not None
+    assert (scheduler.status, scheduler.job_id) == (NetStatus.AVAILABLE, None)
+
+
+def test_the_watchdog_frees_a_held_net_once_its_run_has_ended(session, scheduled_pre_running_job):
+    """The job watchdog asks again to abort a held run while it runs, and frees its net once it has ended."""
+    ctx = scheduled_pre_running_job
+    _prepare_with_a_stop_mid_submit(session, ctx, abort_error=httpx.ReadTimeout("slow"))
+    watchdog = JobWatchdog(strikes=3, prepare_timeout=timedelta(minutes=30))
+    watch = "flip_api.fl_services.watch_jobs"
+
+    with (
+        patch(f"{watch}.list_backend_jobs", return_value=[IJobMetaData(job_id="backend-job-id", status="RUNNING")]),
+        patch(f"{watch}.abort_job") as abort,
+    ):
+        watchdog.tick(session, datetime.utcnow())
+
+    abort.assert_called_once_with(ctx["net"].endpoint, "backend-job-id", str(ctx["project"].id))
+    session.expire_all()
+    scheduler = session.get(FLScheduler, ctx["scheduler"].id)
+    assert scheduler is not None
+    assert scheduler.status == NetStatus.BUSY
+
+    with patch(f"{watch}.list_backend_jobs", return_value=[IJobMetaData(job_id="backend-job-id", status="STOPPED")]):
+        watchdog.tick(session, datetime.utcnow())
+
+    session.expire_all()
+    scheduler = session.get(FLScheduler, ctx["scheduler"].id)
+    assert scheduler is not None
+    assert (scheduler.status, scheduler.job_id) == (NetStatus.AVAILABLE, None)
 
 
 def test_abort_stopped_model_ignores_late_results_upload(session, scheduled_pre_running_job):

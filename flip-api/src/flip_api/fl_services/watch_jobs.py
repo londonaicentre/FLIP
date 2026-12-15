@@ -14,7 +14,8 @@
 
 A job's server-side process reports its own terminal status (RESULTS_UPLOADED, ERROR, ...) to the hub. If that
 process dies first, nothing does: the model stays RUNNING and its net BUSY. This compares every job the hub believes
-is running with its net's FL API and fails the ones the backend has ended or lost.
+is running with its net's FL API and fails the ones the backend has ended or lost. It also stops the runs the hub
+ended but could not abort, whose nets are held for them (#2553).
 """
 
 from collections import defaultdict
@@ -31,7 +32,7 @@ from flip_api.db.models.main_models import FLJob, FLJobTrust, FLNets, FLSchedule
 from flip_api.domain.interfaces.fl import IJobMetaData
 from flip_api.domain.schemas.status import FLJobStatus, JobStatus, ModelStatus, NetStatus
 from flip_api.domain.schemas.types import FLBackend
-from flip_api.fl_services.services.fl_scheduler_service import release_scheduler_for_model
+from flip_api.fl_services.services.fl_scheduler_service import release_held_net, release_scheduler_for_model
 from flip_api.fl_services.services.fl_service import (
     UPLOAD_APP_TIMEOUT_SECONDS,
     abort_job,
@@ -113,6 +114,78 @@ def find_watched_jobs(session: Session) -> list[WatchedJob]:
         )
         for job, net, project_id, trust_count in session.exec(statement).all()
     ]
+
+
+@dataclass(frozen=True)
+class HeldRun:
+    """A run the hub has ended but could not abort: its job is DELETED, and its net is held for it."""
+
+    scheduler_id: UUID
+    job_id: UUID
+    model_id: UUID
+    fl_backend_job_id: str
+    net_endpoint: str
+    study: str | None = None
+
+
+def find_held_runs(session: Session) -> list[HeldRun]:
+    """List the runs whose nets are held for them (``hold_net_for_run``).
+
+    Args:
+        session (Session): The database session.
+
+    Returns:
+        list[HeldRun]: One entry per held run.
+    """
+    statement = (
+        select(FLScheduler.id, FLJob, FLNets.endpoint, Model.project_id)
+        .join(FLJob, col(FLScheduler.job_id) == FLJob.id)
+        .join(FLNets, col(FLNets.id) == FLScheduler.net_id)
+        .outerjoin(Model, col(Model.id) == FLJob.model_id)
+        .where(
+            FLScheduler.status == NetStatus.BUSY,
+            FLJob.status == JobStatus.DELETED,
+            col(FLJob.fl_backend_job_id).is_not(None),
+        )
+    )
+    return [
+        HeldRun(
+            scheduler_id=scheduler_id,
+            job_id=job.id,
+            model_id=job.model_id,
+            fl_backend_job_id=job.fl_backend_job_id,
+            net_endpoint=endpoint,
+            study=str(project_id) if project_id is not None else None,
+        )
+        for scheduler_id, job, endpoint, project_id in session.exec(statement).all()
+        if job.fl_backend_job_id is not None
+    ]
+
+
+def stop_held_run(run: HeldRun, backend_jobs: list[IJobMetaData] | None, session: Session) -> bool:
+    """Ask the FL server again to abort a held run, or free its net once the server no longer runs it.
+
+    Args:
+        run (HeldRun): The run.
+        backend_jobs (list[IJobMetaData] | None): Every job on the run's net, or None if its FL API could not say.
+        session (Session): The database session.
+
+    Returns:
+        bool: True when the net was freed.
+    """
+    if backend_jobs is None:
+        return False
+    if any(j.job_id == run.fl_backend_job_id and j.status in _ALIVE for j in backend_jobs):
+        # Freed on a later tick, once the server lists the run as ended.
+        try:
+            abort_job(run.net_endpoint, run.fl_backend_job_id, run.study)
+        except Exception:
+            logger.exception({"message": "Could not abort a run whose net is held for it", "model": run.model_id})
+        return False
+    freed = release_held_net(run.scheduler_id, run.job_id, session)
+    if freed:
+        logger.info({"message": "Freed the net held for a run that has ended", "model": run.model_id})
+    return freed
 
 
 # A Flower job's prepare limit outlasts the hub's waits for its upload and submit by this much, for bundling the app.
@@ -281,7 +354,7 @@ class JobWatchdog:
         self._looked_dead: dict[UUID, int] = {}
 
     def tick(self, session: Session, now: datetime) -> list[UUID]:
-        """Check every running job once.
+        """Check every running job, and every run whose net is held for it, once.
 
         Args:
             session (Session): The database session.
@@ -291,13 +364,21 @@ class JobWatchdog:
             list[UUID]: The ids of the models this tick set to ERROR.
         """
         jobs = find_watched_jobs(session)
+        held = find_held_runs(session)
         studies: dict[str, set[str]] = defaultdict(set)
-        for job in jobs:
-            if job.fl_backend_job_id is not None:
-                named = studies[job.net_endpoint]
-                if job.study:
-                    named.add(job.study)
+        submitted = [(j.net_endpoint, j.study) for j in jobs if j.fl_backend_job_id is not None]
+        for endpoint, study in submitted + [(run.net_endpoint, run.study) for run in held]:
+            named = studies[endpoint]
+            if study:
+                named.add(study)
         backend_jobs = {endpoint: _list_or_unknown(endpoint, sorted(named)) for endpoint, named in studies.items()}
+
+        for run in held:
+            try:
+                stop_held_run(run, backend_jobs.get(run.net_endpoint), session)
+            except Exception:
+                logger.exception({"message": "Could not stop a run whose net is held for it", "model": run.model_id})
+                session.rollback()
 
         failed: list[UUID] = []
         looked_dead: dict[UUID, int] = {}

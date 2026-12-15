@@ -24,7 +24,7 @@ from flip_api.domain.schemas.status import FLJobStatus
 from flip_api.domain.schemas.types import FLBackend
 from flip_api.fl_services import watch_jobs
 from flip_api.fl_services.services import fl_service
-from flip_api.fl_services.watch_jobs import JobWatchdog, WatchedJob, why_job_is_dead
+from flip_api.fl_services.watch_jobs import HeldRun, JobWatchdog, WatchedJob, why_job_is_dead
 
 NOW = datetime(2026, 10, 14, 12, 0, 0)
 PREPARE_TIMEOUT = timedelta(minutes=30)
@@ -368,3 +368,81 @@ def test_a_job_that_could_not_be_failed_is_retried_on_the_next_tick(watched):
     results = [watchdog.tick(MagicMock(), NOW) for _ in range(4)]
 
     assert results == [[], [], [], [watched["job"].model_id]]
+
+
+# --- runs the hub ended but could not abort, whose nets are held for them (#2553) -----------------
+
+
+@pytest.fixture
+def held():
+    run = HeldRun(
+        scheduler_id=uuid4(),
+        job_id=uuid4(),
+        model_id=uuid4(),
+        fl_backend_job_id="run-9",
+        net_endpoint="http://fl-api-net-1:8000",
+        study="study-c",
+    )
+    with (
+        patch("flip_api.fl_services.watch_jobs.find_watched_jobs", return_value=[]),
+        patch("flip_api.fl_services.watch_jobs.find_held_runs", return_value=[run]),
+        patch("flip_api.fl_services.watch_jobs.list_backend_jobs") as list_jobs,
+        patch("flip_api.fl_services.watch_jobs.abort_job") as abort,
+        patch("flip_api.fl_services.watch_jobs.release_held_net", return_value=True) as release,
+    ):
+        yield MagicMock(run=run, list_jobs=list_jobs, abort=abort, release=release)
+
+
+@pytest.mark.parametrize("status", [FLJobStatus.RUNNING, FLJobStatus.PENDING])
+@pytest.mark.parametrize("abort_error", [None, RuntimeError("FL API down")], ids=["aborted", "abort-fails"])
+def test_a_held_run_the_server_still_runs_is_aborted_again(held, status, abort_error):
+    held.list_jobs.return_value = _listed(status, job_id="run-9")
+    held.abort.side_effect = abort_error
+    session = MagicMock()
+
+    JobWatchdog(strikes=3, prepare_timeout=PREPARE_TIMEOUT).tick(session, NOW)
+
+    held.list_jobs.assert_called_once_with("http://fl-api-net-1:8000", ["study-c"])
+    held.abort.assert_called_once_with("http://fl-api-net-1:8000", "run-9", "study-c")
+    # Freed on a later tick, once the server lists the run as ended.
+    held.release.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "listed",
+    [_listed(FLJobStatus.STOPPED, job_id="run-9"), _listed(FLJobStatus.RUNNING, job_id="another-run"), []],
+    ids=["ended", "not-listed", "nothing-listed"],
+)
+def test_the_net_of_a_held_run_the_server_no_longer_runs_is_freed(held, listed):
+    held.list_jobs.return_value = listed
+    session = MagicMock()
+
+    JobWatchdog(strikes=3, prepare_timeout=PREPARE_TIMEOUT).tick(session, NOW)
+
+    held.abort.assert_not_called()
+    held.release.assert_called_once_with(held.run.scheduler_id, held.run.job_id, session)
+
+
+def test_a_held_run_stays_held_while_its_fl_api_cannot_say(held):
+    held.list_jobs.return_value = None
+
+    JobWatchdog(strikes=3, prepare_timeout=PREPARE_TIMEOUT).tick(MagicMock(), NOW)
+
+    held.abort.assert_not_called()
+    held.release.assert_not_called()
+
+
+def test_a_held_run_that_cannot_be_freed_does_not_stop_the_watchdog(held):
+    job = _job()
+    held.list_jobs.return_value = _listed(FLJobStatus.FAILED)
+    held.release.side_effect = RuntimeError("database hiccup")
+    session = MagicMock()
+
+    with (
+        patch("flip_api.fl_services.watch_jobs.find_watched_jobs", return_value=[job]),
+        patch("flip_api.fl_services.watch_jobs._fail_job", return_value=True),
+    ):
+        failed = JobWatchdog(strikes=1, prepare_timeout=PREPARE_TIMEOUT).tick(session, NOW)
+
+    assert failed == [job.model_id]
+    session.rollback.assert_called_once()

@@ -148,6 +148,7 @@ def test_prepare_and_start_training_failure(fake_session, model_id, fl_job_id):
             side_effect=Exception("bundle failed"),
         ),
         patch("flip_api.fl_services.services.fl_scheduler_service.get_net_by_job_id") as mock_get_net,
+        patch("flip_api.fl_services.services.fl_scheduler_service._stop_submitted_run", return_value=True),
         patch("flip_api.fl_services.services.fl_scheduler_service.remove_job") as mock_remove,
         patch("flip_api.fl_services.services.fl_scheduler_service.add_log") as mock_log,
         patch("flip_api.fl_services.services.fl_scheduler_service.update_model_status") as mock_status,
@@ -177,7 +178,7 @@ def test_prepare_and_start_training_failure(fake_session, model_id, fl_job_id):
         mock_release.assert_called_once_with(model_id, fake_session)
 
 
-def _start_training_raising(error, requeued=True):
+def _start_training_raising(error, requeued=True, run_stopped=True):
     """The patches for a prepare that reaches start_training, which raises ``error``, keyed by what they patch."""
     return {
         "bundle_nvflare_application": patch.object(
@@ -197,6 +198,7 @@ def _start_training_raising(error, requeued=True):
         "remove_job": patch.object(fl_scheduler_service, "remove_job"),
         "add_log": patch.object(fl_scheduler_service, "add_log"),
         "update_model_status": patch.object(fl_scheduler_service, "update_model_status"),
+        "_stop_submitted_run": patch.object(fl_scheduler_service, "_stop_submitted_run", return_value=run_stopped),
     }
 
 
@@ -261,6 +263,7 @@ def test_prepare_and_start_training_fails_the_model_when_the_fl_api_stops_answer
 
 
 def test_prepare_and_start_training_aborted_mid_prepare_returns_false(fake_session, model_id, fl_job_id):
+    fake_session.exec.return_value.one_or_none.return_value = JobStatus.IN_PROGRESS  # passes the first gate
     with (
         patch(
             "flip_api.fl_services.services.fl_scheduler_service.bundle_nvflare_application",
@@ -273,6 +276,7 @@ def test_prepare_and_start_training_aborted_mid_prepare_returns_false(fake_sessi
             "flip_api.fl_services.services.fl_scheduler_service.start_training",
             side_effect=JobAbortedError("aborted"),
         ),
+        patch("flip_api.fl_services.services.fl_scheduler_service._stop_submitted_run", return_value=True) as mock_stop,
         patch("flip_api.fl_services.services.fl_scheduler_service.release_scheduler_for_model") as mock_release,
         patch("flip_api.fl_services.services.fl_scheduler_service.remove_job") as mock_remove,
         patch("flip_api.fl_services.services.fl_scheduler_service.update_model_status") as mock_status,
@@ -291,7 +295,82 @@ def test_prepare_and_start_training_aborted_mid_prepare_returns_false(fake_sessi
     assert started is False
     mock_remove.assert_not_called()
     mock_status.assert_not_called()
+    # A run the submit created is aborted before the net is freed (#2553).
+    mock_stop.assert_called_once_with(model_id, fl_job_id, "endpoint", fake_session)
     mock_release.assert_called_once_with(model_id, fake_session)
+
+
+@pytest.mark.parametrize(
+    "error", [JobAbortedError("aborted"), httpx.ReadTimeout("timed out")], ids=["job-ended", "other-failure"]
+)
+def test_prepare_and_start_training_keeps_the_net_held_for_a_run_it_could_not_abort(
+    fake_session, model_id, fl_job_id, error
+):
+    """#2553: the submit created a run that could not be aborted, so its net is held for it, not released."""
+    fake_session.exec.return_value.one_or_none.return_value = JobStatus.IN_PROGRESS
+    patches = _start_training_raising(error, run_stopped=False)
+    with ExitStack() as stack:
+        mocks = {name: stack.enter_context(p) for name, p in patches.items()}
+        if isinstance(error, JobAbortedError):
+            started = fl_scheduler_service.prepare_and_start_training(
+                model_id=model_id, fl_job_id=fl_job_id, trust_ids=[uuid4()], session=fake_session
+            )
+            assert started is False
+        else:
+            with pytest.raises(httpx.ReadTimeout):
+                fl_scheduler_service.prepare_and_start_training(
+                    model_id=model_id, fl_job_id=fl_job_id, trust_ids=[uuid4()], session=fake_session
+                )
+
+    mocks["_stop_submitted_run"].assert_called_once_with(model_id, fl_job_id, "http://fl-api-net-1:8000", fake_session)
+    mocks["release_scheduler_for_model"].assert_not_called()
+
+
+@pytest.fixture
+def stop_mocks(fake_session, model_id):
+    """A job submitted as run ``backend-1``, in a project whose id is the NVFLARE study."""
+    fake_session.exec.return_value.one_or_none.return_value = "backend-1"
+    fake_session.get.return_value = MagicMock(project_id="project-1")
+    with (
+        patch.object(fl_scheduler_service, "abort_job") as abort,
+        patch.object(fl_scheduler_service, "hold_net_for_run", return_value=True) as hold,
+        patch.object(fl_scheduler_service, "add_log") as add_log,
+    ):
+        yield MagicMock(abort=abort, hold=hold, add_log=add_log)
+
+
+def test_stop_submitted_run_aborts_the_run(fake_session, model_id, fl_job_id, stop_mocks):
+    assert fl_scheduler_service._stop_submitted_run(model_id, fl_job_id, "http://net-1", fake_session) is True
+
+    stop_mocks.abort.assert_called_once_with("http://net-1", "backend-1", study="project-1")
+    stop_mocks.hold.assert_not_called()
+    stop_mocks.add_log.assert_not_called()
+
+
+@pytest.mark.parametrize(("backend_id", "endpoint"), [(None, "http://net-1"), ("backend-1", None)])
+def test_stop_submitted_run_has_nothing_to_abort_without_a_run_or_a_net(
+    fake_session, model_id, fl_job_id, stop_mocks, backend_id, endpoint
+):
+    fake_session.exec.return_value.one_or_none.return_value = backend_id
+
+    assert fl_scheduler_service._stop_submitted_run(model_id, fl_job_id, endpoint, fake_session) is True
+
+    stop_mocks.abort.assert_not_called()
+    stop_mocks.hold.assert_not_called()
+
+
+@pytest.mark.parametrize("log_fails", [False, True], ids=["logged", "log-fails"])
+def test_stop_submitted_run_holds_the_net_when_the_abort_fails(
+    fake_session, model_id, fl_job_id, stop_mocks, log_fails
+):
+    stop_mocks.abort.side_effect = httpx.ReadTimeout("timed out")
+    if log_fails:
+        stop_mocks.add_log.side_effect = RuntimeError("db down")
+
+    assert fl_scheduler_service._stop_submitted_run(model_id, fl_job_id, "http://net-1", fake_session) is False
+
+    stop_mocks.hold.assert_called_once_with(fl_job_id, "http://net-1", fake_session)
+    assert stop_mocks.add_log.call_args.kwargs == {"success": False}
 
 
 def test_prepare_and_start_training_aborted_before_prepare_returns_false(fake_session, model_id, fl_job_id):

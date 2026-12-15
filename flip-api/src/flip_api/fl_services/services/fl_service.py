@@ -518,7 +518,7 @@ def submit_job(
     study: str,
     trusts: list[str],
     fl_backend: FLBackend,
-) -> str:
+) -> None:
     """
     Submits a job to the FL API that is going to kick off training
 
@@ -530,9 +530,6 @@ def submit_job(
         study (str): The model's project id, the NVFLARE study the job runs in.
         trusts (list[str]): The kit slot names of the trusts selected for the run (Flower admits only these).
         fl_backend (FLBackend): The net's backend, which sets the wait and what is sent.
-
-    Returns:
-        str: The backend job id of the run.
 
     Raises:
         ValueError: If the backend job ID is not returned in the response.
@@ -557,7 +554,6 @@ def submit_job(
     if not fl_backend_job_id or not isinstance(fl_backend_job_id, str):
         raise ValueError("No backend job id returned or invalid format")
     add_fl_backend_job_id(fl_job_id, fl_backend_job_id, session)
-    return fl_backend_job_id
 
 
 def _get_fl_status(endpoint: str, subject: str, noun: str) -> Any | None:
@@ -883,8 +879,7 @@ def start_training(
     Raises:
         ValueError: If the backend job ID is not returned in the response.
         JobAbortedError: If the job was aborted, or completed by the watchdog, before or during
-            the upload or the submit. An abort is first requested for a run the submit had already
-            created; if that request fails, the failure is logged on the model.
+            the upload or the submit. A run the submit created is left to the caller to abort.
     """
     from flip_api.fl_services.services import fl_scheduler_service
 
@@ -908,30 +903,13 @@ def start_training(
     _log_applied_gpu_request(model_id, training_details.resources, upload_reply, session)
     _raise_if_job_aborted(fl_job_id, session)
     logger.info(f"Submitting job for training for model {model_id} with FL job ID {fl_job_id}")
-    fl_backend_job_id = submit_job(
+    submit_job(
         fl_job_id, endpoint, model_id, session, study=required_info.project_id, trusts=clients, fl_backend=fl_backend
     )
     # A Stop that landed during the submit request found no backend job id, so it aborted nothing
-    # and released the net (#2553); the watchdog can likewise complete the job meanwhile. The run
-    # exists now, and with the net unpinned only this call knows its endpoint.
-    try:
-        _raise_if_job_aborted(fl_job_id, session)
-    except JobAbortedError:
-        logger.info(f"Job {fl_job_id} for model {model_id} ended while it was submitted; aborting the run.")
-        try:
-            abort_job(endpoint, fl_backend_job_id, study=required_info.project_id)
-        except httpx.HTTPError:
-            from flip_api.model_services.services.model_service import add_log
-
-            logger.exception(f"Could not abort run {fl_backend_job_id} of model {model_id} on {endpoint}")
-            add_log(
-                model_id,
-                "The job ended while it was being submitted, and the FL server did not confirm that it stopped "
-                "the run. It may still be going: contact the platform team.",
-                session,
-                success=False,
-            )
-        raise
+    # and released the net (#2553); the watchdog can likewise complete the job meanwhile.
+    # prepare_and_start_training aborts the run.
+    _raise_if_job_aborted(fl_job_id, session)
 
 
 def bundle_nvflare_application(model_id: UUID, job_type: str = DEFAULT_JOB_TYPE) -> str:
@@ -1573,7 +1551,7 @@ def _run_may_be_live(model_id: UUID, session: Session) -> bool:
     Whether the FL server may still be running the model's newest job.
 
     A COMPLETED job has ended, though a run can outlive it (``reporting_jobs``). A DELETED job has ended too,
-    unless its net is still BUSY with it (an earlier abort request failed on it) or it was completed where a
+    unless its net is still BUSY with it (an abort of its run failed: ``hold_net_for_run``) or it was completed where a
     run can outlive its job (``run_may_outlive_job``).
 
     Args:
@@ -1640,15 +1618,15 @@ def abort_model_training(model_id: UUID, session: Session) -> None:
     Raises:
         ValueError: If the FL server is not running, or if its job list is malformed or shows
             the job more than once. The job is then left as it was. A server that gives no status
-            is not an error for a job whose run has ended (``_run_may_be_live``); a job list that
-            cannot be read always is.
+            is not an error for a job whose run has ended (``_run_may_be_live``); a malformed or
+            ambiguous job list always is.
         DatabaseError: If the dequeue or a scheduler lookup fails at the DB layer — surfaced
             rather than swallowed, so a failed abort is never reported as a success.
         httpx.HTTPStatusError: If an FL API job-list or abort request fails. The error
             is recorded in the model activity feed before it is re-raised. A failed job-list
-            request leaves the job as it was.
-        httpx.RequestError: If the job-list request cannot connect while the run may be live, or
-            the job-list or abort request fails in transit (a read timeout, for one).
+            request leaves the job as it was, and is not raised for a job whose run has ended.
+        httpx.RequestError: If the job-list request fails in transit while the run may be live,
+            or the abort request does.
     """
     logger.debug(f"Checking if model {model_id} is currently running...")
 
@@ -1702,14 +1680,13 @@ def abort_model_training(model_id: UUID, session: Session) -> None:
         if not server_status:
             raise FLServerDownError(f"FL Server not running for {model_id=}. Server status: {server_status}")
         current_job = extract_current_job_data(net_endpoint, fl_backend_job_id, study=study)
-    except httpx.HTTPStatusError as error:
-        record_fl_api_failure(model_id, error, session)
-        raise
-    except (FLServerDownError, httpx.ConnectError, httpx.ConnectTimeout) as error:
-        # Excused, for an ended job only: no server status (the status check turns every HTTP failure
-        # into none) or a job-list request that could not connect. A job-list request that was sent
-        # and failed, or a malformed or ambiguous list, does not say the run ended.
+    except (FLServerDownError, httpx.HTTPError) as error:
+        # Excused, for an ended job only: the FL API gives no server status, or no job list (it cannot
+        # be reached, times out or answers an error status). A job list that is malformed or ambiguous
+        # is not caught here, and raises for any job.
         if _run_may_be_live(model_id, session):
+            if isinstance(error, httpx.HTTPStatusError):
+                record_fl_api_failure(model_id, error, session)
             raise
         # The job has ended and its run with it; the net is free, though still pinned to the job.
         # There is nothing the server could be asked to abort, so not reaching it fails nothing.
