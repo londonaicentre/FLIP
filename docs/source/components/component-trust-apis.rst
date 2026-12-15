@@ -255,7 +255,7 @@ by ``data-access-api`` within 10 days, when it next looks in OMOP (``COHORT_REFR
 ``imaging-api`` keeps the project's imaging to the same list:
 
 - **Downloads** of that patient's studies are refused within a minute.
-- **The cached copy** on the Trust host is removed within 15 minutes.
+- **The cached copy** on the Trust host is removed within a day.
 - **The study in XNAT** is deleted once it has been off the list for 24 hours, and the patient's XNAT subject
   with it when none of their studies is left. The wait is there because a Trust that reloads its OMOP tables
   can give a shorter list for a while, and only a new pull from the PACS brings a deleted study back; OMOP is asked
