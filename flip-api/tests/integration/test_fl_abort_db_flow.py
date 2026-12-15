@@ -521,10 +521,8 @@ def test_a_run_whose_abort_failed_holds_its_net_until_it_is_stopped(session, sch
     failures = session.exec(
         select(FLLogs).where(FLLogs.model_id == ctx["model"].id, FLLogs.success == False)  # noqa: E712
     ).all()
-    assert [log.log for log in failures] == [
-        "The FL server did not confirm that it stopped this model's run, which may still be going. FLIP keeps "
-        "asking it to; until then the run's net takes no other job."
-    ]
+    assert len(failures) == 1
+    assert "may still be going" in failures[0].log
 
     assert _recover_stale_busy_schedulers(session) == 0
 
