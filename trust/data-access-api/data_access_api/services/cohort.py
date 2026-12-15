@@ -1254,21 +1254,19 @@ def get_age_distribution(df: pd.DataFrame) -> dict:
 
     Returns:
         dict: ``{"name": "Age Distribution", "results": [{"value": "<decade>", "count": <int>},
-        ...]}`` where each value is a ten-year age bucket.
+        ...]}`` where each value is a ten-year age bucket, or ``Not recorded``.
     """
     if "person_id" not in df.columns:
         return {"name": "Age Distribution", "results": []}
 
     person_ids = [int(pid) for pid in df["person_id"].unique()]
 
-    # FLIP's own statistics SQL is raw text that never passes through validate_query, so it is
-    # not transpiled either: the one expression OMOP's CDM cannot state portably — completed
-    # years from a birth datetime — comes from the backend. PostgreSQL's ``AGE()`` does not
-    # exist on Snowflake at all, so leaving it hardcoded failed /cohort at runtime there
-    # (FLIP#13). Both forms yield the same integer, so the decade buckets agree across backends.
-    age_distribution_database_query = _omop_sql(f"""
+    # year_of_birth is the birth field the CDM requires; birth_datetime is optional, and a trust may
+    # not have the column. The year alone reads one too high until the birthday, which a ten-year
+    # band can carry. Spelled the same on PostgreSQL and Snowflake (this SQL is not transpiled).
+    age_distribution_database_query = _omop_sql("""
     SELECT
-    FLOOR({get_backend().age_years_sql("p.birth_datetime")} / 10) * 10 AS age_group,
+    FLOOR((EXTRACT(YEAR FROM CURRENT_DATE) - p.year_of_birth) / 10) * 10 AS age_group,
     COUNT(*) AS count
     FROM omop.person p
     WHERE p.person_id IN :person_ids
@@ -1282,7 +1280,12 @@ def get_age_distribution(df: pd.DataFrame) -> dict:
     return {
         "name": "Age Distribution",
         "results": [
-            {"value": f"{int(row['age_group'])}-{int(row['age_group']) + 9}", "count": int(row["count"])}
+            {
+                "value": NOT_RECORDED_LABEL
+                if pd.isna(row["age_group"])
+                else f"{int(row['age_group'])}-{int(row['age_group']) + 9}",
+                "count": int(row["count"]),
+            }
             for _, row in age_distribution.iterrows()
         ],
     }
@@ -1836,10 +1839,14 @@ def get_statistics(df: pd.DataFrame, query_input: CohortQueryInput, threshold: i
 
     if "person_id" in df.columns:
         logger.info("person_id column found in the query results; including age and sex distribution calculations.")
-        age = get_age_distribution(df)
+        # Outside the guards below: a person_id that is not a number is some other column under that
+        # name, and its count must not be answered as a count of people.
+        _cohort_person_ids(df)
+
+        age = _guarded_series("Age Distribution", get_age_distribution, df)
         age["results"] = make_other_category(age["results"], min_count=threshold)
 
-        sex = get_sex_distribution(df)
+        sex = _guarded_series("Sex Distribution", get_sex_distribution, df)
         sex["results"] = make_other_category(sex["results"], min_count=threshold)
 
         ethnicity = _guarded_series(ETHNICITY_SERIES, get_ethnicity_distribution, df)

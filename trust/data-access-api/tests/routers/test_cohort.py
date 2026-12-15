@@ -297,7 +297,7 @@ def test_receive_cohort_query_publishes_only_the_fixed_distributions(mock_get_re
 
     def fixed_lookups(query=None, params=None, **kwargs):
         text = str(query)
-        if "birth_datetime" in text:
+        if "year_of_birth" in text:
             return pd.DataFrame({"age_group": [30.0, 40.0], "count": [18, 12]})
         if "gender_source_value" in text:
             return pd.DataFrame({"sex": ["F", "M"], "count": [16, 14]})
@@ -393,10 +393,10 @@ def test_receive_cohort_query_database_error_text_stays_in_the_database(
     ids=["database", "conversion"],
 )
 @patch("data_access_api.routers.cohort.get_records")
-def test_receive_cohort_query_statistics_failure_is_logged_by_class(
+def test_receive_cohort_query_lookup_failure_is_logged_by_class(
     mock_get_records, one_subject_per_accession, caplog, lookup_error
 ):
-    """A failure while building the distributions is a fixed 500, and its text is not logged."""
+    """A failed lookup leaves its chart empty, and its text is neither returned nor logged."""
     mock_get_records.return_value = pd.DataFrame({"person_id": range(30)})
     one_subject_per_accession.side_effect = lookup_error
 
@@ -407,8 +407,11 @@ def test_receive_cohort_query_statistics_failure_is_logged_by_class(
             headers=AUTH_HEADERS,
         )
 
-    assert response.status_code == 500
-    assert response.json() == {"detail": "Statistics aggregation failed."}
+    assert response.status_code == 200
+    body = response.json()
+    assert body["record_count"] == 30
+    assert [series["results"] for series in body["data"]] == [[]] * 4
+    assert _ROW_MARKER not in response.text
     assert _ROW_MARKER not in caplog.text
     assert type(lookup_error).__name__ in caplog.text
 
