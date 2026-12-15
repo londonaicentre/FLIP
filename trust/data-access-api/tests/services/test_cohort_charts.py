@@ -181,6 +181,8 @@ def test_study_year_buckets_by_year_only(mock_read_sql):
 
     sql = _executed_sql(mock_read_sql)
     assert "EXTRACT(YEAR FROM io.image_occurrence_date)" in sql
+    # One study is one accession, however many series it has (FLIP#2582).
+    assert "COUNT(DISTINCT accession_id)" in sql
     assert "MONTH" not in sql.upper()
     assert [item["value"] for item in result["results"]] == ["2023", "2024"]
 
@@ -210,6 +212,8 @@ def test_studies_per_patient_counts_patients_into_wide_bands(mock_read_sql):
 
     sql = _executed_sql(mock_read_sql)
     assert "GROUP BY io.person_id" in sql
+    # A patient's studies are their accessions, not their series (FLIP#2582).
+    assert "COUNT(DISTINCT io.accession_id)" in sql
     for band in ("'1'", "'2-4'", "'5-9'", "'10+'"):
         assert band in sql
 

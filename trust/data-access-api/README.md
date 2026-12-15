@@ -595,7 +595,7 @@ sends, so adding a chart is a change on both sides.
 There is no series per column of the query's result, and no column name of the result appears in
 the response. A result column can be any expression under any alias, so a count per column is a
 count of whatever the query computed, labelled with text the query chose. The response carries the
-record count and the charts above, nothing else.
+record count, the patient count (`subject_count`) and the charts above, nothing else.
 
 Modality is counted in studies rather than people on purpose: it is a property of an imaging study,
 so one patient contributing a CT and an MR is one row in the age and sex charts and two here. It

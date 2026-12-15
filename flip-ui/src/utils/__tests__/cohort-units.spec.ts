@@ -58,6 +58,15 @@ describe("chartUnit", () => {
         expect(chartUnit("Modality Distribution")).toBe("studies");
     });
 
+    it("counts the per-person charts per patient and the per-study charts per study", () => {
+        for (const name of ["Ethnicity Distribution", "Condition Distribution", "Studies Per Patient Distribution"]) {
+            expect(chartUnit(name)).toBe("patients");
+        }
+        for (const name of ["Body Site Distribution", "Study Year Distribution"]) {
+            expect(chartUnit(name)).toBe("studies");
+        }
+    });
+
     it("has no unit for a chart it does not know", () => {
         expect(chartUnit("Something Else")).toBeUndefined();
     });
