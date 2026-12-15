@@ -73,8 +73,6 @@ READERS = {
     "helm": (
         ("trust/deploy/helm/sync_k8s_kit.py", QUOTED),
         ("trust/deploy/helm/scripts/generate_values.py", QUOTED),
-        # The Secret that carries a Snowflake trust's private key and its passphrase.
-        ("trust/deploy/helm/scripts/snowflake_key_secret.py", QUOTED),
         ("trust/deploy/helm/Makefile", MAKE_USE),
     ),
     "snowflake": (
@@ -147,8 +145,7 @@ NOT_APPLICABLE = {
             "OMOP_VOCAB_DIR FLIP_DATA_ROOT"
         ),
         "derived on SPCS from the trust's object names": (
-            "OMOP_BACKEND SNOWFLAKE_WAREHOUSE SNOWFLAKE_DATABASE SNOWFLAKE_SCHEMA SNOWFLAKE_ROLE "
-            "DATA_ACCESS_API_URL IMAGING_API_URL"
+            "OMOP_BACKEND SNOWFLAKE_WAREHOUSE SNOWFLAKE_DATABASE SNOWFLAKE_ROLE DATA_ACCESS_API_URL IMAGING_API_URL"
         ),
         "container uid; SPCS runs the image's user": "FLIP_UID FLIP_GID",
         "no omop-db container; OMOP is the Snowflake database": (
@@ -156,7 +153,7 @@ NOT_APPLICABLE = {
             "DATA_ACCESS_POSTGRES_PASSWORD OMOP_DB_TAG"
         ),
         "key-pair auth is for off SPCS; the service token carries the identity": (
-            "SNOWFLAKE_USER SNOWFLAKE_PRIVATE_KEY_FILE SNOWFLAKE_PRIVATE_KEY_PASSPHRASE"
+            "SNOWFLAKE_USER SNOWFLAKE_PRIVATE_KEY_FILE"
         ),
         "SPCS injects it into every container": "SNOWFLAKE_ACCOUNT SNOWFLAKE_HOST",
         "no Grafana on SPCS; logs go to the event table": "GRAFANA_ADMIN_PASSWORD",

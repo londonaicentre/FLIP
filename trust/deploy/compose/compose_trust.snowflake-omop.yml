@@ -32,12 +32,11 @@ services:
       SNOWFLAKE_ACCOUNT: ${SNOWFLAKE_ACCOUNT:?OMOP_BACKEND=snowflake needs SNOWFLAKE_ACCOUNT in the kit}
       SNOWFLAKE_WAREHOUSE: ${SNOWFLAKE_WAREHOUSE:?OMOP_BACKEND=snowflake needs SNOWFLAKE_WAREHOUSE in the kit}
       SNOWFLAKE_DATABASE: ${SNOWFLAKE_DATABASE:?OMOP_BACKEND=snowflake needs SNOWFLAKE_DATABASE in the kit}
-      SNOWFLAKE_SCHEMA: ${SNOWFLAKE_SCHEMA:-OMOP}
       SNOWFLAKE_ROLE: ${SNOWFLAKE_ROLE:?OMOP_BACKEND=snowflake needs SNOWFLAKE_ROLE in the kit}
       SNOWFLAKE_USER: ${SNOWFLAKE_USER:?OMOP_BACKEND=snowflake needs SNOWFLAKE_USER in the kit}
-      # The kit names the key's path on the trust host; the service reads the mount below.
+      # The kit names the key's path on the trust host; the service reads the mount below. An
+      # unencrypted PKCS#8 PEM: a passphrase would sit in the same kit, beside the key it protects.
       SNOWFLAKE_PRIVATE_KEY_FILE: /run/secrets/snowflake_key.pem
-      SNOWFLAKE_PRIVATE_KEY_PASSPHRASE: ${SNOWFLAKE_PRIVATE_KEY_PASSPHRASE:-}
     volumes:
       # Long form, so a missing key fails the start (see compose_trust.site-ca.yml). The file must
       # be readable by the uid the service runs as: FLIP_UID, else 1000.

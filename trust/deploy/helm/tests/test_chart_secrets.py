@@ -54,12 +54,6 @@ generate_values = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(generate_values)
 
 
-# Keys a template reads from a Secret that templates/secrets.yaml does not render, with where it comes from.
-OUTSIDE_THE_RELEASE_SECRET = {
-    "passphrase": "the Snowflake key Secret (make snowflake-key-secret); optional, for an encrypted key",
-}
-
-
 def _secret_key_refs(template: Path) -> dict[str, str]:
     """Map each env var name in a template to the Secret key it reads.
 
@@ -117,8 +111,7 @@ def test_every_referenced_secret_key_is_rendered():
     container creation with a missing-key error.
     """
     referenced = _all_referenced_keys()
-    rendered = _rendered_keys() | set(OUTSIDE_THE_RELEASE_SECRET)
-    missing = {key: sorted(users) for key, users in referenced.items() if key not in rendered}
+    missing = {key: sorted(users) for key, users in referenced.items() if key not in _rendered_keys()}
 
     assert missing == {}, f"secretKeyRef keys absent from templates/secrets.yaml: {missing}"
 

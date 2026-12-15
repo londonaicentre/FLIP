@@ -243,7 +243,6 @@
                 "account": { "type": "string" },
                 "warehouse": { "type": "string" },
                 "database": { "type": "string" },
-                "schema": { "type": "string" },
                 "role": { "type": "string" },
                 "user": { "type": "string" },
                 "keySecretName": { "type": "string" }

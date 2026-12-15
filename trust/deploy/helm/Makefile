@@ -197,6 +197,7 @@ endif
 # Where the kit says this trust's OMOP lives. For `snowflake`, every deploy that names the kit installs the service
 # user's private key first (snowflake-key-secret): data-access-api mounts it and cannot start without it.
 KIT_OMOP_BACKEND := $(if $(KIT),$(strip $(shell sed -n 's/^OMOP_BACKEND=//p' '$(KIT_FILE)' 2>/dev/null | tail -1 | tr -d "\"'")))
+KIT_SNOWFLAKE_KEY_FILE := $(if $(KIT),$(strip $(shell sed -n 's/^SNOWFLAKE_PRIVATE_KEY_FILE=//p' '$(KIT_FILE)' 2>/dev/null | tail -1 | tr -d "\"'")))
 
 # Where the FL participant kit lives ON THE NODE, read from the kit file alone (FLIP#2042): fl-kit/ under
 # its FLIP_DATA_ROOT (FLIP#2113), else its FL_KIT_DIR. `make sync-kit` renders the same path as
@@ -349,13 +350,19 @@ kit-secret: ## Put this trust's FL kit in a Secret for flClient.kit.source=secre
 
 # For a trust whose OMOP is in Snowflake: the service user's private key, read from the kit's
 # SNOWFLAKE_PRIVATE_KEY_FILE into a Secret of its own, so it is in no values file and no release record.
-# deploy-release runs it for such a kit. After replacing the key, run it and restart data-access-api
+# A relative path is read from trust/, as Compose reads it. The key must be an unencrypted PKCS#8 PEM,
+# the one form data-access-api opens. deploy-release runs this for such a kit. After replacing the key,
+# run it and restart data-access-api
 # ($(KUBECTL) -n $(NAMESPACE) rollout restart deploy/$(RELEASE_NAME)-flip-trust-data-access-api).
 snowflake-key-secret: ## Put the Snowflake service user's private key in a Secret (a kit with OMOP_BACKEND=snowflake)
 	@[ -n "$(KIT)" ] || { echo "❌ KIT=<CODE> is required: the key is the one its SNOWFLAKE_PRIVATE_KEY_FILE names"; exit 1; }
+	@[ -n "$(KIT_SNOWFLAKE_KEY_FILE)" ] || { echo "❌ $(KIT_FILE) sets no SNOWFLAKE_PRIVATE_KEY_FILE"; exit 1; }
+	@cd '$(REPO_ROOT)/trust' && grep -qs -e '-----BEGIN PRIVATE KEY-----' '$(KIT_SNOWFLAKE_KEY_FILE)' || { \
+		echo "❌ $(KIT_SNOWFLAKE_KEY_FILE) is not an unencrypted PKCS#8 PEM key (or cannot be read)."; \
+		echo "   Convert one with: openssl pkcs8 -topk8 -nocrypt -in <key> -out <file>"; exit 1; }  # pragma: allowlist secret
 	$(ENSURE_NAMESPACE)
-	python3 $(CHART_DIR)/scripts/snowflake_key_secret.py --kit-file $(KIT_FILE) \
-		--name $(RELEASE_NAME)-flip-trust-snowflake-key --namespace $(NAMESPACE) | $(KUBECTL) apply -f -
+	cd '$(REPO_ROOT)/trust' && $(KUBECTL) -n $(NAMESPACE) create secret generic $(RELEASE_NAME)-flip-trust-snowflake-key \
+		--from-file=private-key='$(KIT_SNOWFLAKE_KEY_FILE)' --dry-run=client -o yaml | $(KUBECTL) apply -f -
 
 # A kit downloaded from the FLIP UI (FLIP#2300), in one step: `make -C trust install-kit` creates or
 # updates the kit file and writes the FL files to a private folder here, stage-kit (or, with

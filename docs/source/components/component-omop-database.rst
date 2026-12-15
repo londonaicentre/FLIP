@@ -337,7 +337,6 @@ never written by ``register-trust``:
    SNOWFLAKE_ACCOUNT=<account locator>
    SNOWFLAKE_WAREHOUSE=FLIP_<CODE>_WH
    SNOWFLAKE_DATABASE=FLIP_TRUST_<CODE>
-   SNOWFLAKE_SCHEMA=OMOP                       # default
    SNOWFLAKE_ROLE=FLIP_<CODE>_OMOP_READER
    # Key-pair auth only (off Snowpark Container Services):
    SNOWFLAKE_USER=<service user>
@@ -351,9 +350,11 @@ Authentication is **never** by password, and there is no setting for one. Two mo
 - **Snowpark Container Services OAuth token.** A service running inside SPCS is handed a short-lived token at
   ``/snowflake/session/token`` and connects back to its own account through ``SNOWFLAKE_HOST``. Nothing is
   stored, and the token is re-read on every connect so a rotation is picked up. This is how an SPCS service is
-  meant to authenticate, and it is used automatically whenever the token file is present.
+  meant to authenticate, and it is used whenever ``SNOWFLAKE_PRIVATE_KEY_FILE`` is unset.
 - **Key-pair.** For a Trust node outside Snowflake: a ``TYPE = SERVICE`` Snowflake user, which cannot have a
-  password at all, with the private key mounted into the Data Access API as a read-only file.
+  password at all, with its private key mounted into the Data Access API as a read-only file. The key is an
+  unencrypted PKCS#8 PEM: a passphrase would be stored beside it on the same node, so it would protect nothing.
+  Convert an encrypted key with ``openssl pkcs8 -topk8 -nocrypt -in <key> -out <file>``.
 
 **The read-only role is a prerequisite, and the Trust creates it.** FLIP cannot: the Trust owns its Snowflake
 account. The script to run is shipped at :gh:`trust/data-access-api/sql/snowflake_readonly_grants.sql`; it
@@ -406,8 +407,8 @@ What the Trust's Snowflake administrator provides:
   :gh:`trust/data-access-api/sql/snowflake_readonly_grants.sql` (section 5 creates the user). Make the key pair on
   the node and send only the public half. Give FLIP a small warehouse of its own with a credit limit: the script
   sets a statement timeout on the warehouse, and a warehouse of its own shows what FLIP costs.
-- **A schema named** ``OMOP``. The query validator admits that schema name and no other, whatever
-  ``SNOWFLAKE_SCHEMA`` says. A Trust whose tables are named or keyed differently builds a layer of tables in that
+- **A schema named** ``OMOP``. The query validator admits that schema name and no other, so there is no
+  setting for it. A Trust whose tables are named or keyed differently builds a layer of tables in that
   schema from its own model, which also limits what FLIP can read to what the Trust chose to put there.
 - **A route from the node to the account**: the hosts under *Network* above, and the node's outbound address in
   the account's network policy if it has one.

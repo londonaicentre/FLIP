@@ -76,7 +76,6 @@ def test_data_access_api_gets_the_account_and_the_key_as_a_read_only_file(tmp_pa
     environment = data_access["environment"]
     assert {key: environment[key] for key in ACCOUNT} == ACCOUNT
     assert environment["OMOP_BACKEND"] == "snowflake"
-    assert environment["SNOWFLAKE_SCHEMA"] == "OMOP"
     # The path in the container, not the kit's path on the host.
     assert environment["SNOWFLAKE_PRIVATE_KEY_FILE"] == IN_CONTAINER
     # Exactly this: a `bind.create_host_path` here would let Docker create a directory at a mistyped path.
@@ -86,16 +85,12 @@ def test_data_access_api_gets_the_account_and_the_key_as_a_read_only_file(tmp_pa
 @needs_compose
 @pytest.mark.parametrize("env", ["prod", "development"])
 def test_only_data_access_api_is_handed_the_account(tmp_path, env):
-    services = _services(tmp_path, env, SNOWFLAKE_KIT + "SNOWFLAKE_PRIVATE_KEY_PASSPHRASE=open-sesame\n")
+    services = _services(tmp_path, env, SNOWFLAKE_KIT)
     holders = {
         name for name, svc in services.items() if any("SNOWFLAKE" in key for key in svc.get("environment") or {})
     }
     assert holders == {"data-access-api"}
-    environment = services["data-access-api"]["environment"]
-    assert environment["SNOWFLAKE_PRIVATE_KEY_PASSPHRASE"] == "open-sesame"  # pragma: allowlist secret
-    assert not [
-        name for name, svc in services.items() if name != "data-access-api" and "open-sesame" in json.dumps(svc)
-    ]
+    assert not [name for name, svc in services.items() if name != "data-access-api" and KEY in json.dumps(svc)]
 
 
 @needs_compose

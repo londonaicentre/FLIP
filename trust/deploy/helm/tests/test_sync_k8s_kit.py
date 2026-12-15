@@ -700,7 +700,6 @@ _SNOWFLAKE_KIT = {
     "SNOWFLAKE_ROLE": "FLIP_OMOP_READER",
     "SNOWFLAKE_USER": "FLIP_DATA_ACCESS_USER",
     "SNOWFLAKE_PRIVATE_KEY_FILE": "/etc/flip/snowflake.p8",
-    "SNOWFLAKE_PRIVATE_KEY_PASSPHRASE": "open sesame",  # pragma: allowlist secret
 }
 
 
@@ -711,7 +710,7 @@ def test_render_override_leaves_a_postgres_trust_on_the_chart_default(backend):
 
 
 def test_render_override_carries_a_snowflake_omop_and_never_its_key():
-    """FLIP#2355: the account settings travel in the override; the key and its passphrase only in the Secret."""
+    """FLIP#2355: the account settings travel in the override; the key only in its Secret."""
     out = sync_k8s_kit.render_override({**_SNOWFLAKE_KIT, "COHORT_QUERY_THRESHOLD": "25"}, "Trust_K8s", "eu-west-2")
     assert yaml.safe_load(out)["dataAccessApi"] == {
         "cohortQueryThreshold": 25,
@@ -727,12 +726,6 @@ def test_render_override_carries_a_snowflake_omop_and_never_its_key():
         },
     }
     assert "snowflake.p8" not in out
-    assert "open sesame" not in out
-
-
-def test_render_override_passes_on_a_schema_the_kit_names():
-    out = sync_k8s_kit.render_override({**_SNOWFLAKE_KIT, "SNOWFLAKE_SCHEMA": "OMOP"}, "Trust_K8s", "eu-west-2")
-    assert yaml.safe_load(out)["dataAccessApi"]["omop"]["snowflake"]["schema"] == "OMOP"
 
 
 @pytest.mark.parametrize("missing", ["SNOWFLAKE_ACCOUNT", "SNOWFLAKE_USER", "SNOWFLAKE_PRIVATE_KEY_FILE"])

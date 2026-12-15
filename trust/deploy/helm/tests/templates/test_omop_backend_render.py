@@ -86,7 +86,6 @@ def test_a_snowflake_trust_gets_its_account_and_no_postgres_settings():
         "SNOWFLAKE_ACCOUNT": "ORG-ACCT.privatelink",
         "SNOWFLAKE_WAREHOUSE": "FLIP_WH",
         "SNOWFLAKE_DATABASE": "FLIP_DB",
-        "SNOWFLAKE_SCHEMA": "OMOP",
         "SNOWFLAKE_ROLE": "FLIP_OMOP_READER",
         "SNOWFLAKE_USER": "FLIP_DATA_ACCESS_USER",
         "SNOWFLAKE_PRIVATE_KEY_FILE": "/run/secrets/snowflake/private-key",
@@ -106,19 +105,13 @@ def test_the_private_key_is_a_read_only_file_from_its_own_secret():
     }
     (mount,) = [m for m in pod["containers"][0]["volumeMounts"] if m["name"] == "snowflake-key"]
     assert mount == {"name": "snowflake-key", "mountPath": "/run/secrets/snowflake", "readOnly": True}
-    # An unencrypted key has no passphrase entry, so the reference must not block the pod.
-    assert env["SNOWFLAKE_PRIVATE_KEY_PASSPHRASE"]["valueFrom"]["secretKeyRef"] == {
-        "name": "trust-release-flip-trust-snowflake-key",
-        "key": "passphrase",
-        "optional": True,
-    }
+    assert "SNOWFLAKE_PRIVATE_KEY_PASSPHRASE" not in env
 
 
 def test_a_site_can_name_its_own_key_secret():
     pod, env = _data_access(_docs(*SNOWFLAKE, "dataAccessApi.omop.snowflake.keySecretName=site-key"))
     (volume,) = [v for v in pod["volumes"] if v["name"] == "snowflake-key"]
     assert volume["secret"]["secretName"] == "site-key"  # pragma: allowlist secret
-    assert env["SNOWFLAKE_PRIVATE_KEY_PASSPHRASE"]["valueFrom"]["secretKeyRef"]["name"] == "site-key"
 
 
 def test_trust_api_asks_data_access_api_whether_a_snowflake_omop_is_up():
