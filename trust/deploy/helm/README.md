@@ -596,6 +596,8 @@ kit's `SNOWFLAKE_*` lines:
 | `dataAccessApi.omop.backend` | `postgres` | `snowflake`: cohort queries run in the site's own Snowflake account |
 | `dataAccessApi.omop.snowflake.account`, `.warehouse`, `.database`, `.role`, `.user` | `""` | Required on that backend; the render fails naming the one that is empty |
 | `dataAccessApi.omop.snowflake.schema` | `OMOP` | The schema the OMOP views are in (kit: `SNOWFLAKE_SCHEMA`). Cohort SQL calls it `omop` either way |
+| `dataAccessApi.omop.snowflake.auth` | `key-pair` | `pat`: sign in with a programmatic access token. `sync-kit` sets it when the kit names `SNOWFLAKE_PAT_FILE` |
+| `dataAccessApi.omop.snowflake.patSecretName` | `<release>-flip-trust-snowflake-pat` | With `auth: pat`, the Secret holding the token under `token` |
 | `dataAccessApi.omop.snowflake.keySecretName` | `<release>-flip-trust-snowflake-key` | Secret holding the unencrypted PKCS#8 PEM key under `private-key` |
 
 On that backend the chart renders no `omop-db` (StatefulSet, Service or `omopDb.external` alias), no
@@ -607,6 +609,10 @@ The private key is not a chart value. `make deploy` and `make deploy-release` ru
 names on this machine and applies it as the Secret above; data-access-api mounts it read-only at
 `/run/secrets/snowflake/private-key`. Run the target alone after rotating the key, then restart
 data-access-api. A site that keeps its own Secret names it in `keySecretName`.
+
+A kit that names `SNOWFLAKE_PAT_FILE` instead goes through `make snowflake-pat-secret KIT=<CODE>` the same way, and
+the token is mounted at `/run/secrets/snowflake/token`. After renewing the token, run the target alone; no restart is
+needed.
 
 ### OMOP core vocabulary
 

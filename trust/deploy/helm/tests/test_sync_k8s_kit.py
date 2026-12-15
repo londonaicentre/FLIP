@@ -758,6 +758,19 @@ def test_render_override_refuses_a_snowflake_kit_with_a_line_unset(missing):
         sync_k8s_kit.render_override(kit, "Trust_K8s", "eu-west-2")
 
 
+def test_render_override_says_a_token_signs_in_and_never_carries_its_path():
+    """FLIP#2599: a kit with an access token in place of the key."""
+    kit = {key: value for key, value in _SNOWFLAKE_KIT.items() if key != "SNOWFLAKE_PRIVATE_KEY_FILE"}
+    out = sync_k8s_kit.render_override({**kit, "SNOWFLAKE_PAT_FILE": "/etc/flip/pat"}, "Trust_K8s", "eu-west-2")
+    assert yaml.safe_load(out)["dataAccessApi"]["omop"]["snowflake"]["auth"] == "pat"
+    assert "/etc/flip/pat" not in out
+
+
+def test_render_override_refuses_a_key_and_a_token_together():
+    with pytest.raises(ValueError, match="not both"):
+        sync_k8s_kit.render_override({**_SNOWFLAKE_KIT, "SNOWFLAKE_PAT_FILE": "/etc/flip/pat"}, "T", "eu-west-2")
+
+
 def test_render_override_refuses_a_placeholder_account():
     with pytest.raises(ValueError, match="needs SNOWFLAKE_ACCOUNT"):
         sync_k8s_kit.render_override({**_SNOWFLAKE_KIT, "SNOWFLAKE_ACCOUNT": "<account locator>"}, "T", "eu-west-2")

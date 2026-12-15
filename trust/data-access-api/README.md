@@ -72,8 +72,9 @@ Key environment variables. Most come from the trust kit file — template at [`.
 | `SNOWFLAKE_DATABASE` | Database holding the OMOP schema (`FLIP_TRUST_<CODE>`) |
 | `SNOWFLAKE_SCHEMA` | Schema holding the OMOP views (default `OMOP`). Cohort SQL calls it `omop` whatever it is |
 | `SNOWFLAKE_ROLE` | Read-only role to run as (`FLIP_<CODE>_OMOP_READER`) |
-| `SNOWFLAKE_USER` | Service user for key-pair auth; unset on SPCS, where the token carries the identity |
-| `SNOWFLAKE_PRIVATE_KEY_FILE` | Unencrypted PKCS#8 PEM private key for key-pair auth, as a path in the container; when set, the service signs in with it, otherwise with the SPCS token. In a kit file it is the key's path on the trust host (Compose) or on the machine that runs the deploy (Helm), and the deployment mounts it. Unset on SPCS |
+| `SNOWFLAKE_USER` | Service user the key or access token belongs to; unset on SPCS, where the token carries the identity |
+| `SNOWFLAKE_PRIVATE_KEY_FILE` | Unencrypted PKCS#8 PEM private key for key-pair auth, as a path in the container; when set, the service signs in with it. With neither this nor `SNOWFLAKE_PAT_FILE` it uses the SPCS token. In a kit file it is the key's path on the trust host (Compose) or on the machine that runs the deploy (Helm), and the deployment mounts it. Unset on SPCS |
+| `SNOWFLAKE_PAT_FILE` | File holding a programmatic access token for `SNOWFLAKE_USER`, used in place of the key and handled the same way; setting both is refused. Unset on SPCS |
 | `SNOWFLAKE_TOKEN_FILE` | SPCS OAuth token path (default `/snowflake/session/token`) |
 | `AES_KEY_BASE64` | AES-256 key shared with the hub, used to open the AES-256-GCM-enveloped project identifiers the FL client forwards (FLIP#1179). Must be byte-identical to the hub's and to trust-api's; a mismatch fails closed |
 | `TRUST_INTERNAL_SERVICE_KEY_HEADER` | Header name for trust-internal service auth (default `X-Trust-Internal-Service-Key`) |
@@ -178,11 +179,13 @@ What is backend-specific:
   `validate_query`, and PostgreSQL's `AGE()` does not exist on Snowflake. The expression comes from the
   backend and both forms return the same integer, so the decade buckets agree.
 
-**Authentication: never a password.** There is no password setting. Two modes, resolved at connect time:
+**Authentication: never a password.** There is no password setting. Three modes, resolved at connect time:
 
 1. **SPCS OAuth token** — a service on Snowpark Container Services reads `/snowflake/session/token` and
    connects back through `SNOWFLAKE_HOST`. Re-read on every connect, so a rotated token is picked up.
 2. **Key-pair** — off SPCS, as `SNOWFLAKE_USER` with the PEM key at `SNOWFLAKE_PRIVATE_KEY_FILE`.
+3. **Programmatic access token** — off SPCS, as `SNOWFLAKE_USER` with the token at `SNOWFLAKE_PAT_FILE`, for a
+   site that issues no key pairs. Re-read on every connect, so a renewed token is picked up.
 
 **Read-only role (prerequisite).** `sql/snowflake_readonly_grants.sql` is run by the **trust's own
 Snowflake admin** before onboarding: `SELECT` on the OMOP schema only, no write or DDL, and a statement

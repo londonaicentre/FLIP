@@ -140,6 +140,10 @@ GRANT SELECT ON FUTURE VIEWS IN SCHEMA IDENTIFIER($omop_schema) TO ROLE IDENTIFI
 --   COMMENT = 'FLIP data-access-api, key-pair auth, read-only OMOP';
 -- GRANT ROLE FLIP_GSTT_OMOP_READER TO USER FLIP_GSTT_DATA_ACCESS_USER;
 --
+-- A site that issues no key pairs leaves RSA_PUBLIC_KEY out and gives the user a programmatic access
+-- token for this role instead, which needs the network policy below: see "Signing in with a programmatic
+-- access token" in docs/source/components/component-omop-database.rst.
+--
 -- Admit the user from the trust node's outbound address only, so a stolen key is no use
 -- anywhere else. A policy on a user takes precedence over the account's.
 --

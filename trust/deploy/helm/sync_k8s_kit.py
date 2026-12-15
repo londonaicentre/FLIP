@@ -686,8 +686,8 @@ def align_values_secrets(path: Path, entries: dict[str, str]) -> list[str]:
     return aligned
 
 
-# Kit line -> key under dataAccessApi.omop.snowflake, for a trust whose OMOP is in Snowflake. The private key
-# is not here: it travels as a Secret of its own (`make snowflake-key-secret`).
+# Kit line -> key under dataAccessApi.omop.snowflake, for a trust whose OMOP is in Snowflake. The credential
+# is not here: it travels as a Secret of its own (`make snowflake-key-secret` or `snowflake-pat-secret`).
 SNOWFLAKE_OMOP_VALUES = (
     ("SNOWFLAKE_ACCOUNT", "account"),
     ("SNOWFLAKE_WAREHOUSE", "warehouse"),
@@ -702,7 +702,7 @@ def omop_values(kit: dict[str, str]) -> list[str]:
 
     Raises:
         ValueError: ``OMOP_BACKEND`` is neither ``postgres`` nor ``snowflake``, or it is ``snowflake`` and a
-            line the service needs is unset or still a placeholder.
+            line the service needs is unset or still a placeholder, or it names two credentials.
     """
     backend = kit.get("OMOP_BACKEND", "").strip() or "postgres"
     if backend == "postgres":
@@ -710,12 +710,18 @@ def omop_values(kit: dict[str, str]) -> list[str]:
     if backend != "snowflake":
         raise ValueError(f"OMOP_BACKEND must be postgres or snowflake, not {backend!r}")
     missing = [key for key, _ in SNOWFLAKE_OMOP_VALUES if _is_placeholder(kit.get(key, ""))]
-    if _is_placeholder(kit.get("SNOWFLAKE_PRIVATE_KEY_FILE", "")):
-        missing.append("SNOWFLAKE_PRIVATE_KEY_FILE")
+    has_key = not _is_placeholder(kit.get("SNOWFLAKE_PRIVATE_KEY_FILE", ""))
+    has_pat = not _is_placeholder(kit.get("SNOWFLAKE_PAT_FILE", ""))
+    if has_key and has_pat:
+        raise ValueError("set SNOWFLAKE_PRIVATE_KEY_FILE or SNOWFLAKE_PAT_FILE, not both")
+    if not (has_key or has_pat):
+        missing.append("SNOWFLAKE_PRIVATE_KEY_FILE or SNOWFLAKE_PAT_FILE")
     if missing:
         raise ValueError(f"OMOP_BACKEND=snowflake needs {', '.join(missing)}")
     lines = ["  omop:", "    backend: snowflake", "    snowflake:"]
     lines += [f"      {value_key}: {yaml_quote(kit[key].strip())}" for key, value_key in SNOWFLAKE_OMOP_VALUES]
+    if has_pat:
+        lines.append("      auth: pat")
     # Optional: the chart's default, OMOP, stands when the kit leaves it out.
     schema = kit.get("SNOWFLAKE_SCHEMA", "").strip()
     if not _is_placeholder(schema):

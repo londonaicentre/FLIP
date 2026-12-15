@@ -156,8 +156,8 @@ NOT_APPLICABLE = {
             "OMOP_POSTGRES_USER OMOP_POSTGRES_PASSWORD OMOP_POSTGRES_DB DATA_ACCESS_POSTGRES_USER "
             "DATA_ACCESS_POSTGRES_PASSWORD OMOP_DB_TAG"
         ),
-        "key-pair auth is for off SPCS; the service token carries the identity": (
-            "SNOWFLAKE_USER SNOWFLAKE_PRIVATE_KEY_FILE"
+        "a service user's credential is for off SPCS; the service token carries the identity": (
+            "SNOWFLAKE_USER SNOWFLAKE_PRIVATE_KEY_FILE SNOWFLAKE_PAT_FILE"
         ),
         "SPCS injects it into every container": "SNOWFLAKE_ACCOUNT SNOWFLAKE_HOST",
         "no Grafana on SPCS; logs go to the event table": "GRAFANA_ADMIN_PASSWORD",

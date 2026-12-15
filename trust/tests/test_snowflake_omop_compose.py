@@ -30,7 +30,8 @@ from make_dry_run import KIT, dry_run, run_target  # noqa: E402
 
 OVERLAY = "compose_trust.snowflake-omop.yml"
 KEY = "/etc/flip/snowflake_key.p8"
-IN_CONTAINER = "/run/secrets/snowflake_key.pem"
+PAT = "/etc/flip/snowflake_pat"
+IN_CONTAINER = "/run/secrets/snowflake_credential"
 ACCOUNT = {
     "SNOWFLAKE_ACCOUNT": "ORG-ACCT.privatelink",
     "SNOWFLAKE_WAREHOUSE": "FLIP_WH",
@@ -44,6 +45,7 @@ SNOWFLAKE_KIT = (
     + "".join(f"{key}={value}\n" for key, value in ACCOUNT.items())
     + f"SNOWFLAKE_PRIVATE_KEY_FILE={KEY}\n"
 )
+PAT_KIT = SNOWFLAKE_KIT.replace(f"SNOWFLAKE_PRIVATE_KEY_FILE={KEY}", f"SNOWFLAKE_PAT_FILE={PAT}")
 
 needs_compose = pytest.mark.skipif(not shutil.which("docker"), reason="Docker Compose CLI is needed (no daemon)")
 needs_make = pytest.mark.skipif(not shutil.which("make"), reason="make is not installed")
@@ -79,8 +81,27 @@ def test_data_access_api_gets_the_account_and_the_key_as_a_read_only_file(tmp_pa
     assert environment["SNOWFLAKE_SCHEMA"] == "OMOP"
     # The path in the container, not the kit's path on the host.
     assert environment["SNOWFLAKE_PRIVATE_KEY_FILE"] == IN_CONTAINER
+    assert environment["SNOWFLAKE_PAT_FILE"] == ""
     # Exactly this: a `bind.create_host_path` here would let Docker create a directory at a mistyped path.
     assert {"type": "bind", "source": KEY, "target": IN_CONTAINER, "read_only": True} in data_access["volumes"]
+
+
+@needs_compose
+@pytest.mark.parametrize("env", ["prod", "development"])
+def test_an_access_token_is_mounted_in_place_of_the_key(tmp_path, env):
+    services = _services(tmp_path, env, PAT_KIT)
+    data_access = services["data-access-api"]
+    assert data_access["environment"]["SNOWFLAKE_PAT_FILE"] == IN_CONTAINER
+    assert data_access["environment"]["SNOWFLAKE_PRIVATE_KEY_FILE"] == ""
+    assert {"type": "bind", "source": PAT, "target": IN_CONTAINER, "read_only": True} in data_access["volumes"]
+    assert not [name for name, svc in services.items() if name != "data-access-api" and PAT in json.dumps(svc)]
+
+
+@needs_make
+def test_a_key_and_a_token_together_are_refused_before_anything_runs():
+    result = run_target("up-trust", kit=SNOWFLAKE_KIT + f"SNOWFLAKE_PAT_FILE={PAT}\n", dry=True)
+    assert result.returncode != 0
+    assert "SNOWFLAKE_PRIVATE_KEY_FILE or SNOWFLAKE_PAT_FILE, not both" in result.stderr
 
 
 @needs_compose

@@ -92,7 +92,7 @@ spec:
           env:
             {{- if eq (include "flip-trust.omopBackend" .) "snowflake" }}
             {{- $sf := .Values.dataAccessApi.omop.snowflake }}
-            # OMOP in the trust's own Snowflake account, as a key-pair service user. In the pod
+            # OMOP in the trust's own Snowflake account, as a service user. In the pod
             # template rather than the ConfigMap so a changed value rolls the pod.
             - name: OMOP_BACKEND
               value: "snowflake"
@@ -108,8 +108,13 @@ spec:
               value: {{ required "dataAccessApi.omop.snowflake.role is required when dataAccessApi.omop.backend is snowflake" $sf.role | quote }}
             - name: SNOWFLAKE_USER
               value: {{ required "dataAccessApi.omop.snowflake.user is required when dataAccessApi.omop.backend is snowflake" $sf.user | quote }}
+            {{- if eq $sf.auth "pat" }}
+            - name: SNOWFLAKE_PAT_FILE
+              value: /run/secrets/snowflake/token
+            {{- else }}
             - name: SNOWFLAKE_PRIVATE_KEY_FILE
               value: /run/secrets/snowflake/private-key
+            {{- end }}
             {{- else }}
             - name: POSTGRES_PASSWORD
               valueFrom:
@@ -151,7 +156,7 @@ spec:
           {{- if or .Values.dataAccessApi.snapshots.enabled .Values.governance.document $snowflake }}
           volumeMounts:
             {{- if $snowflake }}
-            - name: snowflake-key
+            - name: snowflake-credential
               mountPath: /run/secrets/snowflake
               readOnly: true
             {{- end }}
@@ -188,12 +193,19 @@ spec:
       {{- if or .Values.dataAccessApi.snapshots.enabled .Values.governance.document $snowflake }}
       volumes:
         {{- if $snowflake }}
-        - name: snowflake-key
+        - name: snowflake-credential
           secret:
+            {{- if eq .Values.dataAccessApi.omop.snowflake.auth "pat" }}
+            secretName: {{ include "flip-trust.snowflakePatSecret" . }}
+            items:
+              - key: token
+                path: token
+            {{- else }}
             secretName: {{ include "flip-trust.snowflakeKeySecret" . }}
             items:
               - key: private-key
                 path: private-key
+            {{- end }}
         {{- end }}
         {{- if .Values.dataAccessApi.snapshots.enabled }}
         - name: cohort-snapshots

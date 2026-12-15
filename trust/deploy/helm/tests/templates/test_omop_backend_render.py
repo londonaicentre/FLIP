@@ -75,7 +75,7 @@ def test_the_default_release_reads_its_own_omop_db():
     assert {d["kind"] for d in _component(docs, "omop-db")} >= {"StatefulSet", "Service"}
     assert "POSTGRES_PASSWORD" in env
     assert not [name for name in env if name.startswith("SNOWFLAKE_") or name == "OMOP_BACKEND"]
-    assert "snowflake-key" not in [v["name"] for v in pod.get("volumes", [])]
+    assert "snowflake-credential" not in [v["name"] for v in pod.get("volumes", [])]
     assert _trust_api_config(docs)["OMOP_BACKEND"] == "postgres"
 
 
@@ -133,14 +133,41 @@ def test_an_external_postgres_omop_is_dialled_on_its_own_port_and_schema():
 
 def test_the_private_key_is_a_read_only_file_from_its_own_secret():
     pod, env = _data_access(_docs(*SNOWFLAKE))
-    (volume,) = [v for v in pod["volumes"] if v["name"] == "snowflake-key"]
+    (volume,) = [v for v in pod["volumes"] if v["name"] == "snowflake-credential"]
     assert volume["secret"] == {
         "secretName": "trust-release-flip-trust-snowflake-key",  # pragma: allowlist secret
         "items": [{"key": "private-key", "path": "private-key"}],
     }
-    (mount,) = [m for m in pod["containers"][0]["volumeMounts"] if m["name"] == "snowflake-key"]
-    assert mount == {"name": "snowflake-key", "mountPath": "/run/secrets/snowflake", "readOnly": True}
+    (mount,) = [m for m in pod["containers"][0]["volumeMounts"] if m["name"] == "snowflake-credential"]
+    assert mount == {"name": "snowflake-credential", "mountPath": "/run/secrets/snowflake", "readOnly": True}
     assert "SNOWFLAKE_PRIVATE_KEY_PASSPHRASE" not in env
+
+
+def test_an_access_token_is_mounted_in_place_of_the_key():
+    pod, env = _data_access(_docs(*SNOWFLAKE, "dataAccessApi.omop.snowflake.auth=pat"))
+    (volume,) = [v for v in pod["volumes"] if v["name"] == "snowflake-credential"]
+    assert volume["secret"] == {
+        "secretName": "trust-release-flip-trust-snowflake-pat",  # pragma: allowlist secret
+        "items": [{"key": "token", "path": "token"}],
+    }
+    # A subPath mount would never see a renewed token.
+    (mount,) = [m for m in pod["containers"][0]["volumeMounts"] if m["name"] == "snowflake-credential"]
+    assert mount == {"name": "snowflake-credential", "mountPath": "/run/secrets/snowflake", "readOnly": True}
+    assert env["SNOWFLAKE_PAT_FILE"]["value"] == "/run/secrets/snowflake/token"
+    assert "SNOWFLAKE_PRIVATE_KEY_FILE" not in env
+
+
+def test_a_site_can_name_its_own_token_secret():
+    sets = ("dataAccessApi.omop.snowflake.auth=pat", "dataAccessApi.omop.snowflake.patSecretName=site-pat")
+    pod, _ = _data_access(_docs(*SNOWFLAKE, *sets))
+    (volume,) = [v for v in pod["volumes"] if v["name"] == "snowflake-credential"]
+    assert volume["secret"]["secretName"] == "site-pat"  # pragma: allowlist secret
+
+
+def test_an_unknown_sign_in_is_refused():
+    result = _helm(*SNOWFLAKE, "dataAccessApi.omop.snowflake.auth=password")
+    assert result.returncode != 0
+    assert "snowflake/auth" in result.stderr
 
 
 def test_a_changed_data_access_config_rolls_the_pod():
@@ -159,7 +186,7 @@ def test_a_changed_data_access_config_rolls_the_pod():
 
 def test_a_site_can_name_its_own_key_secret():
     pod, env = _data_access(_docs(*SNOWFLAKE, "dataAccessApi.omop.snowflake.keySecretName=site-key"))
-    (volume,) = [v for v in pod["volumes"] if v["name"] == "snowflake-key"]
+    (volume,) = [v for v in pod["volumes"] if v["name"] == "snowflake-credential"]
     assert volume["secret"]["secretName"] == "site-key"  # pragma: allowlist secret
 
 
