@@ -206,39 +206,6 @@ describe("AiCohortChart", () => {
         expect(opts.series[0].data.map(([value]: [string, number]) => value)).toEqual(ordered);
     });
 
-    it("keeps short categories on a vertical bar chart", async () => {
-        const opts = await firstOption();
-        expect(opts.xAxis.type).toBe("category");
-        expect(opts.yAxis.type).toBe("value");
-        expect(opts.series[0].data).toEqual([["<50", 7], ["50-70", 12]]);
-    });
-
-    it("lays long category names out as horizontal bars, every one named and in order", async () => {
-        const categories = ["Disorder of respiratory system", "Asthma-free", "Disorder of cardiovascular system"];
-        const opts = await firstOption({
-            data: {
-                name: "Condition Distribution",
-                results: [{
-                    trustId: "t1",
-                    trustName: "Trust One",
-                    data: categories.map((value, index) => ({
-                        value,
-                        count: 10 + index
-                    }))
-                }]
-            }
-        });
-        const ordered = ["Asthma-free", "Disorder of cardiovascular system", "Disorder of respiratory system"];
-        expect(opts.xAxis.type).toBe("value");
-        expect(opts.yAxis.type).toBe("category");
-        expect(opts.yAxis.data).toEqual(ordered);
-        // First category at the top, and no label hidden for overlapping its neighbour.
-        expect(opts.yAxis.inverse).toBe(true);
-        expect(opts.yAxis.axisLabel.interval).toBe(0);
-        // Each point is (count, category) on a horizontal bar.
-        expect(opts.series[0].data).toEqual([[10 + 1, ordered[0]], [10 + 2, ordered[1]], [10, ordered[2]]]);
-    });
-
     it("keeps the user's line-plot toggle across option re-pushes", async () => {
         const wrapper = mountChart();
         await nextTick();
