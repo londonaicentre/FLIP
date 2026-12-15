@@ -19,11 +19,16 @@ published tables. This directory is the record of how they were produced, for wh
 next version.
 
 The scripts are the ones the published cohort (data version `20261211`) was made with, with the
-machine's paths turned into two variables. The export and the reconciliation were run again from
-this directory against the converted database and reproduce the published files byte for byte; the
-generation and the conversion were not run again from here. One change since: `00_generate.sh` now
-runs Synthea on a single thread (FLIP#2590). The published run used one thread per core, and a
-multi-threaded run is not repeatable: it gives slightly different totals each time.
+machine's paths turned into two variables, plus one flag: `00_generate.sh` now pins the end of the
+simulation with `-e 20261211` (FLIP#2590). The published run had no `-e`, so Synthea simulated up to
+the moment it started, on 11 December; an unpinned rerun four days later came out with 8 more
+persons. Rerun from this directory with the date pinned, the generation and the conversion
+reproduce the published `person`, `death`, `location` and `observation` byte for byte (`person`
+without its `race_concept_id` column, added at `20261215`). `visit_occurrence`,
+`condition_occurrence` and `measurement` differ in 300 of 4.3 million rows, all dated from 28
+November on, because the published run also simulated part of 11 December. Two pinned runs on Synthea's
+default thread pool write the same rows in a different order; only allergy reactions and payer
+totals differ, and the export reads neither.
 
 ## What it takes
 
