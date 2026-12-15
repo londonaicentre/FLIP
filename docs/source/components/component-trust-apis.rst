@@ -371,9 +371,8 @@ opt-out works per patient, so it acts on membership.
 **The saved rows are patient data on the Trust's node.** They hold only the columns the approved query returns, only
 the Data Access API's own user can read the file, and it is deleted when it is 10 days old, whether or not the project
 still exists on the hub. FLIP does not encrypt it, because the key would be on the same node: keep
-``COHORT_SNAPSHOT_STORAGE_DIR`` on an encrypted disk. A Trust that wants no copy sets ``COHORT_REFRESH_DAYS=0``, and
-every training read then queries OMOP: twice a round on Flower, once a job on NVIDIA FLARE. To make a removal from OMOP
-take effect at once, delete the project's ``rows.json`` and ``imaging.json`` in that directory.
+``COHORT_SNAPSHOT_STORAGE_DIR`` on an encrypted disk. A Trust can shorten the interval, to 1 day at least. To make a
+removal from OMOP take effect at once, delete the project's ``rows.json`` and ``imaging.json`` in that directory.
 
 Query cache
 ===========

@@ -339,7 +339,7 @@ def _save_copy(
     project_id: str, snapshot: Snapshot, df: pd.DataFrame, subject_count: int, minimum_cohort_size: int
 ) -> dict[str, list[Any]]:
     """Save a cohort just read from OMOP, its imaging accessions first, and return its rows as they are served."""
-    if snapshot.accession_ids and get_settings().COHORT_REFRESH_DAYS:
+    if snapshot.accession_ids:
         _imaging_from_omop(project_id, snapshot, minimum_cohort_size)
     columns = df.to_dict(orient="list")
     save_rows(project_id, columns, subject_count)

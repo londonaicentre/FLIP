@@ -95,8 +95,8 @@ class Settings(BaseSettings):
 
     # How old a project's saved cohort rows may be (FLIP#2594, services/cohort_rows.py). Training is served
     # the saved rows until then; the next read queries OMOP again, so a patient who has left OMOP reaches
-    # training within this many days. 0 saves nothing: every read queries OMOP.
-    COHORT_REFRESH_DAYS: int = Field(default=DEFAULT_COHORT_REFRESH_DAYS, ge=0)
+    # training within this many days.
+    COHORT_REFRESH_DAYS: PositiveInt = DEFAULT_COHORT_REFRESH_DAYS
 
     @field_validator("COHORT_REFRESH_DAYS", mode="before")
     @classmethod

@@ -70,6 +70,17 @@ def test_cohort_query_threshold_rejects_values_below_the_floor(value):
         Settings(COHORT_QUERY_THRESHOLD=value)
 
 
+def test_cohort_refresh_days_falls_back_to_the_default_when_empty():
+    assert Settings(COHORT_REFRESH_DAYS="").COHORT_REFRESH_DAYS == Settings().COHORT_REFRESH_DAYS == 10
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "0.5"])
+def test_cohort_refresh_days_is_at_least_one(value):
+    """A trust can shorten the interval, not turn the saved rows off (FLIP#2594)."""
+    with pytest.raises(ValidationError):
+        Settings(COHORT_REFRESH_DAYS=value)
+
+
 # ── The governance policy is loaded at import (FLIP#1259) ────────────────────────────────
 # config.py loads the document once, when the module is imported, and deliberately lets an
 # invalid one raise: uvicorn then exits instead of serving under defaults nobody chose. These
