@@ -28,7 +28,7 @@ the record is deleted:
 
 Neither is the approved cohort. Who may be served is ``membership.json`` alone, so a copy that is missing,
 unreadable or could not be written costs a query and nothing else: reads answer None, and writes log rather
-than raise. ``COHORT_REFRESH_DAYS=0`` keeps no copy.
+than raise.
 """
 
 import asyncio
@@ -74,14 +74,10 @@ class SavedImaging:
 _Saved = TypeVar("_Saved", SavedRows, SavedImaging)
 
 
-def _max_age() -> timedelta:
-    return timedelta(days=get_settings().COHORT_REFRESH_DAYS)
-
-
 def _expired(saved_at: datetime) -> bool:
     """Whether rows saved at ``saved_at`` are due again. A time in the future (a clock set back) is."""
     age = datetime.now(UTC) - saved_at
-    return age >= _max_age() or age < timedelta(0)
+    return age >= timedelta(days=get_settings().COHORT_REFRESH_DAYS) or age < timedelta(0)
 
 
 def _read(path: Path, kind: type[_Saved]) -> _Saved | None:
@@ -98,7 +94,7 @@ def _read(path: Path, kind: type[_Saved]) -> _Saved | None:
 def _write(project_id: str, filename: str, saved: SavedRows | SavedImaging) -> None:
     """Replace one file of the project's record, atomically, readable by this service's user alone."""
     directory = record_dir(project_id)
-    if directory is None or not _max_age():
+    if directory is None:
         return
     work = directory / f".{filename}-{uuid.uuid4().hex[:8]}"
     try:

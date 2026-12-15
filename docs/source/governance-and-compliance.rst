@@ -207,7 +207,7 @@ Three points an information governance function will want to record explicitly:
   should be agreed with each trust and documented alongside the data flow.
 - **An approved project's cohort rows are saved on the trust's node** for those 10 days, so
   that training does not query the database every round (:doc:`components/component-trust-apis`).
-  A trust can set the interval to 0, which saves nothing.
+  A trust can shorten the interval, to 1 day at least.
 - **The platform inherits the decision rather than enforcing it.** FLIP holds no
   independent view of opt-out status. Its guarantee is the narrower one that it can only
   ever see what the OMOP extract contains. This is a deliberate separation of concerns:

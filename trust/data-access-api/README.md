@@ -79,7 +79,7 @@ Key environment variables. Most come from the trust kit file — template at [`.
 | `TRUST_INTERNAL_SERVICE_KEY_HEADER` | Header name for trust-internal service auth (default `X-Trust-Internal-Service-Key`) |
 | `TRUST_INTERNAL_SERVICE_KEY` | Per-trust plaintext key. Required on every `/cohort` request. |
 | `COHORT_SNAPSHOT_DIR` | Container path of the approved-cohort membership store (the compose files fix it to `/snapshots` and bind-mount the kit's host-side `COHORT_SNAPSHOT_STORAGE_DIR` there). Empty = store disabled, so row-level routes refuse every project — fail-closed. |
-| `COHORT_REFRESH_DAYS` | How old, in days, an approved project's saved rows may be before training reads OMOP again (default 10). `0` saves no rows. See [The saved rows](#the-saved-rows-flip2594) |
+| `COHORT_REFRESH_DAYS` | How old, in days, an approved project's saved rows may be before training reads OMOP again (default 10, at least 1). See [The saved rows](#the-saved-rows-flip2594) |
 | `SNAPSHOT_MAX_BYTES` | Hard cap on one serialized membership record (default 512 MiB). An over-cap cohort is refused, never truncated. |
 | `COHORT_QUERY_THRESHOLD` | The trust's minimum cohort size in distinct subjects (default `10`; see below) |
 | `ACCESS_POLICY_FILE` | Optional path to the trust's governance document (FLIP#1259, see below). Unset = platform defaults |
@@ -301,7 +301,6 @@ project's directory beside `membership.json`:
   never a refusal. A project approved before rows were saved gets its copy on first use.
 - **Both files are readable by this service's user alone** (mode `0600`) and are not encrypted by
   FLIP: the key would sit on the same node. Keep `COHORT_SNAPSHOT_STORAGE_DIR` on an encrypted disk.
-- **`COHORT_REFRESH_DAYS=0` saves neither file**, and every read queries OMOP.
 
 The disclosure threshold below is enforced at snapshot creation (nothing is persisted for a
 below-threshold cohort, nor for one exposing neither `person_id` nor `accession_id`, which has no

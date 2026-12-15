@@ -366,7 +366,7 @@ dataAccessApi:
   # kit's value here; the governance document may raise it but never lower it.
   cohortQueryThreshold: 10
   # How old, in days, the saved rows of an approved cohort may be before training reads OMOP again
-  # (COHORT_REFRESH_DAYS, FLIP#2594). 0 saves no rows.
+  # (COHORT_REFRESH_DAYS, FLIP#2594). At least 1.
   cohortRefreshDays: 10
   image:
     repository: ghcr.io/londonaicentre/data-access-api

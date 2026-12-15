@@ -174,19 +174,6 @@ def test_a_project_approved_before_rows_were_saved_gets_its_copy_on_first_use(om
     assert omop.cohort_queries == 1
 
 
-def test_an_interval_of_zero_saves_nothing_and_always_queries(omop, record, monkeypatch):
-    monkeypatch.setattr(get_settings(), "COHORT_REFRESH_DAYS", 0)
-    approve()
-    omop.forget_calls()
-
-    for _ in range(2):
-        assert train().status_code == 200
-        assert accessions().status_code == 200
-
-    assert (omop.cohort_queries, omop.lookups) == (2, 4)
-    assert [path.name for path in record.iterdir()] == ["membership.json"]
-
-
 def test_deleting_the_record_deletes_the_rows(omop, record):
     approve()
     assert client.post("/cohort/snapshot/delete", json=BODY, headers=AUTH_HEADERS).json() == {"deleted": True}
