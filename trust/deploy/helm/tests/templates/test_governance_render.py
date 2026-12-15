@@ -342,7 +342,9 @@ def test_data_access_api_runs_at_the_kits_disclosure_floor() -> None:
 
 
 def test_data_access_api_gets_the_cohort_refresh_interval() -> None:
-    five = _container(_pods(_render("--set", "dataAccessApi.cohortRefreshDays=5"))["data-access-api"], "data-access-api")
+    five = _container(
+        _pods(_render("--set", "dataAccessApi.cohortRefreshDays=5"))["data-access-api"], "data-access-api"
+    )
 
     assert _env(_container(_pods(_render())["data-access-api"], "data-access-api"), "COHORT_REFRESH_DAYS") == "10"
     assert _env(five, "COHORT_REFRESH_DAYS") == "5"
