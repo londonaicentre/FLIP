@@ -24,17 +24,6 @@ imagePullSecrets:
 {{ include "flip-trust.imagePullSecrets" . | nindent 2 }}
 {{- end }}
 ---
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: {{ include "flip-trust.fullname" . }}-trust-api
-  namespace: {{ include "flip-trust.namespace" . }}
-  labels:
-    {{- include "flip-trust.labels" . | nindent 4 }}
-    app.kubernetes.io/component: trust-api
-data:
-  {{- include "flip-trust.trustApiConfigData" . | nindent 2 }}
----
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -57,7 +46,7 @@ spec:
       annotations:
         # trust-api reads its ConfigMap once, via envFrom, at start: a changed value (the FL client's tag or job
         # mode among them) must roll the pod, or the hub keeps hearing the old one (FLIP#1204, FLIP#1739).
-        checksum/config: {{ include "flip-trust.trustApiConfigData" . | sha256sum }}
+        checksum/config: {{ include (print $.Template.BasePath "/trust-api-configmap.yaml") . | sha256sum }}
     spec:
       enableServiceLinks: false
       {{- with .Values.trustApi.hostAliases }}

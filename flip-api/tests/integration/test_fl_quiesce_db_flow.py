@@ -17,9 +17,9 @@ from uuid import uuid4
 import pytest
 from sqlmodel import Session
 
-from flip_api.db.models.main_models import FLNets, FLScheduler, SiteConfig
+from flip_api.db.models.main_models import FLJob, FLNets, FLScheduler, SiteConfig
 from flip_api.domain.interfaces.site import ISiteDetails
-from flip_api.domain.schemas.status import NetStatus
+from flip_api.domain.schemas.status import JobStatus, ModelStatus, NetStatus
 from flip_api.domain.schemas.types import FLBackend
 from flip_api.scripts import fl_quiesce
 from flip_api.site_services.services.details_service import update_site_details
@@ -68,6 +68,24 @@ def test_a_busy_net_is_named_and_the_mode_stays_on_until_leave(run, session) -> 
 
     assert run("leave")[1]["released"] is True
     assert not flag(session, fl_quiesce.DEPLOYMENT_MODE)
+
+
+def test_a_net_held_for_a_run_that_was_stopped_does_not_hold_up_the_deploy(run, session, model_factory) -> None:
+    """Its abort failed, so it may still be going; a deploy ends it, and may be what repairs its FL server (#2553)."""
+    model = model_factory.build(project_id=None, status=ModelStatus.STOPPED, deleted=False)
+    net = FLNets(name=f"net-{uuid4()}", endpoint=f"http://fl-api-{uuid4()}:8000", fl_backend=FLBackend.NVFLARE)
+    session.add_all([model, net])
+    session.flush()
+    job = FLJob(model_id=model.id, status=JobStatus.DELETED, fl_backend_job_id="run-1")
+    session.add(job)
+    session.flush()
+    session.add(FLScheduler(net_id=net.id, status=NetStatus.BUSY, job_id=job.id))
+    session.commit()
+
+    assert run("enter", "--wait-seconds", "0") == (
+        0,
+        {"command": "enter", "deployment_mode": True, "quiesced": True, "busy": []},
+    )
 
 
 def test_an_operators_maintenance_window_survives_the_deploy(run, session) -> None:

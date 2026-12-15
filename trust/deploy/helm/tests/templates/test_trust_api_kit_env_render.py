@@ -30,7 +30,7 @@ def _trust_api_config(*sets: str) -> dict:
     args = ["helm", "template", "trust-release", str(CHART_DIR), "--set", "flClient.kitHostPath=/opt/flip/fl-kit"]
     for item in sets:
         args += ["--set", item]
-    args += ["--show-only", "templates/trust-api.yaml"]
+    args += ["--show-only", "templates/trust-api-configmap.yaml"]
     rendered = subprocess.run(args, capture_output=True, text=True, check=True, timeout=120).stdout
     return next(doc for doc in yaml.safe_load_all(rendered) if doc and doc["kind"] == "ConfigMap")["data"]
 

@@ -235,7 +235,7 @@ endef
 # targets that don't set KIT leave the flag empty
 # (compose tolerates absence of --env-file just fine).
 __ENV_FILE_FLAG := $(if $(wildcard $(KIT_FILE)),--env-file $(KIT_FILE),)
-DOCKER_COMPOSE_CMD=docker compose $(__ENV_FILE_FLAG) --project-directory . -f $(COMMON_COMPOSE_FILE) -f $(FL_BACKEND_COMPOSE_FILE) $(SITE_CA_OVERRIDE)
+DOCKER_COMPOSE_CMD=docker compose $(__ENV_FILE_FLAG) --project-directory . -f $(COMMON_COMPOSE_FILE) -f $(FL_BACKEND_COMPOSE_FILE) $(SITE_CA_OVERRIDE) $(OMOP_OVERRIDE)
 
 # UP_PULL_FLAGS controls the pull/build behaviour of the up-trust targets.
 #
@@ -296,6 +296,24 @@ TRUST_OVERRIDE := $(if $(IS_DEPLOYED),,$(if $(filter Trust_1,$(FL_KIT_SLOT)),-f 
 # defining it below is safe): every verb and the node check's drift render get it. Compose reads
 # the path from the kit itself.
 SITE_CA_OVERRIDE := $(if $(strip $(SITE_CA_BUNDLE)),-f deploy/compose/compose_trust.site-ca.yml,)
+
+# Where the kit says this trust's OMOP lives: unset or postgres is the trust's own omop-db; snowflake is the
+# site's Snowflake account, and the overlay then gives data-access-api the account and its key, tells trust-api
+# which health probe to use and starts no omop-db. Part of DOCKER_COMPOSE_CMD, as the site CA overlay is.
+# LOCAL_OMOP is empty on such a trust: the targets that work on omop-db refuse or skip by it.
+OMOP_BACKEND_EFFECTIVE := $(or $(strip $(subst ",,$(subst ',,$(OMOP_BACKEND)))),postgres)
+ifneq ($(filter-out postgres snowflake,$(OMOP_BACKEND_EFFECTIVE)),)
+$(error ❌ OMOP_BACKEND must be postgres or snowflake, not '$(OMOP_BACKEND_EFFECTIVE)' ($(KIT_FILE)))
+endif
+LOCAL_OMOP := $(if $(filter snowflake,$(OMOP_BACKEND_EFFECTIVE)),,true)
+OMOP_OVERRIDE := $(if $(LOCAL_OMOP),,-f deploy/compose/compose_trust.snowflake-omop.yml)
+
+# Guard for a target that works on the trust's own omop-db.
+define require_local_omop
+	@[ -n "$(LOCAL_OMOP)" ] || { \
+	  echo "❌ $(KIT) reads OMOP from the site's Snowflake (OMOP_BACKEND=snowflake): it has no omop-db for $@ to work on."; \
+	  exit 1; }
+endef
 
 # GPU passthrough: apply the device-reservation overlay (compose_trust.<env>.gpu.yml)
 # only when the kit declares NUM_AVAILABLE_GPUS > 0. A GPU-less host (the AWS EC2
@@ -1040,8 +1058,8 @@ _upgrade-trust-apply:
 	# The database outlives the upgrade, and its read-only role was provisioned by the image the site
 	# was installed with: re-apply the grants from the image just pulled. Reported, not fatal, if it
 	# fails — the services are already on the new release and the operator can run it again.
-	@$(MAKE) --no-print-directory omop-db-roles KIT=$(KIT) HUB=$(HUB) || \
-	  echo "⚠️  The read-only role's grants were not re-applied. Run: make -C trust omop-db-roles KIT=$(KIT) HUB=$(HUB)"
+	@$(if $(LOCAL_OMOP),$(MAKE) --no-print-directory omop-db-roles KIT=$(KIT) HUB=$(HUB) || \
+	  echo "⚠️  The read-only role's grants were not re-applied. Run: make -C trust omop-db-roles KIT=$(KIT) HUB=$(HUB)",:)
 	@echo "🩻 Upgrading XNAT for $(KIT) in place (no reset)..."
 	$(MAKE) -C xnat upgrade-xnat KIT=$(KIT) HUB=$(HUB) XNAT_PREPARED=1 $(XNAT_KIT_FILE_ARG)
 	@echo "⬆️  $(KIT): kit pinned to $(DOCKER_TAG), images pulled, containers recreated and XNAT upgraded. The trust containers were not checked."
@@ -1242,6 +1260,7 @@ trust_container = $$(docker ps -q -f label=com.docker.compose.project=$(TRUST_PR
 # may begin. Initdb on an empty volume takes a few seconds; the budget covers a slow disk.
 wait-omop-db:
 	$(require_kit)
+	$(require_local_omop)
 	@echo "⏳ Waiting for omop-db ($(KIT)) to accept connections..."
 	@for i in $$(seq 1 120); do \
 	  c=$(call trust_container,omop-db); \
@@ -1281,13 +1300,15 @@ wait-pacs:
 # A real trust, whose OMOP and PACS hold its own data, sets TRUST_DATA_SEED=false in its kit:
 # nothing is then asked, fetched or loaded. Any value but true or false is refused rather than
 # read as true, which would seed a real trust.
-ensure-seeded: $(if $(filter true,$(TRUST_DATA_SEED_EFFECTIVE)),wait-omop-db wait-pacs)
+ensure-seeded: $(if $(filter true,$(TRUST_DATA_SEED_EFFECTIVE)),$(if $(LOCAL_OMOP),wait-omop-db) wait-pacs)
 	$(require_kit)
 	$(require_trust_data_seed)
 ifeq ($(TRUST_DATA_SEED_EFFECTIVE),false)
 	@echo "⏭️  Sample data is off for $(KIT) (TRUST_DATA_SEED=false): nothing loaded into OMOP or the PACS."
 else
-	@if docker exec $(call trust_container,omop-db) psql -U '$(OMOP_POSTGRES_USER)' -d '$(OMOP_POSTGRES_DB)' \
+	@if [ -z "$(LOCAL_OMOP)" ]; then \
+	  echo "⏭️  OMOP ($(KIT)) is in the site's Snowflake: no sample rows are loaded, only the PACS is looked at."; \
+	elif docker exec $(call trust_container,omop-db) psql -U '$(OMOP_POSTGRES_USER)' -d '$(OMOP_POSTGRES_DB)' \
 	    -tAc 'SELECT 1 FROM omop.image_occurrence LIMIT 1' 2>/dev/null | grep -qx 1; then \
 	  echo "✅ OMOP ($(KIT)) already holds data, left as it is (re-seed: make -C trust seed-omop KIT=$(KIT))"; \
 	else \
@@ -1311,6 +1332,7 @@ endif
 #   make -C trust load-synthea-ehr KIT=BDMS HUB=prod
 # Without KIT it takes TRUST_INDEX= and OMOP_DB_PORT= for an omop-db that has no kit.
 load-synthea-ehr:
+	$(if $(KIT),$(require_local_omop))
 	$(if $(KIT),$(refuse_seed_when_off))
 	$(if $(and $(KIT),$(if $(TRUST_INDEX),,1)),$(note_shared_partition))
 	$(OMOP_DB_CMD) load-synthea-ehr TRUST_INDEX=$(or $(TRUST_INDEX),$(SOURCE_TRUST),1) OMOP_DB_PORT=$(OMOP_DB_PORT) NUM_TRUSTS=$(NUM_TRUSTS) \
@@ -1385,6 +1407,7 @@ endef
 # changed, e.g. spleen at the FLIP#1221 cut:
 #   make -C trust seed-omop KIT=GSTT PROJECTS="cxr_project spleen_project" CLEAN=all CANONICAL_DIR=…
 seed-omop:
+	$(require_local_omop)
 	$(refuse_seed_when_off)
 	$(note_shared_partition)
 	$(OMOP_DB_CMD) seed-omop TRUST_INDEX=$(TRUST_NUM) SOURCE_TRUST=$(SOURCE_TRUST) NUM_TRUSTS=$(NUM_TRUSTS) \
@@ -1432,6 +1455,7 @@ seed-trusts:
 # The OMOP half has no dry run (import_tables --remove-only deletes), so DRY_RUN is refused here
 # rather than ignored. `unseed DRY_RUN=1` counts the PACS half in unseed-orthanc and skips this one.
 unseed-omop:
+	$(require_local_omop)
 	$(refuse_seed_when_off)
 	@[ -z "$(IS_DRY_RUN)" ] || { echo "❌ unseed-omop has no dry run: it deletes the rows."; \
 	  echo "   unseed-orthanc DRY_RUN=1 counts the PACS half;"; \
@@ -1465,6 +1489,7 @@ endif
 # nothing: the published DICOMs are the same instances. DRY_RUN=1 first; it only counts.
 #   make -C trust remove-stray-studies KIT=BDMS PROJECTS=arkplus_project DRY_RUN=1
 remove-stray-studies:
+	$(require_local_omop)
 	$(refuse_seed_when_off)
 	$(note_shared_partition)
 	$(OMOP_DB_CMD) remove-stray-studies TRUST_INDEX=$(TRUST_NUM) SOURCE_TRUST=$(SOURCE_TRUST) NUM_TRUSTS=$(NUM_TRUSTS) \

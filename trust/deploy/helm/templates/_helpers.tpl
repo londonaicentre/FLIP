@@ -287,25 +287,26 @@ How the trust runs an FL job, reported by trust-api in its heartbeat (FLIP#1739)
 {{- end }}
 
 {{/*
-trust-api's ConfigMap data, a helper so the pod template can hash it (checksum/config in trust-api.yaml).
+Where the trust's OMOP lives: "postgres" or "snowflake" (dataAccessApi.omop.backend).
 */}}
-{{- define "flip-trust.trustApiConfigData" -}}
-CENTRAL_HUB_API_URL: {{ .Values.trustApi.env.CENTRAL_HUB_API_URL | quote }}
-DATA_ACCESS_API_URL: {{ .Values.trustApi.env.dataAccessApiUrl | default "http://data-access-api:8000" | quote }}
-IMAGING_API_URL: {{ .Values.trustApi.env.imagingApiUrl | default "http://imaging-api:8000" | quote }}
-POLL_INTERVAL_SECONDS: {{ .Values.trustApi.env.POLL_INTERVAL_SECONDS | quote }}
-TRUST_API_KEY_HEADER: {{ .Values.trustApi.env.TRUST_API_KEY_HEADER | quote }}
-EXPECTED_TRUST_ID: {{ .Values.trustApi.env.EXPECTED_TRUST_ID | default "" | quote }}
-TRUST_NAME: {{ .Values.trustName | quote }}
-ENV: {{ .Values.environment | quote }}
-LOG_LEVEL: {{ .Values.logLevel | quote }}
-TRUST_NUMBER: {{ .Values.trustNumber | quote }}
-# The fl-client has no health endpoint; the health collector reports the image tag this
-# release pins for it, so the hub's Connection Status names the FL build (FLIP#1204).
-# Must stay in step with the tag flip-trust.flClientImage renders.
-FL_CLIENT_IMAGE_TAG: {{ include "flip-trust.imageTag" (dict "pin" .Values.flClient.image.pin "global" .Values.global.image.tag "own" .Values.flClient.image.tag) | quote }}
-# Reported beside the tag: whether each FL job runs in a pod of its own (FLIP#1739).
-FL_CLIENT_JOB_MODE: {{ include "flip-trust.flClientJobMode" . | quote }}
+{{- define "flip-trust.omopBackend" -}}
+{{- .Values.dataAccessApi.omop.backend | default "postgres" -}}
+{{- end }}
+
+{{/*
+The Secret holding the Snowflake service user's private key: the one `make snowflake-key-secret` writes,
+unless the site names its own.
+*/}}
+{{- define "flip-trust.snowflakeKeySecret" -}}
+{{- .Values.dataAccessApi.omop.snowflake.keySecretName | default (printf "%s-snowflake-key" (include "flip-trust.fullname" .)) -}}
+{{- end }}
+
+{{/*
+"true" when the release runs its own omop-db: omopDb.enabled, and OMOP is not in Snowflake. Empty
+otherwise, so it reads as a condition.
+*/}}
+{{- define "flip-trust.omopDbPod" -}}
+{{- if and .Values.omopDb.enabled (ne (include "flip-trust.omopBackend" .) "snowflake") -}}true{{- end -}}
 {{- end }}
 
 {{/*
