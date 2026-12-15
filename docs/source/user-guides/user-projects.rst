@@ -139,9 +139,10 @@ Deleting a project is a soft delete: the platform keeps the record and audits th
 Cohort query
 *************
 
-The cohort query is the SQL that selects your project's patients and data at each Trust. Cohort data is held in a
-`PostgreSQL <https://www.postgresql.org/>`_ database in the OMOP Common Data Model, extended with the :term:`MI-CDM`
-imaging tables. See :ref:`the schema reference <omop-schema>` for the tables you can query and
+The cohort query is the SQL that selects your project's patients and data at each Trust. Cohort data is held in each
+Trust's database in the OMOP Common Data Model, extended with the :term:`MI-CDM` imaging tables. Write every table as
+``omop.<table>`` in PostgreSQL's SQL: each Trust runs your query against its own OMOP tables, wherever it keeps them
+(:ref:`omop-schema-mapping`), so the same query works at every Trust. See :ref:`the schema reference <omop-schema>` for the tables you can query and
 :ref:`omop-sample-queries` for two worked examples.
 
 .. important::

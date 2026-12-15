@@ -34,7 +34,7 @@ def _data_access_documents(*sets: str) -> list[dict]:
     args = ["helm", "template", "trust-release", str(CHART_DIR), "--set", "flClient.kitHostPath=/opt/flip/fl-kit"]
     for item in sets:
         args += ["--set", item]
-    args += ["--show-only", "templates/data-access-api.yaml"]
+    args += ["--show-only", "templates/data-access-api.yaml", "--show-only", "templates/data-access-api-configmap.yaml"]
     rendered = subprocess.run(args, capture_output=True, text=True, check=True).stdout
     return [doc for doc in yaml.safe_load_all(rendered) if doc]
 

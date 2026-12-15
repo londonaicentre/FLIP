@@ -116,6 +116,7 @@ async def test_omop_health_reports_ok_when_the_backend_answers(client):
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok", "backend": "postgres"}
+    engine.connect.return_value.__enter__.return_value.execute.assert_not_called()
 
 
 @pytest.mark.asyncio

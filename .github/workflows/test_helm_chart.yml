@@ -37,6 +37,8 @@ on:
       # The seed tools that same hook installs from that ref and runs (TOOLS_SPEC's
       # `#subdirectory=trust/omop-db`), so a change here can break the kind E2E job.
       - "trust/omop-db/**"
+      # The kind E2E job runs the data-access-api built from this checkout, against this chart.
+      - "trust/data-access-api/**"
       - ".gitignore"
       - ".github/workflows/test_helm_chart.yml"
       # The Makefile derives the kit env token from HUB through it.
@@ -71,6 +73,8 @@ on:
       - "trust/.data_manifest.json"
       - "trust/xnat/artifacts.manifest"
       - "trust/omop-db/**"
+      # The kind E2E job runs the data-access-api built from this checkout, against this chart.
+      - "trust/data-access-api/**"
       - ".gitignore"
       - ".github/workflows/test_helm_chart.yml"
       # The Makefile derives the kit env token from HUB through it.
@@ -779,6 +783,16 @@ jobs:
           docker build -q --build-arg NGINX_VERSION="${nginx_version}" -t flip-ci/web-proxy:ci trust/xnat/nginx
           kind load docker-image flip-ci/web-proxy:ci --name flip-helm-test
 
+      # data-access-api is built from this checkout too: the chart and the service agree on its setting
+      # names (POSTGRES_*, SNOWFLAKE_*), so a change to both is tested together, not against :stag.
+      - name: Build data-access-api into the cluster
+        run: |
+          # The shared logging package, copied into the build context as the image's own build does.
+          cp -r trust/observability/log_config trust/data-access-api/log_config
+          docker build -q --build-arg UID=1000 --build-arg GID=1000 --build-arg UNAME=flip \
+            -t flip-ci/data-access-api:ci trust/data-access-api
+          kind load docker-image flip-ci/data-access-api:ci --name flip-helm-test
+
       # The trust-seed hook installs its loaders from FLIP at trustData.seed.sourceRef (a GitHub
       # source archive), so the install must point it at the commit under test — the chart
       # default, the ref of the :stag test images, would seed with develop's loaders, not this
@@ -797,7 +811,10 @@ jobs:
             --set trustData.seed.sourceRef="${SEED_REF}" \
             --set webProxy.image.repository=flip-ci/web-proxy \
             --set webProxy.image.tag=ci \
-            --set webProxy.image.pullPolicy=Never
+            --set webProxy.image.pullPolicy=Never \
+            --set dataAccessApi.image.repository=flip-ci/data-access-api \
+            --set dataAccessApi.image.tag=ci \
+            --set dataAccessApi.image.pullPolicy=Never
 
       - name: Check pod status
         run: |
@@ -831,5 +848,7 @@ jobs:
         run: |
           kubectl describe pods -n flip-trust
           kubectl logs -n flip-trust -l app.kubernetes.io/component=trust-api --tail=50
+          kubectl logs -n flip-trust -l app.kubernetes.io/component=data-access-api --tail=50 --previous || \
+            kubectl logs -n flip-trust -l app.kubernetes.io/component=data-access-api --tail=50 || true
           # A failed trust-seed hook keeps its Job (only a succeeded one is deleted).
           kubectl logs -n flip-trust job/trust-release-flip-trust-trust-seed --tail=100 || true
