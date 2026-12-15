@@ -1218,7 +1218,7 @@ def get_sex_distribution(df: pd.DataFrame) -> dict:
         dict: ``{"name": "Sex Distribution", "results": [{"value": <sex>, "count": <int>}, ...]}``.
     """
     if "person_id" not in df.columns:
-        return {"name": SEX_SERIES, "results": []}
+        return {"name": "Sex Distribution", "results": []}
 
     person_ids = [int(pid) for pid in df["person_id"].unique()]
 
@@ -1239,7 +1239,7 @@ def get_sex_distribution(df: pd.DataFrame) -> dict:
         params={"person_ids": person_ids},
     )
     return {
-        "name": SEX_SERIES,
+        "name": "Sex Distribution",
         "results": [{"value": row["sex"], "count": int(row["count"])} for _, row in sex_counts.iterrows()],
     }
 
@@ -1257,7 +1257,7 @@ def get_age_distribution(df: pd.DataFrame) -> dict:
         ...]}`` where each value is a ten-year age bucket, or ``Not recorded``.
     """
     if "person_id" not in df.columns:
-        return {"name": AGE_SERIES, "results": []}
+        return {"name": "Age Distribution", "results": []}
 
     person_ids = [int(pid) for pid in df["person_id"].unique()]
 
@@ -1278,7 +1278,7 @@ def get_age_distribution(df: pd.DataFrame) -> dict:
         params={"person_ids": person_ids},
     )
     return {
-        "name": AGE_SERIES,
+        "name": "Age Distribution",
         "results": [
             {
                 "value": NOT_RECORDED_LABEL
@@ -1350,11 +1350,9 @@ def get_modality_distribution(df: pd.DataFrame) -> dict:
     }
 
 
-# The named series ``get_statistics`` emits beyond modality. Every name here must also
+# The named series ``get_statistics`` emits beyond age, sex and modality. Every name here must also
 # be in the hub's ``COHORT_SERIES_NAMES`` (flip-api ``domain/schemas/private.py``), which drops any
 # series it does not list.
-AGE_SERIES = "Age Distribution"
-SEX_SERIES = "Sex Distribution"
 BODY_SITE_SERIES = "Body Site Distribution"
 STUDY_YEAR_SERIES = "Study Year Distribution"
 STUDIES_PER_PATIENT_SERIES = "Studies Per Patient Distribution"
@@ -1845,10 +1843,10 @@ def get_statistics(df: pd.DataFrame, query_input: CohortQueryInput, threshold: i
         # name, and its count must not be answered as a count of people.
         _cohort_person_ids(df)
 
-        age = _guarded_series(AGE_SERIES, get_age_distribution, df)
+        age = _guarded_series("Age Distribution", get_age_distribution, df)
         age["results"] = make_other_category(age["results"], min_count=threshold)
 
-        sex = _guarded_series(SEX_SERIES, get_sex_distribution, df)
+        sex = _guarded_series("Sex Distribution", get_sex_distribution, df)
         sex["results"] = make_other_category(sex["results"], min_count=threshold)
 
         ethnicity = _guarded_series(ETHNICITY_SERIES, get_ethnicity_distribution, df)
