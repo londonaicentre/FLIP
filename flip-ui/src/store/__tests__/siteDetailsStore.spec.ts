@@ -154,8 +154,6 @@ describe("siteDetailsStore", () => {
             });
         });
 
-        // NOTE: The error message says "Banner Not Updated" — likely a copy-paste bug in the source code.
-        // Asserting actual behavior here.
         it("shows error snackbar and does not update state on failure", async () => {
             const initialBanner: ISiteBanner = {
                 message: "Initial",
@@ -171,8 +169,8 @@ describe("siteDetailsStore", () => {
             await store.updateDeploymentMode(true);
 
             expect(Snackbar.error).toHaveBeenCalledWith({
-                title: "Banner Not Updated",
-                text: "The banner has not been updated."
+                title: "Deployment Mode Not Updated",
+                text: "The deployment mode has not been updated."
             });
             expect(store.deploymentMode).toBe(false);
             expect(store.banner).toEqual(initialBanner);

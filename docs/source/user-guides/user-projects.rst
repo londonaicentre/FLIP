@@ -212,6 +212,28 @@ The query must return ``person_id``, which each Trust counts patients by, and:
 3. Click **Run on all trusts**. The query is saved and sent to each Trust.
 4. View the results from each Trust as they come back. A Trust that could not run the query at all shows **failed**:
    ask your FLIP administrator to check that Trust, then run the query again.
+5. As soon as one Trust has returned a cohort, **Run on all trusts** becomes **Re-run query** and a **Next: stage
+   project** button appears beside it. Click it to go to :ref:`stage-project`. You do not have to wait for every
+   Trust: one that is still running, or never answers, is simply not offered for staging.
+
+Below the query, the charts describe the cohort: age, sex, ethnicity, conditions by body system, modality, body site,
+study year and studies per patient. Each bar is the count over every Trust, split into one segment per Trust in that
+Trust's colour, with the largest Trust at the bottom. The Trusts are listed above the charts:
+
+- **Point at a Trust**, in the list or at its part of a bar, to pick it out in every chart; the other Trusts fade.
+  The tooltip gives its count, its share of that bar, and its share of its own records in the chart (not for
+  conditions, where one patient can count in several categories).
+- **Click a Trust** in the list to take it out of every chart, and click it again to bring it back.
+- **Double-click a Trust** (or Shift+click it) to show that Trust alone, then click others to add them. Double-click
+  it again, or click **Show all trusts**, to bring every Trust back.
+- The page icon at the top right of a chart shows its numbers as a table.
+
+The first eight Trusts, by number of records, have a colour each; any more share one grey segment.
+
+Each Trust hides any group smaller than its privacy threshold. Small groups are combined into **Other (grouped)**.
+If those come to less than the threshold, the smallest group shown is combined with them too, so the hidden numbers
+cannot be worked out from the totals. A chart with no group large enough to show is named under the charts instead.
+**Not recorded** counts patients or studies with no value for that chart.
 
 .. figure:: ../assets/generated/gifs/flip/cohort-query.gif
    :width: 600
@@ -247,7 +269,8 @@ Stage a project
 Staging asks the Trusts to approve your project. You can stage once the project has a saved cohort query.
 
 1. On the project page, use the switch next to each Trust to include or exclude it. Included Trusts are asked for
-   approval and take part in training.
+   approval and take part in training. Only Trusts that returned a cohort are listed. **Next: stage project** on the
+   cohort query page brings you straight here.
 2. Click **Stage Project**.
 
 .. figure:: ../assets/generated/gifs/flip/stage-project.gif

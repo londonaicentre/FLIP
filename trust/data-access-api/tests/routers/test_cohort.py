@@ -303,6 +303,16 @@ def test_receive_cohort_query_publishes_only_the_fixed_distributions(mock_get_re
             return pd.DataFrame({"sex": ["F", "M"], "count": [16, 14]})
         if "modality_concept_id" in text:
             return pd.DataFrame({"modality": ["Computed tomography"], "count": [30]})
+        if "race_concept_id" in text:
+            return pd.DataFrame({"ethnicity": ["White", "Asian"], "count": [20, 10]})
+        if "condition_occurrence" in text:
+            return pd.DataFrame({"condition_category": ["Disorder of respiratory system"], "count": [12]})
+        if "anatomic_site_concept_id" in text:
+            return pd.DataFrame({"body_site": ["Chest"], "count": [30]})
+        if "image_occurrence_date" in text:
+            return pd.DataFrame({"study_year": [2024], "count": [30]})
+        if "studies_band" in text:
+            return pd.DataFrame({"studies_band": ["1"], "count": [30]})
         raise AssertionError(f"unexpected lookup: {text}")
 
     one_subject_per_accession.side_effect = fixed_lookups
@@ -320,7 +330,15 @@ def test_receive_cohort_query_publishes_only_the_fixed_distributions(mock_get_re
     assert body["data"] == [
         {"name": "Age Distribution", "results": [{"value": "30-39", "count": 18}, {"value": "40-49", "count": 12}]},
         {"name": "Sex Distribution", "results": [{"value": "F", "count": 16}, {"value": "M", "count": 14}]},
+        {
+            "name": "Ethnicity Distribution",
+            "results": [{"value": "White", "count": 20}, {"value": "Asian", "count": 10}],
+        },
+        {"name": "Condition Distribution", "results": [{"value": "Disorder of respiratory system", "count": 12}]},
         {"name": "Modality Distribution", "results": [{"value": "Computed tomography", "count": 30}]},
+        {"name": "Body Site Distribution", "results": [{"value": "Chest", "count": 30}]},
+        {"name": "Study Year Distribution", "results": [{"value": "2024", "count": 30}]},
+        {"name": "Studies Per Patient Distribution", "results": [{"value": "1", "count": 30}]},
     ]
     assert _QUERY_MARKER.lower() not in response.text.lower()
 

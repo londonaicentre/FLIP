@@ -50,13 +50,19 @@ export const cohortSizeLabel = (
     return patients === records ? patientLabel : `${patientLabel} (${countWithUnit(records, "records")})`;
 };
 
-// The unit each trust chart counts in. Age and sex belong to a patient and are counted once per
-// patient; modality belongs to a study and is counted once per study, so one patient with a CT and
-// an MR is one in the first two and two in the third. Keyed by the series name the trust sends.
+// The unit each trust chart counts in. Age, sex, ethnicity and condition belong to a patient and are
+// counted once per patient, as is the band of studies a patient has; modality, body site and study year
+// belong to a study and are counted once per study, so one patient with a CT and an MR is one in the
+// patient charts and two in modality. Keyed by the series name the trust sends.
 const CHART_UNITS: Record<string, CohortUnit> = {
     "age distribution": "patients",
     "sex distribution": "patients",
-    "modality distribution": "studies"
+    "ethnicity distribution": "patients",
+    "condition distribution": "patients",
+    "studies per patient distribution": "patients",
+    "modality distribution": "studies",
+    "body site distribution": "studies",
+    "study year distribution": "studies"
 };
 
 export const chartUnit = (chartName: string): CohortUnit | undefined => CHART_UNITS[chartName.trim().toLowerCase()];

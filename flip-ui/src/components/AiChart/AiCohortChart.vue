@@ -11,6 +11,7 @@
     limitations under the License.
 -->
 
+
 <template>
     <div ref="containerRef" class="flex w-full h-full">
         <div ref="chart" class="flex flex-grow w-full" />
@@ -19,255 +20,348 @@
 
 <script lang="ts" setup>
 import { useDebounceFn, useResizeObserver } from "@vueuse/core";
-import { BarChart, BarSeriesOption, LineChart, LineSeriesOption } from "echarts/charts";
-import { DataZoomComponent,
-    DataZoomComponentOption,
+import { BarChart, BarSeriesOption } from "echarts/charts";
+import { AriaComponent,
     GridComponent,
     GridComponentOption,
-    LegendComponent,
     TitleComponent,
     TitleComponentOption,
     ToolboxComponent,
     ToolboxComponentOption,
-    TooltipComponent } from "echarts/components";
+    TooltipComponent,
+    TooltipComponentOption } from "echarts/components";
 import * as echarts from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
-import { computed, ComputedRef, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
-import { CHART_SERIES_COLORS, chartChrome, chartToolbox } from "@/components/AiChart/chartTheme";
+import { chartChrome, chartToolbox } from "@/components/AiChart/chartTheme";
+import { countOf,
+    ICohortSegment,
+    ICohortTrust,
+    orderCategories,
+    OTHER_TRUSTS_ID,
+    segmentsFor } from "@/components/AiChart/cohortTrusts";
 import { IResults } from "@/services/cohort-query-service";
 import { useSiteSettings } from "@/store/siteSettingsStore";
-import { useTrustStore } from "@/store/trusts";
 import { chartUnit } from "@/utils/cohort-units";
 import { capatilizeString } from "@/utils/helpers";
 
 interface IAiCohortChartProps {
     data: IResults;
+    /** Every trust with results, in drawing order, with its colour slot. */
+    trusts: ICohortTrust[];
+    /** The ids of the trusts still ticked. */
+    included: string[];
+    /** The trust picked out in every chart, or null. */
+    active?: string | null;
 }
 
-const props = defineProps<IAiCohortChartProps>();
+const props = withDefaults(defineProps<IAiCohortChartProps>(), { active: null });
+
+const emit = defineEmits<{
+    /** The trust under the pointer, or null once it leaves the plot. */
+    (e: "hover", trustId: string | null): void;
+}>();
 
 const siteSettings = useSiteSettings();
-const trustStore = useTrustStore();
 
-// Prefer the trust's short code (e.g. "GSTT") in legend/series labels so the
-// chart legend stays compact; fall back to the name from the cohort result if
-// the trust store hasn't loaded yet or the trust has no code set.
-const trustLabel = (trustId: string, trustName: string): string => {
-    const trust = trustStore.trusts.find(t => t.id === trustId);
+// A category label longer than this slants the chart's x-axis labels (see ``slanted`` below).
+const LONG_CATEGORY_LABEL = 10;
 
-    return trust?.code || trustName;
+// Every label shown (interval 0), at an angle, cut short past ``width`` pixels.
+const SLANTED_LABEL = {
+    interval: 0,
+    rotate: 30,
+    width: 120,
+    overflow: "truncate" as const
 };
 
-// Natural sort: age bands run 10-19, 20-29, …, 100-109 rather than 10-19, 100-109, 20-29.
-const naturalOrder = new Intl.Collator(undefined, { numeric: true });
-const byCategory = (a: unknown, b: unknown): number => naturalOrder.compare(String(a), String(b));
+// The surface the charts sit on: the 1px border around each segment in this colour is the 2px gap between two.
+const SURFACE = {
+    light: "#FFFFFF",
+    dark: "#141417" // dark-surface
+};
 
-const containerRef = ref<HTMLDivElement | HTMLCanvasElement>();
+// A segment under this fraction of the tallest bar (about 3px of a 260px plot) is drawn without a gap.
+const THIN_SEGMENT = 0.012;
 
-// The toolbox magicType toggle only flips echarts' internal state; option
-// re-pushes (data updates, theme switch, resize) would revert it unless the
-// user's choice is replayed into the rebuilt series.
-const seriesType = ref<"bar" | "line">("bar");
+// The other trusts fade to this while one is picked out.
+const FADED = 0.28;
+
+// Charts whose categories overlap: one patient counts in several condition categories, so a trust's counts add up to
+// more than its patients, and a category's share of that sum is a share of nothing in particular.
+const OVERLAPPING_CHARTS = new Set(["Condition Distribution"]);
+
+
+const containerRef = ref<HTMLDivElement>();
+const width = ref(480);
+
+let instance: echarts.ECharts | undefined;
 
 type ECOption = echarts.ComposeOption<
 BarSeriesOption
-| LineSeriesOption
 | TitleComponentOption
 | GridComponentOption
 | ToolboxComponentOption
-| DataZoomComponentOption
+| TooltipComponentOption
 >;
 
-onMounted(() => {
+const escapeHtml = (text: string): string => text.replace(/[&<>"']/g, c => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    "\"": "&quot;",
+    "'": "&#39;"
+}[c] as string));
 
-    if (containerRef.value) {
+const fmt = (n: number): string => n.toLocaleString("en-GB");
 
-        echarts.use([
-            DataZoomComponent,
-            TitleComponent,
-            GridComponent,
-            LegendComponent,
-            BarChart,
-            CanvasRenderer,
-            ToolboxComponent,
-            TooltipComponent,
-            LineChart
-        ]);
+const pct = (n: number): string => `${n >= 10 || n === 0 ? Math.round(n) : n.toFixed(1)}%`;
 
-        const xAxisData = props.data.results.map(trust => {
-            return trust.data.map(dataPoint => {
-                return dataPoint.value;
-            });
-        }).flat();
+const includedSet = computed(() => new Set(props.included));
 
-        const xAxisValues = [...new Set(xAxisData)].sort(byCategory);
+const darkMode = computed(() => siteSettings.getSettings.darkMode);
 
-        const chart = echarts.init(containerRef.value);
+const segments = computed<ICohortSegment[]>(() => segmentsFor(props.trusts, includedSet.value, darkMode.value));
 
-        chart.on("magictypechanged", (event) => {
-            seriesType.value = (event as { currentType: "bar" | "line" }).currentType;
-        });
+const categories = computed(() => orderCategories(props.data, includedSet.value));
 
-        // Says what one count is: a patient for age and sex, a study for modality (FLIP#2582).
-        const unit = chartUnit(props.data.name);
-        const chartTitle = unit ? `${capatilizeString(props.data.name)} (${unit})` : capatilizeString(props.data.name);
+// counts[s][c]: segment s's count for category c.
+const counts = computed(() => segments.value.map(segment =>
+    categories.value.map(category => countOf(props.data, segment.trustIds, category))));
 
-        const chartOptions: ComputedRef<ECOption> = computed(() => {
-            const darkMode = siteSettings.getSettings.darkMode;
-            const chrome = chartChrome(darkMode);
+const barTotals = computed(() => categories.value.map((_, c) =>
+    counts.value.reduce((total, row) => total + row[c], 0)));
 
-            return {
-                color: [...CHART_SERIES_COLORS[darkMode ? "dark" : "light"]],
-                colorBy: "series",
-                darkMode,
-                backgroundColor: chrome.background,
-                title: {
-                    text: chartTitle,
-                    textStyle: {
-                        fontSize: 16,
-                        fontWeight: 700,
-                        fontFamily: "Inter",
-                        color: chrome.ink
-                    }
-                },
-                textStyle: {
-                    fontFamily: "Inter",
-                    fontWeight: 700
-                },
-                calculable: true,
-                // No standing dataZoom slider — zoom is on-demand via the toolbox
-                // magnifier below, matching the training metrics chart.
-                toolbox: {
-                    ...chartToolbox(darkMode),
-                    // Floats inside the plot below the title band (metrics-chart idiom).
-                    top: 36,
-                    right: 12
-                },
-                grid: {
-                    left: "5%",
-                    // Full-width plot — the legend and toolbox overlay the grid
-                    // instead of reserving header rows or a side column.
-                    right: 24,
-                    // Clears only the title band.
-                    top: 32,
-                    // Room for the tick labels only: there is no zoom slider or x-axis
-                    // name below the plot.
-                    bottom: 24,
-                    containLabel: true
-                },
-                tooltip: {
-                    trigger: "axis",
-                    axisPointer: {
-                        type: "cross",
-                        snap: true,
-                        crossStyle: { color: "#888" }
-                    }
-                },
-                legend: {
-                    data: props.data.results.map(d => trustLabel(d.trustId, d.trustName)),
-                    orient: "vertical",
-                    // Floats inside the plot, vertically centred on the right edge; the
-                    // translucent card backing keeps it legible where bars pass beneath.
-                    right: 12,
-                    top: "middle",
-                    align: "left",
-                    itemGap: 10,
-                    padding: 8,
-                    backgroundColor: darkMode ? "rgba(14, 11, 19, 0.78)" : "rgba(255, 255, 255, 0.82)",
-                    borderColor: chrome.gridLine,
-                    borderWidth: 1,
-                    borderRadius: 6,
-                    textStyle: { color: chrome.ink }
-                },
-                xAxis: {
-                    type: "category",
-                    minorTick: {
-                        show: true,
-                        lineStyle: { color: chrome.axisLine }
-                    },
-                    // No axis name — it repeated the chart title under the plot.
-                    data: xAxisValues,
-                    axisLabel: {
-                        fontWeight: 700,
-                        fontFamily: "Inter",
-                        color: chrome.axisLabel
-                    },
-                    axisTick: {
-                        show: true,
-                        inside: true,
-                        lineStyle: { color: chrome.axisLine }
-                    },
-                    axisLine: { lineStyle: { color: chrome.axisLine } },
-                    minorSplitLine: {
-                        show: false,
-                        lineStyle: { color: chrome.gridLine }
-                    },
-                    splitLine: { lineStyle: { color: chrome.gridLine } }
-                },
-                yAxis: {
-                    type: "value",
-                    minorTick: {
-                        show: true,
-                        lineStyle: { color: chrome.axisLine }
-                    },
-                    axisTick: {
-                        show: true,
-                        inside: true,
-                        lineStyle: { color: chrome.axisLine }
-                    },
-                    axisLabel: {
-                        show: true,
-                        fontWeight: 900,
-                        fontFamily: "Inter",
-                        color: chrome.axisLabel
-                    },
-                    axisLine: {
-                        show: false,
-                        lineStyle: {
-                            color: chrome.axisLine,
-                            width: 1,
-                            type: "solid"
-                        }
-                    },
-                    show: true,
-                    splitLine: { lineStyle: { color: chrome.gridLine } },
-                    minorSplitLine: { show: false }
-                },
-                series:
-                    props.data.results.map(element => {
-                        return {
-                            name: trustLabel(element.trustId, element.trustName),
-                            type: seriesType.value,
-                            data: [...element.data].sort((a, b) => byCategory(a.value, b.value))
-                                .map(data => {
+// Each segment's total over this chart, which its shares are taken of.
+const segmentTotals = computed(() => counts.value.map(row => row.reduce((total, n) => total + n, 0)));
 
-                                    return [data.value, data.count];
-                                }),
-                            showBackground: true,
-                            itemStyle: { borderRadius: [5, 5, 0, 0] }
-                        };
-                    })
-            };
-        });
+// The segment a trust is drawn in: its own, or "Other trusts" for one past the eighth.
+const segmentOf = (trustId: string | null): string | null => {
+    if (!trustId) return null;
+    if (segments.value.some(segment => segment.id === trustId)) return trustId;
+    const inOther = segments.value.find(segment => segment.id === OTHER_TRUSTS_ID)?.trustIds.includes(trustId);
 
-        chart.setOption(chartOptions.value);
+    return inOther ? OTHER_TRUSTS_ID : null;
+};
 
-        useResizeObserver(containerRef,
-            useDebounceFn(() => {
-                chart.resize();
-                chart.setOption(chartOptions.value, false);
-            }, 1_000)
-        );
+const swatch = (color: string): string =>
+    `<span style="display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;background:${color}"></span>`;
 
-        watch(siteSettings.getSettings, () => {
-            chart.setOption(chartOptions.value);
-        });
+const row = (label: string, value: string): string =>
+    `<div style="display:flex;gap:16px;justify-content:space-between"><span>${label}</span>`
+    + `<strong style="font-variant-numeric:tabular-nums">${value}</strong></div>`;
 
-        watch(() => props.data, () => {
-            chart.setOption(chartOptions.value);
-        });
-    }
+interface ITooltipParams { seriesId?: string; dataIndex: number }
+
+const tooltip = (params: ITooltipParams): string => {
+    const c = params.dataIndex;
+    const header = `<div style="font-weight:600;margin-bottom:4px">${escapeHtml(categories.value[c] ?? "")}</div>`;
+    const all = barTotals.value[c];
+
+    const s = segments.value.findIndex(segment => segment.id === params.seriesId);
+    if (s < 0) return header;
+    const segment = segments.value[s];
+    const n = counts.value[s][c];
+    const ofSegment = segmentTotals.value[s] ? n / segmentTotals.value[s] * 100 : 0;
+
+    return header
+        + `<div style="display:flex;align-items:center;margin-bottom:2px">${swatch(segment.color)}`
+        + `${escapeHtml(segment.name)}<strong style="margin-left:auto;padding-left:16px">${fmt(n)}</strong></div>`
+        + (OVERLAPPING_CHARTS.has(props.data.name)
+            ? ""
+            : row(`Share of ${escapeHtml(segment.code)} in this chart`, pct(ofSegment)))
+        + row("Share of this bar", pct(all ? n / all * 100 : 0))
+        + row("All included trusts", fmt(all));
+};
+
+// Says what one count is: a patient for the patient charts, a study for the imaging ones (FLIP#2582).
+const subtitle = computed(() => {
+    const unit = chartUnit(props.data.name);
+
+    return unit ? `${capatilizeString(unit)} by trust` : "Count by trust";
 });
 
+const chartOptions = computed<ECOption>(() => {
+    const dark = darkMode.value;
+    const chrome = chartChrome(dark);
+    const surface = SURFACE[dark ? "dark" : "light"];
+    const n = Math.max(categories.value.length, 1);
+
+    // Concept names (conditions, ethnic groups, body sites) are too long to sit side by side under the bars, and
+    // echarts hides every label that would overlap its neighbour. Slanted, every bar keeps its label; one too long
+    // for the slant is cut short, and the tooltip names the bar in full.
+    const slanted = categories.value.some(value => value.length > LONG_CATEGORY_LABEL);
+
+    // Bars of one width, about half their slot, in every chart.
+    const groupWidth = Math.max(width.value - 72, 120) / n;
+    const barWidth = Math.round(Math.max(12, Math.min(44, groupWidth * 0.52)));
+    const tallest = Math.max(...barTotals.value, 1);
+
+    const series: BarSeriesOption[] = segments.value.map((segment, s) => ({
+        id: segment.id,
+        name: segment.code,
+        type: "bar",
+        stack: "total",
+        barWidth,
+        data: counts.value[s].map((value, c) => ({
+            value,
+            itemStyle: {
+                // Only the top segment of a bar is rounded.
+                ...(counts.value.slice(s + 1).every(above => above[c] === 0) ? { borderRadius: [4, 4, 0, 0] } : {}),
+                // A segment a few pixels tall would be all gap: it goes without one.
+                ...(value / tallest < THIN_SEGMENT ? { borderWidth: 0 } : {})
+            }
+        })),
+        itemStyle: {
+            color: segment.color,
+            borderColor: surface,
+            borderWidth: 1
+        },
+        // The picked trust keeps its own colour; the others fade.
+        emphasis: {
+            focus: "series",
+            blurScope: "global",
+            itemStyle: { color: segment.color }
+        },
+        blur: { itemStyle: { opacity: FADED } },
+        cursor: "default"
+    }));
+
+    const toolbox = chartToolbox(dark);
+
+    return {
+        darkMode: dark,
+        backgroundColor: chrome.background,
+        aria: { enabled: true },
+        title: {
+            text: capatilizeString(props.data.name),
+            subtext: subtitle.value,
+            left: 0,
+            itemGap: 4,
+            textStyle: {
+                fontSize: 15,
+                fontWeight: 600,
+                fontFamily: "Inter",
+                color: chrome.ink
+            },
+            subtextStyle: {
+                fontSize: 12,
+                fontFamily: "Inter",
+                color: chrome.axisLabel
+            }
+        },
+        textStyle: { fontFamily: "Inter" },
+        // The Data View is the chart's table: every category by every included trust.
+        toolbox: {
+            ...toolbox,
+            top: 0,
+            right: 0,
+            feature: { dataView: toolbox.feature.dataView }
+        },
+        grid: {
+            left: 0,
+            right: 8,
+            top: 68,
+            bottom: 0,
+            containLabel: true
+        },
+        tooltip: {
+            trigger: "item",
+            // Kept inside the chart, so a tooltip by the edge is not cut off.
+            confine: true,
+            formatter: (params: unknown) => tooltip(params as ITooltipParams),
+            textStyle: {
+                fontFamily: "Inter",
+                fontSize: 12
+            }
+        },
+        xAxis: {
+            type: "category",
+            data: categories.value,
+            axisLabel: {
+                fontFamily: "Inter",
+                color: chrome.axisLabel,
+                ...(slanted ? SLANTED_LABEL : {})
+            },
+            axisTick: { show: false },
+            axisLine: { lineStyle: { color: chrome.axisLine } },
+            splitLine: { show: false }
+        },
+        yAxis: {
+            type: "value",
+            axisLabel: {
+                fontFamily: "Inter",
+                color: chrome.axisLabel
+            },
+            axisLine: { show: false },
+            splitLine: { lineStyle: { color: chrome.gridLine } }
+        },
+        series
+    };
+});
+
+onMounted(() => {
+    if (!containerRef.value) return;
+
+    echarts.use([
+        AriaComponent,
+        TitleComponent,
+        GridComponent,
+        BarChart,
+        CanvasRenderer,
+        ToolboxComponent,
+        TooltipComponent
+    ]);
+
+    width.value = containerRef.value.clientWidth || width.value;
+    const chart = echarts.init(containerRef.value);
+    instance = chart;
+
+    // Picks out the active trust: every other segment fades, here as in every other chart.
+    const highlight = () => {
+        chart.dispatchAction({ type: "downplay" });
+        const segment = segmentOf(props.active);
+        if (segment) {
+            chart.dispatchAction({
+                type: "highlight",
+                seriesId: segment
+            });
+        }
+    };
+
+    // The trust under the pointer, for the page to pick out everywhere; "Other trusts" names none (a lone trust
+    // past the eighth is drawn as its own segment, and named).
+    const trustOf = (seriesId?: string): string | null =>
+        seriesId && seriesId !== OTHER_TRUSTS_ID ? seriesId : null;
+
+    chart.on("mouseover", (event) => emit("hover", trustOf((event as { seriesId?: string }).seriesId)));
+    chart.on("mouseout", () => emit("hover", null));
+
+    // replaceMerge: a series for a trust that has just been left out goes, rather than lingering from the last push.
+    const draw = () => {
+        chart.setOption(chartOptions.value, { replaceMerge: ["series"] });
+        highlight();
+    };
+
+    draw();
+
+    useResizeObserver(containerRef,
+        useDebounceFn(() => {
+            if (chart.isDisposed()) return;
+            width.value = containerRef.value?.clientWidth || width.value;
+            chart.resize();
+        }, 300)
+    );
+
+    watch(chartOptions, draw);
+    watch(() => props.active, highlight);
+});
+
+// An echarts instance holds its canvas, listeners and animation loop until it is disposed, and every re-run of the
+// query mounts a fresh set of charts.
+onBeforeUnmount(() => {
+    instance?.dispose();
+    instance = undefined;
+});
 </script>
