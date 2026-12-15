@@ -302,6 +302,13 @@ unless the site names its own.
 {{- end }}
 
 {{/*
+The same for its programmatic access token: the one `make snowflake-pat-secret` writes, unless the site names its own.
+*/}}
+{{- define "flip-trust.snowflakePatSecret" -}}
+{{- .Values.dataAccessApi.omop.snowflake.patSecretName | default (printf "%s-snowflake-pat" (include "flip-trust.fullname" .)) -}}
+{{- end }}
+
+{{/*
 "true" when the release runs its own omop-db: omopDb.enabled, and OMOP is not in Snowflake. Empty
 otherwise, so it reads as a condition.
 */}}

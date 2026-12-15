@@ -306,7 +306,7 @@ def test_the_reset_hook_runs_on_a_real_pool_checkout():
     assert statements == ["DISCARD ALL", "DISCARD ALL"]
 
 
-# ── Authentication: a key file, else the SPCS token, and never a password ────────────
+# ── Authentication: a key or token file, else the SPCS token, and never a password ────────────
 
 
 def test_the_spcs_token_is_used_when_there_is_no_key_file():
@@ -333,6 +333,43 @@ def test_key_pair_auth_is_used_when_a_key_file_is_set(tmp_path):
     assert "authenticator" not in args
     assert "token_file_path" not in args
     assert "password" not in args
+
+
+def test_a_programmatic_access_token_is_used_when_its_file_is_set(tmp_path):
+    pat_file = tmp_path / "pat"
+    pat_file.write_text("a token")
+
+    args = make_snowflake(pat_file=pat_file, user="FLIP_GSTT_DATA_ACCESS_USER").connect_args()
+
+    assert args["authenticator"] == "PROGRAMMATIC_ACCESS_TOKEN"
+    assert args["user"] == "FLIP_GSTT_DATA_ACCESS_USER"
+    # The path, not the token: the connector reads the file on every connect, so a renewed one is picked up.
+    assert args["token_file_path"] == str(pat_file)
+    assert "a token" not in args.values()
+    assert "private_key_file" not in args
+    assert "password" not in args
+
+
+def test_a_key_and_a_token_together_are_refused_at_start(tmp_path):
+    credential = tmp_path / "credential"
+    credential.write_text("a credential")
+
+    with pytest.raises(ValidationError, match="not both"):
+        make_snowflake(private_key_file=credential, pat_file=credential, user="svc")
+
+
+@pytest.mark.parametrize(("used", "empty"), [("PRIVATE_KEY", "PAT"), ("PAT", "PRIVATE_KEY")])
+def test_the_credential_the_kit_does_not_use_may_be_empty(monkeypatch, tmp_path, used, empty):
+    """The Compose overlay sets both variables, one of them empty."""
+    credential = tmp_path / "credential"
+    credential.write_text("a credential")
+    monkeypatch.setenv(f"SNOWFLAKE_{used}_FILE", str(credential))
+    monkeypatch.setenv(f"SNOWFLAKE_{empty}_FILE", "")
+
+    backend = make_snowflake(user="svc")
+
+    assert getattr(backend, f"{used.lower()}_file") == credential
+    assert getattr(backend, f"{empty.lower()}_file") is None
 
 
 def test_the_session_is_pinned_to_the_omop_schema(snowflake_backend):
@@ -373,18 +410,20 @@ def test_there_is_no_password_setting():
     assert not any("password" in field for field in SnowflakeOmopBackend.model_fields)
 
 
-def test_a_key_file_that_does_not_exist_is_refused_at_start(tmp_path):
-    with pytest.raises(ValidationError, match="private_key_file"):
-        make_snowflake(private_key_file=tmp_path / "absent.p8", user="svc")
+@pytest.mark.parametrize("field", ["private_key_file", "pat_file"])
+def test_a_credential_file_that_does_not_exist_is_refused_at_start(tmp_path, field):
+    with pytest.raises(ValidationError, match=field):
+        make_snowflake(**{field: tmp_path / "absent"}, user="svc")
 
 
-def test_a_key_file_without_a_user_is_refused_at_start(tmp_path):
-    """Key-pair auth names its user; a half-configured service must not boot."""
+@pytest.mark.parametrize("field", ["private_key_file", "pat_file"])
+def test_a_credential_without_a_user_is_refused_at_start(tmp_path, field):
+    """Either one names its user; a half-configured service must not boot."""
     key_file = tmp_path / "key.p8"
     key_file.write_text("a key")
 
     with pytest.raises(ValidationError, match="requires SNOWFLAKE_USER"):
-        make_snowflake(private_key_file=key_file)
+        make_snowflake(**{field: key_file})
 
 
 @pytest.mark.parametrize("missing", ["account", "warehouse", "database", "role"])

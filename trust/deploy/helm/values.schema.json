@@ -247,7 +247,9 @@
                 "schema": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
                 "role": { "type": "string" },
                 "user": { "type": "string" },
-                "keySecretName": { "type": "string" }
+                "auth": { "enum": ["key-pair", "pat"] },
+                "keySecretName": { "type": "string" },
+                "patSecretName": { "type": "string" }
               }
             }
           }

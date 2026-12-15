@@ -298,7 +298,7 @@ TRUST_OVERRIDE := $(if $(IS_DEPLOYED),,$(if $(filter Trust_1,$(FL_KIT_SLOT)),-f 
 SITE_CA_OVERRIDE := $(if $(strip $(SITE_CA_BUNDLE)),-f deploy/compose/compose_trust.site-ca.yml,)
 
 # Where the kit says this trust's OMOP lives: unset or postgres is the trust's own omop-db; snowflake is the
-# site's Snowflake account, and the overlay then gives data-access-api the account and its key, tells trust-api
+# site's Snowflake account, and the overlay then gives data-access-api the account and its credential, tells trust-api
 # which health probe to use and starts no omop-db. Part of DOCKER_COMPOSE_CMD, as the site CA overlay is.
 # LOCAL_OMOP is empty on such a trust: the targets that work on omop-db refuse or skip by it.
 OMOP_BACKEND_EFFECTIVE := $(or $(strip $(subst ",,$(subst ',,$(OMOP_BACKEND)))),postgres)
@@ -307,6 +307,9 @@ $(error ❌ OMOP_BACKEND must be postgres or snowflake, not '$(OMOP_BACKEND_EFFE
 endif
 LOCAL_OMOP := $(if $(filter snowflake,$(OMOP_BACKEND_EFFECTIVE)),,true)
 OMOP_OVERRIDE := $(if $(LOCAL_OMOP),,-f deploy/compose/compose_trust.snowflake-omop.yml)
+ifneq ($(and $(OMOP_OVERRIDE),$(strip $(SNOWFLAKE_PRIVATE_KEY_FILE)),$(strip $(SNOWFLAKE_PAT_FILE))),)
+$(error ❌ set SNOWFLAKE_PRIVATE_KEY_FILE or SNOWFLAKE_PAT_FILE, not both ($(KIT_FILE)))
+endif
 
 # Guard for a target that works on the trust's own omop-db.
 define require_local_omop

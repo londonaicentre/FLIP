@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Annotated, Any, ClassVar, Literal
 
 import pandas as pd
-from pydantic import Field, FilePath, SecretStr, StringConstraints, model_validator
+from pydantic import Field, FilePath, SecretStr, StringConstraints, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL, Engine, create_engine, event
 from sqlalchemy.exc import DisconnectionError
@@ -415,16 +415,18 @@ def _postgres_reset_session(dbapi_connection: Any, _connection_record: object, _
 class SnowflakeOmopBackend(OmopBackend):
     """A trust's OMOP in the site's own Snowflake account, in its schema ``OMOP`` (FLIP#13).
 
-    Two ways to sign in, and **no password**:
+    Three ways to sign in, and **no password**:
 
     - **Key pair**, when ``SNOWFLAKE_PRIVATE_KEY_FILE`` is set: a node outside Snowflake signs
       in as the ``TYPE = SERVICE`` user ``SNOWFLAKE_USER`` with an unencrypted PKCS#8 PEM key.
       The key is a read-only file on the node; a passphrase stored beside it would add nothing.
+    - **Programmatic access token** (PAT), when ``SNOWFLAKE_PAT_FILE`` is set: the same user, for a
+      site that issues tokens and not key pairs. It expires, and cohort queries stop when it does.
     - **The SPCS session token** otherwise: a service on Snowpark Container Services is handed
       a short-lived OAuth token at ``SNOWFLAKE_TOKEN_FILE`` and holds no credential of its own.
 
-    The connector reads either file itself, each time it opens a session, so a token SPCS
-    rotates under a running service is picked up by the next connection.
+    The connector reads the file itself, each time it opens a session, so a token renewed under a
+    running service is picked up by the next connection.
     """
 
     model_config = SettingsConfigDict(env_prefix="SNOWFLAKE_")
@@ -440,6 +442,7 @@ class SnowflakeOmopBackend(OmopBackend):
     role: Required
     user: str | None = None
     private_key_file: FilePath | None = None
+    pat_file: FilePath | None = None
     token_file: Path = Path("/snowflake/session/token")
     # Set by SPCS inside a container service; off SPCS the connector derives it from the account.
     host: str | None = None
@@ -486,10 +489,19 @@ class SnowflakeOmopBackend(OmopBackend):
         exp.VectorSearch,
     )
 
+    @field_validator("private_key_file", "pat_file", mode="before")
+    @classmethod
+    def _empty_path_is_unset(cls, value: object) -> object:
+        # The Compose overlay sets both variables and leaves the one the kit does not use empty.
+        return None if value == "" else value
+
     @model_validator(mode="after")
-    def _key_pair_names_its_user(self) -> SnowflakeOmopBackend:
-        if self.private_key_file is not None and not self.user:
-            raise ValueError("SNOWFLAKE_PRIVATE_KEY_FILE requires SNOWFLAKE_USER (key-pair auth names its user).")
+    def _one_credential_that_names_its_user(self) -> SnowflakeOmopBackend:
+        if self.private_key_file is not None and self.pat_file is not None:
+            raise ValueError("Set SNOWFLAKE_PRIVATE_KEY_FILE or SNOWFLAKE_PAT_FILE, not both.")
+        if (self.private_key_file or self.pat_file) is not None and not self.user:
+            name = "SNOWFLAKE_PRIVATE_KEY_FILE" if self.private_key_file else "SNOWFLAKE_PAT_FILE"
+            raise ValueError(f"{name} requires SNOWFLAKE_USER (the service user it signs in as).")
         return self
 
     def connect_args(self) -> dict[str, Any]:
@@ -513,6 +525,13 @@ class SnowflakeOmopBackend(OmopBackend):
             args["host"] = self.host
         if self.private_key_file is not None:
             return {**args, "user": self.user, "private_key_file": str(self.private_key_file)}
+        if self.pat_file is not None:
+            return {
+                **args,
+                "user": self.user,
+                "authenticator": "PROGRAMMATIC_ACCESS_TOKEN",
+                "token_file_path": str(self.pat_file),
+            }
         return {**args, "authenticator": "oauth", "token_file_path": str(self.token_file)}
 
     def create_engine(self) -> Engine:

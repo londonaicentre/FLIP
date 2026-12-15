@@ -375,23 +375,28 @@ never written by ``register-trust``:
    SNOWFLAKE_DATABASE=FLIP_TRUST_<CODE>
    SNOWFLAKE_SCHEMA=OMOP   # optional: the schema the OMOP views are in
    SNOWFLAKE_ROLE=FLIP_<CODE>_OMOP_READER
-   # Key-pair auth only (off Snowpark Container Services):
+   # Off Snowpark Container Services only: the service user and its private key
    SNOWFLAKE_USER=<service user>
    SNOWFLAKE_PRIVATE_KEY_FILE=/etc/flip/snowflake_key.p8
+   # or, in place of the key, a programmatic access token
+   # SNOWFLAKE_PAT_FILE=/etc/flip/snowflake_pat
 
 A Docker Compose or Kubernetes node reads them from the kit (:ref:`omop-snowflake-node`). The Snowpark Container
 Services node sets them in its own service spec and signs in with its token.
 
-Authentication is **never** by password, and there is no setting for one. Two modes are supported:
+Authentication is **never** by password, and there is no setting for one. Three modes are supported:
 
 - **Snowpark Container Services OAuth token.** A service running inside SPCS is handed a short-lived token at
   ``/snowflake/session/token`` and connects back to its own account through ``SNOWFLAKE_HOST``. Nothing is
   stored, and the token is re-read on every connect so a rotation is picked up. This is how an SPCS service is
-  meant to authenticate, and it is used whenever ``SNOWFLAKE_PRIVATE_KEY_FILE`` is unset.
-- **Key-pair.** For a Trust node outside Snowflake: a ``TYPE = SERVICE`` Snowflake user, which cannot have a
+  meant to authenticate, and it is used when the Trust sets neither of the files below.
+- **Key pair**, the one to prefer for a Trust node outside Snowflake: a ``TYPE = SERVICE`` Snowflake user, which cannot have a
   password at all, with its private key mounted into the Data Access API as a read-only file. The key is an
   unencrypted PKCS#8 PEM: a passphrase would be stored beside it on the same node, so it would protect nothing.
   Convert an encrypted key with ``openssl pkcs8 -topk8 -nocrypt -in <key> -out <file>``.
+- **Programmatic access token**, for a site that issues its service users tokens and not key pairs
+  (:ref:`omop-snowflake-pat`). It expires, and the token itself is sent at each sign-in, which a private key never
+  is. A kit names a key or a token, not both.
 
 **The read-only role is a prerequisite, and the Trust creates it.** FLIP cannot: the Trust owns its Snowflake
 account. The script to run is shipped at :gh:`trust/data-access-api/sql/snowflake_readonly_grants.sql`; it
@@ -433,7 +438,8 @@ What changes on the node:
   that runs the deploy: ``make deploy`` copies the key into a Secret of its own,
   ``<release>-flip-trust-snowflake-key``, which the pod mounts
   (``make -C trust/deploy/helm snowflake-key-secret KIT=<CODE>`` does that step alone, for a rotated key). The key
-  is in no values file and not in ``helm get values``.
+  is in no values file and not in ``helm get values``. An access token (``SNOWFLAKE_PAT_FILE``) is handled the same
+  way, in the Secret ``<release>-flip-trust-snowflake-pat``, which ``snowflake-pat-secret`` writes.
 - **A kit that is half filled in is refused** before any container is touched, naming the missing line.
 
 To move a running Docker Compose node from its own ``omop-db`` to Snowflake, stop it first
@@ -523,6 +529,42 @@ the account's.
 
 #. Once the Trust's OMOP status is healthy again, the administrator removes the old key:
    ``ALTER USER <user> UNSET RSA_PUBLIC_KEY;``. The next rotation uses the first slot.
+
+.. _omop-snowflake-pat:
+
+Signing in with a programmatic access token
+-------------------------------------------
+
+Use a token only where the Snowflake administrator will not set a public key on the service user. The administrator
+creates it for the read-only role:
+
+.. code-block:: sql
+
+   ALTER USER <user> ADD PROGRAMMATIC ACCESS TOKEN FLIP_DATA_ACCESS
+     ROLE_RESTRICTION = '<SNOWFLAKE_ROLE>'
+     DAYS_TO_EXPIRY = 90;
+
+By default Snowflake gives a service user a token only if a network policy applies to that user (section 5 of the
+grant script) and the token names its role. A token lasts 15 days unless ``DAYS_TO_EXPIRY`` says otherwise, 365 at
+most, and its expiry cannot be changed later.
+
+Put the token, and nothing else, in a file of mode ``600``, where the key would be kept (above), and name the file in
+the kit as ``SNOWFLAKE_PAT_FILE``, with no ``SNOWFLAKE_PRIVATE_KEY_FILE``. Write it with an editor: a token typed into
+a command stays in the shell's history.
+
+**Renew it before it expires.** Once it has, the Trust's OMOP status goes down, and new cohort queries, approvals and
+the renewal of saved cohort rows fail until there is a new one. Put the date in a calendar; FLIP does not warn of it.
+
+#. The administrator runs ``ALTER USER <user> ROTATE PROGRAMMATIC ACCESS TOKEN FLIP_DATA_ACCESS;``, which prints a new
+   token with the same lifetime. The old one works for 24 more hours.
+#. Put the new token in place. The Data Access API reads the file each time it opens a session, so it needs no restart.
+
+   - Docker Compose: copy it over the old file with ``cp``, which keeps the file the container mounts.
+   - Kubernetes: replace the file at the kit's path, then
+     ``make -C trust/deploy/helm snowflake-pat-secret KIT=<CODE>``. The pod sees it within a couple of minutes.
+
+A node that moves from a token to a key keeps the old Secret: delete ``<release>-flip-trust-snowflake-pat`` once the
+Trust's OMOP status is healthy, and have the administrator remove the token from the user.
 
 **************
 Access control
