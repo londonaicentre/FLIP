@@ -21,7 +21,9 @@ next version.
 The scripts are the ones the published cohort (data version `20261211`) was made with, with the
 machine's paths turned into two variables. The export and the reconciliation were run again from
 this directory against the converted database and reproduce the published files byte for byte; the
-generation and the conversion were not run again from here.
+generation and the conversion were not run again from here. One change since: `00_generate.sh` now
+runs Synthea on a single thread (FLIP#2590). The published run used one thread per core, and a
+multi-threaded run is not repeatable: it gives slightly different totals each time.
 
 ## What it takes
 
