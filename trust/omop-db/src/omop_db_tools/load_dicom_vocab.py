@@ -46,8 +46,8 @@ def safe_insert(table: str, df: pd.DataFrame, engine: Engine) -> None:
     Duplicate-skipping relies on a primary key or unique constraint on the
     target table (true for CONCEPT, VOCABULARY and CONCEPT_CLASS in this
     schema). CONCEPT_RELATIONSHIP carries no unique constraint, so re-running
-    against an already-loaded database duplicates relationship rows — the
-    populate pipeline only ever targets freshly initialised databases.
+    against an already-loaded database duplicates relationship rows, which is
+    why ``make load-dicom-vocab`` skips a database that already has it.
 
     Args:
         table (str): Target table name in the omop schema.
