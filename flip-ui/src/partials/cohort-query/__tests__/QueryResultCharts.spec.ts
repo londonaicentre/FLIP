@@ -17,14 +17,17 @@
 import { createTestingPinia } from "@pinia/testing";
 import { flushPromises, mount } from "@vue/test-utils";
 import { vi } from "vitest";
-import { nextTick } from "vue";
+import { defineComponent, nextTick, PropType } from "vue";
 
+import { ICohortTrust } from "@/components/AiChart/cohortTrusts";
 import QueryResultCharts from "@/partials/cohort-query/QueryResultCharts.vue";
 import { useProjectStore } from "@/store/project";
 
 const swrvMock = vi.hoisted(() => ({
     value: null as unknown,
-    key: undefined as string | undefined
+    key: undefined as string | undefined,
+    // The data ref the component holds, so a test can land new results.
+    data: undefined as { value: unknown } | undefined
 }));
 
 vi.mock("swrv", async () => {
@@ -33,32 +36,72 @@ vi.mock("swrv", async () => {
     return {
         default: (key: () => string) => {
             swrvMock.key = key();
+            swrvMock.data = ref(swrvMock.value);
 
-            return { data: ref(swrvMock.value) };
+            return { data: swrvMock.data };
         }
     };
 });
 
 const RESULTS_WITH_PLOTS = {
     recordCount: 42,
+    trustRecordCounts: {
+        t1: 12,
+        t2: 30
+    },
     trustsResults: [
         {
             name: "Age Distribution",
-            results: [{
-                trustId: "t1",
-                trustName: "T1",
-                data: [{
-                    value: "<50",
-                    count: 7
-                }]
-            }]
+            results: [
+                {
+                    trustId: "t1",
+                    trustName: "T1",
+                    data: [{
+                        value: "<50",
+                        count: 7
+                    }]
+                },
+                {
+                    trustId: "t2",
+                    trustName: "Trust Two",
+                    data: [{
+                        value: "<50",
+                        count: 30
+                    }]
+                }
+            ]
         }
     ]
 };
 
+// Stands in for the echarts chart, keeping its props and events.
+const AiChartStub = defineComponent({
+    name: "AiChart",
+    props: {
+        data: {
+            type: Object,
+            required: true
+        },
+        trusts: {
+            type: Array as PropType<ICohortTrust[]>,
+            required: true
+        },
+        included: {
+            type: Array as PropType<string[]>,
+            required: true
+        },
+        active: {
+            type: String,
+            default: null
+        }
+    },
+    emits: ["hover"],
+    template: "<div data-test='ai-chart' />"
+});
+
 const stubs = {
     AiCard: { template: "<div data-test='ai-card'><slot /></div>" },
-    AiChart: { template: "<div data-test='ai-chart' />" },
+    AiChart: AiChartStub,
     AiLoader: { template: "<div data-test='ai-loader' />" },
     Transition: { template: "<div><slot /></div>" }
 };
@@ -67,10 +110,12 @@ function mountCharts(options: {
     submitting?: boolean;
     data?: unknown;
     project?: object;
+    trusts?: object[];
 } = {}) {
     const {
         submitting = false,
         data = null,
+        trusts = [],
         project = {
             id: "p-1",
             status: "UNSTAGED",
@@ -85,7 +130,10 @@ function mountCharts(options: {
             plugins: [createTestingPinia({
                 createSpy: vi.fn,
                 stubActions: false,
-                initialState: { project: { project } }
+                initialState: {
+                    project: { project },
+                    trust: { trusts }
+                }
             })],
             stubs
         }
@@ -128,18 +176,15 @@ describe("QueryResultCharts", () => {
         expect(wrapper.find("[data-test='ai-chart']").exists()).toBe(true);
     });
 
-    test("sizes plot cards by aspect ratio instead of a fixed height", async () => {
+    test("gives each chart a fixed height, with no card of its own", async () => {
         const wrapper = mountCharts({ data: RESULTS_WITH_PLOTS });
         await nextTick();
         await flushPromises();
 
-        // A fixed h-[500px] made narrow single-column plots absurdly tall; the
-        // card follows a 4:3 ratio. No height cap: the auto-fill grid bounds the
-        // card width, and a cap clipped wide cards out of their ratio.
         const card = wrapper.find("[data-test='chart-card']");
-        expect(card.classes()).toContain("aspect-[4/3]");
-        expect(card.classes()).not.toContain("max-h-[500px]");
-        expect(card.classes()).not.toContain("h-[500px]");
+        expect(card.classes()).toContain("h-[340px]");
+        expect(card.classes()).not.toContain("border");
+        expect(card.classes()).not.toContain("aspect-[4/3]");
     });
 
     test("lays plots out in an auto-fill grid rather than a fixed column count", async () => {
@@ -293,14 +338,105 @@ describe("QueryResultCharts", () => {
         expect(wrapper.find("[data-test='ai-chart']").exists()).toBe(false);
     });
 
-    test("frames each plot as a flat border box, not a shadowed card", async () => {
+    test("frames the trusts above every chart as one flat panel, not shadowed cards", async () => {
         const wrapper = mountCharts({ data: RESULTS_WITH_PLOTS });
-        await nextTick();
         await flushPromises();
 
-        const card = wrapper.find("[data-test='chart-card']");
-        expect(card.classes()).toContain("border");
-        expect(card.classes()).toContain("rounded-xl");
-        expect(card.classes()).not.toContain("shadow");
+        const panel = wrapper.find("[data-test='cohort-results']");
+        expect(panel.classes()).toContain("border");
+        expect(panel.classes()).toContain("rounded-xl");
+        expect(panel.classes()).not.toContain("shadow");
+        // The trusts come first, above the charts, rather than in a column beside them.
+        expect(panel.classes()).toContain("flex-col");
+        const parts = panel.element.children;
+        expect(parts[0].getAttribute("data-test")).toBe("cohort-trust-list");
+        expect(parts[1].getAttribute("data-test")).toBe("chart-grid");
+        expect(wrapper.find("[data-test='chart-mode']").exists()).toBe(false);
+    });
+
+    test("gives every chart the trusts largest first, all included", async () => {
+        const wrapper = mountCharts({ data: RESULTS_WITH_PLOTS });
+        await flushPromises();
+
+        const chart = wrapper.findComponent(AiChartStub);
+        expect(chart.props("trusts").map(t => t.id)).toEqual(["t2", "t1"]);
+        expect(chart.props("included")).toEqual(["t2", "t1"]);
+        expect(chart.props("active")).toBeNull();
+        expect(wrapper.find("[data-test='trusts-included']").text()).toBe("2 of 2 included");
+    });
+
+    test("takes a trust's short code from the trust store", async () => {
+        const wrapper = mountCharts({
+            data: RESULTS_WITH_PLOTS,
+            trusts: [{
+                id: "t2",
+                name: "Trust Two",
+                code: "TT"
+            }]
+        });
+        await flushPromises();
+
+        expect(wrapper.findComponent(AiChartStub).props("trusts")[0].code).toBe("TT");
+    });
+
+    test("leaves a trust out of every chart when its chip is clicked, and brings it back on a second click", async () => {
+        const wrapper = mountCharts({ data: RESULTS_WITH_PLOTS });
+        await flushPromises();
+
+        const chips = wrapper.findAll("[data-test='cohort-trust-chip']");
+        await chips[0].trigger("click");
+        expect(wrapper.findComponent(AiChartStub).props("included")).toEqual(["t1"]);
+        expect(wrapper.find("[data-test='trusts-included']").text()).toBe("1 of 2 included");
+
+        // The last trust stays in.
+        await chips[1].trigger("click");
+        expect(wrapper.findComponent(AiChartStub).props("included")).toEqual(["t1"]);
+
+        await chips[0].trigger("click");
+        expect(wrapper.findComponent(AiChartStub).props("included")).toEqual(["t2", "t1"]);
+    });
+
+    test("brings every trust back with Include all", async () => {
+        const wrapper = mountCharts({ data: RESULTS_WITH_PLOTS });
+        await flushPromises();
+
+        await wrapper.findAll("[data-test='cohort-trust-chip']")[1].trigger("click");
+        await wrapper.find("[data-test='include-all-trusts']").trigger("click");
+        expect(wrapper.findComponent(AiChartStub).props("included")).toEqual(["t2", "t1"]);
+    });
+
+    test("picks out in every chart the trust under the pointer, over a chart or a chip", async () => {
+        const wrapper = mountCharts({ data: RESULTS_WITH_PLOTS });
+        await flushPromises();
+
+        const chart = wrapper.findComponent(AiChartStub);
+        chart.vm.$emit("hover", "t2");
+        await nextTick();
+        expect(chart.props("active")).toBe("t2");
+        expect(wrapper.findAll("[data-test='cohort-trust-chip']")[0].classes()).toContain("bg-gray-100");
+
+        chart.vm.$emit("hover", null);
+        await nextTick();
+        expect(chart.props("active")).toBeNull();
+
+        await wrapper.findAll("[data-test='cohort-trust-chip']")[1].trigger("mouseenter");
+        expect(chart.props("active")).toBe("t1");
+    });
+
+    test("starts again from every trust when the query is re-run", async () => {
+        const wrapper = mountCharts({ data: RESULTS_WITH_PLOTS });
+        await flushPromises();
+
+        await wrapper.findAll("[data-test='cohort-trust-chip']")[0].trigger("click");
+        await wrapper.findAll("[data-test='cohort-trust-chip']")[1].trigger("mouseenter");
+
+        useProjectStore().project!.query!.id = "q-2";
+        await flushPromises();
+        swrvMock.data!.value = { ...RESULTS_WITH_PLOTS };
+        await flushPromises();
+
+        const chart = wrapper.findComponent(AiChartStub);
+        expect(chart.props("included")).toEqual(["t2", "t1"]);
+        expect(chart.props("active")).toBeNull();
     });
 });

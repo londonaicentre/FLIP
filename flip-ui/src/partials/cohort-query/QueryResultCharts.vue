@@ -27,21 +27,40 @@
                     for the others; if one stays offline, ask your FLIP administrator to check it.
                 </p>
             </div>
-            <div v-else-if="results.trustsResults.length">
+            <!-- One panel: the trusts along the top, every chart below at full width. Each trust is a segment of every
+            bar, in its own colour. -->
+            <div
+                v-else-if="results.trustsResults.length"
+                data-test="cohort-results"
+                class="flex flex-col gap-6 p-6 bg-white border border-gray-200 rounded-xl
+                dark:bg-dark-surface dark:border-dark-border"
+            >
+                <CohortTrustList
+                    class="pb-5 border-b border-gray-200 dark:border-dark-border"
+                    :trusts="trusts"
+                    :included="included"
+                    :active="activeTrust"
+                    @toggle="toggleTrust"
+                    @hover="activeTrust = $event"
+                    @include-all="excluded = new Set()"
+                />
                 <div
                     data-test="chart-grid"
-                    class="grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(100%,420px),1fr))]"
+                    class="grid gap-x-10 gap-y-10 grid-cols-[repeat(auto-fill,minmax(min(100%,420px),1fr))]"
                 >
                     <div
                         v-for="chartResults in results.trustsResults"
                         :key="chartResults.name"
                         data-test="chart-card"
-                        class="relative aspect-[4/3] overflow-hidden bg-white
-                        border border-gray-200 rounded-xl dark:bg-dark-canvas dark:border-dark-border"
+                        class="h-[340px] min-w-0"
                     >
-                        <div class="h-full p-4">
-                            <AiChart :data="chartResults" class="" />
-                        </div>
+                        <AiChart
+                            :data="chartResults"
+                            :trusts="trusts"
+                            :included="included"
+                            :active="activeTrust"
+                            @hover="activeTrust = $event"
+                        />
                     </div>
                 </div>
             </div>
@@ -84,10 +103,14 @@ import useSWRV from "swrv";
 import { computed, ref, watch } from "vue";
 
 import AiChart from "@/components/AiChart/AiCohortChart.vue";
+import { orderTrusts } from "@/components/AiChart/cohortTrusts";
 import AiLoader from "@/components/AiLoader/AiLoader.vue";
 import { apiPath } from "@/services/api-path";
 import { getOMOPResults, IOmopCohortResults } from "@/services/cohort-query-service";
 import { useProjectStore } from "@/store/project";
+import { useTrustStore } from "@/store/trusts";
+
+import CohortTrustList from "./CohortTrustList.vue";
 
 interface IProps {
     submitting?: boolean;
@@ -98,6 +121,37 @@ withDefaults(defineProps<IProps>(), { submitting: false });
 const projectStore = useProjectStore();
 
 const results = ref<IOmopCohortResults | null>();
+
+const trustStore = useTrustStore();
+
+// Every trust with results, largest first, each with its colour. The short code comes from the trust store where
+// it has loaded.
+const trusts = computed(() => results.value
+    ? orderTrusts(results.value, trustId => trustStore.trusts.find(trust => trust.id === trustId))
+    : []);
+
+// The trusts left out of every chart.
+const excluded = ref<Set<string>>(new Set());
+
+const included = computed(() => trusts.value.filter(trust => !excluded.value.has(trust.id)).map(trust => trust.id));
+
+// The trust picked out in every chart: the one under the pointer, over a chart or in the list.
+const activeTrust = ref<string | null>(null);
+
+// Leaves a trust out of every chart, or brings it back. The last trust in stays.
+const toggleTrust = (trustId: string) => {
+    const next = new Set(excluded.value);
+
+    if (next.has(trustId)) {
+        next.delete(trustId);
+    }
+    else if (included.value.length > 1) {
+        next.add(trustId);
+    }
+
+    excluded.value = next;
+};
+
 
 // True when no trust posted a count or an error for the query.
 const noTrustAnswered = computed(() =>
@@ -139,6 +193,9 @@ whenever(data, () => {
 watch(() => projectStore.project?.query?.id, (newId, oldId) => {
     if (newId !== oldId) {
         results.value = undefined;
+        // A new query can have other trusts: start again from all of them.
+        excluded.value = new Set();
+        activeTrust.value = null;
     }
 });
 </script>
