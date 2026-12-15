@@ -228,7 +228,7 @@ def test_data_access_api_reads_omop_from_snowflake(specs: dict) -> None:
     env = containers(specs["data-access-api"])[0]["env"]
     assert env["OMOP_BACKEND"] == "snowflake"
     assert env["SNOWFLAKE_DATABASE"] == "FLIP_TRUST_GSTT"
-    assert "SNOWFLAKE_SCHEMA" not in env  # the backend's default, OMOP, is the schema this platform creates
+    assert "SNOWFLAKE_SCHEMA" not in env  # the backend's default, omop, resolves to OMOP, the schema this platform creates
     assert env["SNOWFLAKE_ROLE"] == "FLIP_GSTT_OMOP_READER"
     assert env["SNOWFLAKE_WAREHOUSE"] == "FLIP_GSTT_WH"
     assert int(env["SNOWFLAKE_STATEMENT_TIMEOUT_SECONDS"]) > 0

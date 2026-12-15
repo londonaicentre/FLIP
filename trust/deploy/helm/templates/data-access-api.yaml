@@ -132,7 +132,7 @@ spec:
             - name: SNOWFLAKE_DATABASE
               value: {{ required "dataAccessApi.omop.snowflake.database is required when dataAccessApi.omop.backend is snowflake" $sf.database | quote }}
             - name: SNOWFLAKE_SCHEMA
-              value: {{ $sf.schema | default "OMOP" | quote }}
+              value: {{ $sf.schema | default "omop" | quote }}
             - name: SNOWFLAKE_ROLE
               value: {{ required "dataAccessApi.omop.snowflake.role is required when dataAccessApi.omop.backend is snowflake" $sf.role | quote }}
             - name: SNOWFLAKE_USER

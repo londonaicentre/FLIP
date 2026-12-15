@@ -339,7 +339,7 @@ never written by ``register-trust``:
    SNOWFLAKE_ACCOUNT=<account locator>
    SNOWFLAKE_WAREHOUSE=FLIP_<CODE>_WH
    SNOWFLAKE_DATABASE=FLIP_TRUST_<CODE>
-   SNOWFLAKE_SCHEMA=OMOP   # optional: the schema the OMOP views are in
+   SNOWFLAKE_SCHEMA=omop   # optional: the schema the OMOP views are in
    SNOWFLAKE_ROLE=FLIP_<CODE>_OMOP_READER
    # Key-pair auth only (off Snowpark Container Services):
    SNOWFLAKE_USER=<service user>
@@ -410,7 +410,7 @@ What the Trust's Snowflake administrator provides:
   :gh:`trust/data-access-api/sql/snowflake_readonly_grants.sql` (section 5 creates the user and its network
   policy). You make the key pair and send only the public half (:ref:`omop-snowflake-key`). Give FLIP a small warehouse of its own with a credit limit: the script
   sets a statement timeout on the warehouse, and a warehouse of its own shows what FLIP costs.
-- **A schema of OMOP views**, ``OMOP`` unless the kit's ``SNOWFLAKE_SCHEMA`` names another. Cohort queries
+- **A schema of OMOP views**, ``omop`` (``OMOP`` as Snowflake shows it) unless the kit's ``SNOWFLAKE_SCHEMA`` names another. Cohort queries
   still call it ``omop``: the Data Access API points every reference at the configured schema, and refuses one
   that names any other. A Trust whose tables are named or keyed differently builds a layer of views in that
   schema from its own model, which also limits what FLIP can read to what the Trust chose to put there.

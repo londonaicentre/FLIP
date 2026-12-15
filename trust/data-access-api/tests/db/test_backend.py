@@ -125,7 +125,7 @@ def test_the_backends_do_not_read_the_hubs_env_file():
     assert SnowflakeOmopBackend.model_config.get("env_file") is None
 
 
-@pytest.mark.parametrize(("backend", "default"), [(PostgresOmopBackend, "omop"), (SnowflakeOmopBackend, "OMOP")])
+@pytest.mark.parametrize(("backend", "default"), [(PostgresOmopBackend, "omop"), (SnowflakeOmopBackend, "omop")])
 def test_the_omop_schema_defaults_to_omop(backend, default):
     assert backend.model_fields["schema_name"].default == default
 
@@ -278,12 +278,12 @@ def test_key_pair_auth_is_used_when_a_key_file_is_set(tmp_path):
 
 
 def test_the_session_is_pinned_to_the_omop_schema(snowflake_backend):
-    """``OMOP`` unless the trust names another schema."""
+    """``omop`` (Snowflake's ``OMOP``) unless the trust names another schema."""
     args = snowflake_backend.connect_args()
 
     assert (args["database"], args["schema"], args["warehouse"], args["role"]) == (
         "FLIP_TRUST_GSTT",
-        "OMOP",
+        "omop",
         "FLIP_GSTT_WH",
         "FLIP_GSTT_OMOP_READER",
     )

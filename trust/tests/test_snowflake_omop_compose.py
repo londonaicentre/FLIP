@@ -76,7 +76,7 @@ def test_data_access_api_gets_the_account_and_the_key_as_a_read_only_file(tmp_pa
     environment = data_access["environment"]
     assert {key: environment[key] for key in ACCOUNT} == ACCOUNT
     assert environment["OMOP_BACKEND"] == "snowflake"
-    assert environment["SNOWFLAKE_SCHEMA"] == "OMOP"
+    assert environment["SNOWFLAKE_SCHEMA"] == "omop"
     # The path in the container, not the kit's path on the host.
     assert environment["SNOWFLAKE_PRIVATE_KEY_FILE"] == IN_CONTAINER
     # Exactly this: a `bind.create_host_path` here would let Docker create a directory at a mistyped path.

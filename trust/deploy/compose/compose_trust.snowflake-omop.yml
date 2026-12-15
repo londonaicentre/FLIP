@@ -33,7 +33,7 @@ services:
       SNOWFLAKE_WAREHOUSE: ${SNOWFLAKE_WAREHOUSE:?OMOP_BACKEND=snowflake needs SNOWFLAKE_WAREHOUSE in the kit}
       SNOWFLAKE_DATABASE: ${SNOWFLAKE_DATABASE:?OMOP_BACKEND=snowflake needs SNOWFLAKE_DATABASE in the kit}
       # The schema the site's OMOP views are in. Cohort SQL still calls it omop.
-      SNOWFLAKE_SCHEMA: ${SNOWFLAKE_SCHEMA:-OMOP}
+      SNOWFLAKE_SCHEMA: ${SNOWFLAKE_SCHEMA:-omop}
       SNOWFLAKE_ROLE: ${SNOWFLAKE_ROLE:?OMOP_BACKEND=snowflake needs SNOWFLAKE_ROLE in the kit}
       SNOWFLAKE_USER: ${SNOWFLAKE_USER:?OMOP_BACKEND=snowflake needs SNOWFLAKE_USER in the kit}
       # The kit names the key's path on the trust host; the service reads the mount below. An

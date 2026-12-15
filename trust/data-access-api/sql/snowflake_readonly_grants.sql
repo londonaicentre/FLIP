@@ -35,7 +35,7 @@
 -- Object names follow the FLIP Snowflake naming contract (epic #1589):
 --   role       FLIP_<CODE>_OMOP_READER
 --   database   FLIP_TRUST_<CODE>
---   schema     OMOP, unless the kit's SNOWFLAKE_SCHEMA names another
+--   schema     OMOP (the kit's default, omop, unquoted), unless SNOWFLAKE_SCHEMA names another
 --   warehouse  FLIP_<CODE>_WH
 -- Replace <CODE> with the trust code from the FLIP kit (KIT=<CODE>), upper-cased, e.g. GSTT.
 -- SET statements below do that in one place.
@@ -159,7 +159,7 @@ GRANT SELECT ON FUTURE VIEWS IN SCHEMA IDENTIFIER($omop_schema) TO ROLE IDENTIFI
 --   SNOWFLAKE_ROLE=FLIP_GSTT_OMOP_READER
 --   SNOWFLAKE_WAREHOUSE=FLIP_GSTT_WH
 --   SNOWFLAKE_DATABASE=FLIP_TRUST_GSTT
---   SNOWFLAKE_SCHEMA=OMOP                                   -- optional, OMOP by default
+--   SNOWFLAKE_SCHEMA=omop                                   -- optional, omop by default
 --   SNOWFLAKE_PRIVATE_KEY_FILE=/etc/flip/snowflake_key.p8   -- the key's path on the host, not in the container
 
 -- ── 6. Verify ────────────────────────────────────────────────────────────────────────

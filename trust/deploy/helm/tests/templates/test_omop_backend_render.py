@@ -86,7 +86,7 @@ def test_a_snowflake_trust_gets_its_account_and_no_postgres_settings():
         "SNOWFLAKE_ACCOUNT": "ORG-ACCT.privatelink",
         "SNOWFLAKE_WAREHOUSE": "FLIP_WH",
         "SNOWFLAKE_DATABASE": "FLIP_DB",
-        "SNOWFLAKE_SCHEMA": "OMOP",
+        "SNOWFLAKE_SCHEMA": "omop",
         "SNOWFLAKE_ROLE": "FLIP_OMOP_READER",
         "SNOWFLAKE_USER": "FLIP_DATA_ACCESS_USER",
         "SNOWFLAKE_PRIVATE_KEY_FILE": "/run/secrets/snowflake/private-key",
