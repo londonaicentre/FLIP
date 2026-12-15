@@ -600,13 +600,26 @@ record count and the charts above, nothing else.
 Modality is counted in studies rather than people on purpose: it is a property of an imaging study,
 so one patient contributing a CT and an MR is one row in the age and sex charts and two here. The
 concept lookup is a LEFT JOIN falling back to the raw `modality_concept_id`, so a trust missing its
-OMOP vocabulary (FLIP#967) still gets an answer, just an unlabelled one. Every distribution passes
-through `make_other_category`, so buckets below the threshold group into "Other" — and "Other" is
-held to the same floor: it is emitted only when the folded total itself reaches the threshold,
-otherwise dropped, so no sub-threshold count is ever published (a lone small bucket relabelled
-"Other" would be that bucket's exact count).
+OMOP vocabulary (FLIP#967) still gets an answer, just an unlabelled one. Every distribution but the
+condition chart passes through `make_other_category`, so buckets below the threshold group into
+"Other (grouped)", which is held to the same floor: a lone small bucket relabelled would be that
+bucket's exact count.
 
-The condition chart is the exception to "Other". Each standard `condition_concept_id` is rolled up
+Dropping a small remainder is not enough either, because each of these charts partitions a total
+that is published elsewhere: the patient charts all sum to the cohort's patients (the sex chart is a
+complete count of them) and the imaging charts to its studies. `White: 12` beside a sex chart of 20
+says 8 patients have another ethnic group. So when the small buckets come to less than the
+threshold, the smallest bucket shown is grouped with them (secondary suppression), and the grouped
+bucket is published. What a chart leaves out is then nothing, or a whole chart whose total is below
+the floor, and no sub-threshold count can be read off it by subtraction. The price is that a chart
+with one large and one small bucket shows a single `Other (grouped)` bar.
+
+The made-up labels, `Other (grouped)` and `Not recorded` (no value: NULL or concept 0, and a study
+with no date), are worded so they cannot collide with a standard concept's name: OMOP has race and
+site concepts called plain "Other" and "Unknown", and the UI would sum two same-named buckets into
+one bar.
+
+The condition chart is the exception to "Other (grouped)". Each standard `condition_concept_id` is rolled up
 through `omop.concept_ancestor` to the SNOMED CT body-system disorders (the direct children of
 "Disorder of body system", SNOMED `362965005`, looked up by code so it holds across vocabulary
 releases), and each category counts the patients with at least one condition under it. One patient
@@ -619,7 +632,8 @@ or with conditions coded only to concept 0, gets no condition categories.
 Ethnicity reads `race_concept_id`, the CDM field UK conversions map ethnic group to
 (`ethnicity_concept_id` holds only the US Hispanic flag). It is special category data under UK GDPR;
 it passes through the same threshold as every other chart, and a trust's governance should cover
-releasing it. Missing values (NULL or concept 0) are `Unknown` in the ethnicity and body-site charts.
+releasing it. Missing values (NULL or concept 0) are `Not recorded` in the ethnicity and body-site
+charts, as is a study with no date in the study-year chart.
 
 Each of the newer charts (everything but age, sex and modality) is computed by
 `_guarded_series`: a failed lookup empties that chart, logging only the exception class, rather than
@@ -631,7 +645,8 @@ failing a response the route has already agreed to give.
 A cohort covering fewer distinct subjects than `COHORT_QUERY_THRESHOLD`, including a genuine zero,
 is answered with `record_count=0`, no charts and `suppressed=true`, so the response cannot reveal
 that at least one patient matched. Above the floor the record count is exact, and each chart groups
-its own buckets below the floor into "Other".
+its own buckets below the floor into "Other (grouped)" (see [Cohort charts](#cohort-charts) for the
+secondary suppression that keeps them from being worked out by subtraction).
 
 A query whose SELECT list provably exposes neither `person_id` nor `accession_id` can never be
 counted per subject, so it is refused before it runs, as an invalid query whose reason names the

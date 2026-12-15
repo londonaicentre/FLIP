@@ -322,7 +322,8 @@ Disclosure threshold
 ``COHORT_QUERY_THRESHOLD`` (default 10), set in the kit file, is the Trust's own **disclosure floor**:
 
 - Aggregate statistics are suppressed when the cohort has fewer distinct patients than the threshold, and
-  smaller categories are folded into *Other*.
+  smaller categories are folded into *Other (grouped)*. When those come to less than the threshold, the smallest
+  category shown joins them, so a hidden count cannot be worked out by subtracting the rest from the total.
 - Patients are counted from the query's ``person_id`` or ``accession_id`` column. A query whose SELECT list names
   neither is refused as invalid before it runs, with a reason naming the column to add; one that selects ``*``
   from a table with neither is suppressed like a small cohort.

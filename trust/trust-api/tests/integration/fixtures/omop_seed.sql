@@ -30,7 +30,8 @@
 -- carry NULL there, which lets a CTE-filtered ``WHERE procedure_concept = 'CT Spleen'``
 -- query on the realistic-shape test return a tight 10-row result.
 -- Ethnic group (race_concept_id): White for persons 1-12, Asian for 13-20, none (0) for
--- 21-24, so among the imaged persons only White clears the threshold. Conditions roll up
+-- 21-24, so among the imaged persons only White clears the threshold (and is grouped with Asian,
+-- which the sex chart's total would otherwise give away). Conditions roll up
 -- through a three-level SNOMED slice of concept_ancestor to "Disorder of body system"'s
 -- children: 12 persons under the respiratory category, 5 under the cardiovascular one.
 

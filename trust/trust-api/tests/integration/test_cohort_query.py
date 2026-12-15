@@ -96,18 +96,19 @@ async def test_happy_path_image_counts_and_age_sex(stub_hub_received):
     # Sex Distribution: persons 1-20 appear in image_occurrence; 10 M, 10 F. The SQL
     # groups by gender_source_value of distinct person_id. The compose stack runs at the
     # platform floor, COHORT_QUERY_THRESHOLD=10 (see trust/deploy/compose/compose.test.yml),
-    # so each sex clears the bucket-rollup threshold and neither collapses into "Other".
+    # so each sex clears the bucket-rollup threshold and neither is grouped.
     sex = _aggregate(body, "Sex Distribution")
     assert sex == {"M": 10, "F": 10}
 
     # Age Distribution: 20 distinct person_ids, decade-bucketed. The seed's birth years are
-    # spread so no bucket reaches 10, so every bucket rolls into the single "Other" row.
+    # spread so no bucket reaches 10, so every bucket rolls into the single "Other (grouped)" row.
     age = _aggregate(body, "Age Distribution")
-    assert age == {"Other": 20}
+    assert age == {"Other (grouped)": 20}
 
-    # Ethnicity: 12 White, 8 Asian among the imaged persons. Asian is below 10 and, alone in
-    # "Other", would publish its exact count, so it is dropped.
-    assert _aggregate(body, "Ethnicity Distribution") == {"White": 12}
+    # Ethnicity: 12 White, 8 Asian among the imaged persons. Asian is below 10: alone in the
+    # grouped bucket it would publish its exact count, and left out it is 20 (the sex chart's
+    # total) less 12, so White is grouped with it.
+    assert _aggregate(body, "Ethnicity Distribution") == {"Other (grouped)": 20}
 
     # Conditions roll up to the body-system categories: 12 persons with asthma (respiratory);
     # the 5 with hypertension (cardiovascular) are below the floor and dropped, never summed.
@@ -115,10 +116,11 @@ async def test_happy_path_image_counts_and_age_sex(stub_hub_received):
 
     # Imaging charts count the cohort's studies: 10 CT spleen, 10 CT head, and the 12 MR/XR
     # studies with no anatomic site recorded; every study is from 2024. Persons 1-12 each have
-    # two studies; the 8 single-study persons 13-20 fall below the floor.
-    assert _aggregate(body, "Body Site Distribution") == {"Spleen": 10, "Head": 10, "Unknown": 12}
+    # two studies; the 8 single-study persons 13-20 fall below the floor, and are grouped with the
+    # 12 for the same reason as ethnicity.
+    assert _aggregate(body, "Body Site Distribution") == {"Spleen": 10, "Head": 10, "Not recorded": 12}
     assert _aggregate(body, "Study Year Distribution") == {"2024": 32}
-    assert _aggregate(body, "Studies Per Patient Distribution") == {"2-4": 12}
+    assert _aggregate(body, "Studies Per Patient Distribution") == {"Other (grouped)": 20}
 
 
 @pytest.mark.asyncio

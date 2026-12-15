@@ -246,7 +246,10 @@ execute:
   (:ref:`trust-governance-document`). Above the threshold, the trust releases the
   record count and fixed breakdowns: age, sex, ethnicity and condition category (rolled
   up to SNOMED body systems) per patient, and modality, body site, study year and studies
-  per patient for imaging. Each groups or drops categories below the threshold. Ethnicity
+  per patient for imaging. Each groups or drops categories below the threshold. A breakdown
+  whose categories add up to a total shown elsewhere (all but condition category) also
+  groups its smallest shown category with them when they come to less than the threshold,
+  so no hidden count can be worked out by subtraction. Ethnicity
   is special category data under UK GDPR, so a trust's governance should cover releasing
   it. It computes those breakdowns with its own fixed queries, and releases no figure, and
   no name, taken from a column of the researcher's result. The threshold is the trust's

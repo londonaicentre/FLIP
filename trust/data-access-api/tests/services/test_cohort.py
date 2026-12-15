@@ -33,6 +33,7 @@ from data_access_api.services.cohort import (
     ALLOWED_SCHEMA,
     INVALID_QUERY,
     MAX_QUERY_LENGTH,
+    OTHER_LABEL,
     REFUSAL_HEADER,
     UNCOUNTABLE_SUBJECTS_DETAIL,
     _check_emitted,
@@ -1639,7 +1640,7 @@ def test_make_other_category_with_grouping():
     expected = [
         {"value": "A", "count": 10},
         {"value": "B", "count": 8},
-        {"value": "Other", "count": 6},  # 3 + 2 + 1
+        {"value": OTHER_LABEL, "count": 6},  # 3 + 2 + 1
     ]
 
     assert result == expected
@@ -1658,7 +1659,7 @@ def test_make_other_category_all_below_threshold():
     result = make_other_category(results, min_count=5)
 
     expected = [
-        {"value": "Other", "count": 6},  # 3 + 2 + 1
+        {"value": OTHER_LABEL, "count": 6},  # 3 + 2 + 1
     ]
 
     assert result == expected
@@ -1693,7 +1694,7 @@ def test_make_other_category_custom_min_count():
     expected = [
         {"value": "A", "count": 15},
         {"value": "B", "count": 12},
-        {"value": "Other", "count": 13},  # 8 + 5
+        {"value": OTHER_LABEL, "count": 13},  # 8 + 5
     ]
 
     assert result == expected
@@ -1712,28 +1713,67 @@ def test_make_other_category_defaults_to_configured_threshold(mock_get_settings)
         {"value": "B", "count": 15},  # Below the configured 20, so folded — and dropped, see below
     ]
 
-    # "Other" would be 15 here, a count below the configured floor published under another
-    # label, so it is dropped rather than emitted. The assertion pins that the *configured*
-    # threshold (20, not the shipped 10) is what decided it.
-    assert make_other_category(results) == [{"value": "A", "count": 25}]
+    # B's 15 is below the configured floor, so A is folded in with it rather than shown alone
+    # (A: 25 against a known total of 40 would give B away). The assertion pins that the
+    # *configured* threshold (20, not the shipped 10) is what decided it.
+    assert make_other_category(results) == [{"value": OTHER_LABEL, "count": 40}]
 
 
-def test_make_other_category_drops_other_when_a_single_bucket_would_be_relabelled():
+def test_make_other_category_never_relabels_a_single_small_bucket():
     """One sub-threshold bucket folded alone is that bucket's exact count under a new name.
 
-    ``[CT: 300, Plain radiography: 4]`` at a floor of 10 used to become ``[CT: 300, Other: 4]``,
-    telling a reader that exactly four studies carry the one other modality.
+    ``[CT: 300, Plain radiography: 4]`` at a floor of 10 must not become ``[CT: 300, Other: 4]``,
+    telling a reader that exactly four studies carry the one other modality. Nor can it become
+    ``[CT: 300]``: the cohort's 304 studies are published by the other imaging charts, and the
+    difference is the same four.
     """
     results = [{"value": "CT", "count": 300}, {"value": "Plain radiography", "count": 4}]
 
-    assert make_other_category(results, min_count=10) == [{"value": "CT", "count": 300}]
+    assert make_other_category(results, min_count=10) == [{"value": OTHER_LABEL, "count": 304}]
 
 
-def test_make_other_category_drops_other_when_the_folded_total_is_below_the_threshold():
-    """Two small buckets summing below the floor are still a sub-threshold count."""
-    results = [{"value": "A", "count": 30}, {"value": "B", "count": 4}, {"value": "C", "count": 3}]
+def test_make_other_category_folds_the_smallest_shown_bucket_when_the_remainder_is_below_the_threshold():
+    """Two small buckets summing below the floor are still a sub-threshold count, and dropping them
+    would leave it to be read off the chart's total. The smallest shown bucket joins them."""
+    results = [
+        {"value": "A", "count": 30},
+        {"value": "B", "count": 12},
+        {"value": "C", "count": 4},
+        {"value": "D", "count": 3},
+    ]
 
-    assert make_other_category(results, min_count=10) == [{"value": "A", "count": 30}]
+    assert make_other_category(results, min_count=10) == [
+        {"value": "A", "count": 30},
+        {"value": OTHER_LABEL, "count": 19},
+    ]
+
+
+def test_make_other_category_folds_only_one_bucket_on_a_tie():
+    """Every shown bucket reaches the floor, so one is always enough; on a tie the later one goes."""
+    results = [{"value": "A", "count": 12}, {"value": "B", "count": 12}, {"value": "C", "count": 1}]
+
+    assert make_other_category(results, min_count=10) == [
+        {"value": "A", "count": 12},
+        {"value": OTHER_LABEL, "count": 13},
+    ]
+
+
+def test_make_other_category_leaves_out_nothing_or_at_least_the_threshold():
+    """Whatever the chart leaves out can be read off its known total, so it is 0 or >= the floor."""
+    for counts in ([25, 15, 9, 5, 2], [20, 12, 8], [10, 9], [9, 9], [300, 4], [11, 11, 11, 3]):
+        results = [{"value": str(i), "count": count} for i, count in enumerate(counts)]
+
+        shown = make_other_category(results, min_count=10)
+
+        assert all(item["count"] >= 10 for item in shown)
+        left_out = sum(counts) - sum(item["count"] for item in shown)
+        assert left_out == 0 or left_out >= 10, (counts, shown)
+
+
+def test_make_other_category_drops_everything_when_the_whole_total_is_below_the_threshold():
+    results = [{"value": "A", "count": 4}, {"value": "B", "count": 3}]
+
+    assert make_other_category(results, min_count=10) == []
 
 
 def test_make_other_category_emits_other_once_the_folded_total_clears_the_threshold():
@@ -1742,7 +1782,7 @@ def test_make_other_category_emits_other_once_the_folded_total_clears_the_thresh
 
     assert make_other_category(results, min_count=10) == [
         {"value": "A", "count": 30},
-        {"value": "Other", "count": 10},
+        {"value": OTHER_LABEL, "count": 10},
     ]
 
 
@@ -1799,10 +1839,10 @@ def test_get_statistics_no_person_id_column(mock_read_sql):
     modality_data = next((item for item in result.data if item["name"] == "Modality Distribution"), None)
     assert modality_data is not None
     # The 5-study XR bucket is below the threshold of 10. Folded alone it would be published
-    # verbatim as "Other: 5", so it is dropped rather than relabelled.
+    # verbatim as "Other: 5", and dropped it is 30 - 15 - 10, so MR goes into the grouped bucket too.
     assert modality_data["results"] == [
         {"value": "CT", "count": 15},
-        {"value": "MR", "count": 10},
+        {"value": OTHER_LABEL, "count": 15},
     ]
 
 
@@ -1958,20 +1998,17 @@ def test_get_statistics_with_person_id_and_low_count_categories(mock_read_sql):
     assert len(age_data["results"]) == 3
     assert {"value": "20-29", "count": 25} in age_data["results"]
     assert {"value": "30-39", "count": 15} in age_data["results"]
-    other_age = next((item for item in age_data["results"] if item["value"] == "Other"), None)
+    other_age = next((item for item in age_data["results"] if item["value"] == OTHER_LABEL), None)
     assert other_age is not None
     assert other_age["count"] == 16  # 9+5+2
 
-    # Check sex distribution has 'Other' category
+    # Check sex distribution hides the small bucket
     sex_data = next((item for item in result.data if item["name"] == "Sex Distribution"), None)
     assert sex_data is not None
-    # With COHORT_QUERY_THRESHOLD=10: M (20), F (12) are kept separate; U (8) is folded into
-    # "Other", which at 8 is itself below the floor and therefore dropped — publishing it would
-    # give the single sub-threshold sex bucket's exact count under another label.
-    assert len(sex_data["results"]) == 2
-    assert {"value": "M", "count": 20} in sex_data["results"]
-    assert {"value": "F", "count": 12} in sex_data["results"]
-    assert not any(item["value"] == "Other" for item in sex_data["results"])
+    # With COHORT_QUERY_THRESHOLD=10, U (8) is below the floor. Shown alone under "Other" it
+    # would be its exact count, and dropped it could be read off M + F against the age chart's
+    # total, so the smallest shown bucket, F (12), is grouped with it.
+    assert sex_data["results"] == [{"value": "M", "count": 20}, {"value": OTHER_LABEL, "count": 20}]
 
 
 # ---------------------------------------------------------------------------

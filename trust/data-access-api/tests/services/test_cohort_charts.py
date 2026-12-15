@@ -27,6 +27,8 @@ from data_access_api.services.cohort import (
     CONDITION_CATEGORY_ROOT_SNOMED_CODE,
     CONDITION_SERIES,
     ETHNICITY_SERIES,
+    NOT_RECORDED_LABEL,
+    OTHER_LABEL,
     STUDIES_PER_PATIENT_SERIES,
     STUDY_YEAR_SERIES,
     TOP_CONDITION_CATEGORIES,
@@ -152,12 +154,12 @@ def test_chart_sql_parses_on_both_backends(mock_read_sql, compute, name, value_c
     compute(_cohort_for(compute))
 
     sql = re.sub(r":(accession_ids|person_ids)\b", "('x')", _executed_sql(mock_read_sql))
-    sql = sql.replace(":root_code", "'x'")
+    sql = sql.replace(":root_code", "'x'").replace(":not_recorded", "'x'")
     sqlglot.parse_one(sql, read=dialect)
 
 
 @patch("pandas.read_sql_query")
-def test_body_site_counts_studies_and_labels_a_missing_site_unknown(mock_read_sql):
+def test_body_site_counts_studies_and_labels_a_missing_site_not_recorded(mock_read_sql):
     mock_read_sql.return_value = pd.DataFrame({"body_site": [], "count": []})
 
     get_body_site_distribution(pd.DataFrame({"accession_id": ["ACC1"]}))
@@ -165,7 +167,7 @@ def test_body_site_counts_studies_and_labels_a_missing_site_unknown(mock_read_sq
     sql = _executed_sql(mock_read_sql)
     assert "anatomic_site_concept_id" in sql
     assert "COUNT(DISTINCT image_occurrence_id)" in sql
-    assert "'Unknown'" in sql
+    assert mock_read_sql.call_args.kwargs["params"]["not_recorded"] == NOT_RECORDED_LABEL
     # A trust missing its vocabulary still gets an answer, labelled with the raw id (FLIP#967).
     assert "LEFT JOIN omop.concept" in sql
 
@@ -180,6 +182,23 @@ def test_study_year_buckets_by_year_only(mock_read_sql):
     assert "EXTRACT(YEAR FROM io.image_occurrence_date)" in sql
     assert "MONTH" not in sql.upper()
     assert [item["value"] for item in result["results"]] == ["2023", "2024"]
+
+
+@patch("pandas.read_sql_query")
+def test_study_year_labels_a_study_with_no_date_not_recorded(mock_read_sql):
+    """The year is text by the time it leaves the SQL: a NULL year in an integer column would turn
+    the whole column to floats in pandas, and the chart would read 2024.0 and nan."""
+    mock_read_sql.return_value = pd.DataFrame(
+        {"study_year": ["2023", "2024", NOT_RECORDED_LABEL], "count": [10, 20, 11]}
+    )
+
+    result = get_study_year_distribution(pd.DataFrame({"accession_id": ["ACC1"]}))
+
+    sql = _executed_sql(mock_read_sql)
+    assert "io.image_occurrence_date IS NULL THEN :not_recorded" in sql
+    assert "AS VARCHAR" in sql
+    assert mock_read_sql.call_args.kwargs["params"]["not_recorded"] == NOT_RECORDED_LABEL
+    assert [item["value"] for item in result["results"]] == ["2023", "2024", NOT_RECORDED_LABEL]
 
 
 @patch("pandas.read_sql_query")
@@ -204,7 +223,7 @@ def test_ethnicity_reads_the_race_concept(mock_read_sql):
     sql = _executed_sql(mock_read_sql)
     assert "p.race_concept_id" in sql
     assert "ethnicity_concept_id" not in sql
-    assert "'Unknown'" in sql
+    assert mock_read_sql.call_args.kwargs["params"]["not_recorded"] == NOT_RECORDED_LABEL
 
 
 @patch("pandas.read_sql_query")
@@ -290,7 +309,29 @@ def test_get_statistics_folds_small_ethnic_groups_into_other_held_to_the_floor(m
 
     stats = get_statistics(df, _query_input(), threshold=10)
 
-    assert _series(stats, ETHNICITY_SERIES) == [{"value": "White", "count": 12}, {"value": "Other", "count": 18}]
+    assert _series(stats, ETHNICITY_SERIES) == [{"value": "White", "count": 12}, {"value": OTHER_LABEL, "count": 18}]
+
+
+@patch("pandas.read_sql_query")
+def test_get_statistics_hides_a_small_ethnic_group_from_subtraction(mock_read_sql):
+    """The sex chart counts all 20 patients, so ``White: 12`` alone would say 8 have another group.
+
+    The small remainder takes the smallest shown group with it, so what the chart leaves out is a
+    bucket of at least the floor, or nothing.
+    """
+    mock_read_sql.side_effect = _lookups(
+        {
+            "race_concept_id": pd.DataFrame({"ethnicity": ["White", "Black", "Asian"], "count": [25, 12, 8]}),
+            "gender_concept_id": pd.DataFrame({"sex": ["M", "F"], "count": [23, 22]}),
+        }
+    )
+    df = pd.DataFrame({"person_id": range(45)})
+
+    stats = get_statistics(df, _query_input(), threshold=10)
+
+    ethnicity = _series(stats, ETHNICITY_SERIES)
+    assert ethnicity == [{"value": "White", "count": 25}, {"value": OTHER_LABEL, "count": 20}]
+    assert sum(item["count"] for item in ethnicity) == sum(item["count"] for item in _series(stats, "Sex Distribution"))
 
 
 @patch("pandas.read_sql_query")
@@ -308,7 +349,7 @@ def test_get_statistics_drops_small_condition_categories_and_keeps_the_top_ones(
     assert len(conditions) == TOP_CONDITION_CATEGORIES
     assert conditions[0] == {"value": categories[-1], "count": counts[-1]}
     assert all(item["count"] >= 10 for item in conditions)
-    assert "Other" not in {item["value"] for item in conditions}
+    assert OTHER_LABEL not in {item["value"] for item in conditions}
 
 
 @patch("pandas.read_sql_query")
@@ -323,9 +364,10 @@ def test_get_statistics_folds_small_imaging_buckets_into_other(mock_read_sql):
 
     stats = get_statistics(df, _query_input(), threshold=10)
 
-    assert _series(stats, BODY_SITE_SERIES) == [{"value": "Chest", "count": 20}, {"value": "Other", "count": 10}]
-    # 4 + 1 patients are below the floor even together, so they are dropped, not shown as "Other: 5".
-    assert _series(stats, STUDIES_PER_PATIENT_SERIES) == [{"value": "1", "count": 25}]
+    assert _series(stats, BODY_SITE_SERIES) == [{"value": "Chest", "count": 20}, {"value": OTHER_LABEL, "count": 10}]
+    # 4 + 1 patients are below the floor even together, and "1: 25" alone would give them away
+    # against the 30 imaged patients, so the 25 go into the grouped bucket with them.
+    assert _series(stats, STUDIES_PER_PATIENT_SERIES) == [{"value": OTHER_LABEL, "count": 30}]
 
 
 @pytest.mark.parametrize(

@@ -1295,6 +1295,14 @@ STUDIES_PER_PATIENT_SERIES = "Studies Per Patient Distribution"
 ETHNICITY_SERIES = "Ethnicity Distribution"
 CONDITION_SERIES = "Condition Distribution"
 
+# The labels this service makes up, as opposed to a concept's name. Each is worded so no standard
+# concept shares it: OMOP has race and site concepts named plain "Other" and "Unknown", and a
+# synthetic bucket with the same label would be summed with the real one downstream, mixing two
+# meanings in one bar. "Not recorded" means the same as a concept of that name would, so a match
+# there is harmless.
+OTHER_LABEL = "Other (grouped)"
+NOT_RECORDED_LABEL = "Not recorded"
+
 # The SNOMED CT grouper the condition chart rolls conditions up to: the direct children of
 # "Disorder of body system" are the body-system disorders (cardiovascular, respiratory, nervous,
 # ...). Named by its SNOMED code rather than its OMOP concept_id so it resolves against whichever
@@ -1352,7 +1360,7 @@ def get_body_site_distribution(df: pd.DataFrame) -> dict:
 
     The imaging counterpart to the modality chart, counted the same way (distinct studies), and
     labelled from the standard ``anatomic_site_concept_id`` only, never a source value. A study with
-    no site recorded (NULL or concept 0) is ``Unknown``; a site whose concept is missing from the
+    no site recorded (NULL or concept 0) is ``Not recorded``; a site whose concept is missing from the
     trust's vocabulary falls back to the raw id, as modality does (FLIP#967).
 
     Args:
@@ -1372,7 +1380,7 @@ def get_body_site_distribution(df: pd.DataFrame) -> dict:
     FROM (
         SELECT
         CASE
-            WHEN COALESCE(io.anatomic_site_concept_id, 0) = 0 THEN 'Unknown'
+            WHEN COALESCE(io.anatomic_site_concept_id, 0) = 0 THEN :not_recorded
             ELSE COALESCE(c.concept_name, CAST(io.anatomic_site_concept_id AS VARCHAR))
         END AS body_site,
         io.image_occurrence_id
@@ -1383,14 +1391,21 @@ def get_body_site_distribution(df: pd.DataFrame) -> dict:
     GROUP BY body_site
     ORDER BY count DESC
     """).bindparams(bindparam("accession_ids", expanding=True))
-    return _distribution(BODY_SITE_SERIES, body_site_query, {"accession_ids": accession_ids}, "body_site")
+    return _distribution(
+        BODY_SITE_SERIES,
+        body_site_query,
+        {"accession_ids": accession_ids, "not_recorded": NOT_RECORDED_LABEL},
+        "body_site",
+    )
 
 
 def get_study_year_distribution(df: pd.DataFrame) -> dict:
     """Returns how the cohort's imaging studies spread across calendar years.
 
     Counted in distinct studies. The year only: a month or a day would make the buckets small enough
-    to line a study up against a known visit.
+    to line a study up against a known visit. A study with no date is ``Not recorded``: the year is
+    made text in the SQL, so a NULL never reaches pandas, which would turn the whole column to floats
+    and label every year ``2024.0``.
 
     Args:
         df (pd.DataFrame): The cohort DataFrame. Must include an ``accession_id`` column;
@@ -1404,18 +1419,30 @@ def get_study_year_distribution(df: pd.DataFrame) -> dict:
     if not accession_ids:
         return {"name": STUDY_YEAR_SERIES, "results": []}
 
-    # EXTRACT(YEAR FROM ...) is spelled the same on PostgreSQL and Snowflake, so this needs no
-    # backend hook (this SQL is not transpiled).
+    # EXTRACT(YEAR FROM ...) and the casts are spelled the same on PostgreSQL and Snowflake, so this
+    # needs no backend hook (this SQL is not transpiled). Four-digit years sort as text, and the
+    # letters of "Not recorded" after them.
     study_year_query = text("""
-    SELECT
-    CAST(EXTRACT(YEAR FROM io.image_occurrence_date) AS INTEGER) AS study_year,
-    COUNT(DISTINCT io.image_occurrence_id) AS count
-    FROM omop.image_occurrence io
-    WHERE io.accession_id IN :accession_ids
+    SELECT study_year, COUNT(DISTINCT image_occurrence_id) AS count
+    FROM (
+        SELECT
+        CASE
+            WHEN io.image_occurrence_date IS NULL THEN :not_recorded
+            ELSE CAST(CAST(EXTRACT(YEAR FROM io.image_occurrence_date) AS INTEGER) AS VARCHAR)
+        END AS study_year,
+        io.image_occurrence_id
+        FROM omop.image_occurrence io
+        WHERE io.accession_id IN :accession_ids
+    ) studies
     GROUP BY study_year
     ORDER BY study_year
     """).bindparams(bindparam("accession_ids", expanding=True))
-    return _distribution(STUDY_YEAR_SERIES, study_year_query, {"accession_ids": accession_ids}, "study_year")
+    return _distribution(
+        STUDY_YEAR_SERIES,
+        study_year_query,
+        {"accession_ids": accession_ids, "not_recorded": NOT_RECORDED_LABEL},
+        "study_year",
+    )
 
 
 def get_studies_per_patient_distribution(df: pd.DataFrame) -> dict:
@@ -1466,7 +1493,7 @@ def get_ethnicity_distribution(df: pd.DataFrame) -> dict:
     Read from ``person.race_concept_id``, the CDM field UK conversions map ethnic group to
     (``ethnicity_concept_id`` holds only the US Hispanic / not Hispanic flag). The label is the
     standard concept's name, never ``race_source_value``: a source value is free text. A person
-    with no ethnic group recorded (NULL or concept 0) is ``Unknown``; a concept missing from the
+    with no ethnic group recorded (NULL or concept 0) is ``Not recorded``; a concept missing from the
     trust's vocabulary falls back to its raw id.
 
     Ethnicity is special category data, so this chart passes through ``make_other_category``
@@ -1489,7 +1516,7 @@ def get_ethnicity_distribution(df: pd.DataFrame) -> dict:
     FROM (
         SELECT
         CASE
-            WHEN COALESCE(p.race_concept_id, 0) = 0 THEN 'Unknown'
+            WHEN COALESCE(p.race_concept_id, 0) = 0 THEN :not_recorded
             ELSE COALESCE(c.concept_name, CAST(p.race_concept_id AS VARCHAR))
         END AS ethnicity
         FROM omop.person p
@@ -1499,7 +1526,9 @@ def get_ethnicity_distribution(df: pd.DataFrame) -> dict:
     GROUP BY ethnicity
     ORDER BY count DESC
     """).bindparams(bindparam("person_ids", expanding=True))
-    return _distribution(ETHNICITY_SERIES, ethnicity_query, {"person_ids": person_ids}, "ethnicity")
+    return _distribution(
+        ETHNICITY_SERIES, ethnicity_query, {"person_ids": person_ids, "not_recorded": NOT_RECORDED_LABEL}, "ethnicity"
+    )
 
 
 def get_condition_distribution(df: pd.DataFrame) -> dict:
@@ -1512,10 +1541,10 @@ def get_condition_distribution(df: pd.DataFrame) -> dict:
     body system cannot.
 
     The categories overlap (a patient with asthma and hypertension counts in two), so they are not a
-    partition of the cohort and are never summed into "Other"; ``get_statistics`` drops the ones
-    below the threshold instead. A condition coded only to concept 0, or one the trust's vocabulary
-    cannot place under a body system, counts nowhere, and a trust without the vocabulary loaded
-    (FLIP#967) returns no categories.
+    partition of the cohort and are never summed into "Other (grouped)"; ``get_statistics`` drops
+    the ones below the threshold instead. A condition coded only to concept 0, or one the trust's
+    vocabulary cannot place under a body system, counts nowhere, and a trust without the vocabulary
+    loaded (FLIP#967) returns no categories.
 
     Args:
         df (pd.DataFrame): The cohort DataFrame. Must include a ``person_id`` column; otherwise an
@@ -1558,44 +1587,61 @@ def get_condition_distribution(df: pd.DataFrame) -> dict:
 
 
 def make_other_category(results: list[dict], min_count: int | None = None) -> list[dict]:
-    """
-    Groups entries in the results list with counts less than min_count into an "Other" category.
+    """Folds the buckets of a partition below ``min_count`` into one "Other (grouped)" bucket.
 
-    "Other" is itself held to the threshold: it is only emitted when the folded total is at least
-    ``min_count``, and dropped otherwise. A single sub-threshold bucket folded alone would publish
-    that bucket's exact count under a different label (``[CT: 300, Other: 4]`` says four studies
-    carry the one other modality), and two small buckets summing below the floor are a
-    sub-threshold count all the same. No count below the floor leaves this function, so the rule
-    is the same for the modality, age and sex charts.
+    For a distribution whose buckets partition a population, each patient or study in exactly one:
+    every chart but the overlapping condition categories.
+
+    "Other (grouped)" is itself held to the threshold. A single sub-threshold bucket folded alone
+    would publish that bucket's exact count under a different label (``[CT: 300, Other: 4]`` says
+    four studies carry the one other modality), and two small buckets summing below the floor are a
+    sub-threshold count all the same.
+
+    Dropping that sub-threshold remainder is not enough on its own, because each chart's total is
+    published elsewhere: every patient chart sums to the cohort's patients (the sex chart is a
+    complete count of them), and the imaging charts to its studies. Taking the shown buckets from the
+    total gives back the dropped count (``Sex: 20 patients``, ``Ethnicity: White 12`` says 8 have
+    another ethnic group). So when the small buckets come to less than ``min_count``, the smallest
+    shown bucket is folded in with them as well (secondary suppression). Every shown bucket reaches
+    the floor, so one is always enough, and what a chart leaves out is either nothing or a single
+    bucket of at least ``min_count``: no count below the floor can be read off it, directly or by
+    subtraction. Only when nothing reaches the floor is everything dropped, which can only happen to
+    a chart whose whole total is below it.
 
     Args:
         results (list[dict]): List of dictionaries with 'value' and 'count' keys.
-        min_count (int | None): Minimum count threshold to avoid grouping into "Other".
-            Defaults to ``COHORT_QUERY_THRESHOLD``, resolved at call time — a default
-            argument would bind the setting at import and ignore a per-trust override.
+        min_count (int | None): The smallest count a bucket is shown with. Defaults to
+            ``COHORT_QUERY_THRESHOLD``, resolved at call time — a default argument would bind
+            the setting at import and ignore a per-trust override.
 
     Returns:
-        list[dict]: Updated list with low-count entries grouped into "Other", or dropped when
-        even their total is below ``min_count``.
+        list[dict]: The buckets that reach ``min_count``, in their order, then "Other (grouped)"
+        when anything was folded; empty when even the whole total is below ``min_count``.
     """
     if min_count is None:
         min_count = get_settings().COHORT_QUERY_THRESHOLD
 
+    shown = [item for item in results if item["count"] >= min_count]
     other_count = sum(item["count"] for item in results if item["count"] < min_count)
-    filtered_results = [item for item in results if item["count"] >= min_count]
+
+    if 0 < other_count < min_count and shown:
+        # The last of the smallest, so a tie gives up the bucket listed later.
+        smallest = min(reversed(range(len(shown))), key=lambda index: shown[index]["count"])
+        other_count += shown.pop(smallest)["count"]
 
     if other_count >= min_count:
-        filtered_results.append({"value": "Other", "count": other_count})
+        shown.append({"value": OTHER_LABEL, "count": other_count})
 
-    return filtered_results
+    return shown
 
 
 def drop_small_buckets(results: list[dict], min_count: int, limit: int | None = None) -> list[dict]:
     """Keeps the buckets of an overlapping distribution that reach ``min_count``, largest first.
 
     For a distribution whose buckets are not a partition of the cohort (one patient can count in
-    several condition categories), summing the small ones into "Other" would publish a number that
-    counts nobody in particular, so they are dropped instead. No count below the floor leaves.
+    several condition categories), summing the small ones into "Other (grouped)" would publish a
+    number that counts nobody in particular, so they are dropped instead. No count below the floor
+    leaves.
 
     Args:
         results (list[dict]): List of dictionaries with 'value' and 'count' keys.
@@ -1736,7 +1782,7 @@ def get_statistics(df: pd.DataFrame, query_input: CohortQueryInput, threshold: i
         ethnicity = _guarded_series(ETHNICITY_SERIES, get_ethnicity_distribution, df)
         ethnicity["results"] = make_other_category(ethnicity["results"], min_count=threshold)
 
-        # Overlapping categories: dropped below the floor, never folded into "Other".
+        # Overlapping categories: dropped below the floor, never folded into "Other (grouped)".
         conditions = _guarded_series(CONDITION_SERIES, get_condition_distribution, df)
         conditions["results"] = drop_small_buckets(
             conditions["results"], min_count=threshold, limit=TOP_CONDITION_CATEGORIES
@@ -1753,12 +1799,12 @@ def get_statistics(df: pd.DataFrame, query_input: CohortQueryInput, threshold: i
             # rather than turning a cohort this route has already agreed to answer into a 500.
             logger.error(f"Modality lookup failed ({type(e).__name__}); reporting no modalities")
             modality = {"name": "Modality Distribution", "results": []}
-        # Small buckets group into "Other" like every other distribution: a modality carried by one
-        # study is as identifying as an age bracket carried by one patient.
+        # Small buckets fold into "Other (grouped)" like every other distribution: a modality carried
+        # by one study is as identifying as an age bracket carried by one patient.
         modality["results"] = make_other_category(modality["results"], min_count=threshold)
 
         # Each partitions the cohort's studies (body site, year) or its imaged patients (studies per
-        # patient), so small buckets fold into "Other" like modality.
+        # patient), so small buckets fold into "Other (grouped)" like modality.
         imaging = [
             _guarded_series(name, compute, df)
             for name, compute in (

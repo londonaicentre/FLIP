@@ -95,7 +95,8 @@ here.
   a minimum group size. Above it, the trust releases the record count and fixed
   breakdowns (age, sex, ethnicity and condition category per patient; modality, body
   site, study year and studies per patient for imaging), each of which groups or drops
-  categories smaller than that size. Ethnicity is special category data under UK GDPR.
+  categories smaller than that size, in a way that also stops a hidden category being
+  worked out by subtraction from a total. Ethnicity is special category data under UK GDPR.
   No figure is released per column of the query's result;
 - model updates produced during federated training, one per trust per round. On FLARE
   these always pass through a privacy filter before transmission; on Flower, only if the
