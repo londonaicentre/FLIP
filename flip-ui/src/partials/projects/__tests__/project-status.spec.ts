@@ -399,6 +399,16 @@ describe("ProjectStatus", () => {
             expect(wrapper.find(ProjectStatusComponent.overviewRetrievalPercent).text()).toBe("50% of 60 studies");
         });
 
+        it("treats a snapshots body that is not a list as no snapshots", () => {
+            mockSwrvData.value = [importedTrust("alpha", 30)];
+            // An empty 200, as a catch-all or a misbehaving proxy answers.
+            mockSnapshotData.value = "" as unknown as ICohortSnapshot[];
+
+            const wrapper = mountProjectStatus(true, 5, 60);
+
+            expect(wrapper.find(ProjectStatusComponent.overviewRetrievalPercent).text()).toBe("50% of 60 studies");
+        });
+
         it("says the target is not known when nothing gives one", () => {
             mockSwrvData.value = [importedTrust("alpha", 30)];
 

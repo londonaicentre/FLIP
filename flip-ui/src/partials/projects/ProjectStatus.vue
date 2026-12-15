@@ -419,7 +419,9 @@ const overview = computed<IImagingProjectOverview>(() => {
 // project's approved cohort size stands in.
 const expectedStudies = computed<number | null>(() => {
     const onboarded = (data.value ?? []).filter(trust => trust.projectCreationCompleted);
-    const byTrust = new Map((snapshots.value ?? []).map(snapshot => [snapshot.trustId, snapshot]));
+    // A body that is not a list (an empty 200) is no snapshots, not a crash of the card.
+    const frozen = Array.isArray(snapshots.value) ? snapshots.value : [];
+    const byTrust = new Map(frozen.map(snapshot => [snapshot.trustId, snapshot]));
     let total = 0;
     for (const trust of onboarded) {
         const snapshot = byTrust.get(trust.trustId);
