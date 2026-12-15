@@ -44,6 +44,7 @@ from omop_db_tools.synthea_ehr import (
     build_person_rows,
     build_visit_rows,
     fetch_source_tables,
+    index_visit_references,
     load_synthea_ehr,
     main,
     parse_args,
@@ -58,6 +59,7 @@ def person() -> pd.DataFrame:
             "gender_concept_id": [8507, 8532, 9999, 8532],  # 9999 is non-standard → zeroed
             "year_of_birth": [1980, 1975, 2000, 1990],
             "birth_datetime": ["1980-06-15", "1975-01-01", "2000-12-31", "1990-03-03"],
+            "race_concept_id": [8527, 8516, 0, 38003563],  # 38003563 is not a Race concept → zeroed
         }
     )
 
@@ -130,7 +132,9 @@ def test_build_person_rows_offsets_and_sanitises_concepts(person: pd.DataFrame):
     assert list(rows["person_id"]) == [1 + PERSON_ID_OFFSET, 2 + PERSON_ID_OFFSET, 3 + PERSON_ID_OFFSET]
     # Standard gender concepts survive; a non-standard one is zeroed to stay FK-safe.
     assert list(rows["gender_concept_id"]) == [8507, 8532, 0]
-    assert (rows["race_concept_id"] == 0).all()
+    # Standard race concepts survive for the ethnicity chart; anything else is zeroed.
+    assert list(rows["race_concept_id"]) == [8527, 8516, 0]
+    assert list(build_person_rows(person, {4})["race_concept_id"]) == [0]
     assert (rows["ethnicity_concept_id"] == 0).all()
     # clean_reserved_band's delete keys off this prefix — it must actually be there.
     assert list(rows["person_source_value"]) == [
@@ -441,6 +445,48 @@ def _write_cache(cache_dir: Path, tables: dict[str, pd.DataFrame]) -> None:
     cache_dir.mkdir(parents=True, exist_ok=True)
     for name, frame in tables.items():
         frame.to_csv(cache_dir / f"{name}.csv", index=False)
+
+
+class _RecordingConnection:
+    """Stands in for a Postgres connection: records each statement, and has only the tables given."""
+
+    def __init__(self, dialect: str, tables: set[str]):
+        self.dialect = type("Dialect", (), {"name": dialect})()
+        self.tables = tables
+        self.statements: list[str] = []
+
+    def execute(self, statement, params=None):
+        sql = str(statement)
+        self.statements.append(sql)
+        name = (params or {}).get("name")
+        return type("Result", (), {"scalar": lambda _self: name if name in self.tables else None})()
+
+
+def test_index_visit_references_indexes_both_unindexed_foreign_keys():
+    conn = _RecordingConnection("postgresql", {"omop.visit_occurrence", "omop.image_occurrence"})
+    index_visit_references(conn)
+    created = [s for s in conn.statements if s.startswith("CREATE INDEX")]
+    assert created == [
+        "CREATE INDEX IF NOT EXISTS idx_visit_occurrence_preceding_visit_occurrence_id"
+        " ON omop.visit_occurrence (preceding_visit_occurrence_id)",
+        "CREATE INDEX IF NOT EXISTS idx_image_occurrence_visit_occurrence_id"
+        " ON omop.image_occurrence (visit_occurrence_id)",
+    ]
+
+
+def test_index_visit_references_skips_a_table_the_trust_lacks():
+    conn = _RecordingConnection("postgresql", {"omop.visit_occurrence"})
+    index_visit_references(conn)
+    assert [s for s in conn.statements if s.startswith("CREATE INDEX")] == [
+        "CREATE INDEX IF NOT EXISTS idx_visit_occurrence_preceding_visit_occurrence_id"
+        " ON omop.visit_occurrence (preceding_visit_occurrence_id)"
+    ]
+
+
+def test_index_visit_references_does_nothing_off_postgres():
+    conn = _RecordingConnection("sqlite", {"omop.visit_occurrence", "omop.image_occurrence"})
+    index_visit_references(conn)
+    assert conn.statements == []
 
 
 class _FakeResponse:

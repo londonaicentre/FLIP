@@ -10,14 +10,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-# Export the tutorial's extract of the converted cohort: the columns and rows query.sql reads.
+# Export the tutorial's extract of the converted cohort: the columns and rows query.sql reads, plus
+# race_concept_id, which the cohort page's ethnicity chart reads (FLIP#2590).
 # Visits and measurements start at the look-back window (2011-01-01); nothing earlier is read.
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 OUT=${1:?output dir, e.g. <dir>/synthea_ehr_project}
 mkdir -p "$OUT"
 q() { psql_run -c "\\copy ($2) to stdout csv header" > "$OUT/$1.csv"; }
-q person "select person_id, gender_concept_id, year_of_birth, birth_datetime, location_id from cdm.person order by person_id"
+q person "select person_id, gender_concept_id, year_of_birth, birth_datetime, location_id, race_concept_id from cdm.person order by person_id"
 q location "select location_id, city, state, zip, county from cdm.location order by location_id"
 q condition_occurrence "select person_id, condition_start_date, condition_source_value from cdm.condition_occurrence order by person_id, condition_start_date, condition_source_value"
 q visit_occurrence "select person_id, visit_start_date, visit_end_date from cdm.visit_occurrence where visit_start_date >= date '2011-01-01' order by person_id, visit_start_date, visit_end_date"

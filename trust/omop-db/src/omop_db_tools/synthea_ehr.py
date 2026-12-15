@@ -38,9 +38,10 @@ Design notes:
 * **FK safety.** FK constraints are absent from a freshly-initialised DB but present once
   ``load-omop-vocab`` has run. Every ``*_concept_id`` that would reference the vocabulary is set
   to ``0`` ("No matching concept", always present in a loaded vocab) **except** ``gender_concept_id``
-  (kept as Synthea's standard 8507/8532, which ``query.sql`` reads for the ``is_female`` feature and
-  which every OMOP vocabulary export carries). Conditions are matched on the ``condition_source_value``
-  SNOMED string, so zeroing ``condition_concept_id`` costs the tutorial nothing.
+  (kept as Synthea's standard 8507/8532, which ``query.sql`` reads for the ``is_female`` feature) and
+  ``race_concept_id`` (kept when it is a standard OMOP Race concept, which data-access-api's ethnicity
+  chart reads), both of which every OMOP vocabulary export carries. Conditions are matched on the
+  ``condition_source_value`` SNOMED string, so zeroing ``condition_concept_id`` costs the tutorial nothing.
 * **Per-trust split.** Each trust is loaded with a disjoint ``person_id % num_trusts`` slice, so the
   federated run sees genuinely partitioned cohorts — the same modulo convention the mock trusts and
   the local-sim CSV builder use.
@@ -66,7 +67,7 @@ SOURCE_TABLES = ("person", "condition_occurrence", "visit_occurrence", "observat
 # empty cohort. The *_source_value columns are read as strings so SNOMED and LOINC codes keep their
 # exact form.
 REQUIRED_SOURCE_COLUMNS = {
-    "person": ["person_id", "gender_concept_id", "year_of_birth", "birth_datetime"],
+    "person": ["person_id", "gender_concept_id", "year_of_birth", "birth_datetime", "race_concept_id"],
     "condition_occurrence": ["person_id", "condition_source_value", "condition_start_date"],
     "visit_occurrence": ["person_id", "visit_start_date"],
     "observation": ["person_id", "observation_source_value", "observation_date"],
@@ -106,6 +107,9 @@ SYNTHEA_SOURCE_VALUE_PREFIX = "synthea-"
 # Standard OMOP Gender concepts, present in every vocabulary export — safe to keep even with FK
 # constraints applied. query.sql reads gender_concept_id == 8532 for the is_female feature.
 _STANDARD_GENDER_CONCEPT_IDS = (8507, 8532)
+# Standard OMOP Race concepts, kept for the cohort page's ethnicity chart: American Indian or Alaska
+# Native, Asian, Black or African American, Native Hawaiian or Other Pacific Islander, White.
+_STANDARD_RACE_CONCEPT_IDS = (8657, 8515, 8516, 8557, 8527)
 # "No matching concept": always present once a vocabulary is loaded, and query.sql never reads the
 # concept_id columns we zero (it matches conditions on condition_source_value).
 _NO_MATCHING_CONCEPT_ID = 0
@@ -171,6 +175,9 @@ def build_person_rows(person: pd.DataFrame, person_ids: set[int]) -> pd.DataFram
     gender = subset["gender_concept_id"].where(
         subset["gender_concept_id"].isin(_STANDARD_GENDER_CONCEPT_IDS), _NO_MATCHING_CONCEPT_ID
     )
+    race = subset["race_concept_id"].where(
+        subset["race_concept_id"].isin(_STANDARD_RACE_CONCEPT_IDS), _NO_MATCHING_CONCEPT_ID
+    )
     return pd.DataFrame(
         {
             "person_id": subset["person_id"].astype(int) + PERSON_ID_OFFSET,
@@ -180,7 +187,7 @@ def build_person_rows(person: pd.DataFrame, person_ids: set[int]) -> pd.DataFram
             # data-access-api's age-distribution statistic computes from it, and a NULL
             # 500s every cohort submission for the tutorial.
             "birth_datetime": pd.to_datetime(subset["birth_datetime"]),
-            "race_concept_id": _NO_MATCHING_CONCEPT_ID,
+            "race_concept_id": race.astype(int),
             "ethnicity_concept_id": _NO_MATCHING_CONCEPT_ID,
             "person_source_value": subset["person_id"]
             .astype(int)
@@ -266,6 +273,28 @@ def build_death_rows(death: pd.DataFrame, person_ids: set[int]) -> pd.DataFrame:
 # The tables this loader writes besides person; each is cleared and filled by person_id.
 _CHILD_TABLES = ("visit_occurrence", "condition_occurrence", "observation", "measurement", "death")
 
+# Foreign keys onto visit_occurrence that the CDM DDL leaves unindexed. Deleting a visit makes Postgres
+# look for rows still pointing at it, a full scan of the referencing table per deleted visit without
+# an index: a reload that clears a million visits never finishes.
+_UNINDEXED_VISIT_REFERENCES = (
+    ("visit_occurrence", "preceding_visit_occurrence_id"),
+    ("image_occurrence", "visit_occurrence_id"),
+)
+
+
+def index_visit_references(conn: Connection) -> None:
+    """Index the foreign keys onto ``visit_occurrence`` that the CDM DDL leaves unindexed.
+
+    Postgres only, and only for the tables the trust has (``image_occurrence`` is the imaging extension's).
+    Runs inside the load's transaction, before ``clean_reserved_band`` deletes the previous visits.
+    """
+    if conn.dialect.name != "postgresql":
+        return
+    for table, column in _UNINDEXED_VISIT_REFERENCES:
+        if conn.execute(text("SELECT to_regclass(:name)"), {"name": f"omop.{table}"}).scalar() is None:
+            continue
+        conn.execute(text(f"CREATE INDEX IF NOT EXISTS idx_{table}_{column} ON omop.{table} ({column})"))
+
 
 def clean_reserved_band(conn: Connection) -> None:
     """Delete any previously loaded Synthea rows, identified by provenance — makes reloads idempotent.
@@ -321,6 +350,7 @@ def load_synthea_ehr(engine: Engine, tables: dict[str, pd.DataFrame], num_trusts
     }
 
     with engine.begin() as conn:
+        index_visit_references(conn)
         clean_reserved_band(conn)
         # person first (parents), then the child tables — correct whether or not FK constraints exist.
         for table, rows in {"person": person_rows, **child_rows}.items():
