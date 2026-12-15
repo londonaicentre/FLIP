@@ -163,31 +163,33 @@ const naturalOrder = new Intl.Collator(undefined, { numeric: true });
  * The categories of one chart, as the x axis lists them.
  *
  * Numbered categories (age bands, years, studies per patient) keep their number order; named ones (sex, ethnicity,
- * condition, modality, body site) run largest first over the included trusts. "Other" and "Unknown" come last.
+ * condition, modality, body site) run largest first over every trust with results, not only those shown, so taking a
+ * trust out changes the bars' heights and never their order. "Other" and "Unknown" come last.
  *
  * Args:
  *     chart (IResults): one chart's results.
- *     included (ReadonlySet<string>): the ids of the trusts still ticked.
+ *     included (ReadonlySet<string>): the ids of the trusts shown.
  *
  * Returns:
- *     string[]: the categories any included trust has.
+ *     string[]: the categories any shown trust has, in that order.
  */
 export const orderCategories = (chart: IResults, included: ReadonlySet<string>): string[] => {
     const totals = new Map<string, number>();
+    const shown = new Set<string>();
 
-    for (const trust of chart.results.filter(result => included.has(result.trustId))) {
+    for (const trust of chart.results) {
         for (const point of trust.data) {
             totals.set(point.value, (totals.get(point.value) ?? 0) + point.count);
+            if (included.has(trust.trustId)) shown.add(point.value);
         }
     }
 
     const head = [...totals.keys()].filter(value => !TAIL.includes(value));
-    const tail = TAIL.filter(value => totals.has(value));
     const ordinal = head.length > 0 && head.every(value => ORDINAL.test(value));
 
     head.sort(ordinal
         ? (a, b) => naturalOrder.compare(a, b)
         : (a, b) => (totals.get(b) ?? 0) - (totals.get(a) ?? 0) || naturalOrder.compare(a, b));
 
-    return [...head, ...tail];
+    return [...head, ...TAIL.filter(value => totals.has(value))].filter(value => shown.has(value));
 };

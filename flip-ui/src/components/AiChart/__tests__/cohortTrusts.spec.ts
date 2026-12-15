@@ -145,8 +145,28 @@ describe("countOf", () => {
 });
 
 describe("orderCategories", () => {
-    it("runs named categories largest first over the included trusts", () => {
+    it("runs named categories largest first over every trust", () => {
         expect(orderCategories(SEX, new Set(["a", "b", "c"]))).toEqual(["F", "M"]);
+    });
+
+    it("keeps the order of every trust when only some are shown, so the bars stay in place", () => {
+        // Over both trusts Head (42) leads Neck (10), though A alone has more Neck.
+        const sites = chart("Body Site Distribution", [
+            ["a", "A", [["Head", 2], ["Neck", 9]]],
+            ["b", "B", [["Head", 40], ["Neck", 1]]]
+        ]);
+
+        expect(orderCategories(sites, new Set(["a"]))).toEqual(["Head", "Neck"]);
+    });
+
+    it("keeps numbered order whichever trusts are shown", () => {
+        const ages = chart("Age Distribution", [
+            ["a", "A", [["30-39", 5], ["Other", 4]]],
+            ["b", "B", [["20-29", 1], ["30-39", 2]]]
+        ]);
+
+        expect(orderCategories(ages, new Set(["a"]))).toEqual(["30-39", "Other"]);
+        expect(orderCategories(ages, new Set(["a", "b"]))).toEqual(["20-29", "30-39", "Other"]);
     });
 
     it("leaves out a category only an unticked trust has", () => {
