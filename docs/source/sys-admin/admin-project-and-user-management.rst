@@ -314,7 +314,7 @@ The hub deploy command (``make -C deploy/aws deploy-centralhub``) prints a remin
    ``GET /fl/quiesce`` on the hub API reports whether it is safe to redeploy. Two of its fields answer that:
 
    - ``deployment_mode``: whether deployment mode is on;
-   - ``fl_quiesced``: true when no FL net's scheduler is busy.
+   - ``fl_quiesced``: true when no FL net has a run that still has to finish.
 
 .. figure:: ../assets/generated/gifs/admin/deployment-mode.gif
    :align: center

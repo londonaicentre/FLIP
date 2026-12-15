@@ -13,7 +13,7 @@
 
 ``terraform_apply.yml`` runs this as a one-off task on the deployed flip-api task definition, so the
 check needs only the deploy's AWS role and the database, not a hub login. ``enter`` turns deployment
-mode on (#770: queued jobs hold, new ones are refused) and waits for every net to leave BUSY;
+mode on (#770: queued jobs hold, new ones are refused) and waits for every run to finish;
 ``leave`` turns it off again, but only if a deploy turned it on, so an operator's own maintenance
 window is never ended by a deploy. A person who changes the mode from the admin page takes it over
 (``update_site_details`` clears the deploy's marker).
@@ -39,7 +39,6 @@ from sqlmodel import Session
 from flip_api.db.database import get_engine
 from flip_api.db.models.main_models import SiteConfig
 from flip_api.domain.interfaces.fl import IQuiesceStatus
-from flip_api.domain.schemas.status import NetStatus
 from flip_api.fl_services.get_quiesce_status import read_quiesce_status
 from flip_api.utils.site_manager import DEPLOYMENT_MODE_HELD_BY_DEPLOY
 
@@ -94,7 +93,7 @@ def leave(db: Session) -> bool:
 
 
 def is_quiesced(status: IQuiesceStatus) -> bool:
-    """Safe to deploy: deployment mode on and no net BUSY. The mode is checked too, as an admin can turn it off."""
+    """Safe to deploy: deployment mode on and no run to finish. The mode is checked too, as an admin can turn it off."""
     return status.deployment_mode and status.fl_quiesced
 
 
@@ -131,7 +130,7 @@ def _summary(status: IQuiesceStatus) -> dict[str, Any]:
     return {
         "deployment_mode": status.deployment_mode,
         "quiesced": is_quiesced(status),
-        "busy": [s.net for s in status.schedulers if s.status == NetStatus.BUSY],
+        "busy": [s.net for s in status.schedulers if s.has_run_to_finish],
     }
 
 
@@ -147,7 +146,7 @@ def main(argv: list[str] | None = None, session_factory: Callable[[], Session] |
     """
     parser = argparse.ArgumentParser(description="Quiesce FL for a Central Hub deploy (FLIP#2209).")
     commands = parser.add_subparsers(dest="command", required=True)
-    enter_parser = commands.add_parser("enter", help="Turn deployment mode on and wait for no net to be BUSY.")
+    enter_parser = commands.add_parser("enter", help="Turn deployment mode on and wait for every run to finish.")
     enter_parser.add_argument("--wait-seconds", type=float, default=3600)
     enter_parser.add_argument("--poll-seconds", type=float, default=30)
     commands.add_parser("status", help="Report the quiesce state.")
