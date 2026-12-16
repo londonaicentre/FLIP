@@ -488,12 +488,14 @@ out of step.
   runs every statement the string holds. Nothing in the driver stops that, so the text is checked
   instead: `reject_statement` (PostgreSQL's own parser, see above) runs on every query string just
   before it is executed, whoever built it, and refuses anything that is not exactly one `SELECT`.
-  The query is run with `pandas.read_sql_query`, which sends it and nothing else; `read_sql` would
-  first ask the catalog whether the string names a table.
+  The query is sent once, with SQLAlchemy's `exec_driver_sql`, and nothing else is sent with it.
 - **No parameter collection.** Cohort SQL is executed with SQLAlchemy's `no_parameters` option.
   Given a collection, even an empty one, psycopg2 formats the text first, so a `%` in a literal was
   an error and `%(x)s` a parameter. FLIP's own statistics SQL is a `TextClause` with real bind
   parameters and is unaffected.
+- **Exact person ids.** The result has the column types `pandas.read_sql_query` would give it, except
+  that an integer `person_id` column holding a NULL keeps the driver's values. pandas would turn it
+  into float64, which rounds ids beyond 2**53.
 - **Read-only sessions.** Every session is opened with `default_transaction_read_only=on` and
   `standard_conforming_strings=on` (`_POSTGRES_SESSION_OPTIONS`). The first makes every transaction
   `READ ONLY`, which also covers what a missing grant does not, such as the role altering itself.
