@@ -39,6 +39,7 @@ locals {
       { key = "dns-tcp", port = 53, protocol = "tcp", cidr = "${cidrhost(module.network.vpc_cidr, 2)}/32", description = "VPC DNS resolver (TCP fallback)" },
     ],
     [for p in var.fl_server_ports : { key = "fl-${p}", port = p, protocol = "tcp", cidr = "0.0.0.0/0", description = "Hub FL endpoint (internet-facing)" }],
+    [{ key = "omop-db", port = var.omop_db_port, protocol = "tcp", cidr = module.network.vpc_cidr, description = "OMOP PostgreSQL of the site, inside the VPC" }],
   )
 }
 
@@ -115,7 +116,7 @@ resource "aws_iam_role_policy" "ssm_session" {
 }
 
 # Read-only, and only this node's own kit: its FLARE slot directory, or Flower's CA certificate and
-# its own SuperNode credential, at any kit date and net, plus the vocabulary. This host runs
+# its own SuperNode credential, at any kit date and net. This host runs
 # researcher-submitted FL code, and one role per node is what makes slot scoping expressible
 # (FLIP#1164). Listing stays prefix-wide: it reveals object names only.
 data "aws_iam_policy_document" "kit_read" {
@@ -130,7 +131,6 @@ data "aws_iam_policy_document" "kit_read" {
       values = [
         "fl-flare-participant-kits/*", "fl-flare-participant-kits",
         "fl-flower-participant-kits/*", "fl-flower-participant-kits",
-        "vocab/*", "vocab",
       ]
     }
   }
@@ -141,7 +141,6 @@ data "aws_iam_policy_document" "kit_read" {
       "arn:aws:s3:::${var.kit_bucket_name}/fl-flare-participant-kits/*/net-*/services/Trust_${var.kit_slot}/*",
       "arn:aws:s3:::${var.kit_bucket_name}/fl-flower-participant-kits/*/net-*/certificates/ca.crt",
       "arn:aws:s3:::${var.kit_bucket_name}/fl-flower-participant-kits/*/net-*/keys/supernode_credentials_${var.kit_slot}",
-      "arn:aws:s3:::${var.kit_bucket_name}/vocab/*",
     ]
   }
 
@@ -201,7 +200,7 @@ resource "aws_instance" "node" {
 
   # IMDSv2 only, hop limit 1: a container on a bridge network is one hop further and cannot reach
   # the role's credentials. The FL client runs researcher code, and nothing in a container needs
-  # them: the kit and vocabulary are fetched by the host's AWS CLI, and the CloudWatch and SSM
+  # them: the kit is fetched by the host's AWS CLI, and the CloudWatch and SSM
   # agents run on the host.
   metadata_options {
     http_endpoint               = "enabled"

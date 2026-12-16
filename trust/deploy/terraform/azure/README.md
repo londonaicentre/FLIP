@@ -130,7 +130,7 @@ make clear-jobs                            # delete dcm2niix Jobs created before
 ```
 
 These drive [`trust/deploy/helm`](../../helm/README.md) on the cluster's kube context,
-with `values-aks.yaml`, `values-small-node.yaml` and no vocabulary load.
+with `values-aks.yaml`, `values-small-node.yaml` and no OMOP database: the kit names the site's.
 
 ## Joining a hub
 

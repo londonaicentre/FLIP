@@ -219,6 +219,7 @@ endif
 # user's private key or access token first (snowflake-key-secret, snowflake-pat-secret): data-access-api mounts it and
 # cannot start without it.
 KIT_OMOP_BACKEND := $(if $(KIT),$(strip $(shell sed -n 's/^OMOP_BACKEND=//p' '$(KIT_FILE)' 2>/dev/null | tail -1 | tr -d "\"'")))
+KIT_OMOP_EXTERNAL := $(if $(KIT),$(strip $(shell sed -n 's/^OMOP_EXTERNAL_HOST=//p' '$(KIT_FILE)' 2>/dev/null | tail -1 | tr -d "\"'")))
 KIT_SNOWFLAKE_KEY_FILE := $(if $(KIT),$(strip $(shell sed -n 's/^SNOWFLAKE_PRIVATE_KEY_FILE=//p' '$(KIT_FILE)' 2>/dev/null | tail -1 | tr -d "\"'")))
 KIT_SNOWFLAKE_PAT_FILE := $(if $(KIT),$(strip $(shell sed -n 's/^SNOWFLAKE_PAT_FILE=//p' '$(KIT_FILE)' 2>/dev/null | tail -1 | tr -d "\"'")))
 
@@ -278,14 +279,14 @@ ifneq ($(strip $(TAG)),)
 	VALUES_OPTS := $(VALUES_OPTS) --set global.image.tag=$(TAG)
 endif
 
-.PHONY: install-kit restart-fl-clients sync-project-studies help lint template deploy deploy-release failing-hooks undeploy up down test validate clean deploy-trust-k8s undeploy-trust-k8s upgrade-trust-k8s dry-run update-deps sync-kit sync-kit-override patch-kit-secrets xnat-init reseed _reseed-job kit-secret snowflake-key-secret snowflake-pat-secret stage-kit download-vocab stage-vocab preflight apply-trust-secret migrate-release-driver upgrade-agent-tick template-egress-variants smoke-cstore selftest xnat-db-remove-old-cluster
+.PHONY: install-kit restart-fl-clients sync-project-studies help lint template deploy deploy-release failing-hooks undeploy up down test validate clean deploy-trust-k8s undeploy-trust-k8s upgrade-trust-k8s dry-run update-deps sync-kit sync-kit-override patch-kit-secrets xnat-init reseed _reseed-job prepare-omop _prepare-omop-job check-omop kit-secret snowflake-key-secret snowflake-pat-secret stage-kit download-vocab stage-vocab preflight apply-trust-secret migrate-release-driver upgrade-agent-tick template-egress-variants smoke-cstore selftest xnat-db-remove-old-cluster
 
 # help prints every `## ` description, grouped by what the operator is doing; an alias is named on its
 # target's line (HELP_ALIASES). tests/test_help.py fails on a described target that is in no group.
 HELP_INSTALL := preflight deploy-trust-k8s deploy deploy-release xnat-init
 HELP_KIT_AND_DATA := install-kit stage-kit kit-secret snowflake-key-secret snowflake-pat-secret sync-kit sync-kit-override patch-kit-secrets restart-fl-clients \
-	download-vocab stage-vocab reseed sync-project-studies
-HELP_CHECK := status selftest smoke-cstore failing-hooks list
+	prepare-omop download-vocab stage-vocab reseed sync-project-studies
+HELP_CHECK := status selftest smoke-cstore check-omop failing-hooks list
 HELP_UPGRADE := upgrade-trust-k8s xnat-db-remove-old-cluster
 HELP_REMOVE := undeploy
 HELP_AUTO_UPGRADE := apply-trust-secret migrate-release-driver upgrade-agent-tick
@@ -529,6 +530,7 @@ deploy-release: preflight ## Apply the chart and wait for the core workloads to 
 		--namespace $(NAMESPACE) --release $(RELEASE_NAME) \
 		--timeout $(HELM_TIMEOUT) --kubectl "$(KUBECTL)" --ready-before "$$ready" \
 		|| { $(SUBMAKE) --no-print-directory failing-hooks; exit 1; }
+	$(if $(KIT_OMOP_EXTERNAL),@$(SUBMAKE) --no-print-directory check-omop)
 
 # The two steps are separate targets so that WHICH one failed is the signal. GNU make exits 2 for
 # any failed recipe whatever code the recipe returned, so an exit code cannot carry "upgraded, but
@@ -872,6 +874,32 @@ RESEED_OVERRIDES = $(or $(OVERRIDES_FILE),$(CHART_DIR)/k8s-trust-$(KIT).yaml)
 
 _reseed-job:
 	$(call run_chart_job,trust-seed,trustData.seed.reseed=true,Trust re-seed,Seeding is off for this release (trustData.seed) — nothing to re-seed.)
+
+# A trust whose OMOP is in a PostgreSQL the site runs (the kit's OMOP_EXTERNAL_HOST, FLIP#2604) connects to a database
+# that is already there. A test trust has none, so this sets one up before the first deploy: a Job in the cluster,
+# which the database admits, creates the OMOP schema and the read-only login in the empty database and loads the
+# sample rows (templates/omop-prepare-job.yaml). Refused with TRUST_DATA_SEED=false. OMOP_ADMIN_ENV_FILE holds the
+# database admin's login, OMOP_POSTGRES_USER=<admin> and OMOP_POSTGRES_PASSWORD=<password>, unquoted; it is in a
+# Secret for as long as the Job runs and in no kit, values file or release. Safe to repeat; RESEED=true loads the
+# sample rows again.
+OMOP_PREPARE_SECRET = $(RELEASE_NAME)-flip-trust-omop-prepare
+prepare-omop: sync-kit-override ## Test trusts: set up the empty database the kit names, before the first deploy (OMOP_ADMIN_ENV_FILE=<its admin login>)
+	@[ -n "$(KIT_OMOP_EXTERNAL)" ] || { echo "❌ $(KIT_FILE) sets no OMOP_EXTERNAL_HOST: this trust runs its own omop-db, which prepares itself."; exit 1; }
+	@[ -f "$(OMOP_ADMIN_ENV_FILE)" ] || { echo "❌ OMOP_ADMIN_ENV_FILE=<file with OMOP_POSTGRES_USER= and OMOP_POSTGRES_PASSWORD= of the database's admin> is required."; exit 1; }
+	$(ENSURE_NAMESPACE)
+	@trap '$(KUBECTL) -n $(NAMESPACE) delete secret $(OMOP_PREPARE_SECRET) --ignore-not-found >/dev/null' EXIT; \
+	{ cat "$(OMOP_ADMIN_ENV_FILE)"; echo; sed -n 's/^DATA_ACCESS_POSTGRES_PASSWORD=/&/p' '$(KIT_FILE)' | tail -1 | tr -d "\"'"; } \
+		| $(KUBECTL) -n $(NAMESPACE) create secret generic $(OMOP_PREPARE_SECRET) --from-env-file=/dev/stdin --dry-run=client -o yaml \
+		| $(KUBECTL) apply -f - && \
+	$(SUBMAKE) --no-print-directory _prepare-omop-job KIT=$(KIT) HUB=$(HUB) OVERRIDES_FILE=$(CHART_DIR)/k8s-trust-$(KIT).yaml
+
+_prepare-omop-job:
+	$(call run_chart_job,omop-prepare,omopDb.external.prepare=true$(if $(filter true,$(RESEED)), --set trustData.seed.reseed=true),OMOP preparation,nothing rendered.)
+
+# Whether data-access-api can read that database, with the driver's own message when it cannot. deploy-release ends
+# with it, so a database it cannot read fails the deploy rather than every cohort query.
+check-omop: ## Check that data-access-api can read this trust's OMOP
+	@$(KUBECTL) -n $(NAMESPACE) exec deploy/$(RELEASE_NAME)-flip-trust-data-access-api -- python -m data_access_api.scripts.check_omop
 
 sync-kit-override: ## Regenerate the k8s-trust-<KIT>.yaml override from the kit (validates its governance document) without touching the cluster Secret
 	@[ -n "$(KIT)" ] || (echo "❌  KIT is required. Usage: make sync-kit-override KIT=<CODE> HUB=<env>  (the <CODE> in trust/.env.<CODE>.<env>)"; exit 1)

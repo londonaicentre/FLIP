@@ -22,16 +22,12 @@ flClient:
     source: secret
 
 omopDb:
-  persistence:
-    # A fresh Azure Disk has lost+found at its root, which initdb refuses.
-    pgdataSubdir: pgdata
-  vocabLoad:
-    # The load reads a bundle staged onto the node, and a managed node pool replaces nodes at
-    # will. Off here whatever the kit names, so no failing post-install hook sinks the release;
-    # load the vocabulary by hand (chart README, "OMOP core vocabulary").
-    enabled: false
+  # The cluster runs no OMOP database: the kit's OMOP_EXTERNAL_HOST names the site's own, in Azure
+  # Database for PostgreSQL or any PostgreSQL the cluster reaches.
+  enabled: false
 
 xnat:
   db:
     persistence:
+      # A fresh Azure Disk has lost+found at its root, which initdb refuses.
       pgdataSubdir: pgdata

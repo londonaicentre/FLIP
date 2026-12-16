@@ -45,7 +45,14 @@ def _job(*sets: str) -> dict | None:
     return None
 
 
-@pytest.mark.parametrize("sets", [(), ("omopDb.vocabLoad.enabled=false", STAGED), ("omopDb.enabled=false", STAGED)])
+@pytest.mark.parametrize(
+    "sets",
+    [
+        (),
+        ("omopDb.vocabLoad.enabled=false", STAGED),
+        ("omopDb.enabled=false", "omopDb.external.host=omop.site.internal", STAGED),
+    ],
+)
 def test_no_job_without_a_staged_bundle_or_with_the_load_off(sets):
     assert _job(*sets) is None
 

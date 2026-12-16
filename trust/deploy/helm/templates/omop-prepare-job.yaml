@@ -1,0 +1,103 @@
+# Copyright (c) 2026 Guy's and St Thomas' NHS Foundation Trust & King's College London
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#     http://www.apache.org/licenses/LICENSE-2.0
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+{{- /*
+A test trust's OMOP database (omopDb.external, FLIP#2604): create the OMOP schema and the read-only login in an empty
+PostgreSQL database outside the release, then load the sample rows. Never part of a release: `make prepare-omop`
+renders this Job alone, before the first deploy, and puts the database admin's login in the Secret named below for
+as long as it runs.
+*/}}
+{{- define "flip-trust.externalOmopEnv" -}}
+- name: OMOP_DB_HOST
+  value: {{ .Values.omopDb.external.host | quote }}
+- name: OMOP_DB_PORT
+  value: {{ .Values.omopDb.external.port | quote }}
+- name: OMOP_POSTGRES_DB
+  value: {{ .Values.dataAccessApi.env.OMOP_POSTGRES_DB | quote }}
+- name: PGSSLMODE
+  value: {{ .Values.omopDb.external.sslmode | quote }}
+{{- end }}
+{{- if .Values.omopDb.external.prepare }}
+{{- if not (include "flip-trust.omopExternal" .) }}
+{{- fail "omopDb.external.prepare needs omopDb.enabled=false and omopDb.external.host" }}
+{{- end }}
+{{- if not (and .Values.trustData.seed.enabled .Values.trustData.seed.omop) }}
+{{- fail "omopDb.external.prepare sets up a test database: a trust with trustData.seed off (TRUST_DATA_SEED=false in its kit) connects to its own" }}
+{{- end }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "flip-trust.fullname" . }}-omop-prepare
+  namespace: {{ include "flip-trust.namespace" . }}
+  labels:
+    {{- include "flip-trust.labels" . | nindent 4 }}
+    app.kubernetes.io/component: omop-prepare
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        {{- include "flip-trust.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: omop-prepare
+    spec:
+      restartPolicy: Never
+      enableServiceLinks: false
+      {{- if .Values.imagePullSecrets }}
+      imagePullSecrets:
+{{ include "flip-trust.imagePullSecrets" . | nindent 8 }}
+      {{- end }}
+      initContainers:
+        - name: prepare
+          image: "{{ .Values.omopDb.image.repository }}:{{ include "flip-trust.imageTag" (dict "pin" .Values.omopDb.image.pin "global" .Values.global.image.tag "own" .Values.omopDb.image.tag) }}"
+          imagePullPolicy: {{ .Values.omopDb.image.pullPolicy }}
+          command: ["/flip/omop/prepare_database.sh"]
+          env:
+            {{- include "flip-trust.externalOmopEnv" . | nindent 12 }}
+            - name: WORK_DIR
+              value: /work
+          envFrom:
+            - secretRef:
+                name: {{ include "flip-trust.fullname" . }}-omop-prepare
+          volumeMounts:
+            - name: work
+              mountPath: /work
+      containers:
+        - name: seed
+          image: {{ include "flip-trust.seedImage" . | quote }}
+          imagePullPolicy: {{ .Values.trustData.seed.image.pullPolicy }}
+          command:
+            {{- include "flip-trust.seedCommand" . | nindent 12 }}
+          envFrom:
+            - secretRef:
+                name: {{ include "flip-trust.fullname" . }}-omop-prepare
+          env:
+            {{- include "flip-trust.externalOmopEnv" . | nindent 12 }}
+            {{- if hasPrefix "verify-" .Values.omopDb.external.sslmode }}
+            # The bundle the prepare container copied out of its image.
+            - name: PGSSLROOTCERT
+              value: /work/ca-bundle.pem
+            {{- end }}
+            {{- include "flip-trust.seedDataEnv" . | nindent 12 }}
+            - name: SEED_OMOP
+              value: "true"
+            - name: SEED_ORTHANC
+              value: "false"
+          resources:
+            {{- toYaml .Values.trustData.seed.resources | nindent 12 }}
+          volumeMounts:
+            - name: work
+              mountPath: /work
+      volumes:
+        - name: work
+          emptyDir:
+            sizeLimit: {{ .Values.trustData.seed.workDirSize }}
+{{- end }}

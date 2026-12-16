@@ -645,3 +645,51 @@ def test_every_ai_function_sqlglot_types_is_refused_on_snowflake():
 
     assert typed_ai
     assert typed_ai <= set(SnowflakeOmopBackend.refused_functions)
+
+
+# ── An OMOP in a PostgreSQL the node does not run (FLIP#2604) ────────────────────────
+
+
+def _connect_args(monkeypatch, **env):
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    with (
+        patch.object(backend_module, "create_engine", return_value=MagicMock()) as create,
+        patch.object(event, "listen"),
+    ):
+        PostgresOmopBackend().create_engine()
+    return create.call_args.kwargs["connect_args"]
+
+
+def test_the_nodes_own_omop_db_is_dialled_as_before(monkeypatch):
+    assert set(_connect_args(monkeypatch)) == {"options"}
+
+
+def test_a_verified_connection_names_the_baked_authorities(monkeypatch):
+    args = _connect_args(monkeypatch, POSTGRES_SSLMODE="verify-full")
+    assert args["sslmode"] == "verify-full"
+    assert args["sslrootcert"] == "/etc/ssl/certs/omop-ca-bundle.pem"
+
+
+def test_an_unverified_mode_names_no_authorities(monkeypatch):
+    """libpq checks the certificate under `require` too, once it is given a CA file."""
+    args = _connect_args(monkeypatch, POSTGRES_SSLMODE="require")
+    assert args["sslmode"] == "require"
+    assert "sslrootcert" not in args
+
+
+def test_a_mistyped_sslmode_stops_the_service(monkeypatch):
+    monkeypatch.setenv("POSTGRES_SSLMODE", "on")
+    with pytest.raises(ValidationError):
+        PostgresOmopBackend()
+
+
+def test_only_postgres_looks_for_the_omop_tables(snowflake_backend):
+    """On Snowflake a statement every 30 s could keep a billed warehouse running."""
+    connection = MagicMock()
+    connection.scalar.return_value = False
+    assert PostgresOmopBackend().has_omop_tables(connection) is False
+    assert connection.scalar.call_args.args[1] == {"person": "omop.person"}
+    connection.reset_mock()
+    assert snowflake_backend.has_omop_tables(connection) is True
+    connection.scalar.assert_not_called()

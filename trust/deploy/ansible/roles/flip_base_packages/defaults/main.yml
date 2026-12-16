@@ -11,7 +11,7 @@
 #
 ---
 # Packages every FLIP trust host needs before the stack is brought up: curl for
-# downloads, tar/unzip for the data archives and vocabulary bundle, openssl for
+# downloads, tar/unzip for the data archives, openssl for
 # kit inspection. The union of what the EC2 and on-prem plays installed piecemeal.
 flip_base_packages:
   - curl

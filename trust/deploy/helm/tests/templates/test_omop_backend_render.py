@@ -260,3 +260,62 @@ def test_the_override_sync_kit_writes_for_a_snowflake_kit_renders(tmp_path):
     docs = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
     assert _component(docs, "omop-db") == []
     assert _data_access(docs)[1]["SNOWFLAKE_ACCOUNT"]["value"] == "ORG-ACCT.privatelink"
+
+
+EXTERNAL = ("omopDb.enabled=false", "omopDb.external.host=omop.site.internal", "global.image.tag=sha-abcdef1")
+PREPARE = (*EXTERNAL, "omopDb.external.prepare=true")
+
+
+def _egress_to_the_database(docs: list[dict]) -> list[dict]:
+    return [d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"].endswith("-external-omop-egress")]
+
+
+def test_an_external_postgres_is_verified_probed_and_reachable_from_data_access_api_alone():
+    """FLIP#2604: an encrypted, checked connection; a probe that signs in; no route for the training pods."""
+    docs = _docs(*EXTERNAL)
+    assert _data_access_config(docs)["POSTGRES_SSLMODE"] == "verify-full"
+    assert _trust_api_config(docs)["OMOP_BACKEND"] == "postgres-external"
+    assert not [d for d in _component(docs, "omop-db") if d["kind"] == "StatefulSet"]
+    (policy,) = _egress_to_the_database(docs)
+    (component,) = policy["spec"]["podSelector"]["matchExpressions"]
+    assert component["values"] == ["data-access-api", "omop-prepare"]
+    assert policy["spec"]["egress"][0]["ports"] == [{"port": 5432, "protocol": "TCP"}]
+    assert not _egress_to_the_database(_docs()), "a trust with its own omop-db needs no such rule"
+    assert "POSTGRES_SSLMODE" not in _data_access_config(_docs())
+
+
+def test_an_sslmode_libpq_does_not_know_is_refused():
+    result = _helm(*EXTERNAL, "omopDb.external.sslmode=on")
+    assert result.returncode != 0
+    assert "sslmode" in result.stderr
+
+
+def test_the_prepare_job_is_rendered_only_when_asked_for():
+    assert not _component(_docs(*EXTERNAL), "omop-prepare")
+    (job,) = _component(_docs(*PREPARE), "omop-prepare")
+    pod = job["spec"]["template"]["spec"]
+    (prepare,) = pod["initContainers"]
+    (seed,) = pod["containers"]
+    assert prepare["command"] == ["/flip/omop/prepare_database.sh"]
+    environment = {entry["name"]: entry["value"] for entry in seed["env"]}
+    assert environment["OMOP_DB_HOST"] == "omop.site.internal"
+    assert environment["PGSSLMODE"] == "verify-full"
+    assert environment["PGSSLROOTCERT"] == "/work/ca-bundle.pem"
+    assert (environment["SEED_OMOP"], environment["SEED_ORTHANC"]) == ("true", "false")
+    # The admin's login comes from the Secret make prepare-omop writes and deletes, never from the release's own.
+    for container in (prepare, seed):
+        assert container["envFrom"] == [{"secretRef": {"name": "trust-release-flip-trust-omop-prepare"}}]
+        assert "OMOP_POSTGRES_PASSWORD" not in {entry["name"] for entry in container["env"]}
+
+
+def test_preparing_a_trust_with_its_own_data_is_refused():
+    """TRUST_DATA_SEED=false: it connects to a database that is already there."""
+    result = _helm(*PREPARE, "trustData.seed.enabled=false")
+    assert result.returncode != 0
+    assert "omopDb.external.prepare sets up a test database" in result.stderr
+
+
+def test_preparing_a_trust_that_runs_its_own_omop_db_is_refused():
+    result = _helm("omopDb.external.prepare=true")
+    assert result.returncode != 0
+    assert "omopDb.external.prepare needs omopDb.enabled=false" in result.stderr

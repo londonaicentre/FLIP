@@ -154,6 +154,58 @@ Namespace name
 {{- end }}
 
 {{/*
+What seed_trust.sh reads besides its stores' addresses, shared by the trust-seed and omop-prepare Jobs.
+*/}}
+{{- define "flip-trust.seedDataEnv" -}}
+- name: TRUST_DATA_VERSION
+  value: {{ required "trustData.version is required — the trust-data tag every artefact is fetched at" .Values.trustData.version | quote }}
+- name: HF_TRUST_DATA_REPO
+  value: {{ .Values.trustData.hfRepo | quote }}
+- name: FLIP_REF
+  value: {{ include "flip-trust.seedSourceRef" . | quote }}
+- name: PROJECTS
+  value: {{ .Values.trustData.seed.projects | quote }}
+- name: SOURCE_TRUST
+  value: {{ include "flip-trust.seedSourceTrust" . | quote }}
+{{- if not .Values.trustData.seed.sourceTrust }}
+- name: FL_SLOT
+  value: {{ .Values.trustNumber | quote }}
+{{- end }}
+- name: NUM_TRUSTS
+  value: {{ .Values.trustData.seed.numTrusts | quote }}
+- name: VOCAB_DICOM_BUNDLE
+  value: {{ .Values.trustData.seed.dicomVocabBundle | quote }}
+- name: FORCE_DICOM_VOCAB
+  value: {{ ternary "1" "" .Values.trustData.seed.forceDicomVocab | quote }}
+- name: RESEED
+  value: {{ .Values.trustData.seed.reseed | quote }}
+- name: WORK_DIR
+  value: /work
+{{- end }}
+
+{{/*
+The seed container's image, and its command: seed_trust.sh, fetched at the same ref as the loaders it runs.
+*/}}
+{{- define "flip-trust.seedImage" -}}
+{{- with .Values.trustData.seed.image -}}
+{{ .repository }}{{ if .digest }}@{{ .digest }}{{ else }}:{{ .tag }}{{ end }}
+{{- end -}}
+{{- end }}
+{{- define "flip-trust.seedCommand" -}}
+- /bin/bash
+- -c
+- |
+  set -euo pipefail
+  # One seeding procedure for every deployment shape — trust/seed_trust.sh in the
+  # repository, fetched at the same ref the loaders come from. Everything it needs
+  # is in the environment below.
+  mkdir -p /work
+  python3 -c 'import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])' \
+    "https://raw.githubusercontent.com/londonaicentre/FLIP/${FLIP_REF}/trust/seed_trust.sh" /work/seed_trust.sh
+  exec bash /work/seed_trust.sh
+{{- end }}
+
+{{/*
 OMOP database connection environment, shared by the vocab-load and trust-seed Jobs. Both
 talk to the same database with the same credentials — keeping one definition means a
 rename here cannot leave one Job reading a different database than the other writes to.
@@ -306,6 +358,13 @@ The same for its programmatic access token: the one `make snowflake-pat-secret` 
 */}}
 {{- define "flip-trust.snowflakePatSecret" -}}
 {{- .Values.dataAccessApi.omop.snowflake.patSecretName | default (printf "%s-snowflake-pat" (include "flip-trust.fullname" .)) -}}
+{{- end }}
+
+{{/*
+"true" when OMOP is a PostgreSQL database outside the release (omopDb.external). Empty otherwise.
+*/}}
+{{- define "flip-trust.omopExternal" -}}
+{{- if and (not .Values.omopDb.enabled) (ne (include "flip-trust.omopBackend" .) "snowflake") -}}true{{- end -}}
 {{- end }}
 
 {{/*

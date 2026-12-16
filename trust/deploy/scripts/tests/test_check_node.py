@@ -276,10 +276,15 @@ def test_a_sites_own_stack_without_sample_data_is_sent_no_study() -> None:
     _assert("NUM_AVAILABLE_GPUS=unset" in rows["gpu driver"]["detail"], "a kit without GPUs is not asked the driver")
 
 
-def test_a_trust_on_a_snowflake_omop_is_not_asked_for_an_omop_db() -> None:
+def test_a_trust_whose_omop_is_elsewhere_is_not_asked_for_an_omop_db() -> None:
+    for line, place in (("OMOP_BACKEND='snowflake'", "Snowflake"), ("OMOP_EXTERNAL_HOST=db.example", "PostgreSQL")):
+        _omop_row_is_skipped(line, place)
+
+
+def _omop_row_is_skipped(kit_line: str, place: str) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         kit = Path(tmp) / ".env.SITE.prod"
-        kit.write_text("OMOP_BACKEND='snowflake'\n")
+        kit.write_text(f"{kit_line}\n")
         with (
             mock.patch.object(check_node, "DockerNode", return_value=StoreNode(["10", "11"])),
             mock.patch.object(node_checks.time, "sleep"),
@@ -290,7 +295,7 @@ def test_a_trust_on_a_snowflake_omop_is_not_asked_for_an_omop_db() -> None:
         report = json.loads(next((Path(tmp) / "out").glob("node-trust1-*.json")).read_text())
     rows = {row["name"]: row for row in report["checks"]}
     _assert(rows["omop seeded"]["status"] == "skipped", "the omop-db row is skipped", str(rows["omop seeded"]))
-    _assert("Snowflake" in rows["omop seeded"]["detail"], "and says where OMOP is")
+    _assert(place in rows["omop seeded"]["detail"], "and says where OMOP is")
     _assert(rows["orthanc seeded"]["status"] != "skipped", "the PACS is still checked", str(rows["orthanc seeded"]))
 
 
@@ -501,7 +506,7 @@ def main() -> None:
     test_a_missing_kit_file_checks_nothing()
     test_a_kit_whose_seed_setting_is_not_true_or_false_checks_nothing()
     test_a_sites_own_stack_without_sample_data_is_sent_no_study()
-    test_a_trust_on_a_snowflake_omop_is_not_asked_for_an_omop_db()
+    test_a_trust_whose_omop_is_elsewhere_is_not_asked_for_an_omop_db()
     test_a_gpu_kit_on_this_docker_reports_the_driver()
     test_cstore_reads_the_receipt_from_received_log()
     test_cstore_keeps_the_credential_out_of_argv_and_runs_nothing_a_container_prints()

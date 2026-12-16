@@ -152,6 +152,15 @@ def trust_data_seed(kit: dict[str, str]) -> bool:
     return value != "false"
 
 
+def omop_elsewhere(kit: dict[str, str]) -> str:
+    """Why this trust's node runs no omop-db, or empty when it runs its own: trust/Makefile's LOCAL_OMOP."""
+    if kit.get("OMOP_BACKEND", "").strip().strip("\"'") == "snowflake":
+        return "OMOP_BACKEND=snowflake: OMOP is in the site's Snowflake, so the node has no omop-db"
+    if kit.get("OMOP_EXTERNAL_HOST", "").strip().strip("\"'"):
+        return "OMOP_EXTERNAL_HOST: OMOP is in an external PostgreSQL, so the node has no omop-db"
+    return ""
+
+
 def upsert(lines: list[str], key: str, value: str) -> list[str]:
     """Replace every live ``KEY=...`` line in place, or append ``KEY=value``.
 

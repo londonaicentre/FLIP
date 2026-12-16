@@ -33,7 +33,7 @@ FL_KIT_DIR="${FLIP_FL_KIT_DIR:-${FLIP_DIR}/fl-kit}"
 source "${NODE_ENV}"
 
 usage() {
-    echo "usage: flip-node provision [REF] | reprovision [REF] | status | fetch-kit NAME.tar.gz | selftest nvflare|flower | join NAME.tar.gz KIT HUB | upgrade KIT HUB [vX.Y.Z] | logs UNIT [LINES] | report nvflare|flower" >&2
+    echo "usage: flip-node provision [REF] | reprovision [REF] | status | fetch-kit NAME.tar.gz | selftest nvflare|flower | prepare-omop NAME.tar.gz KIT HUB | join NAME.tar.gz KIT HUB | upgrade KIT HUB [vX.Y.Z] | logs UNIT [LINES] | report nvflare|flower" >&2
     exit 2
 }
 
@@ -254,10 +254,10 @@ check_join_args() { # NAME KIT HUB
     fi
 }
 
-# Install a hub-registered kit (package-onprem-trust-kit's tarball, via the kit drop) and bring
-# the trust up through the on-prem verb, whose checklist gates the start.
-run_join() {
-    local name="$1" kit="$2" hub="$3" src backend kit_file
+# Fetch a hub-registered kit (package-onprem-trust-kit's tarball, via the kit drop), check it and install
+# its kit file. Sets src, backend and kit_file for the caller.
+install_trust_kit() {
+    local name="$1" kit="$2" hub="$3"
     fetch_kit "${name}"
     src="${FLIP_DIR}/kits/${name%.tar.gz}"
     if [ ! -f "${src}/.env.${kit}.${hub}" ] || [ ! -d "${src}/fl-kit/net-1" ]; then
@@ -274,6 +274,32 @@ run_join() {
     esac
     kit_file="${REPO_DIR}/trust/.env.${kit}.${hub}"
     install -m 0600 "${src}/.env.${kit}.${hub}" "${kit_file}"
+}
+
+# Test trusts: set up the empty OMOP database the kit names (OMOP_EXTERNAL_HOST), before the join. The tarball
+# carries the database admin's login beside the kit file, in omop-admin.env; it is deleted here.
+run_prepare_omop() {
+    local kit="$2" hub="$3" src backend kit_file
+    install_trust_kit "$@"
+    trap 'rm -f "'"${src}"'/omop-admin.env"' EXIT
+    make -C "${REPO_DIR}/trust" prepare-omop "KIT=${kit}" "HUB=${hub}" "OMOP_ADMIN_ENV_FILE=${src}/omop-admin.env"
+}
+
+# The node runs no OMOP database: without one of these lines the stack would start a database container.
+refuse_without_omop() { # KIT HUB
+    if ! grep -qE '^OMOP_(EXTERNAL_HOST=.|BACKEND=snowflake)' "${REPO_DIR}/trust/.env.$1.$2"; then
+        echo "ERROR: .env.$1.$2 sets no OMOP_EXTERNAL_HOST: this node reads its OMOP from a PostgreSQL" >&2
+        echo "       the site runs, such as Azure Database for PostgreSQL." >&2
+        exit 1
+    fi
+}
+
+# Bring the trust up through the on-prem verb, whose checklist gates the start.
+run_join() {
+    local kit="$2" hub="$3" src backend kit_file
+    install_trust_kit "$@"
+    rm -f "${src}/omop-admin.env" # for prepare-omop alone
+    refuse_without_omop "${kit}" "${hub}"
     echo "${kit}" > "${JOINED_MARKER}"
     # The node's own settings go last so they win over the template's (the kit file is make syntax).
     cat >> "${kit_file}" <<NODE
@@ -282,7 +308,6 @@ run_join() {
 NUM_AVAILABLE_GPUS=0
 MEMORY_PER_GPU_IN_GIB=0
 FL_KIT_DIR=${FL_KIT_DIR}
-OMOP_DATA_DIR=${FLIP_DIR}/data/${kit}/omop/db_data
 ORTHANC_STORAGE_DIR=${FLIP_DIR}/data/${kit}/orthanc-storage
 BASE_IMAGES_DOWNLOAD_DIR=${FLIP_DIR}/data/images
 XNAT_DATA_DIR=${FLIP_DIR}/xnat
@@ -317,6 +342,7 @@ refuse_unless_installed() { # KIT HUB
         echo "ERROR: trust $1 has no kit file for HUB=$2 (${REPO_DIR}/trust/.env.$1.$2): pass the HUB it joined." >&2
         exit 1
     fi
+    refuse_without_omop "$1" "$2"
 }
 
 site_upgrade() {
@@ -417,6 +443,14 @@ case "${cmd}" in
     join)
         check_join_args "$@"
         start_unit "flip-join-$2" "${FLIP_NODE_BIN}" run-join "$1" "$2" "$3"
+        ;;
+    prepare-omop)
+        check_join_args "$@"
+        start_unit "flip-prepare-omop-$2" "${FLIP_NODE_BIN}" run-prepare-omop "$1" "$2" "$3"
+        ;;
+    run-prepare-omop)
+        check_join_args "$@"
+        run_prepare_omop "$1" "$2" "$3"
         ;;
     run-join)
         check_join_args "$@"

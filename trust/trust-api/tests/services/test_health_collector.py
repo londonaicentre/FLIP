@@ -957,12 +957,13 @@ async def test_probe_omop_uses_the_tcp_connect_on_the_postgres_backend(monkeypat
 
 
 @pytest.mark.asyncio
-async def test_probe_omop_asks_data_access_api_on_the_snowflake_backend(monkeypatch):
-    """A Snowflake account is not a TCP port on the trust network, so a port probe could only
+@pytest.mark.parametrize("backend", ["snowflake", "postgres-external"])
+async def test_probe_omop_asks_data_access_api_when_omop_is_not_on_the_node(monkeypatch, backend):
+    """An OMOP elsewhere is not a TCP port on the trust network, so a port probe could only
     ever answer "down". The service that holds the driver reports instead."""
-    monkeypatch.setattr(health_collector, "OMOP_BACKEND", "snowflake")
+    monkeypatch.setattr(health_collector, "OMOP_BACKEND", backend)
     client = AsyncMock()
-    client.get.return_value = _response(body={"status": "ok", "backend": "snowflake"})
+    client.get.return_value = _response(body={"status": "ok", "backend": backend})
 
     result = await _probe_omop(client)
 

@@ -72,10 +72,15 @@ PINNED_FILES = (
 )
 MANIFEST_LINE = re.compile(r"^([a-z0-9.-]+\.[a-z]+/[a-z0-9./_-]+):([A-Za-z0-9._-]+)\s+(sha256:[0-9a-f]{64})$")
 PIN = re.compile(r"^ghcr\.io/londonaicentre/mirror/([a-z0-9./_-]+):([A-Za-z0-9._-]+)@(sha256:[0-9a-f]{64})$")
-# The trust Makefiles' throwaway containers (a chown without root, the XNAT dump): one image, defined in
-# the fragment both include. A literal there was docker.io's alpine, which a GHCR-only host cannot pull (FLIP#1784).
-HOST_TOOLS_DEFINITION = "deploy/portable.mk"
-HOST_TOOLS_USERS = ("trust/Makefile", "trust/xnat/Makefile")
+# The trust Makefiles' throwaway containers run an image one of these variables names, never a literal: one was
+# docker.io's alpine, which a GHCR-only host cannot pull (FLIP#1784). HOST_TOOLS_IMAGE (a chown without root, the
+# XNAT dump) is in the fragment both Makefiles include; prepare-omop's two are in trust/Makefile (FLIP#2604).
+MAKE_IMAGES = {
+    "HOST_TOOLS_IMAGE": "deploy/portable.mk",
+    "SEED_IMAGE": "trust/Makefile",
+    "OMOP_DB_IMAGE": "trust/Makefile",
+}
+MAKEFILES = ("trust/Makefile", "trust/xnat/Makefile")
 HELM_IMAGE = re.compile(r'repository: (\S+)\n\s+tag: "([^"]+)"\n(?:\s+digest: "([^"]+)"\n)?')
 
 
@@ -101,9 +106,10 @@ def image_refs() -> list[tuple[str, str]]:
     for rel in PINNED_FILES:
         for match in re.finditer(r"^\s*(?:image|\w+_image):\s*\"?([^\"\s#]+)", (REPO / rel).read_text(), re.M):
             refs.append((rel, match.group(1)))
-    host_tools = re.search(r"^HOST_TOOLS_IMAGE := (\S+)$", (REPO / HOST_TOOLS_DEFINITION).read_text(), re.M)
-    assert host_tools, f"{HOST_TOOLS_DEFINITION} defines no HOST_TOOLS_IMAGE"
-    refs.append((HOST_TOOLS_DEFINITION, host_tools.group(1)))
+    for name, rel in MAKE_IMAGES.items():
+        definition = re.search(rf"^{name} :?= (\S+)", (REPO / rel).read_text(), re.M)
+        assert definition, f"{rel} defines no {name}"
+        refs.append((rel, definition.group(1)))
     return refs
 
 
@@ -125,14 +131,14 @@ class MirrorPins(unittest.TestCase):
                 # A literal reference bypasses values.yaml, and so the manifest.
                 assert ref.startswith("{{"), f"{template.name}: {ref} is not taken from values.yaml"
 
-    def test_the_makefiles_run_only_the_host_tools_image(self):
-        for rel in HOST_TOOLS_USERS:
+    def test_the_makefiles_run_only_the_images_they_define(self):
+        for rel in MAKEFILES:
             text = (REPO / rel).read_text().replace("\\\n", " ")
             # An invocation passes options; prose such as "(docker run failed)" in a message does not.
             runs = re.findall(r"docker run\s+-[^|;]*", text)
             assert runs, f"{rel}: no docker run found (did the guard go stale?)"
             for run in runs:
-                assert "$(HOST_TOOLS_IMAGE)" in run, f"{rel}: {run[:120]} runs an image other than HOST_TOOLS_IMAGE"
+                assert any(f"$({name})" in run for name in MAKE_IMAGES), f"{rel}: {run[:120]} runs another image"
 
     def test_the_ansible_roles_run_only_images_their_defaults_name(self):
         """A literal in a task (`docker run … ubuntu:24.04`, `image: …`) is an image the pins above never see."""

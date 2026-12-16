@@ -19,6 +19,11 @@ ARG FLIP_RELEASE=""
 ENV FLIP_RELEASE=${FLIP_RELEASE}
 LABEL org.opencontainers.image.version=${FLIP_RELEASE}
 
+# The authorities an external OMOP's certificate is checked against (POSTGRES_SSLMODE=verify-full): the public
+# ones (Azure Database for PostgreSQL) and Amazon's own for RDS, which no system bundle holds.
+ADD --chmod=644 https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem /etc/ssl/certs/rds-global-bundle.pem
+RUN cat /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/rds-global-bundle.pem > /etc/ssl/certs/omop-ca-bundle.pem
+
 ARG UID
 ARG GID
 ARG UNAME

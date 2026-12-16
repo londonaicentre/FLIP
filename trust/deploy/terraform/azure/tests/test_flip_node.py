@@ -384,7 +384,8 @@ def test_run_selftest_stops_when_no_kit_was_delivered(tmp_path):
 
 
 def _join_kit(tmp_path: Path, backend: str, extra: dict[str, str] | None = None) -> Path:
-    members = {".env.AZ1.stag": f"TRUST_CODE=AZ1\nFL_BACKEND={backend}\nFL_KIT_SLOT=Trust_3\nFL_KIT_SLOT_NUMBER=3\n"}
+    kit = f"TRUST_CODE=AZ1\nFL_BACKEND={backend}\nFL_KIT_SLOT=Trust_3\nFL_KIT_SLOT_NUMBER=3\n"
+    members = {".env.AZ1.stag": kit + "OMOP_EXTERNAL_HOST=flip.postgres.database.azure.com\n"}
     if backend == "nvflare":
         members["fl-kit/net-1/services/Trust_3/startup/fed_client.json"] = "{}"
     else:
@@ -467,6 +468,22 @@ def test_join_refuses_a_kit_without_its_kit_file(tmp_path):
     assert not log.exists() or "up-onprem-trust" not in log.read_text()
 
 
+def test_join_refuses_a_kit_that_names_no_omop_database(tmp_path):
+    """The stack would otherwise start a database container (FLIP#2604). Snowflake is the site's too."""
+    kit = "\n".join(["FL_BACKEND=nvflare", "FL_KIT_SLOT=Trust_3", "FL_KIT_SLOT_NUMBER=3", ""])
+    env, log, result = _join(tmp_path, "nvflare", extra={".env.AZ1.stag": kit})
+    assert result.returncode != 0
+    assert "sets no OMOP_EXTERNAL_HOST" in result.stderr
+    assert "up-onprem-trust" not in (log.read_text() if log.exists() else "")
+    assert not (Path(env["FLIP_DIR"]) / ".joined").exists(), "the self-test may still run"
+
+
+def test_join_takes_a_kit_whose_omop_is_in_snowflake(tmp_path):
+    kit = "\n".join(["FL_BACKEND=nvflare", "FL_KIT_SLOT=Trust_3", "FL_KIT_SLOT_NUMBER=3", "OMOP_BACKEND=snowflake", ""])
+    _, _, result = _join(tmp_path, "nvflare", extra={".env.AZ1.stag": kit})
+    assert result.returncode == 0, result.stderr
+
+
 def test_join_rejects_unsafe_arguments(tmp_path):
     env, _ = _setup(tmp_path, disk_present=True, has_fs=True)
     assert _run(env, "join", "kit.tar.gz", "AZ1;rm", "stag").returncode == 2
@@ -479,6 +496,30 @@ def test_join_starts_a_detached_unit(tmp_path):
     assert "systemd-run --unit=flip-join-AZ1" in log.read_text()
 
 
+# ── prepare-omop: set up a test trust's OMOP database before the join (FLIP#2604) ────────────────
+
+
+def test_prepare_omop_uses_the_admins_login_once_and_deletes_it(tmp_path):
+    env, log = _setup(tmp_path, disk_present=True, has_fs=True)
+    (Path(env["FLIP_DIR"]) / "FLIP" / "trust").mkdir(parents=True)
+    admin = {"omop-admin.env": "OMOP_POSTGRES_USER=flipadmin\n"}
+    _stub_curl(env, tmp_path, _join_kit(tmp_path, "nvflare", admin))
+    _stub(Path(env["PATH"].split(":")[0]), "make", f'echo "make $*" >> "{log}"')
+    result = _run(env, "run-prepare-omop", "flip-trust-kit-AZ1.tar.gz", "AZ1", "stag")
+    assert result.returncode == 0, result.stderr
+    delivered = Path(env["FLIP_DIR"]) / "kits" / "flip-trust-kit-AZ1" / "omop-admin.env"
+    assert f"prepare-omop KIT=AZ1 HUB=stag OMOP_ADMIN_ENV_FILE={delivered}" in log.read_text()
+    assert not delivered.exists()
+    assert "up-onprem-trust" not in log.read_text(), "the join starts the trust"
+    assert not (Path(env["FLIP_DIR"]) / ".joined").exists(), "the self-test may still run"
+
+
+def test_join_leaves_no_database_admin_login_on_the_node(tmp_path):
+    env, _, result = _join(tmp_path, "nvflare", extra={"omop-admin.env": "OMOP_POSTGRES_USER=flipadmin\n"})
+    assert result.returncode == 0, result.stderr
+    assert not list(Path(env["FLIP_DIR"]).rglob("omop-admin.env"))
+
+
 # ── upgrade: move the joined trust to a release, data kept ───────────────────────────────────
 
 
@@ -489,6 +530,7 @@ def _upgrade(
     plan_exit: int = 0,
     make_exit: int = 0,
     joined: str | None = "AZ1",
+    omop: str = "OMOP_EXTERNAL_HOST=flip.postgres.database.azure.com",
 ):
     """Run flip-node on a node that joined as `joined`, with git, uv and make stubbed.
 
@@ -497,7 +539,7 @@ def _upgrade(
     env, log = _setup(tmp_path, disk_present=True, has_fs=True)
     flip_dir = Path(env["FLIP_DIR"])
     (flip_dir / "FLIP" / "trust").mkdir(parents=True)
-    (flip_dir / "FLIP" / "trust" / ".env.AZ1.stag").write_text("TRUST_CODE=AZ1\n")
+    (flip_dir / "FLIP" / "trust" / ".env.AZ1.stag").write_text(f"TRUST_CODE=AZ1\n{omop}\n")
     shipped = flip_dir / "FLIP" / "trust" / "deploy" / "terraform" / "azure" / "vm" / "templates" / "flip-node.sh"
     shipped.parent.mkdir(parents=True)
     shipped.write_text("#!/bin/bash\necho target release\n")
@@ -566,6 +608,15 @@ def test_upgrade_refuses_a_node_without_that_trust(tmp_path, command, joined, ar
     _, log, result = _upgrade(tmp_path, command, *args, joined=joined)
     assert result.returncode == 1
     assert why in result.stderr
+    assert not [c for c in _calls(log) if c.split()[0] in {"systemd-run", "git", "uv", "make"}], "nothing ran"
+
+
+@pytest.mark.parametrize("command", ["upgrade", "run-upgrade"])
+def test_upgrade_refuses_a_kit_that_names_no_omop_database(tmp_path, command):
+    """A node that joined before it needed one: the upgrade would otherwise leave it on a database container."""
+    _, log, result = _upgrade(tmp_path, command, "AZ1", "stag", "v0.19.0", omop="")
+    assert result.returncode == 1
+    assert "sets no OMOP_EXTERNAL_HOST" in result.stderr
     assert not [c for c in _calls(log) if c.split()[0] in {"systemd-run", "git", "uv", "make"}], "nothing ran"
 
 

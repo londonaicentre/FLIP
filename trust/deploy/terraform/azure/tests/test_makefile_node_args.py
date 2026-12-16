@@ -38,6 +38,7 @@ def _sent(calls: list[str]) -> list[str]:
         ("reprovision", {}, "flip-node reprovision "),
         ("selftest", {"FL_BACKEND": "flower"}, "flip-node selftest flower"),
         ("join", {"NAME": "flip-trust-kit-AZ1.tar.gz", "KIT": "AZ1", "HUB": "stag"}, None),
+        ("prepare-omop", {"NAME": "k.tar.gz", "KIT": "AZ1", "HUB": "stag"}, "flip-node prepare-omop k.tar.gz AZ1 stag"),
         ("upgrade", {"KIT": "AZ1", "HUB": "stag"}, "flip-node upgrade AZ1 stag "),
         ("upgrade", {"KIT": "AZ1", "HUB": "prod", "TAG": "v0.19.0"}, "flip-node upgrade AZ1 prod v0.19.0"),
         (
@@ -69,6 +70,7 @@ def test_a_valid_argument_reaches_the_node(tmp_path, target, variables, sent):
         ("join", {"NAME": "kit.tar.gz", "KIT": "AZ1 x", "HUB": "stag"}, "KIT"),
         ("join", {"NAME": "kit.tar.gz", "KIT": "AZ1", "HUB": "stag'; touch PWNED; '"}, "HUB"),
         ("join", {"NAME": "kit.tar.gz", "KIT": "AZ1", "HUB": "lza-stag"}, "HUB"),
+        ("prepare-omop", {"NAME": "kit.tar.gz", "KIT": "AZ1; touch PWNED", "HUB": "stag"}, "KIT"),
         ("upgrade", {"HUB": "stag"}, "KIT"),
         ("upgrade", {"KIT": "AZ1; touch PWNED", "HUB": "stag"}, "KIT"),
         ("upgrade", {"KIT": "AZ1", "HUB": "stag'; touch PWNED; '"}, "HUB"),

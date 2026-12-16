@@ -362,6 +362,15 @@
       "additionalProperties": true,
       "properties": {
         "enabled": { "type": "boolean" },
+        "external": {
+          "type": "object",
+          "properties": {
+            "host": { "type": "string" },
+            "port": { "type": ["integer", "string"] },
+            "sslmode": { "enum": ["disable", "prefer", "require", "verify-ca", "verify-full"] },
+            "prepare": { "type": "boolean" }
+          }
+        },
         "persistence": {
           "type": "object",
           "properties": {

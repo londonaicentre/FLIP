@@ -30,38 +30,33 @@
 -- skip it — the chart's former inline copy left a role holding pg_read_all_data
 -- and no base-role membership, and an upgrade has to narrow that, not merely
 -- stop widening it.
+--
+-- prepare_database.sh runs it on a managed service (Azure Database for PostgreSQL,
+-- Amazon RDS), whose admin is not a superuser and so cannot change what the service
+-- itself owns: the built-in functions and the service's own databases. Those two
+-- sections then withdraw what they can and say what the reader is left with. The
+-- cohort validator refuses the functions by itself, on every database.
 -- =============================================================================
 -- Create read-only role template (reusable for multiple users)
 DO $$
 BEGIN
-    -- Create base read-only role if it doesn't exist
     IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'omop_readonly_base') THEN
         CREATE ROLE omop_readonly_base;
-        
-        -- Grant basic database connection using current database
-        EXECUTE format('GRANT CONNECT ON DATABASE %I TO omop_readonly_base', current_database());
-        
-        -- Grant schema usage
-        GRANT USAGE ON SCHEMA omop TO omop_readonly_base;
-        
-        -- Grant SELECT on all existing tables
-        GRANT SELECT ON ALL TABLES IN SCHEMA omop TO omop_readonly_base;
-        
-        -- Grant SELECT on all existing sequences (for ID columns, pagination)
-        GRANT SELECT ON ALL SEQUENCES IN SCHEMA omop TO omop_readonly_base;
-        
-        -- Ensure future tables are also readable
-        ALTER DEFAULT PRIVILEGES IN SCHEMA omop 
-            GRANT SELECT ON TABLES TO omop_readonly_base;
-            
-        -- Ensure future sequences are also readable
-        ALTER DEFAULT PRIVILEGES IN SCHEMA omop 
-            GRANT SELECT ON SEQUENCES TO omop_readonly_base;
-            
-        RAISE NOTICE 'Created base read-only role: omop_readonly_base for database: %', current_database();
+        RAISE NOTICE 'Created base read-only role: omop_readonly_base';
     ELSE
         RAISE NOTICE 'Base read-only role already exists: omop_readonly_base';
     END IF;
+
+    -- Granted on every run: roles belong to the server and grants to one database, so a second
+    -- OMOP database on a server, or one created again, meets a role that holds nothing in it.
+    EXECUTE format('GRANT CONNECT ON DATABASE %I TO omop_readonly_base', current_database());
+    GRANT USAGE ON SCHEMA omop TO omop_readonly_base;
+    GRANT SELECT ON ALL TABLES IN SCHEMA omop TO omop_readonly_base;
+    GRANT SELECT ON ALL SEQUENCES IN SCHEMA omop TO omop_readonly_base; -- ID columns, pagination
+
+    -- Tables and sequences created later are readable too
+    ALTER DEFAULT PRIVILEGES IN SCHEMA omop GRANT SELECT ON TABLES TO omop_readonly_base;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA omop GRANT SELECT ON SEQUENCES TO omop_readonly_base;
 END
 $$;
 
@@ -183,7 +178,10 @@ DO $$
 DECLARE
     fn regprocedure;
     revoked integer := 0;
+    kept integer := 0;
 BEGIN
+    -- Without the right to revoke, each REVOKE only warns: the count below says it once.
+    SET LOCAL client_min_messages = error;
     FOR fn IN
         SELECT p.oid::regprocedure
         FROM pg_catalog.pg_proc p
@@ -199,10 +197,21 @@ BEGIN
               OR p.proname ~ '^pg_(try_)?advisory_'
           )
     LOOP
-        EXECUTE format('REVOKE EXECUTE ON ROUTINE %s FROM PUBLIC', fn);
-        revoked := revoked + 1;
+        BEGIN
+            EXECUTE format('REVOKE EXECUTE ON ROUTINE %s FROM PUBLIC', fn);
+        EXCEPTION WHEN insufficient_privilege THEN NULL;
+        END;
+        IF has_function_privilege('data_analyst_reader', fn, 'EXECUTE') THEN
+            kept := kept + 1;
+        ELSE
+            revoked := revoked + 1;
+        END IF;
     END LOOP;
+    SET LOCAL client_min_messages = notice;
     RAISE NOTICE 'Revoked EXECUTE from PUBLIC on % built-in functions', revoked;
+    IF kept > 0 THEN
+        RAISE WARNING '% built-in functions stay executable by data_analyst_reader: only a superuser can revoke them', kept;
+    END IF;
 END
 $$;
 
@@ -219,13 +228,25 @@ $$;
 DO $$
 DECLARE
     other_database name;
+    kept text[] := '{}';
 BEGIN
+    SET LOCAL client_min_messages = error;
     FOR other_database IN
         SELECT datname FROM pg_catalog.pg_database WHERE datname <> current_database()
     LOOP
-        EXECUTE format('REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM PUBLIC', other_database);
-        RAISE NOTICE 'Revoked CONNECT and TEMPORARY on database % from PUBLIC', other_database;
+        BEGIN
+            EXECUTE format('REVOKE CONNECT, TEMPORARY ON DATABASE %I FROM PUBLIC', other_database);
+        EXCEPTION WHEN insufficient_privilege THEN NULL;
+        END;
+        IF has_database_privilege('data_analyst_reader', other_database, 'CONNECT') THEN
+            kept := kept || other_database::text;
+        END IF;
     END LOOP;
+    SET LOCAL client_min_messages = notice;
+    RAISE NOTICE 'Revoked CONNECT and TEMPORARY from PUBLIC on the other databases';
+    IF cardinality(kept) > 0 THEN
+        RAISE WARNING 'data_analyst_reader can still connect to: % (owned by the database service)', array_to_string(kept, ', ');
+    END IF;
 END
 $$;
 

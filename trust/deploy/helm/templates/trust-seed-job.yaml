@@ -69,46 +69,13 @@ spec:
       {{- end }}
       containers:
         - name: seed
-          image: "{{ .Values.trustData.seed.image.repository }}{{ with .Values.trustData.seed.image.digest }}@{{ . }}{{ else }}:{{ $.Values.trustData.seed.image.tag }}{{ end }}"
+          image: {{ include "flip-trust.seedImage" . | quote }}
           imagePullPolicy: {{ .Values.trustData.seed.image.pullPolicy }}
           command:
-            - /bin/bash
-            - -c
-            - |
-              set -euo pipefail
-              # One seeding procedure for every deployment shape — trust/seed_trust.sh in the
-              # repository, fetched at the same ref the loaders come from. Everything it needs
-              # is in the environment below.
-              mkdir -p /work
-              python3 -c 'import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])' \
-                "https://raw.githubusercontent.com/londonaicentre/FLIP/${FLIP_REF}/trust/seed_trust.sh" /work/seed_trust.sh
-              exec bash /work/seed_trust.sh
+            {{- include "flip-trust.seedCommand" . | nindent 12 }}
           env:
             {{- include "flip-trust.omopVocabDbEnv" . | nindent 12 }}
-            - name: TRUST_DATA_VERSION
-              value: {{ required "trustData.version is required — the trust-data tag every artefact is fetched at" .Values.trustData.version | quote }}
-            - name: HF_TRUST_DATA_REPO
-              value: {{ .Values.trustData.hfRepo | quote }}
-            - name: FLIP_REF
-              value: {{ include "flip-trust.seedSourceRef" . | quote }}
-            - name: PROJECTS
-              value: {{ .Values.trustData.seed.projects | quote }}
-            - name: SOURCE_TRUST
-              value: {{ include "flip-trust.seedSourceTrust" . | quote }}
-            {{- if not .Values.trustData.seed.sourceTrust }}
-            - name: FL_SLOT
-              value: {{ .Values.trustNumber | quote }}
-            {{- end }}
-            - name: NUM_TRUSTS
-              value: {{ .Values.trustData.seed.numTrusts | quote }}
-            - name: VOCAB_DICOM_BUNDLE
-              value: {{ .Values.trustData.seed.dicomVocabBundle | quote }}
-            - name: FORCE_DICOM_VOCAB
-              value: {{ ternary "1" "" .Values.trustData.seed.forceDicomVocab | quote }}
-            - name: RESEED
-              value: {{ .Values.trustData.seed.reseed | quote }}
-            - name: WORK_DIR
-              value: /work
+            {{- include "flip-trust.seedDataEnv" . | nindent 12 }}
             - name: SEED_OMOP
               value: {{ if and (include "flip-trust.omopDbPod" .) .Values.trustData.seed.omop }}"true"{{ else }}"false"{{ end }}
             - name: SEED_ORTHANC

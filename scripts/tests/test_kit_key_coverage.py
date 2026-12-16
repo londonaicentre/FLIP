@@ -55,12 +55,13 @@ MAKE_USE = r"\$[({]KEY[)}]|\$\$\{?KEY(?![A-Za-z0-9_])|\^KEY="
 QUOTED = r'"KEY"'
 # The text is joined, so `\s*` spans a call that wraps after `kit.get(`.
 KIT_LOOKUP = r'\bkit(?:\.get\(\s*|\[)"KEY"'
-# The XNAT stack files, the Snowflake OMOP overlay and the two Makefiles serve the deployed and the
+# The XNAT stack files, the two OMOP overlays and the two Makefiles serve the deployed and the
 # development trust alike.
 COMPOSE_SHARED = (
     ("trust/xnat/docker-compose-stack.yml", COMPOSE_VAR),
     ("trust/xnat/docker-compose-stack.monailabel.yml", COMPOSE_VAR),
     ("trust/deploy/compose/compose_trust.snowflake-omop.yml", COMPOSE_VAR),
+    ("trust/deploy/compose/compose_trust.external-omop.yml", COMPOSE_VAR),
     ("trust/Makefile", MAKE_USE),
     ("trust/xnat/Makefile", MAKE_USE),
 )
@@ -154,7 +155,7 @@ NOT_APPLICABLE = {
         "container uid; SPCS runs the image's user": "FLIP_UID FLIP_GID",
         "no omop-db container; OMOP is the Snowflake database": (
             "OMOP_POSTGRES_USER OMOP_POSTGRES_PASSWORD OMOP_POSTGRES_DB DATA_ACCESS_POSTGRES_USER "
-            "DATA_ACCESS_POSTGRES_PASSWORD OMOP_DB_TAG"
+            "DATA_ACCESS_POSTGRES_PASSWORD OMOP_DB_TAG OMOP_EXTERNAL_HOST OMOP_EXTERNAL_PORT OMOP_EXTERNAL_SSLMODE"
         ),
         "a service user's credential is for off SPCS; the service token carries the identity": (
             "SNOWFLAKE_USER SNOWFLAKE_PRIVATE_KEY_FILE SNOWFLAKE_PAT_FILE"
