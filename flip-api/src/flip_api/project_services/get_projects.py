@@ -36,6 +36,7 @@ from flip_api.domain.schemas.actions import ProjectAuditAction
 from flip_api.domain.schemas.status import ProjectType, TaskStatus
 from flip_api.project_services.services.project_services import (
     _classify_responded_trust_ids,
+    cohort_totals_from_stats,
     get_trusts_approval_status_for_projects,
 )
 from flip_api.utils.logger import logger
@@ -96,7 +97,7 @@ def get_projects_paginated_orm(
             func.lower(Projects.name).like(f"%{search_str.lower()}%"),
             func.lower(Projects.description).like(f"%{search_str.lower()}%"),
         )
-        base_conditions.append(search_condition)  # type: ignore
+        base_conditions.append(search_condition)
 
     # Owner filter condition
     if filter_owner_id:
@@ -119,7 +120,7 @@ def get_projects_paginated_orm(
     # pulls the owner's display name in the same round-trip — same pattern
     # used in _load_latest_query_per_project for Queries.created_by.
     projects_query = (
-        select(Projects, profile_display_name())  # type: ignore[call-overload]
+        select(Projects, profile_display_name())
         .outerjoin(
             ProjectUserAccess,
             and_(ProjectUserAccess.project_id == Projects.id, ProjectUserAccess.user_id == user_id),
@@ -264,7 +265,7 @@ def _load_latest_query_per_project(
         if tid not in bucket.setdefault(qid, []):
             bucket[qid].append(tid)
 
-    total_cohort_by_query: dict[UUID, int] = {}
+    totals_by_query: dict[UUID, tuple[int, int | None]] = {}
     stats_rows = session.exec(
         select(QueryStats.query_id, QueryStats.stats).where(col(QueryStats.query_id).in_(query_ids))
     ).all()
@@ -272,12 +273,10 @@ def _load_latest_query_per_project(
         if stats_qid is None or not stats_json:
             continue
         try:
-            parsed = json.loads(stats_json)
-        except (ValueError, TypeError):
+            # The same reading as the detail endpoint, so list and detail never disagree.
+            totals_by_query[stats_qid] = cohort_totals_from_stats(json.loads(stats_json))
+        except (ValueError, TypeError, AttributeError):
             continue
-        # The detail endpoint accepts either key — keep the same fallback to
-        # avoid surprising shape divergence between list and detail responses.
-        total_cohort_by_query[stats_qid] = int(parsed.get("TotalCount") or parsed.get("record_count") or 0)
 
     return {
         pid: IProjectQuery(
@@ -290,7 +289,8 @@ def _load_latest_query_per_project(
             responded_trust_ids=responded_trust_ids_by_query.get(qid, []),
             errored_trust_ids=errored_trust_ids_by_query.get(qid, []),
             empty_trust_ids=empty_trust_ids_by_query.get(qid, []),
-            total_cohort=total_cohort_by_query.get(qid, 0),
+            total_cohort=totals_by_query.get(qid, (0, None))[0],
+            total_subjects=totals_by_query.get(qid, (0, None))[1],
             created=_utc_iso(qcreated) if qcreated else None,
             created_by=qcreated_by or None,
         )  # type: ignore[call-arg]

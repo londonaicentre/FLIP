@@ -40,6 +40,7 @@ EXIT CODES:
 
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 import time
@@ -139,16 +140,7 @@ def check_command(command: str) -> bool:
     Returns:
         True if command exists, False otherwise
     """
-    try:
-        subprocess.run(
-            ["which", command],
-            capture_output=True,
-            check=True,
-            timeout=5,
-        )
-        return True
-    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
-        return False
+    return shutil.which(command) is not None
 
 
 def run_command(args: list[str], timeout: int = 30) -> tuple[bool, str]:
@@ -714,10 +706,15 @@ def main(
         "orthanc": 1,
         "fl-client": 1,
         "xnat-web": 1,
-        "xnat-nginx": 1,
+        "web-proxy": 1,
         "xnat-db": 1,
         "minio": 0,  # Optional — warn if missing, pass if present
     }
+    # A trust whose OMOP is in Snowflake runs no omop-db; trust-api's ConfigMap says which it is.
+    omop_backend = kubectl_field(f"configmap/{helm_release}-flip-trust-trust-api", namespace, "{.data.OMOP_BACKEND}")
+    if omop_backend == "snowflake":
+        del expected_services["omop-db"]
+        print_status("INFO", "OMOP is in Snowflake (dataAccessApi.omop.backend): no omop-db is expected")
 
     for svc, min_ready in expected_services.items():
         svc_pods = release_pods(helm_release, svc, namespace)
@@ -976,7 +973,7 @@ def main(
         "orthanc",
         "fl-client",
         "xnat-web",
-        "xnat-nginx",
+        "web-proxy",
     )
 
     for svc_name in critical_containers:

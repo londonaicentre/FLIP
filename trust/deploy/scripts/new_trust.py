@@ -34,23 +34,15 @@ import secrets
 import sys
 from pathlib import Path
 
-# Trust-local passwords minted per kit, so no site ever runs the template's mock-stack
-# defaults. Must stay in lockstep with TRUST_LOCAL_PASSWORD_KEYS in onboard_onprem_trust.py,
-# whose readiness checklist refuses a stag/prod kit that still carries a template value.
-# token_urlsafe's alphabet matters for XNAT_ADMIN_PASSWORD: make-xnat-config.sh writes it into
-# XNAT's prefs-init.ini, where a value is one line of plain text (FLIP#1569).
-TRUST_LOCAL_PASSWORD_KEYS: tuple[str, ...] = (
-    "ORTHANC_PASSWORD",
-    "OMOP_POSTGRES_PASSWORD",
-    "DATA_ACCESS_POSTGRES_PASSWORD",
-    "XNAT_ADMIN_PASSWORD",
-    "XNAT_SERVICE_PASSWORD",
-    "GRAFANA_ADMIN_PASSWORD",
-)
+from trust_kit_lib import TRUST_LOCAL_PASSWORD_KEYS
 
 
 def mint_passwords(template: str) -> str:
-    """Replace each Trust-local password assignment in the template with a random value."""
+    """Replace each Trust-local password assignment in the template with a random value.
+
+    token_urlsafe's alphabet matters for XNAT_ADMIN_PASSWORD: make-xnat-config.sh writes it into XNAT's
+    prefs-init.ini, where a value is one line of plain text (FLIP#1569).
+    """
     lines = []
     for line in template.splitlines():
         key, sep, _ = line.partition("=")

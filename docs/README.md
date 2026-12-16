@@ -27,7 +27,7 @@ Sphinx source for the FLIP documentation published on Read the Docs. The Python 
   `TERRAFORM_ADDRESSES` in the script in the same PR, then `make aws-diagram` refreshes the two committed
   copies the AWS README embeds.
 - Network access to `huggingface.co` and `*.hf.co`. The user-guide GIFs are not tracked in git (FLIP#1236).
-  `source/conf.py` fetches them from the public dataset `aicentreflip/docs-gifs` into the gitignored
+  `source/conf.py` fetches them from the public dataset `londonaicentre/docs-gifs` into the gitignored
   `source/assets/generated/gifs/` and verifies every file. The build fails if it cannot fetch them.
   - A normal build takes the newest recording.
   - A release build takes that release's own set (FLIP#1547).
@@ -89,7 +89,7 @@ run was 95% of a clone). Instead:
   `flip-ui/test/cypress/docs/<category>/<name>.spec.ts` and converts each video to
   `docs/source/assets/generated/gifs/<category>/<name>.gif` with `ffmpeg`; its `publish` job — **`develop`
   only**; a dispatch from a branch records without publishing — publishes that directory to the public Hugging
-  Face dataset [`aicentreflip/docs-gifs`](https://huggingface.co/datasets/aicentreflip/docs-gifs) as **one
+  Face dataset [`londonaicentre/docs-gifs`](https://huggingface.co/datasets/londonaicentre/docs-gifs) as **one
   commit on its `main`** (`docs/scripts/publish_docs_gifs.py`) and checks it resolves anonymously. Nothing
   comes back to git and nothing needs approving (FLIP#1547).
 - The docs build (`make -C docs docs`, the docs CI job, ReadTheDocs) fetches at build time

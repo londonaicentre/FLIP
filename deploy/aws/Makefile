@@ -35,10 +35,9 @@ ifeq ($(STATIC_ONLY),)
 $(if $(IS_DEPLOYED),,$(error HUB=stag or HUB=prod is required: these targets act on a deployed hub, and an unset HUB means development))
 endif
 
-# The trust node's two deployment shapes live beside the trust compose files, not in
-# this provider (#1213). Spelled once; every recipe that reaches them goes through these.
+# The on-prem trust's Ansible lives beside the trust compose files, not in this
+# provider (#1213). Spelled once; every recipe that reaches it goes through this.
 REPO_ROOT := $(abspath $(dir $(firstword $(MAKEFILE_LIST)))../..)
-HELM_CHART_DIR := $(REPO_ROOT)/trust/deploy/helm
 ONPREM_ANSIBLE_DIR := $(REPO_ROOT)/trust/deploy/ansible
 
 ifneq ($(IS_DEPLOYED),)
@@ -246,7 +245,7 @@ export TF_VAR_FLIP_DEMO_BUCKET_NAME=${FLIP_DEMO_BUCKET_NAME}
 # flip-api / fl-* env vars consumed by the ECS task definitions (locals.tf) —
 # the canonical definition of production container config (#936). The prod
 # compose files mirror a subset as the local prod-image harness only; the hub
-# no longer deploys on EC2+compose.
+# does not deploy on EC2+compose.
 export TF_VAR_TRUST_API_KEY_HEADER=${TRUST_API_KEY_HEADER}
 export TF_VAR_FL_ADMIN_DIRECTORY=${FL_ADMIN_DIRECTORY}
 export TF_VAR_ENFORCE_MFA=${ENFORCE_MFA}
@@ -338,8 +337,8 @@ init: ## Initialize Terraform configuration
 # Hand the resolved TF_VAR_* environment to a caller that runs terraform directly.
 #
 # The Terraform-input mapping lives in this Makefile and nowhere else: it derives
-# TF_VAR_environment from HUB, hard-codes the VPC/subnet CIDRs, resolves the FL
-# image names through deploy/fl_backend.mk and picks the kit date for FL_BACKEND.
+# TF_VAR_environment from HUB, resolves the FL image names through
+# deploy/fl_backend.mk and picks the kit date for FL_BACKEND.
 # CI runs `op5dev/tf-via-pr`, which invokes terraform directly rather than through
 # make, so it needs those values in its own environment — this target hands them
 # over instead of CI re-deriving the mapping and drifting from a laptop plan:
@@ -544,10 +543,12 @@ HELP_SIGN_IN := aws-login github-login check-ssm-ready bastion-shell
 HELP_TERRAFORM := init plan apply refresh force-unlock print-tf-env update-env plan-cert apply-cert destroy-cert \
 	destroy full-deploy
 HELP_DEPLOY := trigger-builds deploy-centralhub rollback-centralhub deploy-ui deploy-demo status
-HELP_TRUSTS := register-trusts rotate-trust-keys delete-trust package-onprem-trust-kit add-fl-kits provision-local-trust
+HELP_TRUSTS := register-trusts rotate-trust-keys delete-trust package-onprem-trust-kit add-fl-kits provision-local-trust \
+	admit-trust-address trust-addresses remove-trust-address
 HELP_CHECKS := lint fmt-check tflint-lint checkov-lint test prettier help
 HELP_CHANGES := apply refresh force-unlock apply-cert destroy-cert destroy full-deploy deploy-centralhub \
-	rollback-centralhub deploy-ui deploy-demo register-trusts rotate-trust-keys delete-trust add-fl-kits
+	rollback-centralhub deploy-ui deploy-demo register-trusts rotate-trust-keys delete-trust add-fl-kits \
+	admit-trust-address remove-trust-address
 
 help_group = @printf '\n%s\n' '$(1)'; for t in $(2); do \
 	d=$$(grep -hE "^$$t:.*\#\# " $(MAKEFILE_LIST) | head -1 | sed 's/^[^\#]*\#\# *//'); \
@@ -613,14 +614,34 @@ package-onprem-trust-kit: ## Tarball trust/.env.<KIT>.<env> + FL kit slice for a
 
 .PHONY: delete-trust
 # Runs flip_api.scripts.delete_trust as a one-off ECS task. Removes the trust row
-# entirely, NULLs its fl_kit_slot.assigned_to_trust_id, and deletes rows from the
+# entirely, retires its fl_kit_slot (never claimed again, FLIP#2550), and deletes rows from the
 # eight tables holding non-cascading trust.id FKs (trust_task, fl_metrics, fl_logs,
 # fl_job_trust, model_trust_intersect, project_trust_intersect, query_result,
-# xnat_project_status). Operator can then UI-add a new trust with the freed name.
+# xnat_project_status). Operator can then UI-add a new trust with the freed name, on a new slot.
+# Refused, changing nothing, while the trust is in a queued or running FL job.
 # Required: NAME=<trust-name> matching trust.name exactly.
-delete-trust: ## Hard-delete a trust on the hub (frees the name + FL kit slot; cascades through dependent tables)
+delete-trust: ## Hard-delete a trust on the hub (frees the name, retires its FL kit slot; cascades through dependent tables)
 	@[ -n "$(NAME)" ] || (echo "❌ NAME=<trust-name> is required"; exit 1)
 	@NAME="$(NAME)" bash scripts/delete-trust.sh
+
+# The addresses the hub's FL endpoint admits: scripts/fl_trust_addresses.py says how (FLIP#2538).
+#   CIDR=<address or range>  the address the site's FL traffic leaves from (a bare address is a /32)
+#   SITE=<label>             the trust code, or one label for a site whose trusts share an address
+_FL_TRUST_ADDRESSES := $(_AWS_ENV) uv run --no-project python scripts/fl_trust_addresses.py
+
+.PHONY: admit-trust-address
+admit-trust-address: ## Admit a trust's egress address at the FL endpoint (CIDR=<address> SITE=<trust code>)
+	@[ -n "$(CIDR)" ] && [ -n "$(SITE)" ] || { echo "❌ CIDR and SITE are required, e.g. make admit-trust-address CIDR=198.51.100.7 SITE=KCL HUB=$(HUB)"; exit 1; }
+	@$(_FL_TRUST_ADDRESSES) admit --cidr='$(CIDR)' --site='$(SITE)'
+
+.PHONY: trust-addresses
+trust-addresses: ## List the addresses the FL endpoint admits trusts from
+	@$(_FL_TRUST_ADDRESSES) list
+
+.PHONY: remove-trust-address
+remove-trust-address: ## Stop admitting an address at the FL endpoint (CIDR=<address>)
+	@[ -n "$(CIDR)" ] || { echo "❌ CIDR is required, e.g. make remove-trust-address CIDR=198.51.100.7 HUB=$(HUB)"; exit 1; }
+	@$(_FL_TRUST_ADDRESSES) remove --cidr='$(CIDR)'
 
 .PHONY: full-deploy
 # Step order:

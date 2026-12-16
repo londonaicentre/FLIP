@@ -128,7 +128,6 @@ const stubs = {
     AiGuard: { template: "<div><slot /></div>" },
     AiLoader: { template: "<div data-test='loader' />" },
     LifecycleTrack: { template: "<div data-test='lifecycle-track' />" },
-    ModelDetails: { template: "<div />" },
     ModelUpload: {
         name: "ModelUpload",
         props: ["canUpload", "jobTypesError"],

@@ -19,12 +19,16 @@ describe("docs: reset user password", () => {
         cy.intercept("GET", "/users/**/permissions", { fixture: "user/getPermissions" });
         cy.intercept("GET", "/users?pageNumber=1&pageSize=20", { fixture: "user/getUsers" });
         cy.intercept("GET", "/roles", { fixture: "user/getRoles" });
+        cy.intercept("GET", "/users/*/projects", { fixture: "user/getUserProjects" });
         cy.intercept("POST", "/users/*/password/reset", { statusCode: 200 }).as("passwordReset");
 
         cy.visit("/admin/users");
         cy.demoPause();
 
         cy.getBySel("user").contains("Researcher User").demoClick();
+        cy.demoPause();
+
+        cy.getBySel("edit-user-btn").demoClick();
         cy.demoPause();
 
         cy.getBySel("reset-password-btn").demoClick();

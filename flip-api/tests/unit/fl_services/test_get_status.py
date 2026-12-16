@@ -15,7 +15,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from fastapi import HTTPException, Request
+from fastapi import HTTPException
 
 from flip_api.domain.interfaces.fl import (
     IClientStatus,
@@ -41,13 +41,6 @@ class _Net:
 def mock_db():
     # get_status_endpoint receives the session as an argument, so the test passes a plain mock.
     return MagicMock()
-
-
-@pytest.fixture
-def fake_request():
-    req = MagicMock(spec=Request)
-    req.scope = {"request_id": "req-id"}
-    return req
 
 
 @pytest.fixture
@@ -96,7 +89,6 @@ def mock_fetch_client_status():
 
 
 def test_get_status_endpoint_success(
-    fake_request,
     mock_db,
     mock_get_nets,
     mock_get_trusts,
@@ -104,7 +96,7 @@ def test_get_status_endpoint_success(
     mock_fetch_server_status,
     mock_fetch_client_status,
 ):
-    result = get_status_endpoint(fake_request, mock_db, user_id="user-1")
+    result = get_status_endpoint(mock_db, user_id="user-1")
     assert len(result) == 1
     net = result[0]
     assert net.name == "net-1"
@@ -119,7 +111,6 @@ def test_get_status_endpoint_success(
 
 
 def test_get_status_endpoint_matches_client_via_slot_name_when_trust_renamed(
-    fake_request,
     mock_db,
     mock_get_nets,
     mock_get_trusts,
@@ -134,14 +125,13 @@ def test_get_status_endpoint_matches_client_via_slot_name_when_trust_renamed(
     mock_get_slot_names_by_trust_ids.return_value = {TRUST_1_ID: "Trust_1", TRUST_2_ID: "trust-2"}
     with patch("flip_api.fl_services.get_status.fetch_client_status") as mock_clients:
         mock_clients.return_value = [IClientStatus(name="Trust_1", status="no_jobs")]
-        result = get_status_endpoint(fake_request, mock_db, user_id="user-1")
+        result = get_status_endpoint(mock_db, user_id="user-1")
     online_clients = [c for c in result[0].clients if c.online]
     assert len(online_clients) == 1
     assert online_clients[0].name == "(Mock) GSTT"
 
 
 def test_get_status_endpoint_trust_with_no_slot_assignment_is_offline(
-    fake_request,
     mock_db,
     mock_get_nets,
     mock_get_trusts,
@@ -152,7 +142,7 @@ def test_get_status_endpoint_trust_with_no_slot_assignment_is_offline(
     # An unassigned trust has no FL identity to compare against; even if a
     # client happens to share its name, it must show offline (NO_REPLY).
     mock_get_slot_names_by_trust_ids.return_value = {TRUST_2_ID: "trust-2"}
-    result = get_status_endpoint(fake_request, mock_db, user_id="user-1")
+    result = get_status_endpoint(mock_db, user_id="user-1")
     trust_1_entry = next(c for c in result[0].clients if c.name == "trust-1")
     assert trust_1_entry.online is False
 
@@ -160,7 +150,6 @@ def test_get_status_endpoint_trust_with_no_slot_assignment_is_offline(
 @pytest.mark.parametrize("backend", [FLBackend.NVFLARE, FLBackend.FLOWER])
 def test_get_status_endpoint_reports_seeded_backend(
     backend,
-    fake_request,
     mock_db,
     mock_get_nets,
     mock_get_trusts,
@@ -168,27 +157,25 @@ def test_get_status_endpoint_reports_seeded_backend(
     mock_fetch_server_status,
     mock_fetch_client_status,
 ):
-    # The backend is the net's canonical seeded value (FLNets.fl_backend), not the live server
-    # self-report — there is no runtime self-report reconciliation anymore.
+    # The backend is the net's canonical seeded value (FLNets.fl_backend), never the live server's
+    # self-report.
     mock_get_nets.return_value[0].fl_backend = backend
-    result = get_status_endpoint(fake_request, mock_db, user_id="user-1")
+    result = get_status_endpoint(mock_db, user_id="user-1")
     assert result[0].fl_backend == backend
 
 
-def test_get_status_endpoint_error(fake_request, mock_db):
+def test_get_status_endpoint_error(mock_db):
     with patch("flip_api.fl_services.get_status.get_nets", side_effect=Exception("boom")):
         with pytest.raises(HTTPException) as exc:
-            get_status_endpoint(fake_request, mock_db, user_id="user-1")
+            get_status_endpoint(mock_db, user_id="user-1")
         assert exc.value.status_code == 500
         assert exc.value.detail == "Internal server error"
         assert "boom" not in exc.value.detail
 
 
-def test_get_status_endpoint_server_status_none(
-    fake_request, mock_db, mock_get_nets, mock_get_trusts, mock_fetch_server_status
-):
+def test_get_status_endpoint_server_status_none(mock_db, mock_get_nets, mock_get_trusts, mock_fetch_server_status):
     mock_fetch_server_status.return_value = None
-    result = get_status_endpoint(fake_request, mock_db, user_id="user-1")
+    result = get_status_endpoint(mock_db, user_id="user-1")
     assert len(result) == 1
     assert result[0].online is False
     assert result[0].fl_backend == FLBackend.NVFLARE
@@ -196,7 +183,6 @@ def test_get_status_endpoint_server_status_none(
 
 
 def test_get_status_endpoint_client_status_none(
-    fake_request,
     mock_db,
     mock_get_nets,
     mock_get_trusts,
@@ -207,7 +193,7 @@ def test_get_status_endpoint_client_status_none(
     mock_fetch_server_status.return_value = IServerStatus(status="stopped")
     mock_fetch_client_status.return_value = []
 
-    result = get_status_endpoint(fake_request, mock_db, user_id="user-1")
+    result = get_status_endpoint(mock_db, user_id="user-1")
     assert len(result) == 1
     assert result[0].online is False
     assert result[0].fl_backend == FLBackend.NVFLARE
@@ -215,7 +201,6 @@ def test_get_status_endpoint_client_status_none(
 
 
 def test_get_status_endpoint_reports_offline_net_without_failing_others(
-    fake_request,
     mock_db,
     mock_get_nets,
     mock_get_trusts,
@@ -228,7 +213,7 @@ def test_get_status_endpoint_reports_offline_net_without_failing_others(
         None if endpoint == "down-endpoint" else IServerStatus(status="started")
     )
 
-    result = get_status_endpoint(fake_request, mock_db, user_id="user-1")
+    result = get_status_endpoint(mock_db, user_id="user-1")
 
     assert len(result) == 2
     down = next(net for net in result if net.name == "down-net")
@@ -254,7 +239,6 @@ def test_get_status_endpoint_reports_offline_net_without_failing_others(
 )
 def test_get_status_endpoint_survives_a_failing_fl_api(
     error,
-    fake_request,
     mock_db,
     mock_get_nets,
     mock_get_trusts,
@@ -274,7 +258,7 @@ def test_get_status_endpoint_survives_a_failing_fl_api(
 
     mock_get_nets.return_value = [_Net("down-net", "down-endpoint"), _Net("up-net", "up-endpoint")]
     with patch("flip_api.fl_services.services.fl_service.http_get", side_effect=fake_http_get):
-        result = get_status_endpoint(fake_request, mock_db, user_id="user-1")
+        result = get_status_endpoint(mock_db, user_id="user-1")
 
     down = next(net for net in result if net.name == "down-net")
     up = next(net for net in result if net.name == "up-net")

@@ -209,8 +209,8 @@ describe("CognitoAuthProvider", () => {
         });
 
         it("rejects with UNSUPPORTED when Amplify reports neither signed-in nor a known step", async () => {
-            // Previously a silent no-op that left the user on the login page with
-            // no feedback; surfacing it lets Login.vue show its error snackbar.
+            // Surfacing it lets Login.vue show its error snackbar, instead of leaving
+            // the user on the login page with no feedback.
             vi.mocked(signIn).mockResolvedValue({
                 isSignedIn: false,
                 nextStep: { signInStep: "CONFIRM_SIGN_IN_WITH_SMS_CODE" }
@@ -260,7 +260,7 @@ describe("CognitoAuthProvider", () => {
 
         it("forces a session refresh when tokens are not yet visible after signIn", async () => {
             // Amplify v6 can resolve signIn before fetchAuthSession sees the
-            // cached tokens; this race used to surface as a 401 on the very
+            // cached tokens; unhandled, this race surfaces as a 401 on the very
             // first post-signIn backend call.
             vi.mocked(fetchAuthSession)
                 .mockReset()

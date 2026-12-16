@@ -12,7 +12,9 @@
 
 # System and service status functions
 
-from fastapi import APIRouter, Depends, Query
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Path, Query, status
 
 from fl_api.core.dependencies import get_session
 from fl_api.utils.flip_session import FLIP_Session
@@ -52,3 +54,21 @@ def check_client_status(
         list[ClientInfoModel]: a list of ClientInfoModel objects containing client status information.
     """
     return session.check_client_status(targets)
+
+
+@router.post("/disable_client/{client_name}", status_code=status.HTTP_204_NO_CONTENT)
+def disable_client(
+    client_name: Annotated[str, Path(pattern=r"^[A-Za-z0-9_-]{1,64}$")],
+    session: FLIP_Session = Depends(get_session),
+) -> None:
+    """Make the FL server refuse a client name: its sessions are dropped and it cannot register again.
+
+    For the FL kit slot of a deleted trust (FLIP#2550). Repeating it is harmless. The FL server forgets
+    the name when it is replaced, so the hub sends it again before each job. There is no route to admit
+    the name again.
+
+    Args:
+        client_name (str): The FL client name, which is the FL kit slot (``Trust_3``).
+        session (FLIP_Session): the FLIP session instance.
+    """
+    session.disable_client(client_name)

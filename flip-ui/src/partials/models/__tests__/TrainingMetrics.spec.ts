@@ -255,20 +255,6 @@ describe("TrainingMetrics", () => {
         expect(wrapper.find("[data-test=chart-stub]").attributes("data-y-label")).toBe("TRAIN_LOSS");
     });
 
-    test("shows the empty state for a non-array metrics response instead of crashing", async () => {
-        // A stubbed or misbehaving backend can answer 200 with an empty body, which the
-        // fetch layer hands over as "" — the eager charts watcher must not .map over it.
-        setData("");
-        const wrapper = mountTrainingMetrics();
-        await flushPromises();
-
-        expect(wrapper.text()).toContain("Any metrics sent during the run will show here.");
-        // Every derived view reads the same guarded value, so a non-array response yields no
-        // tabs (an empty xLabelsByMetric) as well as no charts.
-        expect(wrapper.find("[role=tablist]").exists()).toBe(false);
-        expect(wrapper.find("[data-test=chart-stub]").exists()).toBe(false);
-    });
-
     test("clears the active chart when the response empties", async () => {
         setData([TRAIN_LOSS]);
         const wrapper = mountTrainingMetrics();

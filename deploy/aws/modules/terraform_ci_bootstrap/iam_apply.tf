@@ -124,7 +124,7 @@ data "aws_iam_policy_document" "apply_iam" {
   # checkov:skip=CKV_AWS_109:IAM write is the point of this document — the FLIP root owns the ECS task/execution, RDS proxy, Lambda and EC2 roles, so an apply cannot run without it; every write verb is scoped to those roles by name
   # checkov:skip=CKV_AWS_110:the role-mutation verbs are escalation primitives by nature; every one of them is scoped to the literally-named roles in var.managed_role_names, and the granting ones also to the boundary
   # checkov:skip=CKV_AWS_356:the "*" statements are IAM reads for refresh and service-linked-role creation; every write is scoped to named roles or instance profiles
-  # No managed policy grants the IAM read verbs any more. Terraform refreshes
+  # No managed policy grants the IAM read verbs. Terraform refreshes
   # every aws_iam_role, aws_iam_role_policy, role-policy attachment and instance
   # profile in the FLIP root on each run, so without these an apply dies during
   # refresh, before it has a plan to gate. Read-only, and no wider than what the

@@ -71,7 +71,9 @@ repos:
     hooks:
       - id: check-added-large-files
         # --enforce-all: also check files that are not newly added, as every file is in a CI run.
-        args: ['--maxkb=1000', '--enforce-all']
+        # 2000 KiB leaves the largest lock file (flip-utils/uv.lock, ~800 KiB) room to grow; a dataset or weights
+        # file is still far over it.
+        args: ['--maxkb=2000', '--enforce-all']
       - id: check-merge-conflict
       - id: check-yaml
         exclude: '^\.github/workflows/|^trust/deploy/helm/templates/'

@@ -33,6 +33,10 @@ locals {
   # because bucket names are global and the LZA env shares the eventual
   # subdomain with legacy prod, which still owns the derived name (FLIP#749).
   access_logs_bucket_name = var.ACCESS_LOGS_BUCKET_NAME != "" ? var.ACCESS_LOGS_BUCKET_NAME : "flip-access-logs-${var.hub_domain}"
+  # The internal NLB's access logs, on stag only (FLIP#2519): a line per TLS connection to its
+  # web-listener, with the key exchange CloudFront's origin side negotiated (tls_keyexchange).
+  nlb_access_logs        = var.environment == "stag"
+  nlb_access_logs_prefix = "fl-internal-nlb"
 }
 
 resource "aws_s3_bucket" "flip_access_logs" {
@@ -61,12 +65,15 @@ resource "aws_s3_bucket_public_access_block" "flip_access_logs" {
 # Defense-in-depth: the S3 Log Delivery group (granted WRITE + READ_ACP
 # via ACL below) uses HTTPS internally, so this policy does not interfere
 # with server access log delivery.
+#
+# On stag it also lets the internal NLB deliver its access logs here (fl_ingress_lza.tf), with the
+# statements AWS documents for Network Load Balancer log delivery, scoped to this account.
 resource "aws_s3_bucket_policy" "flip_access_logs_https_only" {
   bucket = aws_s3_bucket.flip_access_logs.id
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
+    Statement = concat([{
       Sid       = "DenyHTTP"
       Effect    = "Deny"
       Principal = "*"
@@ -80,7 +87,33 @@ resource "aws_s3_bucket_policy" "flip_access_logs_https_only" {
           "aws:SecureTransport" = "false"
         }
       }
-    }]
+      }], local.nlb_access_logs ? [
+      {
+        Sid       = "NlbLogDeliveryAclCheck"
+        Effect    = "Allow"
+        Principal = { Service = "delivery.logs.amazonaws.com" }
+        Action    = "s3:GetBucketAcl"
+        Resource  = aws_s3_bucket.flip_access_logs.arn
+        Condition = {
+          StringEquals = { "aws:SourceAccount" = data.aws_caller_identity.current.account_id }
+          ArnLike      = { "aws:SourceArn" = "arn:aws:logs:${var.AWS_REGION}:${data.aws_caller_identity.current.account_id}:*" }
+        }
+      },
+      {
+        Sid       = "NlbLogDeliveryWrite"
+        Effect    = "Allow"
+        Principal = { Service = "delivery.logs.amazonaws.com" }
+        Action    = "s3:PutObject"
+        Resource  = "${aws_s3_bucket.flip_access_logs.arn}/${local.nlb_access_logs_prefix}/AWSLogs/${data.aws_caller_identity.current.account_id}/*"
+        Condition = {
+          StringEquals = {
+            "s3:x-amz-acl"      = "bucket-owner-full-control"
+            "aws:SourceAccount" = data.aws_caller_identity.current.account_id
+          }
+          ArnLike = { "aws:SourceArn" = "arn:aws:logs:${var.AWS_REGION}:${data.aws_caller_identity.current.account_id}:*" }
+        }
+      },
+    ] : [])
   })
 }
 

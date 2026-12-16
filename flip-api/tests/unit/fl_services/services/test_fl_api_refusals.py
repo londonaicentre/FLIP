@@ -100,7 +100,7 @@ def test_training_refusal_reaches_activity_feed(net, failed_path, body):
         patch.object(fl_service, "_raise_if_job_aborted"),
         # Its own commit would blur the feed row's below.
         patch.object(fl_service, "_mint_job_credential", return_value="credential"),
-        patch.object(fl_scheduler_service, "get_net_by_model_id", return_value=net),
+        patch.object(fl_scheduler_service, "get_net_by_job_id", return_value=net),
         patch.object(fl_scheduler_service, "bundle_nvflare_application", return_value="s3://bundle"),
         patch.object(fl_scheduler_service, "bundle_flower_application", return_value="s3://bundle"),
         patch.object(fl_scheduler_service, "get_bundle_urls", return_value=["http://bundle/app.zip"]),
@@ -109,9 +109,10 @@ def test_training_refusal_reaches_activity_feed(net, failed_path, body):
             "get_required_training_details",
             return_value=IRequiredTrainingInformation(project_id=str(uuid4()), cohort_query="SELECT 1"),
         ),
+        patch.object(fl_scheduler_service, "_stop_submitted_run", return_value=True),
         patch.object(fl_scheduler_service, "remove_job") as remove_job,
         patch.object(fl_scheduler_service, "update_model_status") as update_status,
-        patch.object(fl_scheduler_service, "release_scheduler_for_model") as release,
+        patch.object(fl_scheduler_service, "release_net_for_job") as release,
         patch.object(fl_scheduler_service.logger, "exception") as logged,
         pytest.raises(httpx.HTTPStatusError) as caught,
     ):
@@ -132,7 +133,7 @@ def test_training_refusal_reaches_activity_feed(net, failed_path, body):
     assert "private" not in logged.call_args.args[0]
     remove_job.assert_called_once_with(job_id, session)
     update_status.assert_called_once_with(model_id, ModelStatus.ERROR, session)
-    release.assert_called_once_with(model_id, session)
+    release.assert_called_once_with(job_id, session)
 
 
 @pytest.mark.parametrize(
@@ -148,7 +149,6 @@ def test_training_refusal_reaches_activity_feed(net, failed_path, body):
         ),
         (SQLAlchemyError("SELECT * FROM private_table WHERE token = 'private-value'"), None),
         (ValueError("Clients unavailable: private-bucket"), None),
-        (fl_service.ClientAvailabilityError("Clients unavailable: Trust_1"), "Clients unavailable: Trust_1"),
         (fl_service.UnknownJobTypeError("Unknown job_type: example"), "Unknown job_type: example"),
         (FileNotFoundError("Base application files missing at /private/templates"), None),
         (
@@ -161,7 +161,6 @@ def test_training_refusal_reaches_activity_feed(net, failed_path, body):
         "s3",
         "sql",
         "unmarked-value-error",
-        "client-availability",
         "job-type",
         "unmarked-file-not-found",
         "model-files",
@@ -172,12 +171,13 @@ def test_scheduler_failure_feed_allowlist(net, caplog, failure, safe_message):
     session = MagicMock()
     with (
         patch.object(fl_scheduler_service, "_raise_if_job_aborted"),
-        patch.object(fl_scheduler_service, "get_net_by_model_id", return_value=net),
+        patch.object(fl_scheduler_service, "get_net_by_job_id", return_value=net),
         patch.object(fl_scheduler_service, "bundle_nvflare_application", side_effect=failure),
         patch.object(fl_scheduler_service, "bundle_flower_application", side_effect=failure),
+        patch.object(fl_scheduler_service, "_stop_submitted_run", return_value=True),
         patch.object(fl_scheduler_service, "remove_job") as remove_job,
         patch.object(fl_scheduler_service, "update_model_status") as update_status,
-        patch.object(fl_scheduler_service, "release_scheduler_for_model") as release,
+        patch.object(fl_scheduler_service, "release_net_for_job") as release,
         pytest.raises(type(failure)) as caught,
     ):
         fl_scheduler_service.prepare_and_start_training(model_id, job_id, [uuid4()], session)
@@ -191,7 +191,7 @@ def test_scheduler_failure_feed_allowlist(net, caplog, failure, safe_message):
     assert str(job_id) in record.getMessage()
     remove_job.assert_called_once_with(job_id, session)
     update_status.assert_called_once_with(model_id, ModelStatus.ERROR, session)
-    release.assert_called_once_with(model_id, session)
+    release.assert_called_once_with(job_id, session)
 
 
 @pytest.mark.parametrize("failed_path", ["/list_jobs", "/abort_job"])
@@ -219,10 +219,11 @@ def test_abort_refusal_reaches_feed_and_router_stays_sanitized(net, failed_path,
 
     with (
         patch.object(httpx.Client, "request", side_effect=respond),
-        patch.object(fl_scheduler_service, "get_net_by_model_id", return_value=net),
+        patch.object(fl_scheduler_service, "get_net_by_job_id", return_value=net),
         patch.object(fl_scheduler_service, "remove_job_from_queue", return_value=[JobStatus.IN_PROGRESS]) as dequeue,
-        patch.object(fl_scheduler_service, "release_scheduler_for_model") as release,
-        patch.object(fl_service, "get_fl_backend_job_id_by_model_id", return_value="job-1"),
+        patch.object(fl_scheduler_service, "release_net_for_job") as release,
+        patch.object(fl_service, "get_submitted_job", return_value=(uuid4(), "job-1")),
+        patch.object(fl_service, "_run_may_be_live", return_value=True),
         patch("flip_api.fl_services.stop_training.can_modify_model", return_value=True),
         patch("flip_api.fl_services.stop_training.update_model_status") as update_status,
         patch.object(fl_service.logger, "exception") as logged,

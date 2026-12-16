@@ -314,7 +314,7 @@ else
 fi
 
 # 6c. Keys the file leaves unset keep whatever the environment held before, and the
-#     workflows read them — how a repoint carried legacy staging's
+#     workflows read them, so a repoint can carry the old estate's
 #     ENFORCE_MFA=false onto a new account. They are listed, with the delete
 #     command; keys the file does set are not; nothing is deleted.
 HELD_SECRET_NAMES="FL_API_KEY AES_KEY_BASE64" # pragma: allowlist secret — names, not values

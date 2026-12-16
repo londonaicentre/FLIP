@@ -36,11 +36,8 @@ Architecture
    At a glance: three zones and two paths. Every request enters through the platform team's networking account,
    and the workload account has no internet route of its own. The generated diagrams below show every resource.
 
-The diagrams below are drawn each time this documentation is built, by a script kept next to the Terraform it
-depicts. A test pins every drawn node to a resource in the ``.tf`` files, and every load-bearing resource to a drawn
-node. The networking account's edge
-and the Transit Gateway belong to the platform team and are drawn from the handoff contract, not from FLIP's
-Terraform. The security controls are on :ref:`security`.
+The diagrams below are drawn from FLIP's Terraform, except the networking account's edge and the Transit Gateway, which
+belong to the platform team. The security controls are on :ref:`security`.
 
 .. figure:: ../assets/generated/central-hub-aws-lza-network.png
    :align: center
@@ -77,10 +74,10 @@ address), forwards
 addresses never change, the edge registers them once. A private hosted zone resolves the FL server's name to the
 same addresses inside the VPC.
 
-**No internet egress.** Container images come from an in-account **ECR pull-through cache** that mirrors GHCR and
-ECR Public, reached over the estate's central ECR endpoints. The platform team's interface endpoints serve Secrets
-Manager, Cognito, SES, SSM and CloudWatch Logs, and on a Flower hub ECS. Operators still connect through Session Manager to the bastion;
-port 22 is never open.
+**No internet egress.** Container images come from an in-account **ECR pull-through cache** that mirrors GHCR and ECR
+Public, reached over the estate's central ECR endpoints. The platform team's interface endpoints serve Secrets Manager,
+Cognito, SES, SSM and CloudWatch Logs, and on a Flower hub ECS. Operators still connect through Session Manager to the
+bastion; port 22 is never open.
 
 .. figure:: ../assets/generated/central-hub-aws-lza-data.png
    :align: center
@@ -95,15 +92,16 @@ port 22 is never open.
 Flower hub ``fl-serverapp-net-1``, run as Fargate tasks with no public IPs, discovered by name through a Cloud Map
 private DNS namespace (``flip.local``).
 
-**State lives in managed services.** ``flip-api`` reaches PostgreSQL through **RDS Proxy** with a short-lived IAM
-token minted per connection: the application holds no database password, and rotating the master secret is not an
-outage. The database sits in the accelerator's isolated **data subnets**, which have only local routes. The FL tasks
-share **EFS** access points for their workspaces, certificates and job directories; the provisioning task copies each
-net's participant kits there from the kits bucket. The **S3** buckets separate the model-file staging and scanned
-prefixes, FL results, bundled apps and participant kits, all encrypted with the hub's KMS key. **Cognito** is the user
-pool (with TOTP MFA); **Secrets Manager** holds the ``FLIP_API`` secret (AES key and FL API key);
-**Parameter Store** carries the plain configuration tasks read at start-up; **SES** sends the application's own
-emails. The interface endpoints are the estate's central ones, not resources in FLIP's account.
+**State lives in managed services.** ``flip-api`` logs in to PostgreSQL with a short-lived IAM token minted per
+connection, as its own database role: the application holds no database password, does not run as the master user, and
+rotating the master secret is not an outage. The database sits in the accelerator's isolated **data subnets**, which
+have only local routes. The FL tasks share **EFS** access points for their workspaces, certificates and job directories;
+the provisioning task copies each net's participant kits there from the kits bucket. The **S3** buckets separate the
+model-file staging and scanned prefixes, FL results, bundled apps and participant kits, all encrypted with the hub's KMS
+key. **Cognito** is the user pool (with TOTP MFA); **Secrets Manager** holds the ``FLIP_API`` secret (AES key and FL API
+key); **Parameter Store** passes the internal load balancer's addresses and ports to the edge, and briefly holds each
+new trust's kit while it is registered; **SES** sends the application's own emails. The interface endpoints are the
+estate's central ones, not resources in FLIP's account.
 
 *****************************
 What the root does not create
@@ -157,10 +155,11 @@ Before the first ``plan``, provide:
   balancer's web and FL ports. :ref:`deploy-central-hub-aws-lza-edge` says what each path must do.
 - **ECR pull-through cache rules:** ``ghcr/`` (backed by a read-only GHCR token in Secrets Manager) and
   ``ecr-public/``, created in the workload account. See :ref:`deploy-central-hub-aws-lza-account`.
-- **Terraform CI bootstrap:** the state bucket, the GitHub OIDC provider and the CI plan and apply roles, applied
-  from FLIP's ``terraform_ci_bootstrap`` module pinned to a FLIP commit. FLIP's roles carry the accelerator's own
-  permissions boundary, ``AICentre-WorkloadRoleBoundary``, which an SCP requires and the Makefile selects by
-  default. The module configures the bucket (versioned, public access blocked, TLS only, encrypted).
+- **Terraform CI bootstrap:** the state bucket, the GitHub OIDC provider and the CI plan, apply and UI-publish roles
+  (the last one only when the module is given ``ui_bucket_name``), applied from FLIP's ``terraform_ci_bootstrap`` module
+  pinned to a FLIP commit. FLIP's roles carry the accelerator's own permissions boundary,
+  ``AICentre-WorkloadRoleBoundary``, which an SCP requires and the Makefile selects by default. The module configures
+  the bucket (versioned, public access blocked, TLS only, encrypted).
 - **Operator access:** an Identity Center permission set, with a matching ``prod`` or ``stag`` profile in
   the operator's ``~/.aws/config``.
 
@@ -197,7 +196,11 @@ these requirements is the platform team's choice.
      - Cache responses.
    * - **FL**
      - Pass TCP through to the FL port (``/flip/networking/fl_port``). Where the sites' addresses are known,
-       admit only them.
+       admit only them. For the hub's admins to
+       :ref:`admit a site themselves <deploy-central-hub-admit-trust-address>`, admit the entries of a prefix
+       list in the networking account, with a role there that the hub's admins can assume and that edits only
+       that list. Put both ARNs in the workload account's ``/flip/networking/fl_trust_list`` parameter, as JSON
+       with the keys ``prefix_list_arn`` and ``role_arn``.
      - Terminate or inspect TLS, at the edge or at a central firewall, or put an application load balancer or a
        CDN on the path. Each node checks the FL server's certificate against its kit, and NVFLARE nodes also
        present their own.
@@ -312,14 +315,32 @@ Create ``.env.prod`` (or ``.env.stag``) from the shipped example env file, then 
    COGNITO_ADMIN_EMAIL=<address>
    COGNITO_RESEARCHER_EMAIL=<address>
 
+   # The hub's public API, and the sender of its emails: a mailbox somebody reads
+   CENTRAL_HUB_API_URL=https://<HUB_DOMAIN>/api
+   SES_VERIFIED_EMAIL=<address>
+
+   # The date of the FL network's kits (see below). On a Flower hub, FLOWER_KIT_DATE
+   FLARE_KIT_DATE=<YYYYMMDD>
+
+   # The images the first apply starts with: stag or prod, as the hub
+   DOCKER_TAG=<stag or prod>
+   DOCKER_FL_TAG=<stag or prod>
+
+   # Keep both lines, empty: "make update-env" fills them in after the first apply
+   AWS_COGNITO_USER_POOL_ID=
+   AWS_COGNITO_APP_CLIENT_ID=
+
+Delete the line ``NODE_ENV=development``: it is for the local stack only.
+
 - ``HUB_DOMAIN`` and ``NLB_SUBDOMAIN`` keep their final values even while ``MANAGE_DNS=false``; they are also
   used to name resources. ``HUB_DOMAIN`` was ``ALB_SUBDOMAIN`` before v0.18: a Terraform goal stops until an env
   file that still uses the old name is renamed, and the GitHub environment needs a ``HUB_DOMAIN`` variable.
 - **Production:** the edge serves production FL traffic on 8002, and on 443 for trusts whose perimeter firewall
-  resets TLS on other ports. Each listener admits only the trust addresses declared for it. While ``FL_EDGE_PORT``
-  is unset, production kits dial 8002, and a trust admitted on 443 sets ``FL_EDGE_PORT_OVERRIDE=443`` in its kit
+  resets TLS on other ports. Both listeners admit only the addresses in
+  :ref:`the hub's trust list <deploy-central-hub-admit-trust-address>`. While ``FL_EDGE_PORT``
+  is unset, production kits dial 8002, and a trust that needs 443 sets ``FL_EDGE_PORT_OVERRIDE=443`` in its kit
   file. Setting ``FL_EDGE_PORT=443`` in ``.env.prod`` and on the production GitHub environment makes 443 every
-  kit's port. Do that only once every production trust either has its address on the 443 listener or pins
+  kit's port. Do that only once every production trust either can reach 443 from its network or pins
   ``FL_EDGE_PORT_OVERRIDE=8002`` (a trust on a site-to-site VPN, :ref:`site-to-site-vpn`, or one whose firewall
   opens only 8002): a trust with neither loses its FL connection.
 - **Staging only:** the edge serves staging FL traffic on port 8003, while the staging FL server still listens on
@@ -328,13 +349,10 @@ Create ``.env.prod`` (or ``.env.stag``) from the shipped example env file, then 
   variable on the staging GitHub environment: the hub puts it in the kits downloaded from the FLIP UI, and without it
   they carry ``FL_SERVER_PORT``. FLARE kits take the port from the staging
   provisioning file instead (``connect_to`` in ``fl-services/nvflare/provision/net-1_project_stag.yml``).
-- ``COGNITO_ADMIN_EMAIL`` and ``COGNITO_RESEARCHER_EMAIL`` name the two users Terraform creates in the pool. Both
-  are **required**: ``make plan`` and ``make apply`` refuse to run without them (targets that run no Terraform,
-  such as registering a trust, do not need them) (``COGNITO_RESEARCHER_EMAIL=none`` creates no researcher).
-  Set them before the first apply: the users cannot be changed afterwards without removing them from the Terraform
-  state, so on an existing hub they must be the addresses its pool already holds. They are
-  read from the env file by ``make plan`` and ``make apply`` on a laptop, and from the GitHub environment's variables
-  of the same names by the CI apply.
+- ``COGNITO_ADMIN_EMAIL`` and ``COGNITO_RESEARCHER_EMAIL`` name the first two users, which Terraform creates. Both are
+  **required** by ``make plan`` and ``make apply``; ``COGNITO_RESEARCHER_EMAIL=none`` creates no researcher. Set them
+  before the first apply, because the users cannot easily be changed afterwards. On an existing hub they must be the
+  addresses it already holds. The CI apply reads them from the GitHub environment's variables of the same names.
 - Mint the secrets (``AES_KEY_BASE64``, ``FL_API_KEY``, ``ADMIN_USER_PASSWORD``) for the account. Do not
   reuse another account's Secrets Manager secret.
 
@@ -397,21 +415,64 @@ The edge is built from the workload stack's outputs, so the two are always appli
    serves the public demo, set ``TF_VAR_lza_web_demo_distribution_arn`` to the demo's distribution in the same
    apply: it grants that distribution read access to the demo bucket.
 
-Later changes to the workload load balancer follow the same order, networking stack first.
+For later changes to the workload load balancer, the order depends on the change. To **add** an address, subnet or port,
+apply the workload stack first, then the edge. To **remove or replace** one, move the edge off the old value first, then
+apply the workload stack.
+
+.. _deploy-central-hub-fl-kits:
+
+*************************
+The FL network's kits
+*************************
+
+*Who: FLIP admin, once, during the first apply.*
+
+Every FL server and client proves who it is with a certificate or key from its own **FL kit**. You make the whole
+network's kits together, on your workstation, with spare ones for trusts that join later. The first ``make apply``
+creates the kits bucket and then stops with ``no FLARE kit at …`` (``no Flower kit at …`` on a Flower hub), because the
+bucket is still empty. That is expected. Make the kits, upload them and apply again, from the repository root:
+
+**NVIDIA FLARE.** First replace the AI Centre's FL server name with your ``NLB_SUBDOMAIN``, everywhere in
+``fl-services/nvflare/provision/net-1_project_<hub>.yml``. Then:
+
+.. code-block:: shell
+
+   make -C fl-services/nvflare provision-<hub>
+   make -C fl-services/nvflare upload-kits-to-s3 HUB=<hub>               # shows what it would upload
+   make -C fl-services/nvflare upload-kits-to-s3 HUB=<hub> DRY_RUN=0
+
+**Flower.** The server's certificate must name your ``NLB_SUBDOMAIN``:
+
+.. code-block:: shell
+
+   FLOWER_EXTRA_SERVER_SANS="fl-server-net-1.flip.local,<NLB_SUBDOMAIN>" \
+     make -C fl-services/flower provision NUM_SUPERNODES=<number of trusts, with spares>
+   make -C fl-services/flower upload-creds-to-s3 HUB=<hub>               # shows what it would upload
+   make -C fl-services/flower upload-creds-to-s3 HUB=<hub> DRY_RUN=0
+
+Keep the folder the kits were made in, somewhere safe and backed up: it holds the network's certificate authority (CA).
+More in :gh:`fl-services/nvflare/README.md` and :gh:`fl-services/flower/README.md`.
 
 *********
 Deploying
 *********
 
-**CI applies this estate**, authenticated by GitHub OIDC with no long-lived AWS keys:
+**CI applies this estate** from the AI Centre's own repository, authenticated by GitHub OIDC with no long-lived AWS
+keys. In your fork these workflows skip until you set the repository variable ``TF_CI_ON_FORK`` to ``true``:
 
 - every pull request into ``main`` or ``develop`` that touches ``deploy/aws/**`` plans LZA staging;
 - a push to ``develop`` applies LZA staging;
 - a merge to ``main`` applies **LZA production**;
 - a nightly plan reports drift.
 
-To point a GitHub environment at another account, change its values (the ``TF_HUB`` variable and the two role ARNs);
-see "Repointing CI at the LZA accounts" in :gh:`deploy/aws/README.md`.
+To fill in a GitHub environment, or point it at another account, use the script that writes all its values from your env
+file. It needs admin rights on the repository. Run it with ``--dry-run`` first, then without:
+
+.. code-block:: shell
+
+   bash deploy/aws/scripts/setup-github-environments.sh --hub <hub> --env-file .env.<hub> --dry-run
+
+See "Repointing CI at the LZA accounts" in :gh:`deploy/aws/README.md`.
 
 .. list-table::
    :header-rows: 1
@@ -447,8 +508,8 @@ Break-glass deploy from a laptop
    make init
    make plan
    make apply
-   make deploy-centralhub
-   make deploy-ui
+   make update-env           # the first time: writes the two Cognito IDs to the env file
+   make deploy-centralhub    # the services, then the web application
 
 The Makefile refuses to run when ``AWS_PROFILE`` does not match ``HUB``, and needs that estate's env file locally.
 

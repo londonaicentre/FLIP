@@ -47,7 +47,7 @@ from tests.fixtures.project_fixture import (  # noqa: E402, F401
     project_id,
     project_with_approved_trusts,
 )
-from tests.fixtures.user_fixtures import mock_request, user_data, user_email, user_id  # noqa: E402, F401
+from tests.fixtures.user_fixtures import user_data, user_email, user_id  # noqa: E402, F401
 
 register(db_fixtures.ProjectFactory)
 register(db_fixtures.ModelFactory)

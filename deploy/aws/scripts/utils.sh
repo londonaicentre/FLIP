@@ -43,22 +43,3 @@ check_aws_profile() {
         exit 1
     fi
 }
-
-# Wait for condition with timeout
-wait_for() {
-    local condition="$1"
-    local timeout="${2:-300}"
-    local interval="${3:-5}"
-    local elapsed=0
-    
-    while [ $elapsed -lt $timeout ]; do
-        if eval "$condition"; then
-            return 0
-        fi
-        sleep $interval
-        elapsed=$((elapsed + interval))
-    done
-    
-    log_error "Timeout waiting for: $condition"
-    return 1
-}

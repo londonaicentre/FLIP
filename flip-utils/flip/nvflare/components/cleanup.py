@@ -54,7 +54,7 @@ class CleanupImages(Executor):
                 self._delete_images(fl_ctx, keep=get_flip_project_id(fl_ctx), job_start=True)
                 return make_reply(ReturnCode.OK)
 
-            if task_name in (FlipTasks.POST_VALIDATION, FlipTasks.POST_TASK):
+            if task_name == FlipTasks.POST_VALIDATION:
                 job_dir = os.path.join(os.getcwd(), fl_ctx.get_job_id())
                 if os.path.isdir(job_dir):
                     if not FlipConstants.LOCAL_DEV:

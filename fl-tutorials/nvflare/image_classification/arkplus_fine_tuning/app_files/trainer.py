@@ -11,12 +11,10 @@
 
 """Client-API trainer for the Ark+ fine-tuning chest X-ray tutorial.
 
-This is the FLARE Client-API counterpart of the legacy ``FLIP_TRAINER(Executor)``. The FL transport
-is restructured onto the canonical ``flare.init()`` / ``flare.is_running()`` round loop (receive the
-global model, train locally, send back a ``DIFF``), while the Ark+ fine-tuning compute — head-only
-fine-tuning with a frozen backbone, an EMA teacher/student consistency loss, AMP, and per-lesion
-precision/recall/F1 — is preserved verbatim from the executor tutorial. Metrics stream through
-``SummaryWriter`` (one series per lesion) instead of the legacy ``send_metrics_value``.
+Each round runs the canonical ``flare.init()`` / ``flare.is_running()`` loop: receive the global model,
+train locally, send back a ``DIFF``. The compute is Ark+ fine-tuning: head-only training on a frozen
+backbone, an EMA teacher/student consistency loss, AMP, and per-lesion precision/recall/F1. Metrics
+stream through ``SummaryWriter``, one series per lesion.
 """
 
 from __future__ import annotations
@@ -60,7 +58,6 @@ class ArkTrainState:
     consistency_loss: torch.nn.Module
     lesions: LesionDict
     device: torch.device
-    use_teacher_student: bool
     ema_mode: str
     teacher_momentum: float
     consistency_weight: float
@@ -84,10 +81,7 @@ def load_query() -> str:
     """
     client_cfg = Path(__file__).parent.parent / "config" / "config_fed_client.json"
     if client_cfg.exists():
-        try:
-            return json.loads(client_cfg.read_text()).get("query", "")
-        except Exception:
-            return ""
+        return json.loads(client_cfg.read_text()).get("query", "")
     return ""
 
 
@@ -106,7 +100,7 @@ def build_lesion_dict(config: dict) -> LesionDict:
 
 
 def _autocast(state: ArkTrainState) -> torch.autocast:
-    """AMP autocast context — mirrors the legacy trainer so training/validation math is identical."""
+    """AMP autocast context, shared by training and validation so both run the same math."""
     return torch.amp.autocast(device_type="cuda", dtype=state.amp_dtype, enabled=state.amp_enabled)
 
 
@@ -117,17 +111,10 @@ def _setup_teacher_model(
     ema_mode: str,
     teacher_momentum: float,
     consistency_weight: float,
-) -> tuple[torch.nn.Module | None, bool, str]:
-    """Create the local EMA teacher used by Ark+ client training (verbatim from legacy _setup_teacher_model)."""
+) -> tuple[torch.nn.Module | None, str]:
+    """Create the local EMA teacher used by Ark+ client training; ``None`` when teacher/student is off."""
     if not use_teacher_student:
-        return None, False, ema_mode
-
-    if not hasattr(model, "forward_with_features"):
-        logger.warning(
-            "ARKPLUS.USE_TEACHER_STUDENT=true, but the model does not expose "
-            "forward_with_features(); falling back to standard training."
-        )
-        return None, False, ema_mode
+        return None, ema_mode
 
     if ema_mode not in {"epoch", "iteration"}:
         logger.warning("Unsupported ARKPLUS.EMA_MODE=%r; using 'epoch' instead.", ema_mode)
@@ -147,12 +134,12 @@ def _setup_teacher_model(
         teacher_momentum,
         consistency_weight,
     )
-    return teacher_model, True, ema_mode
+    return teacher_model, ema_mode
 
 
 def _sync_teacher_from_student_once(state: ArkTrainState, already_synced: bool) -> bool:
-    """Initialize the local teacher from the first server-provided student weights (legacy semantics)."""
-    if not state.use_teacher_student or state.teacher_model is None or already_synced:
+    """Initialize the local teacher once, from the first student weights the server sends."""
+    if state.teacher_model is None or already_synced:
         return already_synced
     state.teacher_model.load_state_dict(state.model.state_dict())
     state.teacher_model.eval()
@@ -160,8 +147,8 @@ def _sync_teacher_from_student_once(state: ArkTrainState, already_synced: bool) 
 
 
 def _ema_update_teacher(state: ArkTrainState) -> None:
-    """Update the local teacher as an EMA of the student model (verbatim from legacy _ema_update_teacher)."""
-    if not state.use_teacher_student or state.teacher_model is None:
+    """Update the local teacher as an EMA of the student model."""
+    if state.teacher_model is None:
         return
     momentum = state.teacher_momentum
     with torch.no_grad():
@@ -183,7 +170,7 @@ def _log_batch_distribution(
     batch_idx: int,
     n_batches: int,
 ) -> None:
-    """Log the per-lesion positive/negative/masked class counts for one batch (preserved from legacy)."""
+    """Log the per-lesion positive/negative/masked class counts for one batch."""
     labels_np = labels.detach().cpu().numpy()
     batch_info = f"Epoch {epoch + 1}, {phase} Batch {batch_idx + 1}/{n_batches}, Batch size: {labels.shape[0]} - "
     for lesion_idx, lesion in enumerate(lesions.items):
@@ -199,7 +186,7 @@ def _log_batch_distribution(
 
 
 def log_dataset_class_distribution(train_dict: list, val_dict: list, lesions: LesionDict) -> None:
-    """Log the overall class distribution in the train/val datasets (preserved from legacy)."""
+    """Log the overall class distribution in the train/val datasets."""
     logger.info("\n" + "=" * 80)
     logger.info("OVERALL CLASS DISTRIBUTION IN DATASETS")
     logger.info("=" * 80)
@@ -230,7 +217,7 @@ def _safe_mean(values: list) -> float:
 
 
 def _publish(writer: SummaryWriter, label: str, value: float, step: int) -> None:
-    """Push a scalar through SummaryWriter, swapping NaN for 0.0 like the legacy code did."""
+    """Push a scalar through SummaryWriter, as 0.0 when it is NaN: flip-utils drops a non-finite point."""
     if np.isnan(value):
         logger.warning(f"{label} is NaN — sending 0.0")
         value = 0.0
@@ -268,7 +255,7 @@ def _empty_metrics(lesions: LesionDict) -> dict:
 
 
 def train_one_epoch(state: ArkTrainState, loader: DataLoader, epoch: int) -> dict:
-    """One training pass. Ark+ teacher/student + AMP compute preserved verbatim from legacy local_train."""
+    """One training pass, with the Ark+ teacher/student consistency loss and AMP."""
     state.model.train()
     if state.teacher_model is not None:
         state.teacher_model.eval()
@@ -281,7 +268,7 @@ def train_one_epoch(state: ArkTrainState, loader: DataLoader, epoch: int) -> dic
 
         state.optimizer.zero_grad()
         with _autocast(state):
-            if state.use_teacher_student and state.teacher_model is not None:
+            if state.teacher_model is not None:
                 student_features, output = state.model.forward_with_features(images)
                 with torch.no_grad():
                     teacher_features, _ = state.teacher_model.forward_with_features(images)
@@ -344,7 +331,7 @@ def local_train(
     writer: SummaryWriter,
     global_round: int,
 ) -> int:
-    """Run ``epochs`` local epochs and stream metrics. Returns total iteration count (legacy _n_iterations)."""
+    """Run ``epochs`` local epochs and stream metrics. Returns the total iteration count for the round's meta."""
     n_iterations = 0
     for epoch in range(epochs):
         train_metrics = train_one_epoch(state, train_loader, epoch)
@@ -389,10 +376,6 @@ def main() -> None:
     num_workers = int(config.get("DATALOADER_WORKERS", 4))
     validate_every = config["VALIDATE_EVERY"] if "VALIDATE_EVERY" in config else 1
 
-    _value_to_numerical = {int(k): v for k, v in config["value_to_numerical"].items()}
-    if 0 not in _value_to_numerical and 1 not in _value_to_numerical:
-        raise ValueError("value_to_numerical must contain mappings for 0 and 1.")
-
     ark_cfg = config.get("ARKPLUS", {})
     use_teacher_student = bool(ark_cfg.get("USE_TEACHER_STUDENT", False))
     ema_mode = str(ark_cfg.get("EMA_MODE", "epoch")).lower()
@@ -406,7 +389,7 @@ def main() -> None:
     device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
 
     model = get_model().to(device)
-    # Freeze backbone + projector, only train the classifier head (verbatim from legacy).
+    # Freeze backbone + projector, only train the classifier head.
     for name, param in model.named_parameters():
         if not name.startswith("ark_model.omni_heads"):
             param.requires_grad = False
@@ -416,7 +399,7 @@ def main() -> None:
 
     consistency_loss = torch.nn.MSELoss()
     amp_scaler = torch.amp.GradScaler("cuda", enabled=amp_enabled)
-    teacher_model, use_teacher_student, ema_mode = _setup_teacher_model(
+    teacher_model, ema_mode = _setup_teacher_model(
         model, device, use_teacher_student, ema_mode, teacher_momentum, consistency_weight
     )
 
@@ -441,7 +424,6 @@ def main() -> None:
         consistency_loss=consistency_loss,
         lesions=lesions,
         device=device,
-        use_teacher_student=use_teacher_student,
         ema_mode=ema_mode,
         teacher_momentum=teacher_momentum,
         consistency_weight=consistency_weight,
@@ -503,8 +485,7 @@ def main() -> None:
             for label, count in fetcher.metrics(training_samples=len(train_dict)).items():
                 writer.add_scalar(label, count)
 
-            # Send back DIFF (matches the legacy get_model_weights_diff behaviour used with the
-            # FullModelShareableGenerator).
+            # Send back the change against the global weights this round started from.
             new_state = {k: v.detach().cpu().numpy() for k, v in model.state_dict().items()}
             diff = {k: new_state[k] - original[k].detach().cpu().numpy() for k in new_state}
             flare.send(

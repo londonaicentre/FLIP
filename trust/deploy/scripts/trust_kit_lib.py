@@ -76,6 +76,19 @@ CREDENTIAL_KEYS: tuple[str, ...] = ("TRUST_API_KEY", "TRUST_INTERNAL_SERVICE_KEY
 # Metadata — present on both the new-registration and idempotent-skip paths.
 METADATA_KEYS: tuple[str, ...] = ("EXPECTED_TRUST_ID", "FL_KIT_SLOT", "FL_KIT_SLOT_NUMBER")
 
+# Trust-local passwords: new_trust.py mints each per kit, so no site runs the template's mock-stack
+# defaults, and the readiness checklist refuses a stag/prod kit that still carries a template value.
+# Usernames are not here: service-account usernames stay as their template defaults (XNAT depends on
+# `flipServiceAccount` etc.).
+TRUST_LOCAL_PASSWORD_KEYS: tuple[str, ...] = (
+    "ORTHANC_PASSWORD",
+    "OMOP_POSTGRES_PASSWORD",
+    "DATA_ACCESS_POSTGRES_PASSWORD",
+    "XNAT_ADMIN_PASSWORD",
+    "XNAT_SERVICE_PASSWORD",
+    "GRAFANA_ADMIN_PASSWORD",
+)
+
 # Maps each managed env key to the field name in the kit dict it is sourced from.
 _FIELD_BY_ENV_KEY: dict[str, str] = {
     "TRUST_API_KEY": "trust_api_key",  # pragma: allowlist secret

@@ -15,7 +15,7 @@ APP_DIR := $(CURDIR)
 # flare-fl-base FL image installs (`uv sync --extra nvflare --extra full`), so a local SimEnv run matches the deployed
 # image. A bare `uv run` would resolve to the repo-root venv, which has no torch/nvflare/monai. The
 # checkpoint-preprocessing target instead uses the tutorial-local `uv run` (this dir's pyproject.toml:
-# torch + timm, no FLARE), matching the legacy tutorial.
+# torch + timm, no FLARE).
 FLIP_UTILS := $(abspath $(APP_DIR)/../../../../flip-utils)
 UV_RUN := uv run --project $(FLIP_UTILS) --extra nvflare --extra full
 FL_TUTORIALS := $(abspath $(APP_DIR)/../../..)
@@ -28,8 +28,9 @@ endif
 
 PROCESSED_CHECKPOINT := $(APP_DIR)/app_files/arkplus_pretrained_weights.pt
 # Multimodel-only: a second, fine-tuned model is evaluated alongside the foundation model.
-FINETUNED_DEST := $(APP_DIR)/app_files/arkplus_finetuned_weights.pt
-DEFAULT_FINETUNED_URL := https://huggingface.co/aicentreflip/tutorials-arkplus-cxr-finetuned/resolve/main/model.pt
+FINETUNED_DEST := $(APP_DIR)/app_files/arkplus_finetuned_weights.safetensors
+# Pinned to a commit of the model repo, so a later push to its main cannot change what this tutorial evaluates.
+DEFAULT_FINETUNED_URL := https://huggingface.co/londonaicentre/tutorials-arkplus-cxr-finetuned/resolve/78c8d5a5321bd79457462fe71c4a2e6c324044f1/model.safetensors
 
 # Resolve a (possibly empty) path against this app folder: absolute paths are kept, relative paths are
 # taken relative to the app directory, and empty stays empty. This lets .env.app (or a `make VAR=...`
@@ -74,8 +75,8 @@ download-raw-checkpoint: ## Download the raw Ark+ checkpoint, sha256-checked, in
 	@$(MAKE) --no-print-directory -C "$(FL_TUTORIALS)/datasets" download-weights ARCH=$(ARKPLUS_ARCH)
 
 # --- Checkpoint preprocessing ---
-# The evaluation app needs two clean `.pt` checkpoints in app_files/: the foundation model
-# (arkplus_pretrained_weights.pt) and the fine-tuned model (arkplus_finetuned_weights.pt). Only the
+# The evaluation app needs two checkpoints in app_files/: the foundation model
+# (arkplus_pretrained_weights.pt) and the fine-tuned model (arkplus_finetuned_weights.safetensors). Only the
 # server-side locator reads them — it broadcasts each as a named validate task; clients score the
 # broadcast weights and never open the files. Each step is a no-op if its checkpoint already exists.
 # The steps are fl-tutorials/datasets/weights/prepare_arkplus_checkpoint.sh, shared by the three Ark+ tutorials.

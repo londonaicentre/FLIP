@@ -19,8 +19,8 @@
 #
 #   * hashed bundles are content-addressed, so they are cached for a year;
 #   * index.html and js/window.js reference those bundles and must never be cached;
-#   * --delete removes everything the build no longer carries, including the demo that the UI bucket held
-#     under demo/ before the demo had its own host (FLIP#2012).
+#   * --delete removes everything the build no longer carries, demo/ included: the demo has its own host
+#     (FLIP#2012).
 #
 # Nothing is invalidated: the networking account's edge serves the bucket (FLIP#749), and the no-cache
 # objects are re-fetched anyway.

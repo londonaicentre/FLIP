@@ -268,6 +268,8 @@ def test_get_projects_endpoint_500_when_paginated_orm_raises(
     [
         # Happy path: a well-formed QueryStats.stats row populates total_cohort.
         pytest.param([(QUERY_ID, '{"TotalCount": 42}')], 42, id="well-formed"),
+        # A count that will not coerce is skipped like malformed JSON, not raised from the list.
+        pytest.param([(QUERY_ID, '{"record_count": "many"}')], 0, id="uncoercible-count"),
         # Malformed JSON, an empty stats string and a None query_id (skipped by the guard) must not abort
         # the load — log + continue, the project still surfaces with totalCohort=0.
         pytest.param(
@@ -310,6 +312,41 @@ def test_get_projects_paginated_orm_total_cohort_from_query_stats(user_id, stats
     assert len(response.data) == 1
     assert response.data[0].query is not None
     assert response.data[0].query.total_cohort == expected
+
+
+def test_get_projects_paginated_orm_total_subjects_from_query_stats(user_id):
+    """The patient total travels beside the row total (FLIP#2582)."""
+    session = MagicMock(spec=Session)
+    project = Projects(
+        id=PROJECT_ID,
+        name="P",
+        description="d",
+        owner_id=user_id,
+        status=ProjectStatus.APPROVED,
+        creation_timestamp=datetime.utcnow(),
+    )
+    session.exec.side_effect = [
+        _rows([(project, "Owner")]),
+        MagicMock(one_or_none=MagicMock(return_value=1)),  # count
+        _rows([]),  # trusts
+        _rows([(QUERY_ID, PROJECT_ID, "Q", "SELECT 1", datetime.utcnow(), None, [])]),  # queries
+        _rows([]),  # pair rows
+        _rows([]),  # pending rows
+        _rows([(QUERY_ID, '{"record_count": 36, "subject_count": 12}')]),
+        _rows([]),  # stage audit
+        _rows([]),  # user counts
+    ]
+
+    response = get_projects_paginated_orm(
+        session=session,
+        user_id=user_id,
+        paging_details=paging_details,
+        filter_details=FilterInfo(),
+    )
+
+    query = response.data[0].query
+    assert query is not None
+    assert (query.total_cohort, query.total_subjects) == (36, 12)
 
 
 def test_get_projects_paginated_orm_applies_search_and_owner_filters(user_id):

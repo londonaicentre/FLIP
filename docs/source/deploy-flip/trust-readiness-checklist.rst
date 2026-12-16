@@ -122,26 +122,28 @@ Governance and people
 - ☐ **A Trust Admin is named.** This person approves or declines each project staged at the trust, in the FLIP web
   application. They need a FLIP account; see :ref:`trust-admin-guide`.
 - ☐ **A trust operator is named.** Someone in IT who installs the node, keeps it running and runs the occasional
-  upgrade. Upgrades are never pushed to a trust; the operator runs them when the trust is ready
-  (:ref:`admin-upgrading-sites`).
+  upgrade. The hub never pushes an upgrade: the operator runs it when the trust is ready
+  (:ref:`admin-upgrading-sites`). A trust on Kubernetes can choose automatic upgrades instead
+  (:ref:`admin-trust-auto-upgrade`).
 - ☐ **Data protection is settled for the federated flow:** who is controller for each flow, the lawful basis for
   the research use (where confidential data is used without consent, the relevant support, for example CAG
   section 251) and a Data Protection Impact Assessment. These must be closed before the node handles patient
   data. The "Data protection roles and impact assessment" section of :doc:`../governance-and-compliance` lists
   what to record.
 - ☐ **The national data opt-out has been applied** to the trust's OMOP data, and the trust has agreed how often it is
-  re-applied. FLIP queries only what that database holds, so an opt-out applied there is honoured in every project.
+  re-applied. FLIP queries only what that database holds, so an opt-out applied there is honoured in every project:
+  at once in a new one, and within 10 days in the training of one already approved (``COHORT_REFRESH_DAYS``).
+- ☐ **The node's disks are encrypted.** The node holds the scans and, for up to 10 days, the cohort rows of approved
+  projects. FLIP does not encrypt these files itself.
 - ☐ **The trust has chosen its minimum group size** for cohort counts. The default is 10 patients; a smaller cohort is
   reported as if it were empty. The hub cannot lower a trust's setting.
 - ☐ **The trust understands what leaves.** Approving a project also approves the release of the trained model to the
   research team, and a trained model is derived data whose disclosiveness the trust should consider.
-- ☐ **The trust knows which FL framework the network runs**, NVIDIA FLARE or Flower; the FLIP team says which. Three
+- ☐ **The trust knows which FL framework the network runs**, NVIDIA FLARE or Flower; the FLIP team says which. Two
   things differ on Flower and belong in the trust's assessment:
 
   - the privacy filter on model updates is applied only if the researcher's code enables it, where on FLARE it is
     always applied and a trust can enforce its own;
-  - a trust that declines a project still receives and runs that project's code, and its own services refuse the
-    code any data;
   - the working copy of images the FL client keeps is deleted after each run on FLARE, but on Flower only by the
     retention sweep, seven days after a study was last used (``IMAGE_CACHE_RETENTION_HOURS`` in the kit).
 
@@ -163,8 +165,9 @@ Model. A trust whose records are not in OMOP cannot answer any cohort query, so 
 
 Every trust:
 
-- ☐ **The trust's clinical records are in an OMOP database.** OMOP CDM version 5.4, in PostgreSQL. FLIP reads it
-  through a read-only account and writes nothing back. See :doc:`../components/component-omop-database`.
+- ☐ **The trust's clinical records are in an OMOP database.** OMOP CDM version 5.4, in PostgreSQL or in the trust's own
+  Snowflake account (:ref:`omop-snowflake-node`). FLIP reads it through a read-only account and writes nothing back. See
+  :doc:`../components/component-omop-database`.
 - ☐ **The conversion covers what researchers will ask for.** FLIP's own cohort queries use the person, condition,
   procedure, observation, visit and imaging tables. The more of the record and the more years the conversion
   covers, the more projects the trust can take part in. FLIP sets no minimum beyond the tables above.
@@ -217,8 +220,11 @@ idle.
 - ☐ **The PACS team will register the FLIP node as a DICOM destination**: an application entity title, the node's
   address and port, as for any other modality or workstation. "What the PACS team must register" on
   :doc:`../components/component-pacs` lists exactly what.
-- ☐ **One network rule inside the trust** lets the PACS send images to the node. This is the only inbound rule FLIP
-  needs anywhere, and it is internal to the trust's network.
+- ☐ **Two network rules inside the trust**, where a firewall sits between the node and the PACS. One lets the node
+  ask the PACS for a study. The other lets the PACS send the images back to the node, and it is the only inbound
+  rule FLIP requires. A PACS that runs on several servers can send from any of them, so the second rule lists them
+  all. Both are internal to the trust's network. :ref:`What the network team must open <pacs-network-request>` on
+  the same page is the request to give the network team; allow for the trust's change process.
 - ☐ **A retrieval window is agreed.** Image pulls run on a schedule set in the node so they never compete with
   clinical use.
 - ☐ **The PACS holds exactly one study per accession number**, and matches the value exactly. Duplicates and loose
@@ -243,6 +249,10 @@ have been tested behind a deny-everything firewall, is on :ref:`deploy-trust-nod
 - ☐ **Outbound access to the container registries and package sources** the node installs and updates from, as
   listed on :ref:`deploy-trust-node-network`. A trust with no route to the registries needs a mirror; see
   :doc:`deploy-flip-node-in-tre`.
+- ☐ **Optional: clinicians' access to the node's web pages.** For clinicians to open XNAT (its viewer and the links in
+  its emails included), Orthanc's UI or MONAI Label from their own machines, one rule inside the trust from their
+  network to the node, on the ports listed in :ref:`deploy-trust-node-internal-rules`. Internal only, never from the
+  internet.
 - ☐ **A secure channel to receive the kit.** The kit is a small file holding the trust's keys and must not travel by
   plain email.
 - ☐ **The FLIP team has the trust's outbound address.** The hub identifies a trust by its certificates and API key,
@@ -261,9 +271,9 @@ yours needs more. Settle them before the node is built:
   rule to the FL port instead, and a Kubernetes node behind a proxy has not been tested. A site with no internet
   route for this traffic needs a site-to-site VPN (:ref:`site-to-site-vpn`).
 - **Does the firewall classify traffic by application?** Palo Alto, Fortinet and Check Point devices do. A rule that
-  allows ``ssl`` only on its default port resets TLS on any other port, whatever the protocol: the TCP connection
-  opens, the TLS handshake starts, and the connection is reset with nothing read back. The production FL endpoint
-  also listens on 443 for this reason. The FL traffic is not gRPC: NVIDIA FLARE carries a WebSocket inside mutual TLS, and Flower
+  allows ``ssl`` only on its default port resets TLS on any other port, whatever the protocol: the TCP connection opens,
+  the TLS handshake starts, and the connection is reset with nothing read back. The production FL endpoint also listens
+  on 443 for this reason. The FL traffic is not gRPC: NVIDIA FLARE carries a WebSocket inside mutual TLS, and Flower
   carries HTTPS. A trust that dials another port needs the ``ssl`` application allowed on it, or an application
   override.
 - **Is outbound TLS decrypted?** Then the FL endpoint needs an exemption. The FL client accepts only the hub's
@@ -308,8 +318,9 @@ Hardware
 
 *Owner: IT infrastructure.*
 
-The common case is one Linux server inside the trust. Cloud, Kubernetes and TRE alternatives are listed after the
-checklist below, and compared under "Choose your platform" on :doc:`deploy-trust-node`. The governance and data
+One Linux server inside the trust is enough. For production we recommend running FLIP on Kubernetes, which can be a
+single-node k3s on that same server (:ref:`why <onprem-kubernetes-recommended>`). The alternatives, in the cloud or in a
+TRE, are listed after the checklist below and compared under :ref:`deploy-trust-node-platform`. The governance and data
 items are the same whichever the trust picks.
 
 How big the server must be depends on the kind of projects the trust wants to take part in, so decide that first:
@@ -330,12 +341,14 @@ How big the server must be depends on the kind of projects the trust wants to ta
      - FLIP's X-ray classification and fine-tuning examples; the fine-tuning example needs about 15 GB of free
        disk, of which the dataset is about 6 GB
    * - **3D imaging**: segmentation of CT or MRI volumes
-     - One GPU with 24 GB of memory or more
-     - FLIP's prostate segmentation example is planned for a 24 GB GPU; deeper configurations no longer fit
+     - One GPU with 16 GB of memory or more
+     - FLIP's prostate segmentation example peaks at about 12 GB of GPU memory per site, and its spleen segmentation
+       and TotalSegmentator examples at about 3 GB
    * - **Generative models**: diffusion models trained on the trust's images
-     - One GPU with 32 GB of memory, or more
-     - FLIP's brain MRI diffusion example used about 10 GB of GPU memory per site at the smallest batch size and
-       trained for 12 hours (autoencoder stage) plus 6 hours (diffusion stage) on a 32 GB workstation GPU
+     - One GPU with 24 GB of memory, or more
+     - FLIP's brain MRI diffusion example used about 10 GB of GPU memory per site at the smallest batch size and about
+       20 GB at the batch size its README recommends, and trained for 12 hours (autoencoder stage) plus 6 hours
+       (diffusion stage) on a 32 GB workstation GPU
 
 Whatever the tier:
 

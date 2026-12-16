@@ -14,11 +14,11 @@
 
 # Stop and start the staging estate's compute (FLIP#1596).
 #
-# Staging used to run permanently: three ECS services at 1/1, the hub EC2 host up
-# for months, and RDS available, for an account nobody is looking at outside a
-# deploy. This script is the thing that brings it down after a develop apply, its
-# end to end check and a hold window, and the thing that brings it back for the
-# next apply or a start dispatch.
+# Left running, staging keeps three ECS services at 1/1, the hub EC2 host and RDS
+# up for an account nobody is looking at outside a deploy. This script is the
+# thing that brings it down after a develop apply, its end to end check and a
+# hold window, and the thing that brings it back for the next apply or a start
+# dispatch.
 #
 # Why stop rather than destroy. A full `terraform destroy` each cycle would have
 # to recreate RDS, Cognito, the KMS key and the buckets. The KMS deletion window
@@ -271,10 +271,9 @@ do_stop() {
     require_aws
     local failures=0 service count instance_id state status
 
-    # What actually happened, per resource, for the summary. The summary used to
-    # hard-code "stopped" on every row, so a stop that left RDS up reported a
-    # fully stopped estate. Each row below is now written by the branch that did
-    # (or did not do) the thing.
+    # What actually happened, per resource, for the summary. Each row below is
+    # written by the branch that did (or did not do) the thing, so a stop that
+    # leaves RDS up does not report a fully stopped estate.
     STOP_ROWS=()
     STOP_RDS_LEFT_UP=false
 
@@ -422,7 +421,7 @@ wait_for() {
     #
     # The reader runs as a plain assignment, never as an `if` condition. Inside
     # an `if`, `set -e` is off for the whole call, so a describe that failed
-    # (AccessDenied, say) used to read as "not ready yet" and the loop polled on
+    # (AccessDenied, say) would read as "not ready yet" and the loop would poll on
     # until the deadline, up to three 25-minute waits on the start path. Here the
     # failed describe ends the run at once, with describe_or_die's own message.
     local description="$1" ready="$2"

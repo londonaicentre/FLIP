@@ -1,0 +1,45 @@
+# Copyright (c) 2026 Guy's and St Thomas' NHS Foundation Trust & King's College London
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#     http://www.apache.org/licenses/LICENSE-2.0
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+{{- if .Values.dataAccessApi.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "flip-trust.fullname" . }}-data-access-api
+  namespace: {{ include "flip-trust.namespace" . }}
+  labels:
+    {{- include "flip-trust.labels" . | nindent 4 }}
+    app.kubernetes.io/component: data-access-api
+data:
+  {{- if ne (include "flip-trust.omopBackend" .) "snowflake" }}
+  {{- if .Values.omopDb.enabled }}
+  POSTGRES_HOST: omop-db
+  {{- else }}
+  # An external OMOP is dialled directly, so its own port: the omop-db ExternalName Service is a
+  # DNS alias and maps no port.
+  POSTGRES_HOST: {{ .Values.omopDb.external.host | quote }}
+  POSTGRES_PORT: {{ .Values.omopDb.external.port | quote }}
+  {{- with .Values.omopDb.external.schema }}
+  POSTGRES_SCHEMA: {{ . | quote }}
+  {{- end }}
+  {{- end }}
+  POSTGRES_DB: {{ .Values.dataAccessApi.env.OMOP_POSTGRES_DB | quote }}
+  POSTGRES_USER: {{ .Values.dataAccessApi.env.DATA_ACCESS_POSTGRES_USER | quote }}
+  {{- end }}
+  ENV: {{ .Values.environment | quote }}
+  LOG_LEVEL: {{ .Values.logLevel | quote }}
+  {{- if .Values.dataAccessApi.snapshots.enabled }}
+  # Approved-cohort membership store (FLIP#857) — the PVC mount in data-access-api.yaml. Row-level serving is
+  # fail-closed without it.
+  COHORT_SNAPSHOT_DIR: "/snapshots"
+  {{- end }}
+{{- end }}

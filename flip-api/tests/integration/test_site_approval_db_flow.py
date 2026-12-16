@@ -20,7 +20,6 @@ Real Postgres via the shared session fixture, and real ``user_role`` rows: the c
 ``role_permission`` → ``permission`` with a scope predicate, which a mocked session cannot exercise.
 """
 
-from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
@@ -378,7 +377,6 @@ def no_directory_users(fake_idp):
 
 async def _start_imaging(session, project, trust, user_id, idp):
     return await start_project_imaging_creation(
-        request=MagicMock(),
         project_id=project.id,
         trust=ITrust(id=trust.id, name=trust.name),
         db=session,

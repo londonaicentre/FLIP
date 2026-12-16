@@ -85,10 +85,10 @@ def test_the_owner_builds_the_project_and_the_admin_approves_it(
     build_project(requests.Session(), ADMIN, entry, [{"id": "t1"}], RESEARCHER)
 
     assert [(path, headers["authorization"]) for path, headers in posts] == [
-        ("/projects/", "Bearer researcher"),
-        ("/cohort/", "Bearer researcher"),
-        ("/projects/p1/stage/", "Bearer researcher"),
-        ("/projects/p1/approve/", "Bearer admin"),
+        ("/projects", "Bearer researcher"),
+        ("/cohort", "Bearer researcher"),
+        ("/projects/p1/stage", "Bearer researcher"),
+        ("/projects/p1/approve", "Bearer admin"),
     ]
 
 
@@ -97,7 +97,7 @@ def test_without_an_owner_the_admin_owns_the_project(monkeypatch: pytest.MonkeyP
 
     build_project(requests.Session(), ADMIN, {"name": "Spleen", "description": "d", "state": "unstaged"}, [])
 
-    assert posts == [("/projects/", ADMIN)]
+    assert posts == [("/projects", ADMIN)]
 
 
 @pytest.mark.parametrize(("owner_id", "warned"), [(RESEARCHER_ID, False), ("someone-else", True)])

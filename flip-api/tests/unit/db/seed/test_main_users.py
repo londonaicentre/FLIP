@@ -227,7 +227,7 @@ def test_ensure_user_and_role_reraises_other_provider_errors(mock_session, idp):
 def test_ensure_user_and_role_grants_role_when_missing(mock_session, idp):
     """First seeding of a provider user with no role → add the profile and the grant in one commit."""
     sub = uuid4()
-    idp.get_user.return_value = CognitoUser(id=sub, email="alex@example.com", is_disabled=False)  # type: ignore[call-arg]
+    idp.get_user.return_value = CognitoUser(id=sub, email="alex@example.com", is_disabled=False)
     mock_session.get.return_value = None
     mock_session.exec.return_value.first.return_value = None
 
@@ -250,7 +250,7 @@ def test_ensure_user_and_role_grants_role_when_missing(mock_session, idp):
 def test_ensure_user_and_role_is_idempotent_when_grant_already_exists(mock_session, idp):
     """Provider user exists and already has the role → no add, no commit."""
     sub = uuid4()
-    idp.get_user.return_value = CognitoUser(id=sub, email="alex@example.com", is_disabled=False)  # type: ignore[call-arg]
+    idp.get_user.return_value = CognitoUser(id=sub, email="alex@example.com", is_disabled=False)
     mock_session.exec.return_value.first.return_value = UserRole(user_id=sub, role_id=RoleRef.RESEARCHER.value)
 
     mock_session.get.return_value = UserProfile(user_id=sub, name="Alex Example", organisation="Example Org")
@@ -264,7 +264,7 @@ def test_ensure_user_and_role_is_idempotent_when_grant_already_exists(mock_sessi
 def test_ensure_user_and_role_does_not_regrant_a_removed_role(mock_session, idp):
     """The profile is already seeded and its role has since been removed → the removal stands on the next boot."""
     sub = uuid4()
-    idp.get_user.return_value = CognitoUser(id=sub, email="alex@example.com", is_disabled=False)  # type: ignore[call-arg]
+    idp.get_user.return_value = CognitoUser(id=sub, email="alex@example.com", is_disabled=False)
     mock_session.get.return_value = UserProfile(user_id=sub, name="Alex Example", organisation="Example Org")
     mock_session.exec.return_value.first.return_value = None
 
@@ -283,7 +283,7 @@ def test_ensure_user_and_role_updates_existing_profile_when_seed_fields_drift(mo
     existing UserRole row.
     """
     sub = uuid4()
-    idp.get_user.return_value = CognitoUser(id=sub, email="alex@example.com", is_disabled=False)  # type: ignore[call-arg]
+    idp.get_user.return_value = CognitoUser(id=sub, email="alex@example.com", is_disabled=False)
     existing_profile = UserProfile(user_id=sub, name="Stale Name", organisation="Old Org")
     mock_session.get.return_value = existing_profile
     mock_session.exec.return_value.first.return_value = UserRole(user_id=sub, role_id=RoleRef.RESEARCHER.value)

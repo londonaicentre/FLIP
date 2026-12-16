@@ -18,7 +18,7 @@ For general contribution guidelines (coding style, testing, pull requests), see 
 
 ## Local development
 
-The populate tooling is a small uv project (`src/omop_db_tools/`); its unit
+The loaders are a small uv project (`src/omop_db_tools/`); its unit
 tests need no database:
 
 ```bash
@@ -26,31 +26,23 @@ uv sync
 make local_test    # ruff + mypy + pytest tests/unit
 ```
 
-Exercising the full build → populate → constraints pipeline against real
-databases is described in the [README](README.md) ("Building the image").
+To exercise the loaders against a real database, bring up a development trust
+(`make -C trust up-trust KIT=GSTT`): it seeds its own omop-db, and
+`make load-omop-vocab` adds the core vocabulary and the constraints. The
+[README](README.md) has the rest.
 
-## Connecting pgAdmin to the OMOP database
+## Connecting a client to a trust's OMOP database
 
-pgAdmin ships as an opt-in profile of the build compose stack
-(`docker compose -f compose.yml --env-file .env.build --profile pgadmin up -d`
-— the `--env-file` matters: compose does not auto-load `.env.build`). If it is
-running on a remote machine, tunnel the port first:
+A trust's omop-db is reachable only from inside that trust and from the host, on its loopback port
+(`OMOP_DB_PORT` in the kit file: 5434 for the GSTT development kit, 5436 for KCH). The hub's
+pgAdmin (`make up-pgadmin`) is on the hub network and cannot reach it. Use `psql` or a desktop client
+(pgAdmin, DBeaver) on the host:
 
 ```bash
-ssh -L 5050:localhost:5050 <your-server>
+psql -h 127.0.0.1 -p 5434 -U postgres trustomopdb   # user and database: OMOP_POSTGRES_USER / OMOP_POSTGRES_DB
 ```
 
-1. Open pgAdmin at <http://localhost:5050> and log in. Credentials are `PGADMIN_EMAIL` and `PGADMIN_PASSWORD` from
-   your `.env.build` (template: [`.env.build.example`](.env.build.example)).
-2. Click **Register Server** and configure:
-   - **General > Name**: `trust` (or any label)
-   - **Connection > Host**: `omop-db-trust1` (or `omop-db-trust2`)
-   - **Connection > Port**: `5432`
-   - **Connection > Username**: `OMOP_POSTGRES_USER` from `.env.build`
-   - **Connection > Password**: `OMOP_POSTGRES_PASSWORD` from `.env.build`
-   - Toggle **Save password**
-
-To inspect data: right-click a table (e.g. `image_occurrence`) → **Scripts** → **SELECT Script**, then execute.
+If the trust runs on a remote machine, tunnel the port first: `ssh -L 5434:127.0.0.1:5434 <your-server>`.
 
 > Importing CSV data via pgAdmin is possible but not recommended — use the provided scripts instead.
 
@@ -105,11 +97,10 @@ pgdata volume. Two rotation paths:
   `DATA_ACCESS_POSTGRES_PASSWORD` in the trust kit file so data-access-api
   matches.
 - **Fresh volumes**: set the new value in the trust kit file, remove the trust's
-  OMOP data dir (`OMOP_DATA_DIR`; unset, `trust/omop-db/volumes/Trust_<N>/db_data` in
+  OMOP data dir (`OMOP_DATA_DIR`; unset, `trust/data/<CODE>/omop` in
   development and `/opt/flip/omop/db_data` on a deployed trust, or `omop/` under
   `FLIP_DATA_ROOT`) and bring the trust up again: first init reads the kit and
-  `ensure-seeded` seeds the empty database. The standalone build stack
-  (`compose.yml`) reads `.env.build` instead.
+  `ensure-seeded` seeds the empty database.
 
 ### Accession ID encryption
 

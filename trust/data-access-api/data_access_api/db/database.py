@@ -12,11 +12,11 @@
 
 """The OMOP engine, built on first use rather than at import (FLIP#13).
 
-The engine used to be a module-level global created while this module was being imported,
-which made the backend un-choosable per deployment and un-swappable in a test: importing
-anything that transitively reached here built a psycopg2 engine, whatever the configuration
-said. It is now built by the configured backend on the first call and reused afterwards, so
-the connection is a deployment decision rather than an import-time one.
+The configured backend builds the engine on the first call, and it is reused afterwards, so
+the connection is a deployment decision rather than an import-time one. A module-level engine
+built at import would make the backend un-choosable per deployment and un-swappable in a test:
+importing anything that transitively reached here would build a psycopg2 engine, whatever the
+configuration said.
 
 Statement logging stays off on every backend: cohort SQL and its bind parameters carry
 patient identifiers, accession IDs and table joins, and ``echo=True`` would write all of it

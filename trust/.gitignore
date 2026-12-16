@@ -38,14 +38,15 @@ imaging-api/experiments.csv
 imaging-api/app/routers/example_get_experiment_response.json
 
 # Trust
+# Development trusts' data, one folder per trust code: patient-shaped, and scans.
+/data/
+# Where it was before: a kit file from then still names these.
 orthanc/orthanc-storage-*
 # Seed markers releases before FLIP#2111 wrote beside each storage dir; nothing reads them now.
 orthanc/.orthanc-storage-*.seeded
 xnat/plugins/*.jar
 xnat/plugins/.*.part
 .env.*
-# ...but the omop-db build-pipeline template is documentation, not a live env file.
-!omop-db/.env.build.example
 # A trust's own governance document (FLIP#1259) is site configuration, like its kit file;
 # only the worked example is tracked.
 governance.*.toml

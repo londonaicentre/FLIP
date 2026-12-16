@@ -16,7 +16,7 @@ Trust: {{ .Values.trustName }} (slot {{ .Values.trustNumber }})
 
 Check the stack is up:
   kubectl get pods -n {{ include "flip-trust.namespace" . }}
-{{- if and .Values.omopDb.enabled .Values.omopDb.vocabLoad.enabled (not .Values.omopDb.vocabLoad.hostPath) }}
+{{- if and (include "flip-trust.omopDbPod" .) .Values.omopDb.vocabLoad.enabled (not .Values.omopDb.vocabLoad.hostPath) }}
 
 ⚠️  OMOP core vocabulary was NOT loaded
 

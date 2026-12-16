@@ -10,7 +10,7 @@
 -- limitations under the License.
 
 WITH project_images AS (
-    SELECT io.image_occurrence_id, io.accession_id, io.image_occurrence_date, io.modality_concept_id
+    SELECT io.image_occurrence_id, io.person_id, io.accession_id, io.image_occurrence_date, io.modality_concept_id
     FROM omop.image_occurrence io
     JOIN omop.procedure_occurrence pr ON pr.procedure_occurrence_id = io.procedure_occurrence_id
     WHERE pr.procedure_source_value = 'Chest X-ray'
@@ -37,7 +37,10 @@ observation_value AS (
     JOIN omop.concept vc ON vc.concept_id = o.value_as_concept_id
     GROUP BY fo.image_occurrence_id
 )
+-- One row per study. person_id is what gives the project page its age and sex charts: a trust
+-- draws them only for a cohort that returns it (the app ignores the column).
 SELECT
+    pi.person_id,
     pi.accession_id,
     pi.image_occurrence_date AS "Image date",
     modality.concept_name    AS "Modality",

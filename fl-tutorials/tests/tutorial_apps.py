@@ -23,6 +23,11 @@ axis-order correction these tests pin would be actively wrong — they are delib
 chains take their axis order from the image's own affine, which is the guarantee a DICOM pixel array
 cannot give. ``xray_diffusion`` stays registered: it is still the 2-D chest-X-ray tutorial, reading
 ``xray_classification``'s chain through a copy, so the same orientation guarantees must hold for it.
+
+**No MONAI at import.** Most of the suite imports this module only for ``TUTORIALS_ROOT``,
+``load_module`` or ``app_package``, and ``conftest.py`` imports it for every test. MONAI imports torch,
+so it is imported inside the functions that build or inspect a transform chain, and a test that never
+does stays runnable without torch (``test_tutorial_apps_imports.py`` holds that).
 """
 
 from __future__ import annotations
@@ -36,8 +41,10 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from typing import TYPE_CHECKING
 
-import monai.transforms as mt
+if TYPE_CHECKING:
+    import monai.transforms as mt
 
 TUTORIALS_ROOT = Path(__file__).resolve().parents[1]
 
@@ -72,15 +79,15 @@ def load_module(module_name: str, path: Path) -> ModuleType:
     return module
 
 
-# Transforms that only rearrange axes/containers without resampling. The loader prefix is every
-# leading transform of this kind; the first transform outside the set ends it. See
-# get_loader_prefix for why the boundary is drawn here.
-_NON_RESAMPLING_TRANSFORMS: tuple[type, ...] = (
-    mt.LoadImaged,
-    mt.EnsureChannelFirstd,
-    mt.EnsureTyped,
-    mt.Lambdad,
-)
+def _non_resampling_transforms() -> tuple[type, ...]:
+    """Transforms that only rearrange axes/containers without resampling.
+
+    The loader prefix is every leading transform of this kind; the first transform outside the set
+    ends it. See get_loader_prefix for why the boundary is drawn here.
+    """
+    import monai.transforms as mt
+
+    return (mt.LoadImaged, mt.EnsureChannelFirstd, mt.EnsureTyped, mt.Lambdad)
 
 
 @contextlib.contextmanager
@@ -238,6 +245,8 @@ def find_load_transform(chain: mt.Compose) -> mt.LoadImaged:
     Raises:
         AssertionError: If the chain does not contain exactly one loader.
     """
+    import monai.transforms as mt
+
     loaders = [t for t in chain.transforms if isinstance(t, mt.LoadImaged)]
     assert len(loaders) == 1, f"expected exactly one LoadImaged in the chain, found {len(loaders)}"
     return loaders[0]
@@ -263,9 +272,12 @@ def get_loader_prefix(chain: mt.Compose) -> mt.Compose:
             the boundary this function assumes no longer exists, and the caller's comparison would
             silently be against something other than a loader prefix.
     """
+    import monai.transforms as mt
+
+    non_resampling = _non_resampling_transforms()
     prefix = []
     for transform in chain.transforms:
-        if not isinstance(transform, _NON_RESAMPLING_TRANSFORMS):
+        if not isinstance(transform, non_resampling):
             break
         prefix.append(transform)
     else:  # pragma: no cover - defensive; every app chain resizes

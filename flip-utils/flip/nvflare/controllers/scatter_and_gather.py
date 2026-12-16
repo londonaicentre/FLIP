@@ -30,11 +30,10 @@ from flip.schemas import FLLogEvent
 class ScatterAndGather(NVFlareScatterAndGather):
     """FLIP's FedAvg controller — a thin subclass of FLARE's stock ``ScatterAndGather``.
 
-    FLIP previously vendored a full copy of the stock controller, which drifted out of date. This
-    subclass inherits stock's round loop verbatim — and with it ``memory_gc_rounds`` allocator-aware
-    cleanup (which bounds server RSS on large-model jobs), the per-round ``aggregator.reset``,
-    ``allow_empty_global_weights``, and any future upstream fixes. Only the four FLIP-specific hooks
-    are overridden:
+    A subclass rather than a copy, so it cannot drift from stock: it inherits stock's round loop
+    verbatim — and with it ``memory_gc_rounds`` allocator-aware cleanup (which bounds server RSS on
+    large-model jobs), the per-round ``aggregator.reset``, ``allow_empty_global_weights``, and any
+    future upstream fixes. Only the four FLIP-specific hooks are overridden:
 
       * :meth:`__init__` — carries the FLIP ``model_id`` and a :class:`FLIP` client, and disables
         stock's per-round component snapshot by default (``snapshot_every_n_rounds=0``). Snapshotting
@@ -48,9 +47,8 @@ class ScatterAndGather(NVFlareScatterAndGather):
         aggregator untouched — stock FLARE semantics: the aggregator averages the diffs and
         ``FullModelShareableGenerator`` (or the FedOpt generator) applies the average to the
         global model. This is natively partial-safe for frozen-backbone head-only updates (keys
-        absent from the diff keep their global value), which is what the removed DIFF→WEIGHTS
-        reconstruction existed to guarantee (FLIP#684) against the legacy templates'
-        ``WEIGHTS``-expecting aggregator. A result whose data kind cannot match the aggregator's
+        absent from the diff keep their global value, FLIP#684), so no DIFF→WEIGHTS
+        reconstruction is needed. A result whose data kind cannot match the aggregator's
         expectation (e.g. a trainer sending ``params_type="FULL"`` → ``WEIGHTS`` — FLARE's
         default when ``params_type`` is omitted) is reported to the hub with an actionable
         message instead of stock's server-log-only rejection.
@@ -176,10 +174,9 @@ class ScatterAndGather(NVFlareScatterAndGather):
     def _is_running_a_round(self) -> bool:
         """Whether this controller is currently inside its own round loop.
 
-        Every controller receives every fired event, so in a job that chains controllers (as the
-        retired two-stage ``diffusion_model`` job did, one per phase) a controller is routinely
-        handed events belonging to a *sibling's* round. Acting on
-        one means answering for a round this controller never ran.
+        Every controller receives every fired event, so in a job that chains controllers (one per
+        phase, say) a controller is routinely handed events belonging to a *sibling's* round. Acting
+        on one means answering for a round this controller never ran.
 
         Used by the zero-acceptance guard only. Two states must be excluded, and checking just
         the first is what caused FLIP#1177:
@@ -282,8 +279,8 @@ class ScatterAndGather(NVFlareScatterAndGather):
             # Every controller receives every fired event; the guards inside keep a sibling
             # controller (multi-phase jobs) from panicking on the active one's rounds — whether it
             # has not started yet (_current_round is None) or has already finished (_current_round
-            # left past its last round). See FLIP#1177: the "a finished sibling's last round always
-            # has acceptances" this comment used to claim is false, and it aborted every LDM run.
+            # left past its last round). A finished sibling's last round need not have acceptances
+            # (FLIP#1177).
             self._panic_if_round_accepted_nothing(fl_ctx)
         if event_type == FlipEvents.SEND_RESULT:
             event_data = fl_ctx.get_prop(FLContextKey.EVENT_DATA, None)

@@ -146,7 +146,7 @@ jobs:
       - name: Pre-pull base images
         run: |
           docker pull --quiet postgres:16-alpine
-          docker pull --quiet python:3.13-slim-bookworm
+          docker pull --quiet python:3.13-slim-trixie
 
       - name: Build compose stack (data-access-api image)
         working-directory: ./trust/deploy/compose

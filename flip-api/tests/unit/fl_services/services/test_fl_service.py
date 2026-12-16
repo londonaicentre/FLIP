@@ -22,6 +22,7 @@ import boto3
 import httpx
 import pytest
 from moto import mock_aws
+from sqlalchemy.exc import SQLAlchemyError
 
 from flip_api.auth.job_callback import hash_job_credential
 from flip_api.config import Settings
@@ -74,17 +75,28 @@ def abort_mocks():
     """The collaborators abort_model_training reaches in both service modules, patched."""
     svc = "flip_api.fl_services.services.fl_service"
     sch = "flip_api.fl_services.services.fl_scheduler_service"
+    job = uuid4()
     with (
-        patch(f"{svc}.get_fl_backend_job_id_by_model_id") as job_id,
+        patch(f"{svc}.get_submitted_job") as job_id,
+        patch(f"{svc}._newest_job", return_value=(job, None)) as newest,
         patch(f"{svc}.fetch_server_status") as server,
         patch(f"{svc}.abort_job") as abort,
-        patch(f"{sch}.get_net_by_model_id") as net,
+        patch(f"{sch}.get_net_by_job_id") as net,
         patch(f"{sch}.remove_job_from_queue") as remove,
-        patch(f"{sch}.release_scheduler_for_model") as release,
+        patch(f"{sch}.release_net_for_job") as release,
     ):
         # The model has a job in flight unless a test says otherwise.
         remove.return_value = [JobStatus.IN_PROGRESS]
-        yield SimpleNamespace(job_id=job_id, server=server, abort=abort, net=net, remove=remove, release=release)
+        yield SimpleNamespace(
+            job=job,
+            job_id=job_id,
+            newest=newest,
+            server=server,
+            abort=abort,
+            net=net,
+            remove=remove,
+            release=release,
+        )
 
 
 REPO_FL_APPS = Path(__file__).resolve().parents[5] / "fl-apps"
@@ -184,12 +196,11 @@ def test_upload_app_preserves_http_error_for_shared_refusal_handling(mock_post, 
     assert raised.value is error
 
 
-def test_get_fl_backend_job_id_by_model_id(model_id, fake_session):
+def test_get_submitted_job(model_id, fl_job_id, fake_session):
     result_proxy = MagicMock()
-    result_proxy.first.return_value = "job-id"
+    result_proxy.first.return_value = (fl_job_id, "job-id")
     fake_session.exec.return_value = result_proxy
-    job_id = fl_service.get_fl_backend_job_id_by_model_id(model_id, fake_session)
-    assert job_id == "job-id"
+    assert fl_service.get_submitted_job(model_id, fake_session) == (fl_job_id, "job-id")
 
 
 def test_add_fl_backend_job_id_updates_db(fl_job_id, fake_session):
@@ -237,12 +248,13 @@ def test_fetch_client_status_success(mock_check_client):
     assert status[1].status == ClientStatus.NO_REPLY
 
 
-def test_get_fl_backend_job_id_by_model_id_not_found(model_id, fake_session):
+@pytest.mark.parametrize("row", [None, (uuid4(), None)], ids=["no-job", "never-submitted"])
+def test_get_submitted_job_not_found(row, model_id, fake_session):
     result_proxy = MagicMock()
-    result_proxy.first.return_value = None
+    result_proxy.first.return_value = row
     fake_session.exec.return_value = result_proxy
     with pytest.raises(ValueError, match=f"No backend job ID found for model_id {model_id}"):
-        fl_service.get_fl_backend_job_id_by_model_id(model_id, fake_session)
+        fl_service.get_submitted_job(model_id, fake_session)
 
 
 def test_add_fl_backend_job_id_raises_if_job_missing(fl_job_id, fake_session):
@@ -568,7 +580,7 @@ EVAL_MODELS = {"models": {"arkplus": {"checkpoint": "weights.pt", "path": "ArkPl
 # once to a server-only ``server_checkpoints/`` prefix, NOT into any ``app*/custom/`` — so FLARE's deploy_map never
 # ships it to clients. "evaluation_client_api" is the pre-rename alias: _normalise_job_type resolves it to
 # "evaluation" BEFORE manifest validation and the base-dir lookup, so a pre-rename model bundles from the plain-name
-# template — the alias directory no longer exists.
+# template — there is no alias directory.
 @pytest.mark.parametrize(
     ("job_type", "template", "config_extra", "checkpoint", "ordinary_file", "required"),
     [
@@ -1383,7 +1395,7 @@ def test_abort_model_training_success(
     fake_session,
     abort_mocks,
 ):
-    abort_mocks.job_id.return_value = "job123"
+    abort_mocks.job_id.return_value = (abort_mocks.job, "job123")
     abort_mocks.net.return_value = MagicMock(endpoint="http://fl-api-endpoint", name="net1")
     abort_mocks.server.return_value = {"status": "stopped"}
     mock_extract_current_job_data.return_value = IJobMetaData(job_id="job123", status="RUNNING")
@@ -1393,7 +1405,7 @@ def test_abort_model_training_success(
     abort_mocks.abort.assert_called_once_with("http://fl-api-endpoint", "job123", study=None)
     # The dequeue DELETEs the job, so update_fl_scheduler can no longer free the net —
     # the abort path must release it itself once the abort has been delivered.
-    abort_mocks.release.assert_called_once_with(model_id, fake_session)
+    abort_mocks.release.assert_called_once_with(abort_mocks.job, fake_session)
 
 
 @patch("flip_api.fl_services.services.fl_service.extract_current_job_data")
@@ -1403,7 +1415,7 @@ def test_abort_model_training_idempotent_when_no_running_job(
     fake_session,
     abort_mocks,
 ):
-    abort_mocks.job_id.return_value = "job123"
+    abort_mocks.job_id.return_value = (abort_mocks.job, "job123")
     abort_mocks.net.return_value = MagicMock(endpoint="http://fl-api-endpoint", name="net1")
     abort_mocks.server.return_value = {"status": "stopped"}
     mock_extract_current_job_data.return_value = None
@@ -1411,7 +1423,7 @@ def test_abort_model_training_idempotent_when_no_running_job(
     # No running job -> idempotent no-op: must not raise and must not call abort_job.
     fl_service.abort_model_training(model_id, fake_session)
     abort_mocks.abort.assert_not_called()
-    abort_mocks.release.assert_called_once_with(model_id, fake_session)
+    abort_mocks.release.assert_called_once_with(abort_mocks.job, fake_session)
 
 
 @patch("flip_api.fl_services.services.fl_service.http_get")
@@ -1423,7 +1435,7 @@ def test_abort_model_training_aborts_a_job_still_waiting_to_start(
 ):
     # FLARE holds a job no trust has the resources for; Abort job must take it out of FLARE's queue, or
     # its reporter can still set the model to ERROR after the user queues the model again (#1390).
-    abort_mocks.job_id.return_value = "job123"
+    abort_mocks.job_id.return_value = (abort_mocks.job, "job123")
     abort_mocks.net.return_value = MagicMock(endpoint="http://fl-api-endpoint", name="net1")
     abort_mocks.server.return_value = {"status": "started"}
     mock_http_get.return_value = [{"job_id": "job123", "status": "PENDING"}]
@@ -1432,7 +1444,7 @@ def test_abort_model_training_aborts_a_job_still_waiting_to_start(
     fl_service.abort_model_training(model_id, fake_session)
 
     abort_mocks.abort.assert_called_once_with("http://fl-api-endpoint", "job123", study=None)
-    abort_mocks.release.assert_called_once_with(model_id, fake_session)
+    abort_mocks.release.assert_called_once_with(abort_mocks.job, fake_session)
 
 
 def test_add_fl_job_creates_job(model_id, fake_session):
@@ -1460,7 +1472,7 @@ def test_add_fl_job_rollback_on_exception(model_id):
 @patch("flip_api.fl_services.services.fl_scheduler_service.get_nets")
 @patch("flip_api.fl_services.services.fl_service.Session")
 def test_keep_fl_api_session_alive_pings_each_net(mock_session, mock_get_nets, mock_fetch):
-    # The keep-alive poll pings every net's check_server_status; it no longer reconciles any backend.
+    # The keep-alive poll pings every net's check_server_status and reconciles no backend.
     mock_session.return_value.__enter__.return_value = MagicMock()
     mock_get_nets.return_value = [
         MagicMock(endpoint="http://net1:8000"),
@@ -2087,6 +2099,24 @@ def test_extract_current_job_data_non_list_raises(mock_http_get):
         fl_service.extract_current_job_data("http://fl-api-endpoint", "job123")
 
 
+@pytest.mark.parametrize("abort_error", [None, httpx.ConnectError("down")], ids=["aborted", "abort-fails"])
+@patch("flip_api.fl_services.services.fl_service.abort_job")
+@patch("flip_api.fl_services.services.fl_service.add_fl_backend_job_id", side_effect=SQLAlchemyError("db blip"))
+@patch("flip_api.fl_services.services.fl_service.http_post", return_value="run-1")
+def test_submit_job_aborts_a_run_whose_id_it_cannot_save(
+    mock_post, mock_add, mock_abort, abort_error, fl_job_id, model_id, fake_session
+):
+    # Nothing else knows the id. The first error is raised either way: a ConnectError would requeue the job.
+    mock_abort.side_effect = abort_error
+
+    with pytest.raises(SQLAlchemyError, match="db blip"):
+        fl_service.submit_job(
+            fl_job_id, "http://net-1", model_id, fake_session, "study-a", ["Trust_1"], FLBackend.NVFLARE
+        )
+
+    mock_abort.assert_called_once_with("http://net-1", "run-1", study="study-a")
+
+
 # --- abort_model_training guard clauses ----------------------------------------------------------
 
 
@@ -2105,7 +2135,7 @@ def test_abort_model_training_pre_submit_frees_net(
 
     # The job is dequeued and the BUSY net released immediately — not left for the watchdog.
     abort_mocks.remove.assert_called_once_with(model_id, fake_session)
-    abort_mocks.release.assert_called_once_with(model_id, fake_session)
+    abort_mocks.release.assert_called_once_with(abort_mocks.job, fake_session)
     # There is nothing to abort on the fl-server side.
     abort_mocks.server.assert_not_called()
     mock_extract_current_job_data.assert_not_called()
@@ -2119,15 +2149,15 @@ def test_abort_model_training_pre_pickup_net_not_found_frees_net(
     fake_session,
     abort_mocks,
 ):
-    # Queued-behind-another-job window: the job was dequeued but no scheduler picked it up yet,
-    # so the net lookup raises NotFoundError — the other expected pre-running signal.
-    abort_mocks.job_id.return_value = "job-1"
-    abort_mocks.net.side_effect = NotFoundError(f"Net not found for model ID: {model_id}")
+    # The newest job was submitted but no net is pinned to it any more (released, or taken by
+    # another job): the net lookup raises NotFoundError and no FL server is asked.
+    abort_mocks.job_id.return_value = (abort_mocks.job, "job-1")
+    abort_mocks.net.side_effect = NotFoundError(f"Net not found for job ID: {model_id}")
 
     fl_service.abort_model_training(model_id, fake_session)
 
     abort_mocks.remove.assert_called_once_with(model_id, fake_session)
-    abort_mocks.release.assert_called_once_with(model_id, fake_session)
+    abort_mocks.release.assert_called_once_with(abort_mocks.job, fake_session)
     abort_mocks.server.assert_not_called()
     mock_extract_current_job_data.assert_not_called()
     abort_mocks.abort.assert_not_called()
@@ -2145,12 +2175,12 @@ def test_abort_model_training_finished_model_adds_no_activity(
     # Deleting a project aborts each of its models, most of them long finished and with no net
     # pinned: the scheduler release still runs, but the activity gains no "aborted" line.
     abort_mocks.remove.return_value = removed
-    abort_mocks.job_id.return_value = "job-1"
-    abort_mocks.net.side_effect = NotFoundError(f"Net not found for model ID: {model_id}")
+    abort_mocks.job_id.return_value = (abort_mocks.job, "job-1")
+    abort_mocks.net.side_effect = NotFoundError(f"Net not found for job ID: {model_id}")
 
     fl_service.abort_model_training(model_id, fake_session)
 
-    abort_mocks.release.assert_called_once_with(model_id, fake_session)
+    abort_mocks.release.assert_called_once_with(abort_mocks.job, fake_session)
     abort_mocks.abort.assert_not_called()
     mock_add_log.assert_not_called()
 
@@ -2165,7 +2195,7 @@ def test_abort_model_training_retry_after_failed_abort_still_reaches_the_server(
     # The first Stop dequeued the job, then its abort request failed. The job is DELETED, so there
     # is nothing left to dequeue, but its net is still pinned: the retry must still abort it.
     abort_mocks.remove.return_value = []
-    abort_mocks.job_id.return_value = "job123"
+    abort_mocks.job_id.return_value = (abort_mocks.job, "job123")
     abort_mocks.net.return_value = MagicMock(endpoint="http://fl-api-endpoint", name="net1")
     abort_mocks.server.return_value = {"status": "started"}
     mock_extract_current_job_data.return_value = IJobMetaData(job_id="job123", status="RUNNING")
@@ -2211,14 +2241,16 @@ def test_abort_model_training_db_error_propagates(
     abort_mocks.abort.assert_not_called()
 
 
+@patch("flip_api.fl_services.services.fl_service._run_may_be_live", return_value=True)
 @patch("flip_api.fl_services.services.fl_service.extract_current_job_data")
 def test_abort_model_training_raises_when_server_not_running(
     mock_extract_current_job_data,
+    mock_run_may_be_live,
     model_id,
     fake_session,
     abort_mocks,
 ):
-    abort_mocks.job_id.return_value = "job123"
+    abort_mocks.job_id.return_value = (abort_mocks.job, "job123")
     abort_mocks.net.return_value = MagicMock(endpoint="http://fl-api-endpoint", name="net1")
     abort_mocks.server.return_value = None  # FL server is down
 
@@ -2236,8 +2268,17 @@ def test_abort_model_training_raises_when_server_not_running(
 
 @pytest.mark.parametrize(
     ("server_status", "job_list"),
-    [(None, None), ({"status": "started"}, httpx.ConnectError("unreachable"))],
-    ids=["server-down", "job-list-unreachable"],
+    [
+        (None, None),
+        ({"status": "started"}, httpx.ConnectError("unreachable")),
+        ({"status": "started"}, httpx.ConnectTimeout("unreachable")),
+        ({"status": "started"}, httpx.ReadTimeout("slow")),
+        (
+            {"status": "started"},
+            httpx.HTTPStatusError("500", request=MagicMock(), response=MagicMock(status_code=500)),
+        ),
+    ],
+    ids=["server-down", "job-list-unreachable", "job-list-connect-timeout", "job-list-timeout", "job-list-error"],
 )
 @patch("flip_api.fl_services.services.fl_service.record_fl_api_failure")
 @patch("flip_api.fl_services.services.fl_service._run_may_be_live", return_value=False)
@@ -2253,9 +2294,10 @@ def test_abort_model_training_finished_job_does_not_need_the_server(
     abort_mocks,
 ):
     # A finished job's net stays pinned to it until the net takes another job. Deleting such a
-    # model while that net's FL server is down still succeeds, and still removes the job.
+    # model while that net's FL server is down or gives no job list still succeeds, still removes
+    # the job, and adds no failure to the model's activity.
     abort_mocks.remove.return_value = [JobStatus.COMPLETED]
-    abort_mocks.job_id.return_value = "job123"
+    abort_mocks.job_id.return_value = (abort_mocks.job, "job123")
     abort_mocks.net.return_value = MagicMock(endpoint="http://fl-api-endpoint", name="net1")
     abort_mocks.server.return_value = server_status
     mock_extract_current_job_data.side_effect = job_list
@@ -2263,9 +2305,60 @@ def test_abort_model_training_finished_job_does_not_need_the_server(
     fl_service.abort_model_training(model_id, fake_session)
 
     abort_mocks.remove.assert_called_once_with(model_id, fake_session)
-    abort_mocks.release.assert_called_once_with(model_id, fake_session)
+    abort_mocks.release.assert_called_once_with(abort_mocks.job, fake_session)
     abort_mocks.abort.assert_not_called()
     mock_record_fl_api_failure.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "job_list",
+    [ValueError("Unexpected response format"), ValueError("Multiple running jobs found")],
+    ids=["malformed-list", "job-listed-twice"],
+)
+@patch("flip_api.fl_services.services.fl_service.record_fl_api_failure")
+@patch("flip_api.fl_services.services.fl_service._run_may_be_live", return_value=False)
+@patch("flip_api.fl_services.services.fl_service.extract_current_job_data")
+def test_abort_model_training_finished_job_needs_an_answer_it_can_read(
+    mock_extract_current_job_data,
+    mock_run_may_be_live,
+    mock_record_fl_api_failure,
+    job_list,
+    model_id,
+    fake_session,
+    abort_mocks,
+):
+    # A job list that is malformed or ambiguous raises even for an ended job (#2553).
+    abort_mocks.job_id.return_value = (abort_mocks.job, "job123")
+    abort_mocks.net.return_value = MagicMock(endpoint="http://fl-api-endpoint", name="net1")
+    abort_mocks.server.return_value = {"status": "started"}
+    mock_extract_current_job_data.side_effect = job_list
+
+    with pytest.raises(ValueError, match=str(job_list)):
+        fl_service.abort_model_training(model_id, fake_session)
+
+    mock_record_fl_api_failure.assert_not_called()
+    abort_mocks.remove.assert_not_called()
+    abort_mocks.release.assert_not_called()
+    abort_mocks.abort.assert_not_called()
+
+
+def test_abort_model_training_aborts_a_job_submitted_between_the_lookup_and_the_dequeue(
+    model_id, fake_session, abort_mocks
+):
+    # The submit returned just after the lookup found no backend job id. Its gate may have passed
+    # already, so the Stop must not dequeue as if nothing ran (#2553).
+    abort_mocks.job_id.side_effect = [ValueError("No backend job ID found"), (abort_mocks.job, "job123")]
+    abort_mocks.newest.return_value = (abort_mocks.job, "job123")
+    abort_mocks.net.return_value = MagicMock(endpoint="http://fl-api-endpoint", name="net1")
+    abort_mocks.server.return_value = {"status": "started"}
+
+    with patch("flip_api.fl_services.services.fl_service.extract_current_job_data", return_value=object()):
+        fl_service.abort_model_training(model_id, fake_session)
+
+    fake_session.rollback.assert_called_once()
+    abort_mocks.abort.assert_called_once()
+    assert abort_mocks.abort.call_args.args[:2] == ("http://fl-api-endpoint", "job123")
+    abort_mocks.remove.assert_called_once_with(model_id, fake_session)
 
 
 # --- local base-file helper + local-directory bundling edge cases (FLIP#724) ----------------------
@@ -2977,6 +3070,48 @@ def test_start_training_submits_under_the_project_study(
     assert mock_submit.call_args.kwargs["study"] == PROJECT_STUDY
 
 
+@pytest.mark.parametrize("status_after_submit", [JobStatus.DELETED, JobStatus.COMPLETED], ids=["stopped", "completed"])
+@patch("flip_api.fl_services.services.fl_service.abort_job")
+@patch("flip_api.fl_services.services.fl_service.submit_job")
+@patch("flip_api.fl_services.services.fl_service.upload_app")
+@patch("flip_api.fl_services.services.fl_service.encrypt", return_value="encrypted")
+@patch("flip_api.fl_services.services.fl_scheduler_service.get_required_training_details")
+def test_start_training_raises_when_the_job_ended_during_the_submit(
+    mock_get_required,
+    mock_encrypt,
+    mock_upload,
+    mock_submit,
+    mock_abort,
+    status_after_submit,
+    model_id,
+    fl_job_id,
+    fake_session,
+):
+    # The submit request is the window: a Stop in it finds no backend job id and aborts nothing (#2553).
+    # The caller, prepare_and_start_training, aborts the run.
+    mock_get_required.return_value = MagicMock(project_id=PROJECT_STUDY, cohort_query="query")
+    fake_session.get.return_value = FLJob(id=fl_job_id, model_id=model_id)
+    fake_session.exec.return_value.one_or_none.side_effect = [
+        JobStatus.IN_PROGRESS,
+        JobStatus.IN_PROGRESS,
+        status_after_submit,
+    ]
+
+    with pytest.raises(JobAbortedError):
+        fl_service.start_training(
+            model_id=model_id,
+            fl_job_id=fl_job_id,
+            clients=["client1"],
+            endpoint="endpoint",
+            bundle_urls=["url"],
+            session=fake_session,
+            fl_backend=FLBackend.FLOWER,
+        )
+
+    mock_submit.assert_called_once()
+    mock_abort.assert_not_called()
+
+
 @patch("flip_api.fl_services.services.fl_service.add_fl_backend_job_id")
 @patch("flip_api.fl_services.services.fl_service.http_post")
 def test_submit_job_sends_the_study(mock_post, mock_add, fl_job_id, model_id, fake_session):
@@ -3041,29 +3176,29 @@ def test_abort_job_sends_the_study(mock_delete):
 
     fl_service.abort_job("endpoint", "job-id", study=PROJECT_STUDY)
 
-    mock_delete.assert_called_once_with("endpoint/abort_job/job-id", params=[("study", PROJECT_STUDY)])
+    mock_delete.assert_called_once_with("endpoint/abort_job/job-id", timeout=30, params=[("study", PROJECT_STUDY)])
 
 
 @patch("flip_api.fl_services.services.fl_service.extract_current_job_data")
-@patch("flip_api.fl_services.services.fl_service.get_fl_backend_job_id_by_model_id")
+@patch("flip_api.fl_services.services.fl_service.get_submitted_job")
 @patch("flip_api.fl_services.services.fl_service.fetch_server_status")
 @patch("flip_api.fl_services.services.fl_service.abort_job")
-@patch("flip_api.fl_services.services.fl_scheduler_service.get_net_by_model_id")
+@patch("flip_api.fl_services.services.fl_scheduler_service.get_net_by_job_id")
 @patch("flip_api.fl_services.services.fl_scheduler_service.remove_job_from_queue")
-@patch("flip_api.fl_services.services.fl_scheduler_service.release_scheduler_for_model")
+@patch("flip_api.fl_services.services.fl_scheduler_service.release_net_for_job")
 def test_abort_model_training_uses_the_models_project_study(
     mock_release,
     mock_remove,
     mock_get_net,
     mock_abort,
     mock_fetch_server_status,
-    mock_get_fl_backend_job_id_by_model_id,
+    mock_get_submitted_job,
     mock_extract_current_job_data,
     model_id,
     fake_session,
 ):
     mock_remove.return_value = [JobStatus.IN_PROGRESS]
-    mock_get_fl_backend_job_id_by_model_id.return_value = "job123"
+    mock_get_submitted_job.return_value = (uuid4(), "job123")
     mock_get_net.return_value = MagicMock(endpoint="http://fl-api-endpoint", name="net1")
     mock_fetch_server_status.return_value = {"status": "running"}
     mock_extract_current_job_data.return_value = IJobMetaData(job_id="job123", status="RUNNING")
@@ -3073,3 +3208,79 @@ def test_abort_model_training_uses_the_models_project_study(
 
     mock_extract_current_job_data.assert_called_once_with("http://fl-api-endpoint", "job123", study=PROJECT_STUDY)
     mock_abort.assert_called_once_with("http://fl-api-endpoint", "job123", study=PROJECT_STUDY)
+
+
+# ---------------------------------------------------------------------
+# disable_retired_clients (FLIP#2550)
+# ---------------------------------------------------------------------
+
+
+def _session_returning(*results):
+    session = MagicMock()
+    session.exec.side_effect = [MagicMock(all=MagicMock(return_value=list(r))) for r in results]
+    return session
+
+
+@patch("flip_api.fl_services.services.fl_service.http_post")
+def test_disable_retired_clients_names_every_retired_slot_to_the_given_net(mock_post):
+    session = _session_returning(["Trust_2", "Trust_5"])
+
+    assert fl_service.disable_retired_clients(session, "http://fl-api-net-1:8000") == []
+
+    assert [c.args[0] for c in mock_post.call_args_list] == [
+        "http://fl-api-net-1:8000/disable_client/Trust_2",
+        "http://fl-api-net-1:8000/disable_client/Trust_5",
+    ]
+
+
+@patch("flip_api.fl_services.services.fl_service.http_post")
+def test_disable_retired_clients_without_a_net_goes_to_every_nvflare_net(mock_post):
+    session = _session_returning(["Trust_2"], ["http://fl-api-net-1:8000", "http://fl-api-net-2:8000"])
+
+    fl_service.disable_retired_clients(session)
+
+    assert [c.args[0] for c in mock_post.call_args_list] == [
+        "http://fl-api-net-1:8000/disable_client/Trust_2",
+        "http://fl-api-net-2:8000/disable_client/Trust_2",
+    ]
+
+
+@patch("flip_api.fl_services.services.fl_service.http_post")
+def test_disable_retired_clients_calls_nothing_when_no_slot_is_retired(mock_post):
+    session = _session_returning([])
+
+    assert fl_service.disable_retired_clients(session) == []
+
+    mock_post.assert_not_called()
+    assert session.exec.call_count == 1
+
+
+@patch("flip_api.fl_services.services.fl_service.http_post")
+def test_disable_retired_clients_never_raises_and_still_tries_the_next_net(mock_post):
+    """A net whose FL API is down is given up on at its first failure; the others are still told."""
+    mock_post.side_effect = [httpx.ConnectError("down"), None, None]
+    session = _session_returning(["Trust_2", "Trust_5"], ["http://fl-api-net-1:8000", "http://fl-api-net-2:8000"])
+
+    assert fl_service.disable_retired_clients(session) == ["http://fl-api-net-1:8000"]
+
+    assert [c.args[0] for c in mock_post.call_args_list] == [
+        "http://fl-api-net-1:8000/disable_client/Trust_2",
+        "http://fl-api-net-2:8000/disable_client/Trust_2",
+        "http://fl-api-net-2:8000/disable_client/Trust_5",
+    ]
+
+
+@patch("flip_api.fl_services.services.fl_service.http_post")
+def test_disable_retired_clients_a_refused_name_does_not_stop_the_next_name(mock_post):
+    """A name the FL API answers with an error status is reported, and the names after it are still sent."""
+    request = httpx.Request("POST", "http://fl-api-net-1:8000/disable_client/Trust_2")
+    refused = httpx.HTTPStatusError("422", request=request, response=httpx.Response(422, request=request))
+    mock_post.side_effect = [refused, None]
+    session = _session_returning(["Trust_2", "Trust_5"])
+
+    assert fl_service.disable_retired_clients(session, "http://fl-api-net-1:8000") == ["http://fl-api-net-1:8000"]
+
+    assert [c.args[0] for c in mock_post.call_args_list] == [
+        "http://fl-api-net-1:8000/disable_client/Trust_2",
+        "http://fl-api-net-1:8000/disable_client/Trust_5",
+    ]

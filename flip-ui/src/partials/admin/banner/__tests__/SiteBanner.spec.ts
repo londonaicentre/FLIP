@@ -18,6 +18,20 @@ import { describe, expect, it, vi } from "vitest";
 import SiteBanner from "@/partials/admin/banner/SiteBanner.vue";
 import { useSiteDetailsStore } from "@/store/siteDetailsStore";
 
+// The store's actions run for real (stubActions: false), so their PUT /site/details is answered here
+// with the payload it was sent, the hub's reply on success. Unmocked, each toggle or save sent a real
+// request to the test page's localhost:3000.
+const mockUpdateSiteDetails = vi.fn((_url: string, payload: unknown) => Promise.resolve(payload));
+
+vi.mock("@/services/site-service", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("@/services/site-service")>();
+
+    return {
+        ...actual,
+        updateSiteDetails: (url: string, payload: unknown) => mockUpdateSiteDetails(url, payload)
+    };
+});
+
 const confirmModalStub = {
     name: "AiConfirmModal",
     props: ["dialog", "submitting", "continueAction"],
@@ -107,8 +121,8 @@ describe("SiteBanner", () => {
     });
 
     it("confirm() skips the dialog and toggles immediately when the banner is already enabled", async () => {
-        // Already-enabled → confirm() calls toggleBanner() inline. The store's
-        // updateBanner action is mocked by createTestingPinia.
+        // Already-enabled → confirm() calls toggleBanner() inline. The store's updateBanner
+        // action runs for real; its request is answered by mockUpdateSiteDetails above.
         const wrapper = mountBanner({ enabled: true });
         const store = useSiteDetailsStore();
         const modal = wrapper.findComponent({ name: "AiConfirmModal" });
@@ -121,6 +135,10 @@ describe("SiteBanner", () => {
         expect(modal.props("dialog")).toBe(false);
         expect(store.updateBanner).toHaveBeenCalledWith(
             expect.objectContaining({ enabled: false })
+        );
+        expect(mockUpdateSiteDetails).toHaveBeenCalledWith(
+            "/site/details",
+            expect.objectContaining({ banner: expect.objectContaining({ enabled: false }) })
         );
     });
 

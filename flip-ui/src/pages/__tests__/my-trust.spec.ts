@@ -879,8 +879,8 @@ describe("My Trust", () => {
         });
 
         it("says so when the setting could not be loaded for any other reason", async () => {
-            // A 403 (an admin without the permission), a 500 and a network blip all used to make the
-            // card vanish silently, which reads as "this Trust has no such setting".
+            // A 403 (an admin without the permission), a 500 or a network blip must not make the
+            // card vanish silently, which would read as "this Trust has no such setting".
             autoUpgradeRef.value = undefined;
             autoUpgradeErrorRef.value = {
                 isAxiosError: true,

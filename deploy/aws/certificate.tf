@@ -76,16 +76,3 @@ output "CertificateArn" {
   description = "ACM Certificate ARN (validated; null when manage_dns is false — FLIP#749)"
   value       = var.manage_dns ? aws_acm_certificate_validation.flip[0].certificate_arn : null
 }
-
-# State migration for the counts added above (FLIP#749): keeps existing legacy
-# states aligned without a manual `terraform state mv`. Safe to remove once
-# every live state file has been migrated.
-moved {
-  from = aws_acm_certificate.flip
-  to   = aws_acm_certificate.flip[0]
-}
-
-moved {
-  from = aws_acm_certificate_validation.flip
-  to   = aws_acm_certificate_validation.flip[0]
-}

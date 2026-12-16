@@ -87,7 +87,7 @@ CHECKPOINTS: dict[str, Checkpoint] = {
     # The brain MRI autoencoder (v3.1) we trained with the autoencoder tutorial, which the latent diffusion
     # tutorial freezes (`make prepare-checkpoint`). Its model card is in the same repository.
     "brain_mri_autoencoder": Checkpoint(
-        "https://huggingface.co/aicentreflip/tutorials-brain-mri-latent-diffusion/resolve/main/autoencoder/v3.1/autoencoder.safetensors",
+        "https://huggingface.co/londonaicentre/tutorials-brain-mri-latent-diffusion/resolve/main/autoencoder/v3.1/autoencoder.safetensors",
         sha256="84a3ece437de82b03aea6a35e0bea27273f925647a84f09cb758ab2402d6cf45",  # pragma: allowlist secret
         stage_as="brain_mri_autoencoder_v3.1-84a3ece4.safetensors",
     ),

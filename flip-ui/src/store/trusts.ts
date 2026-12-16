@@ -26,13 +26,8 @@ export const useTrustStore = defineStore("trust", {
     state: (): TrustState => {
         return { trusts: [] };
     },
-    getters: {
-        getTrusts: function (): ITrustResponse[] {
-            return this.trusts;
-        }
-    },
     actions: {
-        async setTrusts(trusts: ITrustResponse[]) {
+        setTrusts(trusts: ITrustResponse[]) {
             this.trusts = trusts;
         }
     }

@@ -45,8 +45,9 @@ After signing in you land on the Projects page. It lists every project you can a
 ones you were added to. Users with the ``admin`` role see all projects.
 
 You can filter the list, for example by owner or by a keyword in the name or description. Each project carries a type
-chip, **Imaging + OMOP** or **OMOP only**, and the type filter (**All types**, **Imaging + OMOP**, **OMOP only**)
-narrows the list to one kind.
+chip, **Imaging + OMOP** or **OMOP only** (its icons, named by the tooltip); on a wide screen the list view's Type column
+names it in one word instead, **Imaging** or **Tabular**. The type filter (**All types**, **Imaging + OMOP**, **OMOP
+only**) narrows the list to one kind.
 
 .. figure:: ../assets/generated/gifs/flip/filter-project.gif
    :width: 600
@@ -138,18 +139,26 @@ Deleting a project is a soft delete: the platform keeps the record and audits th
 Cohort query
 *************
 
-The cohort query is the SQL that selects your project's patients and data at each Trust. Cohort data is held in a
-`PostgreSQL <https://www.postgresql.org/>`_ database in the OMOP Common Data Model, extended with the :term:`MI-CDM`
-imaging tables. See :ref:`the schema reference <omop-schema>` for the tables you can query and
+The cohort query is the SQL that selects your project's patients and data at each Trust. Cohort data is held in each
+Trust's database in the OMOP Common Data Model, extended with the :term:`MI-CDM` imaging tables. Write every table as
+``omop.<table>`` in PostgreSQL's SQL: each Trust runs your query against its own OMOP tables, wherever it keeps them
+(:ref:`omop-schema-mapping`), so the same query works at every Trust. See :ref:`the schema reference <omop-schema>` for the tables you can query and
 :ref:`omop-sample-queries` for two worked examples.
 
 .. important::
 
-   **Every query must select** ``person_id`` **or** ``accession_id``. Each Trust counts the distinct patients in your
-   cohort from one of these columns before it reports anything. A query whose SELECT list names neither is rejected
-   when you submit it, and the message tells you which column to add. A query that selects ``*`` from tables with
-   neither column cannot be checked in advance: each Trust shows it as **suppressed**, as it does a cohort below
-   its privacy threshold.
+   **Every query must select** ``person_id``. Each Trust counts the distinct patients in your cohort from it before it
+   reports anything, and draws the age and sex charts from it. A query whose SELECT list leaves it out is rejected
+   when you submit it, and the message tells you to add it. A query that selects ``*`` from tables with neither
+   ``person_id`` nor ``accession_id`` cannot be checked in advance: each Trust shows it as **suppressed**, as it
+   does a cohort below its privacy threshold.
+
+   **An imaging query returns one row per study.** It returns one row per ``accession_id``, so a study with several
+   series (an MRI with T2, ADC and DWI) is one row, not one per series. A Trust refuses a query that repeats a study,
+   with a message saying how to fix it, so the cohort size each Trust reports is a count of studies. It checks this
+   only for a cohort large enough to be reported at all. A query without ``accession_id`` may return several rows
+   for a patient, one per visit or measurement; the cohort size is then shown in patients, with the number of
+   records beside it.
 
    **Imaging projects must select** ``accession_id``. This column of ``image_occurrence`` identifies the DICOM study;
    XNAT uses it to retrieve the images from PACS. If an imaging project's query names its columns explicitly and leaves
@@ -163,22 +172,27 @@ imaging tables. See :ref:`the schema reference <omop-schema>` for the tables you
 Create a cohort query
 =====================
 
-The query must return a column each Trust can count patients by:
+The query must return ``person_id``, which each Trust counts patients by, and:
 
-- **Imaging project**: ``accession_id``, which FLIP also uses to fetch each study's images. A query that names its
-  columns and leaves it out is refused when you submit it.
-- **Health-records project** (created with **Includes imaging data** turned off): ``person_id``, with one row per
-  person and your features and labels as columns. Your app receives these rows as they are.
+- **Imaging project**: ``accession_id`` too, which FLIP uses to fetch each study's images, with one row per study.
+  The cohort size is shown in studies. A query that names its columns and leaves ``accession_id`` out is refused
+  when you submit it.
+- **Health-records project** (created with **Includes imaging data** turned off): one row per person, or one per
+  visit or measurement for a longitudinal cohort, with your features and labels as columns. The cohort size is shown
+  in patients, with the records beside it when a patient has more than one. Your app receives these rows as they
+  are; with several rows per patient, split them by ``person_id`` so no patient is on both sides of a split.
 
 1. On the project page, click **Create Cohort Query** in the **Cohort Query** card on the left.
 2. Enter the query in SQL. For an imaging project, for example:
 
    .. code-block:: sql
 
-       SELECT accession_id, concept_name, year_of_birth FROM omop.person p
+       SELECT DISTINCT p.person_id, r.accession_id, c.concept_name, p.year_of_birth FROM omop.person p
        JOIN omop.image_occurrence r ON r.person_id = p.person_id
        JOIN omop.concept c ON p.gender_concept_id = c.concept_id
-       WHERE year_of_birth < 1980
+       WHERE p.year_of_birth < 1980
+
+   ``image_occurrence`` holds one row per series, so ``DISTINCT`` keeps one row per study.
 
    For a health-records project, for example, one row per person born before 1980 with a flag for a recorded type 2
    diabetes diagnosis (SNOMED ``44054006``):
@@ -199,6 +213,28 @@ The query must return a column each Trust can count patients by:
 3. Click **Run on all trusts**. The query is saved and sent to each Trust.
 4. View the results from each Trust as they come back. A Trust that could not run the query at all shows **failed**:
    ask your FLIP administrator to check that Trust, then run the query again.
+5. As soon as one Trust has returned a cohort, **Run on all trusts** becomes **Re-run query** and a **Next: stage
+   project** button appears beside it. Click it to go to :ref:`stage-project`. You do not have to wait for every
+   Trust: one that is still running, or never answers, is simply not offered for staging.
+
+Below the query, the charts describe the cohort: age, sex, ethnicity, conditions by body system, modality, body site,
+study year and studies per patient. Each bar is the count over every Trust, split into one segment per Trust in that
+Trust's colour, with the largest Trust at the bottom. The Trusts are listed above the charts:
+
+- **Point at a Trust**, in the list or at its part of a bar, to pick it out in every chart; the other Trusts fade.
+  The tooltip gives its count, its share of that bar, and its share of its own records in the chart (not for
+  conditions, where one patient can count in several categories).
+- **Click a Trust** in the list to take it out of every chart, and click it again to bring it back.
+- **Double-click a Trust** (or Shift+click it) to show that Trust alone, then click others to add them. Double-click
+  it again, or click **Show all trusts**, to bring every Trust back.
+- The page icon at the top right of a chart shows its numbers as a table.
+
+The first eight Trusts, by number of records, have a colour each; any more share one grey segment.
+
+Each Trust hides any group smaller than its privacy threshold. Small groups are combined into **Other (grouped)**.
+If those come to less than the threshold, the smallest group shown is combined with them too, so the hidden numbers
+cannot be worked out from the totals. A chart with no group large enough to show is named under the charts instead.
+**Not recorded** counts patients or studies with no value for that chart.
 
 .. figure:: ../assets/generated/gifs/flip/cohort-query.gif
    :width: 600
@@ -234,7 +270,8 @@ Stage a project
 Staging asks the Trusts to approve your project. You can stage once the project has a saved cohort query.
 
 1. On the project page, use the switch next to each Trust to include or exclude it. Included Trusts are asked for
-   approval and take part in training.
+   approval and take part in training. Only Trusts that returned a cohort are listed. **Next: stage project** on the
+   cohort query page brings you straight here.
 2. Click **Stage Project**.
 
 .. figure:: ../assets/generated/gifs/flip/stage-project.gif

@@ -56,8 +56,8 @@ class TestTerraformWiring:
 
     def test_an_unset_fl_api_tag_falls_back_to_the_server_tag(self):
         # Every caller that does not pin by digest — a laptop apply, an env file,
-        # a plain sha-tag CI apply — leaves the variable empty and must keep the
-        # pre-FLIP#1283 behaviour exactly.
+        # a plain sha-tag CI apply — leaves the variable empty, and fl-api must then
+        # run the server's tag.
         expr = _local("fl_api_tag")
         assert 'var.fl_api_image_tag != ""' in expr
         assert "var.flip_fl_image_tag" in expr

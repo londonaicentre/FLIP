@@ -15,7 +15,6 @@
 
 FROM flwr/base:${FLWR_VERSION:-1.45.0-py3.13-ubuntu24.04} AS base
 
-ARG LOCAL_DEV=false
 WORKDIR /app
 # No Flower process FLIP ships contacts Flower Labs: flwr's usage telemetry (telemetry.flower.ai) and
 # its version check (api.flower.ai) are both on by default. Set here so the SuperLink, the ServerApp
@@ -25,10 +24,7 @@ ENV FLWR_TELEMETRY_ENABLED=0 \
 # flwr/base on its own: a conflict it ships fails this step, not the `pip check` after flip-utils' install.
 RUN python -m pip check
 
-# Install flip-utils from the IN-REPO source (build context = repo root). This
-# replaces two older mechanisms now that flip-utils lives in this monorepo:
-#   * the install of deps from one hard-coded tutorial pyproject.toml (footgun #37), and
-#   * the `fliputils_dist` external-wheel `development` target (now deprecated).
+# Install flip-utils from the in-repo source (build context = repo root).
 # It is installed into flwr/base's own Python so the `flwr` CLI and the `flip`
 # package coexist. The `full` extra brings the ML deps Flower apps need
 # (torch/MONAI/etc.); flip-utils' readme points at docs/overview.rst and its

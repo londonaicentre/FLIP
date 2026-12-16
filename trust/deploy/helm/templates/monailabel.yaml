@@ -115,14 +115,15 @@ spec:
             - name: MONAI_LABEL_MODELS
               value: {{ .Values.monailabel.models | quote }}
             # Handed to the OHIF viewer, which calls it from the clinician's BROWSER —
-            # XNAT never proxies it. Must resolve outside the cluster, which the chart
-            # cannot derive, so it is required rather than defaulted.
+            # XNAT never proxies it. web-proxy's https address for it, as browsers reach the
+            # node, which the chart cannot derive, so it is required rather than defaulted.
             - name: MONAI_LABEL_PUBLIC_URL
-              value: {{ required "monailabel.publicUrl is required when monailabel.enabled — the URL the clinician's browser uses to reach the MONAI Label service (e.g. http://<node>:<nodePort>)" .Values.monailabel.publicUrl | quote }}
+              value: {{ required "monailabel.publicUrl is required when monailabel.enabled — web-proxy's https address for MONAI Label as the clinician's browser reaches it (e.g. https://<node>:<webProxy.listeners.monailabel.service.nodePort>)" .Values.monailabel.publicUrl | quote }}
             # Explicit, not inherited. MONAI Label defaults this to False and its RBAC
             # dependencies are no-ops while it is, so every /datastore route is open to
             # whoever can reach the port. Enabling it needs an OAuth realm FLIP does not run,
-            # so containment is monailabel.allowedIngressCIDRs on the NetworkPolicy below.
+            # so containment is the ClusterIP Service below: browsers reach it only through
+            # web-proxy, from webProxy.listeners.monailabel.allowedCIDRs.
             - name: MONAI_LABEL_AUTH_ENABLE
               value: {{ .Values.monailabel.authEnable | quote }}
           ports:
@@ -196,9 +197,7 @@ metadata:
     {{- include "flip-trust.labels" . | nindent 4 }}
     app.kubernetes.io/component: monailabel
 spec:
-  # The clinician's browser must reach this directly (see MONAI_LABEL_PUBLIC_URL above),
-  # so NodePort/LoadBalancer is the working default posture; ClusterIP only makes sense
-  # behind an ingress that fronts it.
+  # ClusterIP only (validateWebExposure): browsers reach it through web-proxy, over https.
   type: {{ .Values.monailabel.service.type }}
   selector:
     {{- include "flip-trust.selectorLabels" . | nindent 4 }}
@@ -207,9 +206,6 @@ spec:
     - name: http
       port: {{ .Values.monailabel.port }}
       targetPort: http
-      {{- if and (eq .Values.monailabel.service.type "NodePort") .Values.monailabel.service.nodePort }}
-      nodePort: {{ .Values.monailabel.service.nodePort }}
-      {{- end }}
 ---
 # Pretrained model weights (incl. the SAM checkpoint) — fetched on first start, persisted
 # so a pod restart does not re-download them.
@@ -230,37 +226,4 @@ spec:
   resources:
     requests:
       storage: {{ .Values.monailabel.persistence.size }}
-{{- if and .Values.networkPolicies.enabled .Values.monailabel.service.allowExternalIngress }}
-{{- if not .Values.monailabel.allowedIngressCIDRs }}
-{{- fail "monailabel.allowedIngressCIDRs is empty: list the subnets clinicians browse from (e.g. [\"10.0.0.0/8\"]), or [\"0.0.0.0/0\"] to open the port to every source on purpose. The MONAI Label API is unauthenticated and holds the XNAT service-account credentials." }}
-{{- end }}
----
-# The namespace default-denies ingress; the MONAI Label API must be reachable from the
-# clinician's browser (outside the cluster), so open exactly its port on exactly its pod, to
-# exactly allowedIngressCIDRs. The API is unauthenticated and holds the XNAT service-account
-# credentials, so an empty list fails the render above instead of opening it to every source.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: {{ include "flip-trust.fullname" . }}-monailabel-ingress
-  namespace: {{ include "flip-trust.namespace" . }}
-  labels:
-    {{- include "flip-trust.labels" . | nindent 4 }}
-spec:
-  podSelector:
-    matchLabels:
-      {{- include "flip-trust.selectorLabels" . | nindent 6 }}
-      app.kubernetes.io/component: monailabel
-  ingress:
-    - ports:
-        - port: {{ .Values.monailabel.port }}
-          protocol: TCP
-      from:
-        {{- range .Values.monailabel.allowedIngressCIDRs }}
-        - ipBlock:
-            cidr: {{ . | quote }}
-        {{- end }}
-  policyTypes:
-    - Ingress
-{{- end }}
 {{- end }}

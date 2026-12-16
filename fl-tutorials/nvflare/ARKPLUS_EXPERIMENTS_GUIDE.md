@@ -41,7 +41,7 @@ fl-server images.
 > **⚠️ The finetuning checkpoint is different from the eval checkpoints — it must be _backbone-only_.**
 > The **eval** experiments (1, 3) score the *full* foundation model, so their `pretrained_weights.pt`
 > keeps the original 14-class `omni_heads.*`. **Finetuning (2)** loads only the Swin backbone and trains
-> a **fresh 5-class head** (`NUM_CLASSES_LIST: [5]`, `LOAD_BACKBONE_ONLY: true`), so its
+> a **fresh 5-class head** (`NUM_CLASSES_LIST: [5]`), so its
 > `SERVER_CHECKPOINT` (`pretrained_weights.pt`) must have the `omni_heads.*` **stripped** — otherwise
 > the server persistor's `strict=False` load hits a 14-vs-5 shape mismatch on `omni_heads.0` and the
 > model goes straight to `ERROR` (see Troubleshooting). Produce the backbone-only file with the
@@ -258,18 +258,16 @@ Key flags (all optional, sensible defaults):
 ```
 
 For (3), stage the finetuned checkpoint produced by (2) into the multimodel `app_files/` as
-`arkplus_finetuned_weights.pt` (referenced by `models.arkplus_finetuned.checkpoint` in the
-multimodel `config.json`, alongside the pretrained `arkplus_pretrained_weights.pt`). **Unwrap it
-first:** the finetuning run's downloadable result is `FL_global_model.pt`, a *wrapped*
-`OrderedDict({'model': <state_dict>, 'train_conf': …})`, but the evaluation job loads a **bare**
-state dict — extract the inner `state_dict` and re-save:
+`arkplus_finetuned_weights.safetensors` (referenced by `models.arkplus_finetuned.checkpoint` in the
+multimodel `config.json`, alongside the pretrained `arkplus_pretrained_weights.pt`). The finetuning
+run's downloadable result is `FL_global_model.pt`; point `FINETUNED_CHECKPOINT` at it and `make
+prepare-checkpoint` converts it, or convert it yourself:
 
 ```python
-import torch
-# weights_only=True: FL_global_model.pt is only tensors + a plain config dict, so load it safely
-# (avoids unpickling arbitrary objects).
-ck = torch.load("FL_global_model.pt", map_location="cpu", weights_only=True)   # from the finetune results zip
-torch.save(ck["model"], "arkplus_finetuned_weights.pt")                        # 333-tensor bare state_dict; omni_heads.0 = (5, 1376)
+from flip.export.checkpoint import load_checkpoint, save_safetensors
+
+# load_checkpoint reads the .pt weights-only; save_safetensors keeps its train_conf in the file's metadata.
+save_safetensors(load_checkpoint("FL_global_model.pt"), "arkplus_finetuned_weights.safetensors")
 ```
 
 The keys must match the eval model (`arkplus_singlehead`, `NUM_CLASSES_LIST: [5]`); a wrapped dict or
@@ -333,7 +331,7 @@ time (see the permission-denied troubleshooting row above, which was the one rea
 ## Results — finetuning (validated on staging, 2026-07-04)
 
 Frozen-backbone finetune of the pretrained Ark+ checkpoint onto a fresh 5-class DeCaf head
-(`AGGREGATE_ONLY_REGEX: "omni_heads"`, `LOAD_BACKBONE_ONLY: true`), on the **finetuning** (train)
+(`AGGREGATE_ONLY_REGEX: "omni_heads"`), on the **finetuning** (train)
 cohort. This validation run used a reduced `GLOBAL_ROUNDS: 5` (× `LOCAL_ROUNDS: 2`) — see the
 capacity note above for the full-scale default (50 global rounds) and why it takes several hours.
 

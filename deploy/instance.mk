@@ -14,8 +14,7 @@
 # is already resolved when the prefix is derived.
 #
 # FLIP_INSTANCE names a hub instance so a second dev stack can run alongside the default
-# one. Unset (the norm) every derived name is byte-identical to what it was before this
-# knob existed, so existing deployments are untouched.
+# one. Unset (the norm), nothing is prefixed.
 #
 # The compose files derive the same prefix themselves, from ${FLIP_INSTANCE} rather than
 # from INSTANCE_PREFIX: they are also invoked directly, without make (`docker compose -f

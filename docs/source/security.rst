@@ -244,23 +244,31 @@ execute:
   statistics before any trust has approved the project, and their number is not limited.
   A trust can restrict ``cohort.statistics`` per project in its governance document
   (:ref:`trust-governance-document`). Above the threshold, the trust releases the
-  record count and the age, sex and modality breakdowns, which group small categories.
-  It computes those breakdowns with its own fixed queries, and releases no figure, and
+  record count and fixed breakdowns: age, sex, ethnicity and condition category (rolled
+  up to SNOMED body systems) per patient, and modality, body site, study year and studies
+  per patient for imaging. Each groups or drops categories below the threshold. A breakdown
+  whose categories add up to a total shown elsewhere (all but condition category) also
+  groups its smallest shown category with them when they come to less than the threshold,
+  so no hidden count can be worked out by subtraction. Ethnicity
+  is special category data under UK GDPR, so a trust's governance should cover releasing
+  it. It computes those breakdowns with its own fixed queries, and releases no figure, and
   no name, taken from a column of the researcher's result. The threshold is the trust's
   own disclosure floor (default 10), set by each trust in its deployment kit. Trusts
   need not agree on a shared value, and the hub cannot lower it.
 - **Row-level data only for the approved cohort.** Row-level data is released only for the
   **cohort frozen at project approval**. Each trust records the approved query and the
-  patient and study identifiers it returned (no clinical values). From then on it serves
-  only that query, restricted to those identifiers, ignoring any SQL supplied at request
-  time. No patient or imaging study outside the approved cohort can therefore reach
+  patient and study identifiers it returned, and saves the rows for a limited time. From
+  then on it serves only that query, restricted to those identifiers, ignoring any SQL
+  supplied at request time. No patient or imaging study outside the approved cohort can therefore reach
   training, and training code cannot run queries of its own.
 
-  The freeze is of patients, not records. An approved patient's records are read live, so
-  one added after approval (a new measurement, visit or condition) is served. The
-  national data opt-out is per patient, so it acts on that membership. A patient removed
-  from the trust's database, for instance after an opt-out, drops out on the next fetch,
-  and a cohort that falls below the disclosure threshold stops being served.
+  The saved rows serve every round of training until they are 10 days old (a setting of
+  the trust). They are then deleted, and the next training run reads the trust's database
+  again. A patient removed from it, for instance after an opt-out, drops out at that
+  point, and a cohort that falls below the disclosure threshold stops being served. The
+  freeze is of patients, not records, so a record added for an approved patient (a new
+  measurement, visit or condition) is served from then on. The rows stay on the trust's
+  node, readable only by the service that serves them.
 
 This is achieved **without restricting researchers to a fixed menu of queries**:
 arbitrary analytical SQL remains available. The constraint is on the shape and privilege

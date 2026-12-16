@@ -15,53 +15,6 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class CohortResultsAge(BaseModel):
-    """Model for age statistics in cohort results."""
-
-    mean: float
-
-
-class CohortResultsGender(BaseModel):
-    """Model for gender statistics in cohort results."""
-
-    male: int
-    female: int
-    MissingData: int
-
-
-class CohortResultsClientVisit(BaseModel):
-    """Model for client visit statistics in cohort results."""
-
-    Inpatient: int
-    Emergency: int
-    MissingData: int
-
-
-class ResultsStats(BaseModel):
-    """Model for results statistics in cohort results."""
-
-    TotalCount: int
-    Age: CohortResultsAge
-    Gender: CohortResultsGender
-    ClientVisit: CohortResultsClientVisit
-
-
-class ReceivedCohortResults(BaseModel):
-    """Model for received cohort results."""
-
-    project_id: str
-    query_id: str
-    trust_id: str
-    QueryName: str
-    Result: ResultsStats
-
-
-class CohortResultDataResponse(BaseModel):
-    """Response model for cohort result data."""
-
-    data: str
-
-
 class Results(BaseModel):
     """Model for individual results in OMOP trust results."""
 
@@ -92,6 +45,8 @@ class OmopCohortResultsResponse(BaseModel):
     """Response model for OMOP cohort results."""
 
     record_count: int = Field(..., alias="recordCount")
+    # See AggregatedCohortStats.subject_count.
+    subject_count: int | None = Field(default=None, alias="subjectCount")
     trusts_results: list[OMOPResult] = Field(..., alias="trustsResults")
     # Per-trust signals so the UI can distinguish "responded with 0", "errored"
     # and "still running" — see AggregatedCohortStats for the threat model.
@@ -107,12 +62,6 @@ class OmopCohortResultsResponse(BaseModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-
-
-class OMOPDbResult(BaseModel):
-    """Model for OMOP database results."""
-
-    stats: str
 
 
 class SubmitCohortQueryBody(BaseModel):

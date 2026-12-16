@@ -131,12 +131,6 @@ resource "aws_iam_role_policy" "ecs_task_execution_ecr_pull_through" {
   policy = data.aws_iam_policy_document.ecs_task_execution_ecr_pull_through.json
 }
 
-# FLIP#1479: unconditional now that LZA is the only network; the address loses its index.
-moved {
-  from = aws_iam_role_policy.ecs_task_execution_ecr_pull_through[0]
-  to   = aws_iam_role_policy.ecs_task_execution_ecr_pull_through
-}
-
 ############################
 # flip-api task role
 ############################
@@ -177,16 +171,16 @@ data "aws_iam_policy_document" "ecs_flip_api_task" {
     resources = ["*"]
   }
 
-  # Mint IAM auth tokens to connect through RDS Proxy (FLIP#556). Scoped to the
-  # one proxy + the single DB user flip-api connects as — the proxy itself uses
-  # the master secret to reach RDS, so no static DB password lives in the app.
+  # Mint IAM auth tokens to connect to the RDS instance as flip-api's own database
+  # role and no other (db_app_role.tf, FLIP#2456).
   statement {
-    sid     = "RdsProxyIamConnect"
+    sid     = "RdsIamConnect"
     actions = ["rds-db:connect"]
     resources = [
-      "arn:aws:rds-db:${var.AWS_REGION}:${data.aws_caller_identity.current.account_id}:dbuser:${local.rds_proxy_resource_id}/${var.POSTGRES_USER}",
+      "arn:aws:rds-db:${var.AWS_REGION}:${data.aws_caller_identity.current.account_id}:dbuser:${module.flip_db.db_instance_resource_id}/${local.db_app_user}",
     ]
   }
+
 
   statement {
     sid = "CognitoUserPool"
@@ -336,6 +330,11 @@ resource "aws_iam_role_policy" "ecs_flip_api_task" {
   name   = "flip-api-task-policy"
   role   = aws_iam_role.ecs_flip_api_task.id
   policy = data.aws_iam_policy_document.ecs_flip_api_task.json
+
+  # The running tasks still connect through the proxy as the master user, and this
+  # policy is where that grant goes. Changing it only after the role task has passed
+  # keeps them connected while it runs, and if it fails.
+  depends_on = [null_resource.db_app_role]
 }
 
 ############################

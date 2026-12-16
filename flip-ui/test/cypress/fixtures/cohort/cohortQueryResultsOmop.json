@@ -1,5 +1,9 @@
 {
     "recordCount": 15465,
+    "trustRecordCounts": {
+        "KCHID": 3900,
+        "UCLHID": 1063
+    },
     "trustsResults": [
         {
             "name": "age",

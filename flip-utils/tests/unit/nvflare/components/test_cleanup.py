@@ -169,16 +169,15 @@ def test_an_error_at_the_end_of_the_run_is_logged_not_raised(constants, tmp_path
     cleanup.log_error.assert_called_once()
 
 
-@pytest.mark.parametrize("task", [FlipTasks.POST_VALIDATION, FlipTasks.POST_TASK])
 def test_the_last_task_deletes_the_job_directory_and_leaves_images_to_the_end_of_the_run(
-    constants, tmp_path, monkeypatch, task
+    constants, tmp_path, monkeypatch
 ):
     job_dir = tmp_path / "workspace" / "test_job"
     job_dir.mkdir(parents=True)
     monkeypatch.chdir(tmp_path / "workspace")
     study = _study(tmp_path, PROJECT)
 
-    assert _run(task).get_return_code() == ReturnCode.OK
+    assert _run(FlipTasks.POST_VALIDATION).get_return_code() == ReturnCode.OK
 
     assert not job_dir.exists()
     assert study.exists()
