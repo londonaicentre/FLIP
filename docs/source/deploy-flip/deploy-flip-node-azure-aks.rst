@@ -174,7 +174,7 @@ alone (``terraform output -raw outbound_ip``):
    az postgres flexible-server create --subscription "$SUB" -g <resource group> -n <server name> -l <location> \
      --version 17 --tier Burstable --sku-name Standard_B1ms --storage-size 32 \
      --admin-user omopadmin --admin-password '<password>' --public-access <outbound IP>
-   az postgres flexible-server db create --subscription "$SUB" -g <resource group> -s <server name> -d trustomopdb
+   az postgres flexible-server db create --subscription "$SUB" -g <resource group> -s <server name> -n trustomopdb
 
 With ``OMOP_EXTERNAL_HOST=<server name>.postgres.database.azure.com`` in the kit file, from the repo root:
 
