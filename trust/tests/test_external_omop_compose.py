@@ -16,14 +16,12 @@ with the overlay, which starts no omop-db and points data-access-api at it over 
 """
 
 import json
-import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
-import yaml
 
 TRUST = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TRUST.parent / "tests"))
@@ -128,12 +126,3 @@ def test_preparing_puts_no_password_on_a_command_line():
     assert "PGSSLROOTCERT=/work/ca-bundle.pem" in recipe
     assert "reader-secret" not in recipe
     assert "-v /" not in recipe, "a bind mount names this machine's folders, which a remote docker context has not"
-
-
-def test_the_seed_image_is_the_one_the_chart_runs():
-    """One image runs seed_trust.sh everywhere; a pin bumped in one place alone fails here."""
-    image = yaml.safe_load((TRUST / "deploy" / "helm" / "values.yaml").read_text())["trustData"]["seed"]["image"]
-    pinned = re.search(r"^SEED_IMAGE = (\S+)$", (TRUST / "Makefile").read_text(), re.M)
-    assert pinned
-    assert pinned.group(1).split("@")[1] == image["digest"]
-    assert pinned.group(1).startswith(image["repository"])

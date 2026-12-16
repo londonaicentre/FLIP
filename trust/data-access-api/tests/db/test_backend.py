@@ -650,7 +650,7 @@ def test_every_ai_function_sqlglot_types_is_refused_on_snowflake():
 # ── An OMOP in a PostgreSQL the node does not run (FLIP#2604) ────────────────────────
 
 
-def _connect_args(monkeypatch, **env) -> dict:
+def _connect_args(monkeypatch, **env):
     for name, value in env.items():
         monkeypatch.setenv(name, value)
     with (

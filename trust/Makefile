@@ -1302,10 +1302,10 @@ omop-db-roles: wait-omop-db
 #   make -C trust prepare-omop KIT=<CODE> HUB=<env> OMOP_ADMIN_ENV_FILE=/root/omop-admin.env
 OMOP_SSLMODE = $(or $(strip $(subst ",,$(subst ',,$(OMOP_EXTERNAL_SSLMODE)))),verify-full)
 OMOP_DB_IMAGE = ghcr.io/londonaicentre/omop-db:$(or $(OMOP_DB_TAG),$(DOCKER_TAG))
-# uv's image, the one the Helm chart and the EC2 play run seed_trust.sh in (tests/test_external_omop_compose.py).
-SEED_IMAGE = ghcr.io/londonaicentre/mirror/astral-sh/uv:python3.13-bookworm-slim@sha256:531f855bda2c73cd6ef67d56b733b357cea384185b3022bd09f05e002cd144ca
+# uv's image, the one the Helm chart and the EC2 play run seed_trust.sh in; scripts/tests/test_mirror_images.py pins it.
+SEED_IMAGE := ghcr.io/londonaicentre/mirror/astral-sh/uv:python3.13-bookworm-slim@sha256:531f855bda2c73cd6ef67d56b733b357cea384185b3022bd09f05e002cd144ca
 OMOP_PREPARE_VOLUME = $(TRUST_PROJECT)-omop-prepare
-OMOP_PREPARE_RUN = docker run --rm -v $(OMOP_PREPARE_VOLUME):/work -e WORK_DIR=/work --env-file "$(OMOP_ADMIN_ENV_FILE)" \
+OMOP_PREPARE_OPTIONS = --rm -v $(OMOP_PREPARE_VOLUME):/work -e WORK_DIR=/work --env-file "$(OMOP_ADMIN_ENV_FILE)" \
 	-e OMOP_DB_HOST=$(EXTERNAL_OMOP) -e OMOP_DB_PORT=$(or $(OMOP_EXTERNAL_PORT),5432) -e OMOP_POSTGRES_DB=$(OMOP_POSTGRES_DB) \
 	-e PGSSLMODE=$(OMOP_SSLMODE)
 prepare-omop: export DATA_ACCESS_POSTGRES_PASSWORD := $(DATA_ACCESS_POSTGRES_PASSWORD)
@@ -1315,13 +1315,13 @@ prepare-omop:
 	@[ -n "$(EXTERNAL_OMOP)" ] || { echo "❌ $(KIT_FILE_LABEL) sets no OMOP_EXTERNAL_HOST: this trust runs its own omop-db, which prepares itself."; exit 1; }
 	@[ -f "$(OMOP_ADMIN_ENV_FILE)" ] || { echo "❌ OMOP_ADMIN_ENV_FILE=<file with OMOP_POSTGRES_USER= and OMOP_POSTGRES_PASSWORD= of the database's admin> is required."; exit 1; }
 	@trap 'docker volume rm -f $(OMOP_PREPARE_VOLUME) >/dev/null' EXIT; set -e; \
-	$(OMOP_PREPARE_RUN) -e DATA_ACCESS_POSTGRES_PASSWORD $(OMOP_DB_IMAGE) /flip/omop/prepare_database.sh; \
+	docker run $(OMOP_PREPARE_OPTIONS) -e DATA_ACCESS_POSTGRES_PASSWORD $(OMOP_DB_IMAGE) /flip/omop/prepare_database.sh; \
 	if [ "$(TRUST_DATA_SEED_EFFECTIVE)" = false ]; then \
 	  echo "⏭️  Sample data is off for $(KIT) (TRUST_DATA_SEED=false): no rows loaded."; exit 0; \
 	fi; \
 	COPYFILE_DISABLE=1 tar -cf - seed_trust.sh .data_manifest.json omop-db/pyproject.toml omop-db/README.md omop-db/src \
 	  | docker run --rm -i -v $(OMOP_PREPARE_VOLUME):/work $(OMOP_DB_IMAGE) tar -xf - --no-same-owner -C /work; \
-	$(OMOP_PREPARE_RUN) $(if $(filter verify-%,$(OMOP_SSLMODE)),-e PGSSLROOTCERT=/work/ca-bundle.pem) -e TOOLS_SPEC="omop-db-tools @ /work/omop-db" -e SEEDER=none \
+	docker run $(OMOP_PREPARE_OPTIONS) $(if $(filter verify-%,$(OMOP_SSLMODE)),-e PGSSLROOTCERT=/work/ca-bundle.pem) -e TOOLS_SPEC="omop-db-tools @ /work/omop-db" -e SEEDER=none \
 	  -e TRUST_DATA_MANIFEST=/work/.data_manifest.json -e TRUST_DATA_VERSION=$(shell tr -d ' \n\r\t' < .data_version) \
 	  -e PROJECTS="$(PROJECTS)" -e SOURCE_TRUST=$(SOURCE_TRUST) -e NUM_TRUSTS=$(NUM_TRUSTS) -e RESEED=$(or $(RESEED),false) \
 	  $(SEED_IMAGE) bash /work/seed_trust.sh
