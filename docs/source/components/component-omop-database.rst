@@ -813,6 +813,15 @@ Trust whose kit sets ``TRUST_DATA_SEED=false``:
    variables, then restart its data-access-api. The recipe is in the
    :gh:`chart README <trust/deploy/helm/README.md>`, "OMOP core vocabulary".
 
+``KIT=`` is refused on a Trust whose OMOP is a database of its own (:ref:`omop-managed-postgres`). For a test Trust,
+run the loader from a machine that reaches the database, with the login that set it up:
+
+.. code-block:: shell
+
+   PGSSLMODE=require make -C trust/omop-db load-synthea-ehr TRUST_INDEX=<i> NUM_TRUSTS=<n> \
+     OMOP_DB_HOST=<host> OMOP_DB_PORT=5432 OMOP_POSTGRES_USER=<admin> \
+     OMOP_POSTGRES_PASSWORD='<password>' OMOP_POSTGRES_DB=<database>
+
 The ADNI cohort for the causal-discovery tutorial
 =================================================
 
