@@ -683,6 +683,8 @@ node port with the ranges they browse from, and name the address they type, so t
 
 Unless ``webProxy.tls.existingSecret`` names the site's certificate, the proxy makes one under a CA of its own, to
 install on the clinicians' machines. The chart README, "Opening the trust web UIs", has the command that prints it.
+When the site renews its own certificate, update that Secret: the proxy serves the new one within a few minutes,
+without a restart.
 
 The trust's own firewall must also let those ranges reach the node on that port: request the rule with the
 others in :ref:`deploy-trust-node-internal-rules`.

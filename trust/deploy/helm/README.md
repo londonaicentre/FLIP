@@ -1072,7 +1072,9 @@ kubectl -n <ns> exec "$pod" -- cat /etc/nginx/tls/ca.crt > flip-trust-web-ca.crt
 
 The PVC is kept on `helm rollback` and `helm uninstall` (`helm.sh/resource-policy: keep`), so the CA clinicians
 installed survives both. A site with its own certificate puts it in a `kubernetes.io/tls` Secret and sets
-`webProxy.tls.existingSecret` to its name.
+`webProxy.tls.existingSecret` to its name. To renew it, update the Secret: the proxy serves the new certificate
+within a few minutes (the kubelet's Secret sync, then the proxy's own check), without a restart. A pair nginx
+refuses, such as a key that does not match, is an `ERROR` in the pod's log, and the old certificate stays served.
 
 **For an operator's check**, nothing needs exposing. On the host that has the kubeconfig:
 
