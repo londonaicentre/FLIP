@@ -73,10 +73,10 @@ why = "Docker Engine and its updates, where FLIP's provisioning installs it"
 [[endpoint]]
 name = "azure-vm-first-boot"
 platform = "azure-vm"
-hosts = ["github.com", "astral.sh", "releases.astral.sh"]
+hosts = ["github.com", "astral.sh", "releases.astral.sh", "galaxy.ansible.com", "codeload.github.com"]
 port = 443
 when = "provisioning"
-why = "First boot clones FLIP at a pinned commit and installs uv"
+why = "First boot clones FLIP at a pinned commit, installs uv and downloads the Ansible role that installs Docker"
 
 [[endpoint]]
 name = "kubernetes-seed-job"

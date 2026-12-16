@@ -703,8 +703,8 @@ licensed, so each environment loads the bundle it is licensed to use into its ow
 first, in one of two ways:
 
 - **AI Centre developers**: ``AWS_PROFILE=dev make -C trust/omop-db fetch-vocab-core``, with the ``dev`` profile
-  set up as in Step 3 of :doc:`/deploy-flip/deploy-local-dev`. It reads the AI Centre staging bucket by default
-  (``VOCAB_S3_BUCKET`` names another). ``load-omop-vocab`` runs this for you; it skips the download if the
+  set up as in :gh:`Setting up AWS access <docs/developer/dev-environment.md>`. It reads the AI Centre staging bucket by
+  default (``VOCAB_S3_BUCKET`` names another). ``load-omop-vocab`` runs this for you; it skips the download if the
   directory exists, and fails without AWS access if it does not.
 - **Every other site**: build an equivalent export from `OHDSI Athena <https://athena.ohdsi.org/>`_ under your
   own licences and unpack it into that directory, as :ref:`onprem-core-vocabulary` describes.

@@ -270,7 +270,7 @@ part of the published image, and not fetchable in CI. You do not need it to buil
    downloads `s3://flip-lza-stag-aicentre/vocab/vocab_aicentre_core_20240916.zip`
    and unpacks it into `data/`. The `dev` profile is the `FLIPDeveloperAccess`
    role, which can read that prefix and nothing else; set it up as in
-   [Step 3 of the local deployment guide](../../docs/source/deploy-flip/deploy-local-dev.rst).
+   [Setting up AWS access](../../docs/developer/dev-environment.md#setting-up-aws-access).
    `VOCAB_S3_BUCKET=<bucket>` names another bucket. Each deploy environment reads
    from its **own** bucket (`AICENTRE_BUCKET_NAME`; no cross-account access) —
    when staging the zip in an env bucket, upload it with `--sse AES256`: the
