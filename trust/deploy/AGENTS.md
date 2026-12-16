@@ -75,7 +75,7 @@ Runbook: `docs/source/sys-admin/admin-upgrading-sites.rst`.
 
 ## After changing trust node Terraform
 
-Trust node Terraform (`trust/deploy/terraform/{aws/ec2,aws/eks,azure,snowflake,snowflake-identity,snowflake-platform}/**/*.tf`): That tree's `architecture/` script (`trust_ec2.py` / `trust_eks.py` / `trust_azure.py`; the three Snowflake roots share `snowflake/architecture/trust_snowflake.py`): its `tests/test_architecture_diagram.py` fails when a drawn resource disappears or a load-bearing one is added undrawn. The docs build renders the figures on `deploy-flip-node-aws-ec2.rst` / `deploy-flip-node-aws-eks.rst` / `deploy-flip-node-azure.rst` + `deploy-flip-node-azure-aks.rst`; it does not render the Snowflake one
+Trust node Terraform (`trust/deploy/terraform/{aws/ec2,aws/eks,azure,snowflake,snowflake-identity,snowflake-platform}/**/*.tf`): That tree's `architecture/` script (`trust_ec2.py` / `trust_eks.py` / `trust_azure.py`; the three Snowflake roots share `snowflake/architecture/trust_snowflake.py`): its `tests/test_architecture_diagram.py` fails when a drawn resource disappears or a load-bearing one is added undrawn. The docs build renders the figures on `deploy-flip-node-aws-ec2.rst` / `deploy-flip-node-aws-eks.rst` / `deploy-flip-node-azure.rst` + `deploy-flip-node-azure-aks.rst` / `deploy-flip-node-snowflake.rst`
 
 ## A trust node pulls from one registry (#1721)
 

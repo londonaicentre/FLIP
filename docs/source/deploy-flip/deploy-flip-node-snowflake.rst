@@ -38,13 +38,45 @@ Azure VM (:doc:`/deploy-flip/deploy-flip-node-azure`).
    :local:
    :depth: 2
 
+************
+Architecture
+************
+
+The diagrams are drawn from the three Terraform roots, so they match what those create. Dashed items are optional:
+the way out to a hub, the account policies and the GPU pool.
+
+.. figure:: ../assets/generated/trust-node-snowflake-workload.png
+   :align: center
+   :alt: In the Snowflake account, the service pool runs one service per container, with no public endpoint:
+         trust-api, data-access-api, imaging-api, the FL client, XNAT (xnat-web and its database) and Orthanc. The
+         job pool runs the DICOM to NIfTI conversion and the one-shot jobs on demand. The trust database holds the
+         OMOP tables, the two conversion procedures and seven stages: converter output, XNAT's archive, seed
+         data, frozen cohorts, governance, images and the FL kit. data-access-api reads OMOP with a read-only role.
+         The FL client's services belong to a role of their own, with no OMOP access and no warehouse; a second role
+         owns the other services. trust-api and the FL client leave the account only through the optional external
+         access integration, to the Central Hub.
+
+   What runs on the node, the stage each service mounts, and the only way out of the account.
+
+.. figure:: ../assets/generated/trust-node-snowflake-account.png
+   :align: center
+   :alt: The three tiers in one Snowflake account, each with its own Terraform state. A person applies the identity
+         tier as USERADMIN (seven trust roles and the deploy user) and the platform tier as ACCOUNTADMIN or SYSADMIN
+         (the warehouse and its resource monitor, the account grant and policies, the optional hub egress
+         integration, and the FLIP_PLATFORM database with the event table, its views and the prune task). The deploy
+         user applies the workload tier: the trust database with the image repository, stages, conversion
+         procedures and nightly suspend task, and the service, job and optional GPU pools. The operator pulls images
+         from GHCR and seed data from Hugging Face and pushes both into the account.
+
+   Who applies each root, and what each one creates (see `The three roots`_).
+
 *************
 What you need
 *************
 
 - **A Snowflake account, Enterprise edition or above** (SPCS is not in Standard). The account's
   region is the node's region: clinical data never leaves it.
-- **``snow`` (the Snowflake CLI) and OpenTofu** on the machine that deploys. Terraform also works, if you keep its state
+- ``snow`` **(the Snowflake CLI) and OpenTofu** on the machine that deploys. Terraform also works, if you keep its state
   in a remote backend of your own (see `Infrastructure`_). ``snow`` is the
   only thing that talks to SPCS; Terraform only manages account and database objects.
 - **Docker**, to copy the images into the account's image repository.
@@ -348,18 +380,18 @@ failure mode: suspend it when a test is over, and bring it back with ``make up``
 Troubleshooting
 ***************
 
-**``up`` fails: the integration does not exist.** The specs attach
+``up`` **fails: the integration does not exist.** The specs attach
 ``FLIP_<CODE>_HUB_EAI`` but the platform root was applied with ``enable_hub_egress = false``.
 Either apply it with egress (and the two host settings), or set ``HUB_EGRESS=false`` in the kit and
 deploy a hubless trust.
 
-**``render`` refuses the kit: it asks for an FL site privacy filter.** ``FL_SITE_PRIVACY_*`` in the
+``render`` **refuses the kit: it asks for an FL site privacy filter.** ``FL_SITE_PRIVACY_*`` in the
 kit, or an ``[fl_privacy]`` section in its governance document, is not applied on Snowflake yet:
 nothing there renders the FL client's ``privacy.json``. Rather than start the client without the
 filter the kit asks for, ``render`` (and so ``up``) stops and names the setting. Remove it to deploy
 with no site filter, or run the trust on Compose or Kubernetes.
 
-**``up`` fails: role ``FLIP_<CODE>_FL`` does not exist.** The identity root was applied from an
+``up`` **fails: role** ``FLIP_<CODE>_FL`` **does not exist.** The identity root was applied from an
 older commit. Re-apply the identity, platform and workload roots, then ``make sync-kit`` (it grants
 that role its one secret) and ``make up``.
 
@@ -380,7 +412,7 @@ DICOM receiver and the PACS, and a retrieval cannot complete without it.
 server does not admit the node's address. Send the hub's operators the Snowflake egress ranges of
 the account's region.
 
-**``GRANT`` or ``REVOKE`` in Snowsight appears to do nothing.** Run the statement on its own:
+``GRANT`` **or** ``REVOKE`` **in Snowsight appears to do nothing.** Run the statement on its own:
 "Run all" executes only the first statement in a worksheet. A ``USE ROLE`` at the top of the
 worksheet is a common way to lose the statement that mattered.
 

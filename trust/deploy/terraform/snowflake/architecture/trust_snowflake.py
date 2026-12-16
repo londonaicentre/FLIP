@@ -19,13 +19,14 @@ with the ``diagrams`` library and rendered through graphviz, and ``TERRAFORM_ADD
 the Terraform addresses it stands for, written ``<root>/<address>`` over the three roots (``snowflake-identity``,
 ``snowflake-platform`` and ``snowflake``). ``tests/test_architecture_diagram.py`` checks that map against the
 ``.tf`` files in both directions, so a resource cannot be removed, renamed or added without the diagrams changing
-with it.
+with it. The Sphinx build (``docs/source/conf.py``) renders the pictures for the Snowflake node page.
 
 Two pictures. The account picture shows who applies what: the identity tier (a person, USERADMIN), the platform tier
-(a person, SYSADMIN) and the workload tier (the deploy user). The workload picture shows what runs: one SPCS service
-per container, the stage each one mounts and the role each service is created as. Dashed nodes exist only in some
-configurations: the hub egress integration (``enable_hub_egress``, impossible on a trial account) and the GPU pool
-(``enable_gpu_pool``).
+(a person, ACCOUNTADMIN by default) and the workload tier (the deploy user). The workload picture shows what runs: one
+SPCS service per container, the stage each one mounts and the role each service is created as. Dashed nodes exist only
+in some configurations: the account policies (password and session with ``account_admin``, network with
+``admin_allowed_cidrs``), the hub egress integration (``enable_hub_egress``, impossible on a trial account) and the GPU
+pool (``enable_gpu_pool``).
 
 Graphviz is not installed on the dev hosts; without ``dot`` this module refuses to render. Run it in docker::
 
@@ -81,7 +82,7 @@ TERRAFORM_ADDRESSES: dict[str, tuple[str, ...]] = {
         f"{_I}/snowflake_grant_account_role.deploy_to_sysadmin",
     ),
     "Deploy user": (f"{_I}/snowflake_service_user.deploy", f"{_I}/snowflake_grant_account_role.deploy_to_user"),
-    # ---- platform tier (snowflake-platform, SYSADMIN) -------------------------------------------------
+    # ---- platform tier (snowflake-platform, ACCOUNTADMIN) -------------------------------------------------
     "Account grant": (f"{_P}/snowflake_grant_privileges_to_account_role.deploy_account",),
     "Account policies": (
         f"{_P}/snowflake_network_policy.admin",
@@ -96,6 +97,7 @@ TERRAFORM_ADDRESSES: dict[str, tuple[str, ...]] = {
         f"{_P}/snowflake_external_access_integration.hub",
         f"{_P}/snowflake_grant_privileges_to_account_role.deploy_eai",
         f"{_P}/snowflake_grant_privileges_to_account_role.svc_eai",
+        f"{_P}/snowflake_grant_privileges_to_account_role.fl_eai",
     ),
     "Warehouse": (
         f"{_P}/snowflake_warehouse.trust",
@@ -255,7 +257,7 @@ class _Drawn:
 
 def _draw_account(drawn: _Drawn) -> None:
     """Who applies what: the identity and platform tiers (a person), the workload tier, and what each one owns."""
-    admin = drawn.node("Account admin", Users, caption="Administrator\n(person, USERADMIN\nand SYSADMIN)")
+    admin = drawn.node("Account admin", Users, caption="Administrator\n(a person, with MFA)")
     operator = drawn.node("Operator", Users, caption="Operator\n(tofu, snow, docker)")
     ghcr = drawn.node("GHCR", Github, caption="GHCR\n(trust images)")
     hf = drawn.node("Hugging Face", Internet, caption="Hugging Face\n(seed data)")
@@ -269,16 +271,16 @@ def _draw_account(drawn: _Drawn) -> None:
                 caption="Seven trust roles\n(DEPLOY, SVC, FL,\nOMOP_READER, ...)",
             )
             deploy_user = drawn.node("Deploy user", Users, caption="Deploy user\n(SERVICE, key pair)")
-        with _cluster("Platform tier — snowflake-platform, own state, applied by a person as SYSADMIN"):
+        with _cluster("Platform tier — snowflake-platform, own state, applied by a person as ACCOUNTADMIN"):
             grant = drawn.node(
                 "Account grant",
                 Document,
-                caption="Account grant\n(create database and\ncompute pool, deploy\nrole only)",
+                caption="Account grant\n(create database,\ncompute pool, tasks:\ndeploy role only)",
             )
             drawn.node(
                 "Account policies",
                 Document,
-                caption="Account policies\nnetwork · password\nsession (off by default)",
+                caption="Account policies\npassword · session\nnetwork (off by default)",
                 style="dashed",
             )
             warehouse = drawn.node("Warehouse", Snowflake, caption="Warehouse\nFLIP_<CODE>_WH")
@@ -335,9 +337,9 @@ def _draw_account(drawn: _Drawn) -> None:
 def _draw_workload(drawn: _Drawn) -> None:
     """What runs: one SPCS service per container, the stage each mounts, and the role that owns each."""
     hub = drawn.node("Central Hub", Server, caption="Central Hub\n(any FLIP hub)")
-    egress = drawn.node("Hub egress", Internet, caption="External access\nintegration\n(optional)", style="dashed")
 
     with _cluster("Snowflake account"):
+        egress = drawn.node("Hub egress", Internet, caption="External access\nintegration\n(optional)", style="dashed")
         role = drawn.node(
             "Service role",
             Vault,
@@ -349,7 +351,7 @@ def _draw_workload(drawn: _Drawn) -> None:
             trust_api = drawn.node("trust-api", Docker)
             data_access = drawn.node("data-access-api", Docker)
             imaging_api = drawn.node("imaging-api", Docker)
-            fl_client = drawn.node("fl-client-net-1", Docker, caption="fl-client-net-1\n(NVFLARE or Flower)")
+            fl_client = drawn.node("fl-client-net-1", Docker, caption="fl-client-net-1\n(Flower)")
             xnat_web = drawn.node("xnat-web", Docker, caption="xnat-web\n(no Container Service)")
             xnat_db = drawn.node("xnat-db", PostgreSQL, caption="xnat-db\n(block volume)")
             orthanc = drawn.node("orthanc", Docker, caption="orthanc\n(mock PACS,\nblock volume)")
@@ -382,6 +384,7 @@ def _draw_workload(drawn: _Drawn) -> None:
     procedures >> Edge(label="launches") >> converter
     converter - Edge(style="dotted", label="reads DICOM") - archive
     converter - Edge(style="dotted", label="writes NIfTI") - converter_io
+    imaging_api - Edge(style="dotted", label="reads NIfTI") - converter_io
     fl_client - Edge(style="dotted", label="own net only") - images
     fl_client - Edge(style="dotted", label="read") - kit
     xnat_web >> xnat_db
