@@ -405,6 +405,19 @@ def test_plan_refuses_a_node_whose_state_predates_the_record(kit, tmp_path):
     assert "plan -out" not in (tmp_path / "terraform.calls").read_text()
 
 
+def test_the_node_mounts_its_own_logging_config(kit, tmp_path):
+    """trust/Makefile, run from here, finds no copy on this machine and would mount the checkout's path on the node:
+    Docker makes a directory there, and Alloy and Loki cannot start."""
+    repo = ROOT.parents[4]
+    probe = f"include {ROOT}/Makefile\n__probe:\n\t@$(MAKE) -s -C {repo}/trust -f Makefile -f {tmp_path}/p.mk __obs\n"
+    (tmp_path / "p.mk").write_text("__obs:\n\t@echo OBS=$(OBSERVABILITY_CONFIG_DIR)\n")
+    for line, expected in (("", "/opt/flip/config/observability"), ("OBSERVABILITY_CONFIG_DIR=/srv/obs\n", "/srv/obs")):
+        path = kit_with(tmp_path, line)
+        cmd = ["make", "-s", "-C", str(ROOT), "-f", "-", "__probe", "KIT=TEST", "HUB=stag", f"KIT_FILE={path}"]
+        result = subprocess.run(cmd, input=probe, capture_output=True, text=True, timeout=60)
+        assert f"OBS={expected}" in result.stdout, result.stdout + result.stderr
+
+
 @pytest.mark.parametrize("target", ["help", "upgrade", "destroy", "lint", "test"])
 def test_only_plan_and_the_host_verbs_read_the_state(kit, target):
     """The read is lazy: nothing else runs terraform at parse time, under -n or for help."""

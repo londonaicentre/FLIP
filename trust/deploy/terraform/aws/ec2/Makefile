@@ -113,6 +113,10 @@ define require_node_state
 		   echo "   Run: make init KIT=$(KIT) HUB=$(HUB) STATE_BUCKET=<state bucket>"; exit 1 ;; esac)
 endef
 
+# The logging config provision copied to the node. trust/Makefile looks for it on the machine it runs on,
+# which here is not the node, and would mount this checkout's path there. A kit that names one wins.
+export OBSERVABILITY_CONFIG_DIR = /opt/flip/config/observability
+
 # deploy and upgrade evaluate compose here and drive the node over the ssh docker context, so a
 # relative host path in the kit resolves to this checkout and the node's daemon creates it
 # root-owned: Orthanc then cannot open its database, and XNAT and the image dirs land in /Users/….
