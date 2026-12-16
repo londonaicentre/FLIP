@@ -169,6 +169,8 @@ alone (``terraform output -raw outbound_ip``):
 
 .. code-block:: bash
 
+   az provider register --subscription "$SUB" --namespace Microsoft.DBforPostgreSQL --wait   # once per subscription
+   az group create --subscription "$SUB" -n <resource group> -l <location>
    az postgres flexible-server create --subscription "$SUB" -g <resource group> -n <server name> -l <location> \
      --version 17 --tier Burstable --sku-name Standard_B1ms --storage-size 32 \
      --admin-user omopadmin --admin-password '<password>' --public-access <outbound IP>
