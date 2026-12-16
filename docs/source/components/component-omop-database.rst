@@ -585,7 +585,8 @@ What the Trust's Snowflake administrator provides:
 - **A route from the node to the account**: the hosts under *Network* above, and the node's outbound address in
   the account's network policy if it has one.
 
-FLIP's own SQL reads these columns, whatever the cohort queries read on top:
+FLIP's own SQL reads these columns, whatever the cohort queries read on top. The cohort's charts are drawn from
+them: a chart whose column is missing comes back empty, and the rest of the answer is unchanged.
 
 .. list-table::
    :header-rows: 1
@@ -594,13 +595,18 @@ FLIP's own SQL reads these columns, whatever the cohort queries read on top:
    * - Table
      - Columns
    * - ``person``
-     - ``person_id`` (integer), ``gender_concept_id``, ``gender_source_value``, ``year_of_birth``
+     - ``person_id`` (integer), ``gender_concept_id``, ``gender_source_value``, ``year_of_birth``,
+       ``race_concept_id``
    * - ``image_occurrence``
-     - ``image_occurrence_id``, ``person_id``, ``accession_id``, ``modality_concept_id``
+     - ``person_id``, ``accession_id``, ``modality_concept_id``, ``anatomic_site_concept_id``,
+       ``image_occurrence_date``
+   * - ``condition_occurrence``
+     - ``person_id``, ``condition_concept_id``
    * - ``concept``
-     - ``concept_id``, ``concept_name``
+     - ``concept_id``, ``concept_name``, ``vocabulary_id``, ``concept_code``
    * - ``concept_ancestor``
-     - Not empty: cohort queries are refused when it is
+     - ``ancestor_concept_id``, ``descendant_concept_id``, ``min_levels_of_separation``. When it is empty,
+       queries still run, but a cohort of no one logs an error saying the vocabulary is not loaded
 
 **Cost.** Every query runs on the Trust's warehouse. Cohort statistics are cached. An approved project's cohort is
 read once at approval and again when training finds it more than 10 days old (``COHORT_REFRESH_DAYS``); training
@@ -832,8 +838,8 @@ licensed, so each environment loads the bundle it is licensed to use into its ow
 first, in one of two ways:
 
 - **AI Centre developers**: ``AWS_PROFILE=dev make -C trust/omop-db fetch-vocab-core``, with the ``dev`` profile
-  set up as in Step 3 of :doc:`/deploy-flip/deploy-local-dev`. It reads the AI Centre staging bucket by default
-  (``VOCAB_S3_BUCKET`` names another). ``load-omop-vocab`` runs this for you; it skips the download if the
+  set up as in :gh:`Setting up AWS access <docs/developer/dev-environment.md>`. It reads the AI Centre staging bucket by
+  default (``VOCAB_S3_BUCKET`` names another). ``load-omop-vocab`` runs this for you; it skips the download if the
   directory exists, and fails without AWS access if it does not.
 - **Every other site**: build an equivalent export from `OHDSI Athena <https://athena.ohdsi.org/>`_ under your
   own licences and unpack it into that directory, as :ref:`onprem-core-vocabulary` describes.

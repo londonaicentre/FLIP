@@ -130,8 +130,7 @@ place of ``TARBALL=``: ``join`` asks for its passphrase, and nothing is unpacked
 #. unpacks the tarball under ``aks/build/kits/`` and installs the kit file as ``trust/.env.<CODE>.<env>``;
 #. generates the chart's ``values-secrets.yaml`` from the kit file;
 #. stores the FL kit in a Kubernetes Secret, because a managed node can be replaced at any time. For Flower, the Secret
-   holds only ``ca.crt`` and the slot's own SuperNode credential. The tarball's ``certificates/`` also contains the
-   SuperLink's ``server.key``, which must never be placed on a trust;
+   holds only ``ca.crt`` and the slot's own SuperNode credential;
 #. deploys the chart with ``values-aks.yaml`` and ``values-small-node.yaml``, and records them in the kit file as
    ``K8S_PLATFORM_VALUES`` so that later deploys and upgrades of that slot keep them. The first install takes up to half
    an hour, most of it XNAT's first start. ``MOCK_PACS=1`` seeds the published mock studies into the chart's Orthanc,
@@ -191,6 +190,8 @@ Then ``join`` as above. The admin's login is in the cluster only while ``prepare
 Operate and remove
 ******************
 
+``stop``, ``start``, ``allow-ip``, ``destroy`` and ``destroy-bootstrap`` also need ``AZ_SUBSCRIPTION="$SUB"``, as above.
+
 - ``make stop`` stops the cluster so its node stops billing. ``make start`` starts it again and admits your current IP
   to the API server.
 - After your IP changes, ``make allow-ip`` admits the new one.
@@ -208,5 +209,5 @@ Troubleshooting
 - **kubectl times out or is refused.** Your IP has changed: ``make allow-ip``.
 - **Pods stay Pending while the node is full of dcm2niix Jobs.** dcm2niix Jobs created before the chart capped
   conversions each request a full CPU; the chart now registers the converter without a CPU limit. ``make clear-jobs``
-  lists every Container Service Job (label ``XNAT_PROJECT``) whose pod template sets a CPU limit and deletes them once you type ``yes``. Then relaunch
-  dcm2niix on those scans from XNAT (see :ref:`ts-k8s-dcm2niix-jobs-cap`).
+  lists every Container Service Job (label ``XNAT_PROJECT``) whose pod template sets a CPU limit and deletes them once
+  you type ``yes``. Then relaunch dcm2niix on those scans from XNAT (see :ref:`ts-k8s-dcm2niix-jobs-cap`).

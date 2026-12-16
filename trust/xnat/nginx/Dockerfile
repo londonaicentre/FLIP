@@ -18,7 +18,7 @@ RUN apk add --no-cache openssl
 
 COPY custom-nginx.conf /etc/nginx/nginx.conf
 # Run by the base image's entrypoint, in this order, before nginx starts.
-COPY --chmod=755 30-web-tls.sh 40-web-proxy-listeners.sh /docker-entrypoint.d/
+COPY --chmod=755 30-web-tls.sh 40-web-proxy-listeners.sh 50-web-tls-reload.sh /docker-entrypoint.d/
 
 # Fix permissions while still root: cache dirs and the pid file are created
 # by the base image owned by root; the nginx user needs write access to them.

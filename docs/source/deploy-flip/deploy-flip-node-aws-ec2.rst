@@ -27,6 +27,8 @@ drops anything it has no rule for: the node can run there only once that firewal
 
 For a node on a Trust's own host see :doc:`deploy-flip-node-on-prem`; on Azure,
 :doc:`deploy-flip-node-azure`; as the Helm chart on Amazon EKS, :doc:`deploy-flip-node-aws-eks`.
+This node runs Docker Compose, which suits pilots and test trusts. For a production trust we recommend Kubernetes,
+so use the EKS page (:ref:`why <onprem-kubernetes-recommended>`).
 
 .. contents:: On this page
    :local:

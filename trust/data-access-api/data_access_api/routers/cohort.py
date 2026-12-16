@@ -224,10 +224,10 @@ def _log_ignored_client_query(project_id: str, snapshot: Snapshot, client_query:
 def _id_str(value: Any) -> str:
     """One canonical string per id, whatever dtype the column arrived as.
 
-    A nullable integer column comes back as float64 when it holds a NULL, so ``7`` and ``7.0``
-    must compare equal between the approval-time run and a later one. (float64 is exact only up to
-    2**53; an id beyond that which reached pandas as a float has already lost precision and will
-    not match — it drops out, which is the fail-closed direction.)
+    A nullable integer column can come back as float64 when it holds a NULL, so ``7`` and ``7.0``
+    must compare equal between the approval-time run and a later one. ``person_id`` does not: its
+    integers stay exact (``_read_frame`` in ``services/cohort.py``). A float beyond 2**53 has already
+    lost precision and will not match, so it drops out, which is the fail-closed direction.
     """
     if isinstance(value, float) and value.is_integer():
         return str(int(value))

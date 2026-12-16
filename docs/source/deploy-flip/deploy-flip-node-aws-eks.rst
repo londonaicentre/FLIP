@@ -128,8 +128,7 @@ Prerequisites
 *************
 
 - The trust registered on the hub and its kit tarball from the hub admin (:doc:`onboarding-a-trust`).
-- An AWS account with internet egress. The hub's own Landing Zone Accelerator accounts have none by
-  design, so the node cannot run there.
+- An AWS account with internet egress.
 - AWS credentials for that account (``AWS_PROFILE``) and an S3 bucket for the cluster's Terraform state.
 - Terraform >= 1.13, the AWS CLI, ``kubectl``, Helm 3.16 or newer, ``python3`` and ``uv``.
 

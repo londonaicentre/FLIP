@@ -354,14 +354,22 @@ const { data: trusts } = useSWRV(
 );
 
 // The selected user's projects, for the read-only view and the edit drawer. No key, no request.
-const { data: userProjects, mutate: userProjectsMutate } = useSWRV(
-    () => selectedUser.value && apiPath`/users/${selectedUser.value.id}/projects`,
-    getUserProjects,
+const userProjectsKey = computed(() => selectedUser.value && apiPath`/users/${selectedUser.value.id}/projects`);
+const { data: userProjectsData, mutate: userProjectsMutate } = useSWRV(
+    () => userProjectsKey.value,
+    async (url: string) => ({
+        url,
+        projects: await getUserProjects(url)
+    }),
     {
         dedupingInterval: 5_000,
         shouldRetryOnError: false
     }
 );
+// swrv keeps the previous key's data until the new key's request succeeds, so a list is shown
+// only for the user it was fetched for: the drawer's Remove acts on the selected user.
+const userProjects = computed(() =>
+    userProjectsData.value?.url === userProjectsKey.value ? userProjectsData.value?.projects : undefined);
 
 // Search filters the loaded page client-side — the hub's /users endpoint has no
 // search parameter. The handoff calls for server-side search only past ~200 users.
