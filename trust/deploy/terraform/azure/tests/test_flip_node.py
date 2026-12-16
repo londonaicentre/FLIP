@@ -470,7 +470,7 @@ def test_join_refuses_a_kit_without_its_kit_file(tmp_path):
 
 def test_join_refuses_a_kit_that_names_no_omop_database(tmp_path):
     """The stack would otherwise start a database container (FLIP#2604). Snowflake is the site's too."""
-    kit = "TRUST_CODE=AZ1\nFL_BACKEND=nvflare\nFL_KIT_SLOT=Trust_3\nFL_KIT_SLOT_NUMBER=3\n"
+    kit = "\n".join(["FL_BACKEND=nvflare", "FL_KIT_SLOT=Trust_3", "FL_KIT_SLOT_NUMBER=3", ""])
     env, log, result = _join(tmp_path, "nvflare", extra={".env.AZ1.stag": kit})
     assert result.returncode != 0
     assert "sets no OMOP_EXTERNAL_HOST" in result.stderr
@@ -479,7 +479,7 @@ def test_join_refuses_a_kit_that_names_no_omop_database(tmp_path):
 
 
 def test_join_takes_a_kit_whose_omop_is_in_snowflake(tmp_path):
-    kit = "FL_BACKEND=nvflare\nFL_KIT_SLOT=Trust_3\nFL_KIT_SLOT_NUMBER=3\nOMOP_BACKEND=snowflake\n"
+    kit = "\n".join(["FL_BACKEND=nvflare", "FL_KIT_SLOT=Trust_3", "FL_KIT_SLOT_NUMBER=3", "OMOP_BACKEND=snowflake", ""])
     _, _, result = _join(tmp_path, "nvflare", extra={".env.AZ1.stag": kit})
     assert result.returncode == 0, result.stderr
 
