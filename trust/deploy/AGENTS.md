@@ -22,6 +22,7 @@ make -C trust/deploy/terraform/azure/vm selftest report AZ_SUBSCRIPTION="<name>"
 make -C trust/deploy/terraform/azure/vm kit-upload AZ_SUBSCRIPTION="<name>" TARBALL=<flip-trust-kit-….tar.gz>
 make -C trust/deploy/terraform/azure/vm kit-upload-ui AZ_SUBSCRIPTION="<name>" FILE=<kit downloaded from the FLIP UI> KIT=<CODE> HUB=<env>  # decrypts here, uploads flip-trust-kit-<CODE>.tar.gz (FLIP#2300)
 make -C trust/deploy/terraform/azure/vm join AZ_SUBSCRIPTION="<name>" NAME=<blob> KIT=<kit> HUB=<env>  # install a hub-registered kit + up-onprem-trust
+make -C trust/deploy/terraform/azure/vm upgrade AZ_SUBSCRIPTION="<name>" KIT=<kit> HUB=<env> [TAG=vX.Y.Z]  # joined trust to a release (TAG, else the hub's, sha- builds mapped to their tag): node checks out the tag, then upgrade-onprem-trust YES=1 (FLIP#2503)
 make -C trust/deploy/terraform/azure/vm destroy AZ_SUBSCRIPTION="<name>"
 make -C trust/deploy/terraform/azure/aks init plan apply AZ_SUBSCRIPTION="<name>"  # AKS instead of the VM (refused while the VM exists)
 make -C trust/deploy/terraform/azure/aks start AZ_SUBSCRIPTION="<name>"     # start, then admit your current IP to the API server (allow-ip after an IP change; stop, destroy)
@@ -46,6 +47,7 @@ make -C trust/deploy/helm upgrade-trust-k8s KIT=<CODE> HUB=<env> TAG=… [KUBE_C
 make -C trust/deploy/helm reseed KIT=<CODE> HUB=<env>   # sample-data trust after a .data_version bump: the seed hook fills only empty stores (FLIP#2111); Compose `make -C trust seed … CLEAR=1`, EC2 `make seed RESEED=1`
 make -C trust/xnat xnat-db-remove-old-cluster KIT=<CODE> HUB=<env> [YES=1]  # after an xnat-db PostgreSQL major upgrade (FLIP#1812): list, then delete, the old cluster kept for a rollback (Helm: make -C trust/deploy/helm xnat-db-remove-old-cluster)
 make -C trust/deploy/terraform/aws/ec2 upgrade KIT=<CODE> HUB=<env> TAG=… # EC2 node from that root (no re-seed)
+make -C trust/deploy/terraform/azure/vm upgrade AZ_SUBSCRIPTION="<name>" KIT=<CODE> HUB=<env> [TAG=…]  # Azure VM node, over Run Command (no re-seed)
 make -C deploy/aws deploy-centralhub HUB=prod TAG=vX.Y.Z        # hub; the guard takes sha-<short7> or vX.Y.Z
 ```
 

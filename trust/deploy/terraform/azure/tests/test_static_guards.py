@@ -44,6 +44,7 @@ TARGETS = {
         "kit-upload-ui",
         "selftest-kit",
         "join",
+        "upgrade",
         "logs",
         "report",
         "stop",

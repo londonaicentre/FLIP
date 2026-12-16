@@ -38,6 +38,13 @@ def _sent(calls: list[str]) -> list[str]:
         ("reprovision", {}, "flip-node reprovision "),
         ("selftest", {"FL_BACKEND": "flower"}, "flip-node selftest flower"),
         ("join", {"NAME": "flip-trust-kit-AZ1.tar.gz", "KIT": "AZ1", "HUB": "stag"}, None),
+        ("upgrade", {"KIT": "AZ1", "HUB": "stag"}, "flip-node upgrade AZ1 stag "),
+        ("upgrade", {"KIT": "AZ1", "HUB": "prod", "TAG": "v0.19.0"}, "flip-node upgrade AZ1 prod v0.19.0"),
+        (
+            "upgrade",
+            {"KIT": "AZ1", "HUB": "stag", "TAG": "v0.19.0", "XNAT_PREPARED": "1"},
+            "flip-node upgrade AZ1 stag v0.19.0 xnat-prepared",
+        ),
         ("logs", {}, "flip-node logs flip-provision 80"),
         ("report", {"FL_BACKEND": "nvflare"}, "flip-node report nvflare"),
     ],
@@ -62,6 +69,20 @@ def test_a_valid_argument_reaches_the_node(tmp_path, target, variables, sent):
         ("join", {"NAME": "kit.tar.gz", "KIT": "AZ1 x", "HUB": "stag"}, "KIT"),
         ("join", {"NAME": "kit.tar.gz", "KIT": "AZ1", "HUB": "stag'; touch PWNED; '"}, "HUB"),
         ("join", {"NAME": "kit.tar.gz", "KIT": "AZ1", "HUB": "lza-stag"}, "HUB"),
+        ("upgrade", {"HUB": "stag"}, "KIT"),
+        ("upgrade", {"KIT": "AZ1; touch PWNED", "HUB": "stag"}, "KIT"),
+        ("upgrade", {"KIT": "AZ1", "HUB": "stag'; touch PWNED; '"}, "HUB"),
+        ("upgrade", {"KIT": "AZ1", "HUB": "stag", "TAG": "v0.19.0; touch PWNED"}, "TAG"),
+        # The node moves its checkout to TAG: a release tag, never a branch or a sha- image tag.
+        ("upgrade", {"KIT": "AZ1", "HUB": "stag", "TAG": "main"}, "TAG"),
+        ("upgrade", {"KIT": "AZ1", "HUB": "stag", "TAG": "sha-1234567"}, "TAG"),
+        # A resume is to the tag the stopped upgrade checked out, and the value is never run.
+        ("upgrade", {"KIT": "AZ1", "HUB": "stag", "XNAT_PREPARED": "1"}, "XNAT_PREPARED"),
+        (
+            "upgrade",
+            {"KIT": "AZ1", "HUB": "stag", "TAG": "v0.19.0", "XNAT_PREPARED": '1" ]; touch PWNED; [ "'},
+            "XNAT_PREPARED",
+        ),
         ("logs", {"UNIT": "flip-provision; touch PWNED"}, "UNIT"),
         ("logs", {"LINES": "80 && touch PWNED"}, "LINES"),
         ("report", {"FL_BACKEND": "both"}, "FL_BACKEND"),
@@ -104,3 +125,13 @@ def test_kit_upload_names_the_blob_after_the_tarball_by_default(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
     (upload,) = [c for c in calls if c.startswith("storage blob upload")]
     assert "/flip-trust-kit-AZ1.tar.gz " in upload
+
+
+def test_kit_upload_ui_says_when_the_downloaded_kit_is_not_there(tmp_path):
+    missing = tmp_path / "flip-trust-kit-AZ1-20261211-142645.tar.gz.enc"
+
+    result, calls = run_make(tmp_path, "kit-upload-ui", FILE=str(missing), KIT="AZ1", HUB="stag")
+
+    assert result.returncode != 0
+    assert f"FILE={missing} not found" in result.stdout + result.stderr, "a missing file is named, not a missing value"
+    assert not [c for c in calls if c.startswith("storage blob")], "nothing was uploaded"

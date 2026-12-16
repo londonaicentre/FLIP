@@ -477,3 +477,186 @@ def test_join_starts_a_detached_unit(tmp_path):
     env, log = _setup(tmp_path, disk_present=True, has_fs=True)
     assert _run(env, "join", "flip-trust-kit-AZ1-20261009.tar.gz", "AZ1", "stag").returncode == 0
     assert "systemd-run --unit=flip-join-AZ1" in log.read_text()
+
+
+# ── upgrade: move the joined trust to a release, data kept ───────────────────────────────────
+
+
+def _upgrade(
+    tmp_path: Path,
+    *args: str,
+    resolved: str = "v0.19.0",
+    plan_exit: int = 0,
+    make_exit: int = 0,
+    joined: str | None = "AZ1",
+):
+    """Run flip-node on a node that joined as `joined`, with git, uv and make stubbed.
+
+    uv answers `site_upgrade.py resolve` with `resolved` (exit 2 when empty) and `plan` with `plan_exit`.
+    """
+    env, log = _setup(tmp_path, disk_present=True, has_fs=True)
+    flip_dir = Path(env["FLIP_DIR"])
+    (flip_dir / "FLIP" / "trust").mkdir(parents=True)
+    (flip_dir / "FLIP" / "trust" / ".env.AZ1.stag").write_text("TRUST_CODE=AZ1\n")
+    shipped = flip_dir / "FLIP" / "trust" / "deploy" / "terraform" / "azure" / "vm" / "templates" / "flip-node.sh"
+    shipped.parent.mkdir(parents=True)
+    shipped.write_text("#!/bin/bash\necho target release\n")
+    if joined is not None:
+        (flip_dir / ".joined").write_text(f"{joined}\n")
+    bin_dir = Path(env["PATH"].split(":")[0])
+    _stub(
+        bin_dir,
+        "uv",
+        f'''echo "uv $*" >> "{log}"
+case " $* " in
+  *" resolve "*) [ -n "{resolved}" ] || {{ echo "cannot ask the hub" >&2; exit 2; }}; echo "{resolved}" ;;
+  *" plan "*) exit {plan_exit} ;;
+esac''',
+    )
+    _stub(bin_dir, "make", f'echo "make $*" >> "{log}"; exit {make_exit}')
+    return env, log, _run(env, *args)
+
+
+def _calls(log: Path) -> list[str]:
+    return log.read_text().splitlines() if log.exists() else []
+
+
+def test_upgrade_starts_a_detached_unit(tmp_path):
+    env, log, result = _upgrade(tmp_path, "upgrade", "AZ1", "stag", "v0.19.0")
+    assert result.returncode == 0, result.stderr
+    calls = log.read_text()
+    assert "systemd-run --unit=flip-upgrade-AZ1" in calls
+    assert f"{env['FLIP_NODE_BIN']} run-upgrade AZ1 stag v0.19.0" in calls, "the unit runs the installed flip-node"
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("AZ1",),
+        ("AZ1;id", "stag"),
+        ("AZ1", "$(id)"),
+        ("AZ1", "lza-stag"),
+        ("AZ1", "stag", "main"),
+        ("AZ1", "stag", "sha-1234567"),
+        ("AZ1", "stag", "v0.19.0; id"),
+        ("AZ1", "stag", "v0.19.0", "extra"),
+        ("AZ1", "stag", "", "xnat-prepared"),
+        ("AZ1", "stag", "v0.19.0", "xnat-prepared", "extra"),
+    ],
+)
+@pytest.mark.parametrize("command", ["upgrade", "run-upgrade"])
+def test_upgrade_rejects_unsafe_arguments(tmp_path, command, args):
+    _, log, result = _upgrade(tmp_path, command, *args)
+    assert result.returncode == 2
+    assert "usage: flip-node upgrade KIT HUB [vX.Y.Z" in result.stderr
+    assert not [c for c in _calls(log) if c.split()[0] in {"systemd-run", "git", "make"}], "nothing ran"
+
+
+@pytest.mark.parametrize(
+    ("joined", "args", "why"),
+    [
+        (None, ("AZ1", "stag"), "has not joined a hub"),
+        ("AZ2", ("AZ1", "stag"), "joined as trust AZ2, not AZ1"),
+        ("AZ1", ("AZ1", "prod"), "no kit file for HUB=prod"),
+    ],
+)
+@pytest.mark.parametrize("command", ["upgrade", "run-upgrade"])
+def test_upgrade_refuses_a_node_without_that_trust(tmp_path, command, joined, args, why):
+    """There is nothing to upgrade, and up-onprem-trust's first install is never the fallback."""
+    _, log, result = _upgrade(tmp_path, command, *args, joined=joined)
+    assert result.returncode == 1
+    assert why in result.stderr
+    assert not [c for c in _calls(log) if c.split()[0] in {"systemd-run", "git", "uv", "make"}], "nothing ran"
+
+
+def test_upgrade_moves_the_checkout_to_the_tag_then_runs_the_data_safe_upgrade(tmp_path):
+    env, log, result = _upgrade(tmp_path, "run-upgrade", "AZ1", "stag", "v0.19.0")
+    assert result.returncode == 0, result.stderr
+    repo = Path(env["FLIP_DIR"]) / "FLIP"
+    kit_file = repo / "trust" / ".env.AZ1.stag"
+    calls = _calls(log)
+    steps = [
+        f"git -C {repo} fetch --quiet --tags origin",
+        f"uv run --no-config {repo}/trust/deploy/scripts/site_upgrade.py plan --kit-file {kit_file} --tag v0.19.0 "
+        "--dry-run --allow-checkout-drift",
+        f"git -C {repo} checkout --quiet --detach v0.19.0",
+        f"make -C {repo} upgrade-onprem-trust KIT=AZ1 HUB=stag TAG=v0.19.0 YES=1",
+    ]
+    assert [c for c in calls if c in steps] == steps, "fetch, check from the old checkout, move, then upgrade"
+    assert not [c for c in calls if " resolve " in c], "TAG= is taken as given"
+    assert not [c for c in calls if "up-onprem-trust" in c.split()], "never the first-install verb"
+    assert not [c for c in calls if c.startswith("ansible")], "the move is a checkout, not the play"
+    assert Path(env["FLIP_NODE_BIN"]).read_text() == "#!/bin/bash\necho target release\n", (
+        "flip-node comes from the release the checkout moved to"
+    )
+
+
+def test_upgrade_without_a_tag_moves_to_the_release_the_hub_runs(tmp_path):
+    env, log, result = _upgrade(tmp_path, "run-upgrade", "AZ1", "stag", resolved="v0.20.0")
+    assert result.returncode == 0, result.stderr
+    repo = Path(env["FLIP_DIR"]) / "FLIP"
+    calls = _calls(log)
+    script = f"{repo}/trust/deploy/scripts/site_upgrade.py"
+    resolve = f"uv run --no-config {script} resolve --kit-file {repo}/trust/.env.AZ1.stag"
+    assert resolve in calls
+    assert calls.index(f"git -C {repo} fetch --quiet --tags origin") < calls.index(resolve), (
+        "a hub on the sha- build of a release is matched against freshly fetched tags"
+    )
+    assert f"git -C {repo} checkout --quiet --detach v0.20.0" in calls
+    assert f"make -C {repo} upgrade-onprem-trust KIT=AZ1 HUB=stag TAG=v0.20.0 YES=1" in calls
+    assert "The hub runs v0.20.0." in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("resolved", "why"),
+    [("", "no release to move to"), ("main", "not a vX.Y.Z release")],
+)
+def test_upgrade_stops_when_the_hubs_release_cannot_be_named(tmp_path, resolved, why):
+    _, log, result = _upgrade(tmp_path, "run-upgrade", "AZ1", "stag", resolved=resolved)
+    assert result.returncode == 1
+    assert why in result.stderr
+    assert "nothing changed" in result.stderr
+    assert not [c for c in _calls(log) if " checkout " in c or c.startswith("make ")]
+
+
+def test_a_target_the_upgrade_would_refuse_leaves_the_checkout_alone(tmp_path):
+    """A downgrade or an unpublished release is refused before the checkout moves away from the running trust."""
+    env, log, result = _upgrade(tmp_path, "run-upgrade", "AZ1", "stag", "v0.17.0", plan_exit=3)
+    assert result.returncode == 1
+    assert "v0.17.0 was refused" in result.stderr
+    assert not [c for c in _calls(log) if " checkout " in c or c.startswith("make ")]
+    assert not Path(env["FLIP_NODE_BIN"]).exists(), "flip-node stays the one for the running release"
+
+
+def test_a_failed_upgrade_says_how_to_resume(tmp_path):
+    env, _, result = _upgrade(tmp_path, "run-upgrade", "AZ1", "stag", "v0.19.0", make_exit=2)
+    assert result.returncode == 1
+    assert "The checkout stays at v0.19.0" in result.stderr
+    assert "run the same make upgrade again" in result.stderr
+    assert "add XNAT_PREPARED=1" in result.stderr, "the resume a layout move that stopped XNAT needs"
+    assert not Path(env["FLIP_NODE_BIN"]).exists(), (
+        "the retry runs the flip-node that has the verb, not the release's, which may predate it"
+    )
+
+
+def test_a_resume_after_xnat_was_prepared_skips_the_backup_and_the_move(tmp_path):
+    """migrate-trust-layout stopped XNAT after backing it up: the retry passes XNAT_PREPARED=1, whose backup
+    would refuse with XNAT down, and the checkout is already at the tag."""
+    env, log, result = _upgrade(tmp_path, "run-upgrade", "AZ1", "stag", "v0.19.0", "xnat-prepared")
+    assert result.returncode == 0, result.stderr
+    repo = Path(env["FLIP_DIR"]) / "FLIP"
+    calls = _calls(log)
+    assert f"make -C {repo} upgrade-onprem-trust KIT=AZ1 HUB=stag TAG=v0.19.0 YES=1 XNAT_PREPARED=1" in calls
+    assert not [c for c in calls if " checkout " in c or " fetch " in c or " plan " in c], calls
+    assert Path(env["FLIP_NODE_BIN"]).read_text() == "#!/bin/bash\necho target release\n"
+
+
+def test_a_resume_refuses_a_checkout_not_at_the_tag(tmp_path):
+    env, log, _ = _upgrade(tmp_path, "upgrade", "AZ1", "stag")  # sets the node up
+    bin_dir = Path(env["PATH"].split(":")[0])
+    _stub(bin_dir, "git", f'echo "git $*" >> "{log}"; case "$*" in *"rev-parse HEAD") echo aaa ;; *) echo bbb ;; esac')
+    log.write_text("")
+    result = _run(env, "run-upgrade", "AZ1", "stag", "v0.19.0", "xnat-prepared")
+    assert result.returncode == 1
+    assert "the checkout is not at" in result.stderr
+    assert not [c for c in _calls(log) if c.startswith("make ")], "nothing ran"
