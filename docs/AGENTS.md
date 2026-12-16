@@ -100,8 +100,9 @@ verifying sha256 + size against `manifest.json`. A fetch failure is a `SphinxErr
 `FLIP_DOCS_SKIP_GIF_FETCH=1` builds text-only (and is how a local recording is previewed — without it the
 published bytes win per file). `FLIP_DOCS_GIFS_REPO` / `FLIP_DOCS_GIFS_REVISION` override the dataset / the
 revision. Recordings are published by `.github/workflows/regenerate_docs_gifs.yml` on every UI push to `develop`
-(`scripts/publish_docs_gifs.py --branch main`, one commit, nothing back to git); `release.yml`'s `docs-gifs`
-job tags the recording a release ships (`scripts/freeze_docs_gifs.py`) before it pushes the git tag. The card
+(`scripts/publish_docs_gifs.py --branch main`, one commit, nothing back to git); `make release-prepare` pins
+the recording a release ships in `docs-gifs-release.json` (`scripts/freeze_docs_gifs.py`; releases up to v0.19.0
+are dataset tags instead, FLIP#2629). The card
 is `scripts/docs_gifs_card.md`. Adding a GIF is a spec + an rst figure in one PR; it renders once that PR
 reaches `develop` and is recorded — `tests/test_docs_gifs_wiring.py` keeps figures and specs in step.
 

@@ -45,8 +45,8 @@ Do not reintroduce `secrets.*` for a value a test stack only needs to be self-co
 | Terraform inputs (`AES_KEY_BASE64`, `ADMIN_USER_PASSWORD`, `FL_API_KEY`, …) | `aws-stag` / `aws-prod` environments | `terraform_plan/apply/drift.yml` (see below) |
 | `GITHUB_TOKEN` | provided by Actions | image publishing, releases, PR automation |
 
-Publishing to Hugging Face needs no stored secret. `regenerate_docs_gifs.yml` and `release.yml` get a short-lived token for
-`docs-gifs` by trusted publishing (an OIDC exchange). Do not add an `HF_TOKEN`; see
+Publishing to Hugging Face needs no stored secret. `regenerate_docs_gifs.yml` gets a short-lived token for
+`docs-gifs` by trusted publishing (an OIDC exchange); a release writes nothing there. Do not add an `HF_TOKEN`; see
 [`docs/developer/hugging-face.md`](../docs/developer/hugging-face.md#ci-trusted-publishing-no-stored-token).
 
 The Terraform `AES_KEY_BASE64` is the platform's real hub↔trust key. It is unrelated to the throwaway test keys above

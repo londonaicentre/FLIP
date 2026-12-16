@@ -16,11 +16,12 @@
 
 Read-only: opens, merges and approves nothing. It finds the open PR titled ``Release vX.Y.Z (develop → main)``
 (or ``PR``) and fails unless GitHub reports it MERGEABLE, ``validate_branch_origin`` passed,
-``check-version-bump`` passed whenever ``flip-utils/**`` changed (it runs only then), and the release-notes
-preview comment is present. It then prints the after-merge checklist, with a re-seed step when the release
-moves the trust-data pin (``trust/.data_version``): nothing re-seeds a trust that already holds data
-(FLIP#2111). With no such PR it prints the ``gh pr create`` command to open one, its body carrying the
-checklist and the owed after-merge items (one per line in ``OWED``).
+``check-version-bump`` passed whenever ``flip-utils/**`` changed (it runs only then), the release-notes
+preview comment is present, and ``docs/docs-gifs-release.json`` pins the docs GIFs of this version. It then
+prints the after-merge checklist, with a re-seed step when the release moves the trust-data pin
+(``trust/.data_version``): nothing re-seeds a trust that already holds data (FLIP#2111). With no such PR it
+prints the ``gh pr create`` command to open one, its body carrying the checklist and the owed after-merge
+items (one per line in ``OWED``).
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ PREVIEW_MARKER = "<!-- release-notes-preview -->"  # pr-release-notes-preview.ym
 ORIGIN_WORKFLOW = "Validate PR Source Branch"  # validate_branch_origin.yml
 VERSION_WORKFLOW = "Check version bump for PR to main"  # check-version-bump.yml, only on flip-utils/** changes
 DATA_VERSION = "trust/.data_version"  # the trust-data pin, a tag on londonaicentre/trust-data
+DOCS_GIFS_PIN = "docs/docs-gifs-release.json"  # the docs GIFs the release ships (freeze_docs_gifs.py)
 
 
 def title(tag: str) -> str:
@@ -103,6 +105,24 @@ def problems(pr: dict, flip_utils_changed: bool) -> list[str]:
     if not any(PREVIEW_MARKER in (c.get("body") or "") for c in pr.get("comments") or []):
         out.append("no release-notes preview comment yet (pr-release-notes-preview.yml)")
     return out
+
+
+def docs_gifs_problem(tag: str, pin: str | None) -> str | None:
+    """Why the docs GIFs pin (``DOCS_GIFS_PIN``'s text, None when absent) does not fit ``tag``, if it does not."""
+    if pin is None:
+        return f"{DOCS_GIFS_PIN} is missing: run `make release-prepare` (or freeze_docs_gifs.py) on the bump PR"
+    version = json.loads(pin).get("version")
+    if version != tag.removeprefix("v"):
+        return f"{DOCS_GIFS_PIN} pins the docs GIFs of {version}, not {tag}: run freeze_docs_gifs.py on develop"
+    return None
+
+
+def develop_docs_gifs_pin() -> str | None:
+    """``DOCS_GIFS_PIN`` as develop has it, or None when develop has none."""
+    try:
+        return git("show", f"origin/develop:{DOCS_GIFS_PIN}")
+    except subprocess.CalledProcessError:
+        return None
 
 
 def create_command(tag: str, owed: list[str], data_version: str | None = None) -> str:
@@ -174,6 +194,9 @@ def main(argv: list[str] | None = None) -> int:
             print(create_command(a.tag, owed, data_version))
             return 1
         found = problems(view(number), develop_changes("flip-utils/"))
+        gifs = docs_gifs_problem(a.tag, develop_docs_gifs_pin())
+        if gifs:
+            found.append(gifs)
         for line in found:
             print(f"  ✗ {line}")
         if found:

@@ -194,7 +194,36 @@ class TestRevisions:
             ({"FLIP_DOCS_GIFS_REVISION": TAG, "READTHEDOCS_VERSION_TYPE": "external"}, [TAG]),
         ],
     )
-    def test_what_each_build_tries(self, fetcher, monkeypatch, environ, expected):
+    def test_what_each_build_tries(self, fetcher, monkeypatch, tmp_path, environ, expected):
+        monkeypatch.setattr(fetcher, "project_version", lambda: "4.5.6")
+        monkeypatch.setattr(fetcher, "PIN", tmp_path / "no-pin.json")
+        assert fetcher.revisions_to_try(environ=environ) == expected
+
+    @pytest.mark.parametrize(
+        ("environ", "expected"),
+        [
+            (
+                {"READTHEDOCS_VERSION_TYPE": "tag", "READTHEDOCS_VERSION_NAME": "v4.5.6"},
+                ["hf-pinned", "v4.5.6", "main"],
+            ),
+            (
+                {"READTHEDOCS_VERSION_TYPE": "tag", "READTHEDOCS_VERSION_NAME": "stable"},
+                ["hf-pinned", "v4.5.6", "main"],
+            ),
+            (
+                {"READTHEDOCS_VERSION_TYPE": "branch", "READTHEDOCS_VERSION_NAME": "main"},
+                ["hf-pinned", "v4.5.6", "main"],
+            ),
+            # A pin for another release (an older tag built from a newer checkout, say) is not used.
+            ({"READTHEDOCS_VERSION_TYPE": "tag", "READTHEDOCS_VERSION_NAME": "v0.18.0"}, ["v0.18.0", "main"]),
+            ({"READTHEDOCS_VERSION_TYPE": "branch", "READTHEDOCS_VERSION_NAME": "latest"}, ["main"]),
+            ({"READTHEDOCS_VERSION_TYPE": "external", "READTHEDOCS_VERSION_NAME": "945"}, ["pr-945", "main"]),
+        ],
+    )
+    def test_a_release_build_reads_its_pin_first(self, fetcher, monkeypatch, tmp_path, environ, expected):
+        pin = tmp_path / "docs-gifs-release.json"
+        pin.write_text(json.dumps({"version": "4.5.6", "dataset_commit": "hf-pinned", "source_commit": "src"}))
+        monkeypatch.setattr(fetcher, "PIN", pin)
         monkeypatch.setattr(fetcher, "project_version", lambda: "4.5.6")
         assert fetcher.revisions_to_try(environ=environ) == expected
 

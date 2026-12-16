@@ -53,10 +53,11 @@ a `publish` job gated to `develop`, which holds no secret — it exchanges its O
 hour-long token through `docs-gifs`' trusted publisher (`docs/developer/hugging-face.md`) — and
 publishes the recording as one commit on
 `main` of the HF dataset `londonaicentre/docs-gifs` and writes nothing back to git — docs builds fetch the
-newest recording, and `release.yml`'s `docs-gifs` job tags the one each release ships as `vX.Y.Z`, FLIP#1547),
-`test_docs_scripts.yml` (`make -C docs test`: the fetcher/publisher/release-tagger suites under
+newest recording, and a release reads the one `make release-prepare` pinned in `docs/docs-gifs-release.json`,
+FLIP#1547, FLIP#2629),
+`test_docs_scripts.yml` (`make -C docs test`: the fetcher/publisher/release-pin suites under
 `docs/tests/`, the rst-figure ↔ demo-spec wiring guard, and static guards over the regenerate and
-release workflows' token scope, the `develop` gate and version minting).
+release workflows' token scope (`release.yml` asks for none), the `develop` gate and version minting).
 
 ### PR concurrency: a new push cancels the PR's earlier runs
 

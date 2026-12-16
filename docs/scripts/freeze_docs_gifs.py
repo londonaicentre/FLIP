@@ -16,16 +16,19 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tag the docs GIFs a release ships: ``vX.Y.Z`` on ``londonaicentre/docs-gifs`` (FLIP#1547).
+"""Pin the docs GIFs a release ships: the dataset commit, in ``docs/docs-gifs-release.json`` (FLIP#1547, #2629).
 
-``release.yml`` runs this at the release commit before it pushes the git tag, so ReadTheDocs' build of the new
-version finds the dataset tag (``fetch_docs_gifs.py``). Every recording on the dataset's ``main`` carries a
-manifest naming the commit it was recorded from; the release gets the newest recording whose commit it contains.
-An existing tag is never moved, so a re-run after a success does nothing.
+``make release-prepare`` runs this after the version bump, so the pin lands in the release PR and is reviewed with
+the notes. Every recording on the dataset's ``main`` carries a manifest naming the commit it was recorded from; the
+release gets the newest recording whose commit it contains. ``fetch_docs_gifs.py`` reads the pin when ReadTheDocs
+builds that release. The dataset is public, so no token is needed: a release writes nothing to Hugging Face.
 
-Usage (needs ``HF_TOKEN`` with write access, run in a full clone of the release commit)::
+Releases up to v0.19.0 were tagged ``vX.Y.Z`` on the dataset instead, and their builds still read those tags.
+Hugging Face refuses to create a tag with a trusted-publishing token, which is why the pin moved into git.
 
-    uv run docs/scripts/freeze_docs_gifs.py --release-commit "$(git rev-parse HEAD)"
+Usage (in a full clone, at the commit being released)::
+
+    uv run docs/scripts/freeze_docs_gifs.py [--release-commit HEAD]
 """
 
 from __future__ import annotations
@@ -44,11 +47,12 @@ from huggingface_hub.errors import EntryNotFoundError
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_REPO = os.environ.get("FLIP_DOCS_GIFS_REPO", "londonaicentre/docs-gifs")
 MANIFEST_NAME = "manifest.json"
+PIN = REPO_ROOT / "docs" / "docs-gifs-release.json"
 
 
-def release_tag(pyproject: Path = REPO_ROOT / "pyproject.toml") -> str:
-    """``v<version>``: the tag ``release.yml`` gives this release, from the same file."""
-    return "v" + tomllib.loads(pyproject.read_text())["project"]["version"]
+def release_version(pyproject: Path = REPO_ROOT / "pyproject.toml") -> str:
+    """The version ``release.yml`` tags this release with, from the same file."""
+    return tomllib.loads(pyproject.read_text())["project"]["version"]
 
 
 def contains(release_commit: str, commit: str) -> bool:
@@ -59,34 +63,33 @@ def contains(release_commit: str, commit: str) -> bool:
     return result.returncode == 0
 
 
-def shipped_recording(api: HfApi, repo: str, release_commit: str) -> str | None:
-    """The dataset commit of the newest recording on ``main`` that the release contains, if any."""
+def shipped_recording(api: HfApi, repo: str, release_commit: str) -> tuple[str, str] | None:
+    """The dataset commit and source commit of the newest recording on ``main`` the release contains, if any."""
     for commit in api.list_repo_commits(repo, repo_type="dataset"):
         try:
             manifest = api.hf_hub_download(repo, MANIFEST_NAME, repo_type="dataset", revision=commit.commit_id)
         except EntryNotFoundError:
             continue  # the dataset's first commits predate the manifest
-        if contains(release_commit, json.loads(Path(manifest).read_text())["source_commit"]):
-            return commit.commit_id
+        source = json.loads(Path(manifest).read_text())["source_commit"]
+        if contains(release_commit, source):
+            return commit.commit_id, source
     return None
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--release-commit", required=True, help="the commit being released")
+    parser.add_argument("--release-commit", default="HEAD", help="the commit being released")
     parser.add_argument("--repo", default=DEFAULT_REPO)
+    parser.add_argument("--out", type=Path, default=PIN)
     args = parser.parse_args(argv)
 
-    tag = release_tag()
-    api = HfApi()
-    if tag in {ref.name for ref in api.list_repo_refs(args.repo, repo_type="dataset").tags}:
-        print(f"✅ {args.repo} already has {tag}")
-        return 0
-    commit = shipped_recording(api, args.repo, args.release_commit)
-    if commit is None:
+    found = shipped_recording(HfApi(), args.repo, args.release_commit)
+    if found is None:
         raise SystemExit(f"❌ no recording on {args.repo} was made from a commit in {args.release_commit}")
-    api.create_tag(args.repo, tag=tag, revision=commit, repo_type="dataset", tag_message=f"docs GIFs of FLIP {tag}")
-    print(f"✅ tagged {commit} {tag}: https://huggingface.co/datasets/{args.repo}/tree/{tag}")
+    commit, source = found
+    pin = {"version": release_version(), "dataset_commit": commit, "source_commit": source}
+    args.out.write_text(json.dumps(pin, indent=2) + "\n")
+    print(f"✅ v{pin['version']} ships {args.repo}@{commit[:10]} (recorded from {source[:7]}): {args.out}")
     return 0
 
 

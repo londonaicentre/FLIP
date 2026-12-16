@@ -9,7 +9,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""freeze_docs_gifs: which recording a release gets, the never-moved tag, and the release.yml wiring."""
+"""freeze_docs_gifs: which recording a release gets, the pin it writes, and a release with no Hugging Face step."""
 
 from __future__ import annotations
 
@@ -26,16 +26,14 @@ RELEASE = "a" * 40
 
 
 class FakeApi:
-    """A dataset whose ``main`` holds ``recordings`` (newest first): dataset commit -> source commit, or None."""
+    """A dataset whose ``main`` holds ``recordings`` (newest first): dataset commit -> source commit, or None.
 
-    def __init__(self, tmp_path: Path, recordings: dict[str, str | None], tags: list[str] | None = None):
+    It has no write methods, so a freeze that tried to write to the dataset would fail.
+    """
+
+    def __init__(self, tmp_path: Path, recordings: dict[str, str | None]):
         self.tmp_path = tmp_path
         self.recordings = recordings
-        self.tags = tags or []
-        self.created_tags: list[dict] = []
-
-    def list_repo_refs(self, repo, repo_type):
-        return SimpleNamespace(tags=[SimpleNamespace(name=t) for t in self.tags])
 
     def list_repo_commits(self, repo, repo_type):
         return [SimpleNamespace(commit_id=commit) for commit in self.recordings]
@@ -48,57 +46,53 @@ class FakeApi:
         path.write_text(json.dumps({"source_commit": source}))
         return str(path)
 
-    def create_tag(self, repo, tag, revision, repo_type, tag_message):
-        self.created_tags.append({"tag": tag, "revision": revision})
-
 
 @pytest.fixture
 def released(freezer, monkeypatch):
     """Pretend the release contains exactly these source commits."""
     contained: set[str] = set()
     monkeypatch.setattr(freezer, "contains", lambda release, commit: release == RELEASE and commit in contained)
-    monkeypatch.setattr(freezer, "release_tag", lambda: "v1.2.3")
+    monkeypatch.setattr(freezer, "release_version", lambda: "1.2.3")
     return contained
 
 
-def run(freezer, monkeypatch, api: FakeApi) -> int:
+def run(freezer, monkeypatch, api: FakeApi, out: Path) -> int:
     monkeypatch.setattr(freezer, "HfApi", lambda: api)
-    return freezer.main(["--release-commit", RELEASE])
+    return freezer.main(["--release-commit", RELEASE, "--out", str(out)])
 
 
-def test_the_release_gets_the_newest_recording_it_contains(freezer, monkeypatch, tmp_path, released):
+def test_the_release_pins_the_newest_recording_it_contains(freezer, monkeypatch, tmp_path, released):
     released.update({"src-old", "src-mid"})
     api = FakeApi(tmp_path, {"hf-new": "src-after-release", "hf-mid": "src-mid", "hf-old": "src-old"})
-    assert run(freezer, monkeypatch, api) == 0
-    assert api.created_tags == [{"tag": "v1.2.3", "revision": "hf-mid"}]
+    out = tmp_path / "pin.json"
+    assert run(freezer, monkeypatch, api, out) == 0
+    assert json.loads(out.read_text()) == {"version": "1.2.3", "dataset_commit": "hf-mid", "source_commit": "src-mid"}
 
 
 def test_commits_without_a_manifest_are_skipped(freezer, monkeypatch, tmp_path, released):
     released.add("src")
     api = FakeApi(tmp_path, {"hf-card-only": None, "hf-rec": "src"})
-    assert run(freezer, monkeypatch, api) == 0
-    assert api.created_tags == [{"tag": "v1.2.3", "revision": "hf-rec"}]
+    out = tmp_path / "pin.json"
+    assert run(freezer, monkeypatch, api, out) == 0
+    assert json.loads(out.read_text())["dataset_commit"] == "hf-rec"
 
 
-def test_an_existing_tag_is_never_moved(freezer, monkeypatch, tmp_path, released, capsys):
-    released.add("src")
-    api = FakeApi(tmp_path, {"hf-rec": "src"}, tags=["v1.2.3"])
-    assert run(freezer, monkeypatch, api) == 0
-    assert api.created_tags == []
-    assert "already has v1.2.3" in capsys.readouterr().out
-
-
-def test_no_recording_in_the_release_fails(freezer, monkeypatch, tmp_path, released):
+def test_no_recording_in_the_release_fails_and_writes_nothing(freezer, monkeypatch, tmp_path, released):
     api = FakeApi(tmp_path, {"hf-new": "src-after-release"})
+    out = tmp_path / "pin.json"
     with pytest.raises(SystemExit, match="no recording"):
-        run(freezer, monkeypatch, api)
-    assert api.created_tags == []
+        run(freezer, monkeypatch, api, out)
+    assert not out.exists()
 
 
-def test_the_tag_is_the_one_release_yml_names(freezer, tmp_path):
+def test_the_version_is_the_one_release_yml_tags(freezer, tmp_path):
     pyproject = tmp_path / "pyproject.toml"
     pyproject.write_text('[project]\nname = "flip"\nversion = "0.13.0"\n')
-    assert freezer.release_tag(pyproject) == "v0.13.0"
+    assert freezer.release_version(pyproject) == "0.13.0"
+
+
+def test_the_pin_is_the_file_the_docs_build_reads(freezer, fetcher):
+    assert freezer.PIN == fetcher.PIN
 
 
 def test_contains_asks_git_about_this_repository(freezer):
@@ -107,33 +101,12 @@ def test_contains_asks_git_about_this_repository(freezer):
     assert not freezer.contains(head, "0" * 40)
 
 
-class TestReleaseWorkflow:
-    """release.yml runs the freeze before it pushes the git tag, and a failed freeze does not stop the release."""
-
-    @pytest.fixture(scope="class")
-    def jobs(self):
-        return yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "release.yml").read_text())["jobs"]
-
-    def test_the_release_waits_for_the_freeze_but_not_on_its_success(self, jobs):
-        assert jobs["release"]["needs"] == "docs-gifs"
-        assert "!cancelled()" in jobs["release"]["if"]
-
-    def test_the_dataset_token_reaches_only_the_freeze_step(self, jobs):
-        freeze = jobs["docs-gifs"]
-        assert freeze["permissions"] == {"contents": "read", "id-token": "write"}
-        assert "environment" not in freeze, "trusted publishing needs no stored secret"
-        assert "id-token" not in jobs["release"]["permissions"]
-        assert all("HF_OIDC_RESOURCE" not in yaml.safe_dump(job.get("env", {})) for job in jobs.values())
-        holders = [
-            step["name"]
-            for job in jobs.values()
-            for step in job["steps"]
-            if "HF_OIDC_RESOURCE" in step.get("env", {}) or "hf auth token" in step.get("run", "")
-        ]
-        assert holders == ["Tag the dataset"]
-        tag_step = next(step for step in freeze["steps"] if step["name"] == "Tag the dataset")
-        assert tag_step["env"]["HF_OIDC_RESOURCE"] == "datasets/londonaicentre/docs-gifs"
-        assert "::add-mask::$HF_TOKEN" in tag_step["run"]
-        assert "freeze_docs_gifs.py" in tag_step["run"]
-        assert "secrets.HF_TOKEN" not in str(jobs)
-        assert freeze["steps"][0]["with"]["fetch-depth"] == 0
+def test_the_release_workflow_has_no_hugging_face_step():
+    """The pin is in git, so release.yml writes nothing to Hugging Face and asks for no OIDC token (#2629)."""
+    text = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
+    jobs = yaml.safe_load(text)["jobs"]
+    assert "docs-gifs" not in jobs
+    assert "needs" not in jobs["release"]
+    assert all("id-token" not in (job.get("permissions") or {}) for job in jobs.values())
+    for marker in ("HF_OIDC_RESOURCE", "hf auth token", "HF_TOKEN", "freeze_docs_gifs"):
+        assert marker not in text

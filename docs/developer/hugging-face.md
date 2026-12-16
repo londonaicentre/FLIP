@@ -85,13 +85,17 @@ Then `uvx hf auth login` (answer *no* to adding it as a git credential unless yo
 ## CI: trusted publishing, no stored token
 
 CI writes to one repo, `docs-gifs`, and holds no Hugging Face secret to do it. The repo's
-[trusted publishers](https://huggingface.co/docs/hub/trusted-publishers) admit two workflows of
+[trusted publisher](https://huggingface.co/docs/hub/trusted-publishers) admits one workflow of
 `londonaicentre/FLIP`:
 
 | Workflow | Branch | Writes |
 |---|---|---|
 | `regenerate_docs_gifs.yml` | `develop` | a new recording on `main` of `docs-gifs` |
-| `release.yml` | `main` | the `vX.Y.Z` tag on the recording a release ships |
+
+A release writes nothing to Hugging Face. `make release-prepare` pins the recording the release ships in
+`docs/docs-gifs-release.json`, from the public dataset, and the docs build of that release reads the pin. An
+exchanged token can push commits but Hugging Face refuses it to create a tag, which is why releases up to v0.19.0
+have a `vX.Y.Z` tag on the dataset and later ones a pin in git (FLIP#2629).
 
 The job asks GitHub for its OIDC identity (`permissions: id-token: write`), and the step that writes exchanges it for
 a Hugging Face token scoped to that one repo and valid for an hour:
@@ -108,8 +112,9 @@ run: |
 
 The exchange succeeds only for the repository, branch and workflow file the publisher names, so a fork, another
 branch or another workflow gets nothing. The token stays in that step's shell; `docs/tests/` checks it reaches
-exactly one step in each workflow.
+exactly one step of the workflow, and that `release.yml` asks for none.
 
 To let another workflow write to a Hugging Face repo, add a trusted publisher in that repo's *Settings → Trusted
 Publishers* (it takes the `write` role on the repo), pinned to the repository, the branch and the workflow file; then
-give the job `id-token: write` and exchange the token the same way. Do not add an `HF_TOKEN` secret.
+give the job `id-token: write` and exchange the token the same way. Do not add an `HF_TOKEN` secret. The token
+cannot create tags or branches: write with commits.

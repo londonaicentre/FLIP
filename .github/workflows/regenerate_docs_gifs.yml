@@ -13,7 +13,7 @@
 # the recording as one commit on main of the public Hugging Face dataset
 # londonaicentre/docs-gifs (FLIP#1236). The GIFs never enter git, and nothing comes
 # back to it: every docs build without a set of its own fetches the newest
-# recording, and release.yml tags the one each release ships (FLIP#1547;
+# recording, and a release reads the one make release-prepare pinned (FLIP#1547, #2629;
 # docs/scripts/fetch_docs_gifs.py, called from docs/source/conf.py).
 #
 # Two jobs on purpose. `record` runs Cypress + ffmpeg with no secrets and a read-only

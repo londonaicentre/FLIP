@@ -19,12 +19,13 @@
 """Fetch the documentation GIFs from the ``londonaicentre/docs-gifs`` dataset (FLIP#1236, FLIP#1547).
 
 The user-guide GIFs are not tracked in git. Every recording from ``develop`` is one commit on the dataset's
-``main`` (``publish_docs_gifs.py``), and ``release.yml`` tags the one each release ships as ``vX.Y.Z``
-(``freeze_docs_gifs.py``). ``source/conf.py`` calls :func:`fetch` before Sphinx reads the sources, trying the
-revisions :func:`revisions_to_try` picks for the build at hand::
+``main`` (``publish_docs_gifs.py``), and each release pins the one it ships in ``docs/docs-gifs-release.json``
+(``freeze_docs_gifs.py``, run by ``make release-prepare``); releases up to v0.19.0 are tagged ``vX.Y.Z`` on the
+dataset instead. ``source/conf.py`` calls :func:`fetch` before Sphinx reads the sources, trying the revisions
+:func:`revisions_to_try` picks for the build at hand::
 
-    release tag vX.Y.Z                 vX.Y.Z, else main
-    git main, and ReadTheDocs' stable  v<the version in pyproject.toml>, else main
+    release tag vX.Y.Z                 the pinned commit if the pin is vX.Y.Z's, else vX.Y.Z, else main
+    git main, and ReadTheDocs' stable  the same for v<the version in pyproject.toml>
     PR preview #N                      pr-N (a hand recording, see publish_docs_gifs.py), else main
     anything else (latest, local)      main
 
@@ -69,6 +70,7 @@ import requests
 
 DOCS_DIR = Path(__file__).resolve().parents[1]
 PYPROJECT = DOCS_DIR.parent / "pyproject.toml"
+PIN = DOCS_DIR / "docs-gifs-release.json"
 DEFAULT_REPO = "londonaicentre/docs-gifs"
 REPO_ENV = "FLIP_DOCS_GIFS_REPO"
 REVISION_ENV = "FLIP_DOCS_GIFS_REVISION"
@@ -137,6 +139,21 @@ def project_version(pyproject: Path = PYPROJECT) -> str:
     return tomllib.loads(pyproject.read_text())["project"]["version"]
 
 
+def pinned_commit(version: str) -> str | None:
+    """The dataset commit ``docs-gifs-release.json`` pins for ``version``; None when it pins another or is absent."""
+    try:
+        data = json.loads(PIN.read_text())
+    except FileNotFoundError:
+        return None
+    return data["dataset_commit"] if data.get("version") == version else None
+
+
+def release_revisions(version: str) -> list[str]:
+    """A release's GIFs: its pinned commit, else its dataset tag (releases up to v0.19.0), else ``main``."""
+    pinned = pinned_commit(version)
+    return [*([pinned] if pinned else []), f"v{version}", "main"]
+
+
 def revisions_to_try(explicit: str | None = None, environ: Mapping[str, str] = os.environ) -> list[str]:
     """The dataset revisions for this build, best first (the table in the module docstring).
 
@@ -150,9 +167,9 @@ def revisions_to_try(explicit: str | None = None, environ: Mapping[str, str] = o
     if environ.get("READTHEDOCS_VERSION_TYPE") == "external":
         return [f"pr-{name}", "main"]
     if RELEASE_RE.fullmatch(name):
-        return [name, "main"]
+        return release_revisions(name[1:])
     if name in ("main", "stable"):
-        return [f"v{project_version()}", "main"]
+        return release_revisions(project_version())
     return ["main"]
 
 

@@ -27,9 +27,10 @@ The dataset holds one copy of every documentation GIF, at an unversioned path::
     README.md           the dataset card (docs/scripts/docs_gifs_card.md)
 
 Every commit on the dataset's ``main`` is one recording from ``develop``, published by the CI workflow; docs
-builds fetch the newest, and ``release.yml`` tags the one each release ships (``freeze_docs_gifs.py``,
-FLIP#1547). A recording made by hand — GIFs CI cannot record, such as ones that need a live trust — goes to the
-branch ``pr-<N>`` of the PR that documents them, which that PR's ReadTheDocs preview fetches.
+builds fetch the newest, and each release pins the one it ships in ``docs/docs-gifs-release.json``
+(``freeze_docs_gifs.py``, FLIP#1547, FLIP#2629). A recording made by hand — GIFs CI cannot record, such as ones
+that need a live trust — goes to the branch ``pr-<N>`` of the PR that documents them, which that PR's ReadTheDocs
+preview fetches.
 
 The GIFs listed in ``docs/scripts/live-recorded-gifs.txt`` are only ever recorded by hand, and the list pins each
 one's sha256. One missing from ``--gifs-dir`` is fetched from whichever dataset ref holds those bytes — the

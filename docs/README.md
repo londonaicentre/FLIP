@@ -63,7 +63,7 @@ FLIP_DOCS_SKIP_DIAGRAMS=1 FLIP_DOCS_SKIP_GIF_FETCH=1 make -C docs docs
 make -C docs test
 ```
 
-Runs the GIF fetcher, publisher and release-tagger suites, the `conf.py` hook tests, the rst↔spec wiring guard
+Runs the GIF fetcher, publisher and release-pin suites, the `conf.py` hook tests, the rst↔spec wiring guard
 the GIF workflow's tests and the figures guard, then ruff over the docs scripts.
 
 ## Figures
@@ -95,9 +95,10 @@ run was 95% of a clone). Instead:
 - The docs build (`make -C docs docs`, the docs CI job, ReadTheDocs) fetches at build time
   (`docs/scripts/fetch_docs_gifs.py`, called from `docs/source/conf.py`, see "Building the documentation"):
   `latest`, PR previews and local builds get the newest recording; a release version gets the set it shipped.
-- **Each release freezes its GIFs**: `release.yml`'s `docs-gifs` job tags the newest recording the release
-  contains as `vX.Y.Z` on the dataset (`docs/scripts/freeze_docs_gifs.py`) before it pushes the git tag, so
-  that release's docs, and git `main`'s, keep showing them. Release tags are never moved or deleted.
+- **Each release freezes its GIFs**: `make release-prepare` pins the newest recording the release contains in
+  `docs/docs-gifs-release.json` (`docs/scripts/freeze_docs_gifs.py`), so that release's docs, and git `main`'s,
+  keep showing them. Releases up to v0.19.0 are tagged `vX.Y.Z` on the dataset instead; those tags are never moved
+  or deleted (FLIP#2629).
 - **GIFs CI cannot record** (the MONAI Label walkthrough needs a live trust) are listed in
   `docs/scripts/live-recorded-gifs.txt`, with each one's sha256, instead of having a spec. Recorded by hand,
   they go to the dataset branch of the PR that pins them, which that PR's ReadTheDocs preview then shows (see
