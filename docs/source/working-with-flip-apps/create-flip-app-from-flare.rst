@@ -577,6 +577,8 @@ training changes it**, and report that metric on the returned ``FLModel``:
   error naming the two keys.
 - The final aggregated model is not re-evaluated for selection, so "best" means the best of the intermediate global
   models.
+- The metric is a plain mean across Trusts. Flower weights each Trust by its number of examples instead, so with
+  uneven cohorts the two backends can pick different rounds.
 
 ************************************
 Submitting the app to FLIP

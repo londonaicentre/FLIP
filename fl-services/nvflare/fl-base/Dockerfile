@@ -57,7 +57,6 @@ RUN groupadd -g ${GID} ${UNAME} && \
 # Build input only: flip-utils is installed non-editable below, so nothing imports this tree at run
 # time, and it sits outside the world-writable workspace.
 COPY flip-utils/pyproject.toml flip-utils/uv.lock flip-utils/README.md /opt/flip-utils/
-COPY flip-utils/docs/ /opt/flip-utils/docs/
 COPY flip-utils/flip/ /opt/flip-utils/flip/
 
 # Sync dependencies using uv into the venv at /opt/flip/.venv (UV_PROJECT_ENVIRONMENT; the path is

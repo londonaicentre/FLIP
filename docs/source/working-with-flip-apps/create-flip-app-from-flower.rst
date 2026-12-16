@@ -660,6 +660,8 @@ whenever that metric improves, and records ``best_model``, ``best_round`` and ``
   per round.
 - The key must be one the clients actually report. Otherwise the run completes with no best model, logging a warning
   each round rather than failing.
+- The metric is averaged across Trusts weighted by each one's ``num-examples``. FLARE takes a plain mean instead, so
+  with uneven cohorts the two backends can pick different rounds.
 
 This is the Flower equivalent of ``BEST_MODEL_METRIC`` in a FLARE ``config.json``.
 

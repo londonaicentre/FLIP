@@ -18,7 +18,7 @@ build-backend = "hatchling.build"
 name = "flip-utils"
 dynamic = ["version"]
 description = "FLIP - Federated Learning Interoperability Platform library"
-readme = {file = "docs/overview.rst", content-type = "text/x-rst"}
+readme = {file = "README.md", content-type = "text/markdown"}
 requires-python = ">=3.13"
 license = "Apache-2.0"
 authors = [

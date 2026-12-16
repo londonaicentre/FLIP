@@ -1407,11 +1407,59 @@ def tre() -> Svg:
     return s
 
 
+def flip_app() -> Svg:
+    s = Svg(
+        1420,
+        470,
+        "How an app runs on FLIP: the files you upload are merged onto FLIP's template for the job type, FLIP runs "
+        "the server side, and at each Trust your code calls the flip package for the cohort and its images",
+    )
+    # Your app
+    s.zone(30, 40, 250, 330, MUTED, "Your app", dash="5 4", label_fill=TEXT, sub="what you write and upload")
+    for i, label in enumerate(
+        (["trainer.py (FLARE) or", "client_app.py (Flower)"], "models.py", "config.json", "your own modules")
+    ):
+        s.box(55, 100 + i * 64, 200, 46, label, "#FFFFFF", color=TEXT, stroke=GREY_BOX)
+
+    # Hub
+    s.zone(350, 40, 330, 380, API, "FLIP Central Hub", dash="3 4")
+    s.box(395, 100, 240, 44, "flip-api", API)
+    s.path([(280, 122), (393, 122)])
+    s.pill(314, 98, "upload", NAVY)
+    s.box(395, 330, 240, 44, "FL server", CHARCOAL, sub="FLIP's server side, on both backends")
+    s.path([(450, 144), (450, 328)])
+    s.msg_text(450, 236, ["your files +", "FLIP's template"])
+    s.path([(580, 330), (580, 146)])
+    s.msg_text(580, 236, ["status, metrics,", "trained model"])
+
+    # Trust: the API column sits just right of the longer call label
+    calls = ("flip.get_dataframe()", "flip.get_by_accession_number()")
+    api_x = 880 + tw(calls[1], 12.5, 600) + 34
+    s.zone(760, 40, api_x + 290 - 760, 380, NAVY, "Each Trust", sub="nothing connects in")
+    s.box(790, 330, 170, 44, "FL client", CHARCOAL, sub="runs your code")
+    rows = ((110, "data-access-api", "OMOP", calls[0], 830), (220, "imaging-api", "XNAT", calls[1], 870))
+    for y, api, store, call, x in rows:
+        s.box(api_x, y, 150, 44, api, API)
+        s.store(api_x + 175, y - 2, 85, 48, store)
+        s.path([(api_x + 150, y + 22), (api_x + 173, y + 22)], start_dot=False)
+        s.path([(x, 330), (x, y + 22), (api_x - 2, y + 22)])
+        s.text(x + 10, y + 14, call, 12.5, API, 600)
+
+    # FL link, opened by the Trust
+    s.path([(790, 352), (637, 352)], color=TLS, width=2.2)
+    s.pill(713, 352, "TLS", TLS)
+
+    x = s.legend_line(40, 450, TLS, "model weights and metrics, between the FL client and its FL server")
+    s.text(x, 454.5, "Each connection starts at the dot, on the side that opens it.", 12.5, MUTED)
+    return s
+
+
 CAUSAL = "fl-tutorials/{}/tabular_causal_discovery/biomarker_causal_discovery/docs/"
 FIGURES = {
     "docs/source/assets/support/flip-architecture.svg": architecture,
     "docs/source/assets/support/flip-network-paths.svg": network,
     "docs/source/assets/tre/flip-tre-deployment.svg": tre,
+    "docs/source/assets/fl/flip-app.svg": flip_app,
     "docs/source/assets/workflow/cohort-query.svg": workflow_cohort_query,
     "docs/source/assets/workflow/approval-and-imaging.svg": workflow_approval_imaging,
     "docs/source/assets/workflow/image-enrichment.svg": workflow_enrichment,
