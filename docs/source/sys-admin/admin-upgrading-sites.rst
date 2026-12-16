@@ -26,8 +26,8 @@ Two rules apply throughout:
   to the release the hub reports, and stops if the hub cannot say. It tells you when a newer release exists, but
   offers it only once the hub runs it.
 - **The site operator triggers the upgrade.** Nothing on the hub pushes an upgrade. The release notes' *Site upgrade*
-  section is the prompt; you run the command on your own host when you are ready. A Kubernetes Trust whose Trust Admin has
-  switched on automatic upgrades runs it for the operator instead: see :ref:`admin-trust-auto-upgrade`.
+  section is the prompt; you run the command on your own host when you are ready. A Kubernetes Trust whose Trust Admin
+  has switched on automatic upgrades runs it for the operator instead: see :ref:`admin-trust-auto-upgrade`.
 
 .. warning::
 
@@ -52,6 +52,10 @@ Two rules apply throughout:
    * - AWS EC2 node
      - Whoever deployed it
      - ``make -C trust/deploy/terraform/aws/ec2 upgrade KIT=<CODE> HUB=<env>``
+   * - Azure VM node
+     - Whoever deployed it
+     - ``make -C trust/deploy/terraform/azure/vm upgrade AZ_SUBSCRIPTION="<name>" KIT=<CODE> HUB=<env>`` (the node
+       moves its own checkout to the release)
    * - Central Hub
      - FLIP admin
      - ``make -C deploy/aws deploy-centralhub HUB=prod TAG=vX.Y.Z`` (see :ref:`upgrade-hub`)
@@ -64,8 +68,7 @@ Two rules apply throughout:
 The operator's runbook
 **********************
 
-This is the procedure for an on-premises (Docker Compose) site, the common case. The Kubernetes and EC2 variants
-follow it.
+This is the procedure for an on-premises Docker Compose site. The Kubernetes, EC2 and Azure VM variants follow it.
 
 Step 1 — Read the release
 =========================
@@ -136,8 +139,8 @@ Step 3 — Move your FLIP checkout to the release
 
 *Who: site operator*
 
-The compose files, Makefiles, XNAT's compose files and the upgrade command itself come from your git checkout, not from the
-images. The checkout must be at the same tag as the images you are about to run.
+The compose files, Makefiles, XNAT's compose files and the upgrade command itself come from your git checkout, not from
+the images. The checkout must be at the same tag as the images you are about to run.
 
 .. code-block:: shell
 
@@ -155,18 +158,11 @@ upgrade refuses a release from a checkout at any other tag (exit code 6).
 
    - Run ``unset PROD`` first if your shell still exports it (a ``sudo -E`` prefix passes it through too). Any
      ``PROD`` now stops make.
-   - An old-named kit keeps working for one release. The commands find it and print the exact rename.
-   - Rename it to ``trust/.env.<slot>.prod`` before the next release, but only once you will not roll back past this
-     one. Earlier releases know only the old names.
+   - The commands still find an old-named kit, and print the exact rename to ``trust/.env.<slot>.prod``. Releases before
+     v0.14.0 know only the old names.
    - Move it (``mv``), never copy it. Two names for one kit stop make.
    - The running stack needs nothing, because the commands recognise it as this trust under either name. Never move the
      trust to another slot because of the rename.
-
-.. note::
-
-   **Upgrading from v0.7.0 or earlier.** The ``upgrade-onprem-trust`` command does not exist in those checkouts; it
-   arrives with the checkout in this step. A hub on v0.7.0 or earlier does not report its release either, so until
-   the hub has moved past it, pass ``TAG=vX.Y.Z`` explicitly.
 
 Step 4 — Run the upgrade
 ========================
@@ -235,9 +231,9 @@ playbook; see :ref:`onprem-operator-access`):
 #. **Pull** the new images.
 #. **Back up XNAT** while it runs:
 
-   - dump ``xnat-db`` with ``pg_dumpall`` into ``$XNAT_DATA_DIR/backups/``, written as xnat-web's uid. Without a complete
-     dump the upgrade stops before touching XNAT. An upgrade before this release made ``backups/`` as root; the first
-     upgrade after it stops there and prints the one-time ``chown`` to run as root;
+   - dump ``xnat-db`` with ``pg_dumpall`` into ``$XNAT_DATA_DIR/backups/``, written as xnat-web's uid. Without a
+     complete dump the upgrade stops before touching XNAT. A site upgraded by a release before v0.15.0 has a
+     ``backups/`` owned by root: the next upgrade stops there and prints the one-time ``chown`` to run as root;
    - when the release moves ``xnat-db`` to a newer PostgreSQL major (12 to 16 with FLIP#1812), stop ``xnat-web`` and
      dump the ``xnat`` database beside the running cluster. The new ``xnat-db`` restores it into a fresh cluster on its
      first start, before XNAT can connect, and leaves the old cluster where it was.
@@ -247,11 +243,11 @@ playbook; see :ref:`onprem-operator-access`):
    ``deploy_trust-network-<N>``); they become ``flip-trust``, ``flip-xnat`` and ``flip-trust-network``. The upgrade
    removes the XNAT stack and the trust's containers, replaces the overlay with a bridge network (on the kit's
    ``TRUST_NETWORK_SUBNET`` when set), copies the Loki and Grafana volumes to the new names (the old ones stay until you
-   remove them), and both come back below on Docker Compose. OMOP, Orthanc and XNAT data are not touched. A container outside the trust still attached to the overlay
-   stops the upgrade before anything is stopped, named: disconnect it (``docker network disconnect``) and run the
-   upgrade again. If the step fails after stopping XNAT, run the same upgrade again with ``XNAT_PREPARED=1``: XNAT was
-   backed up just before, and with XNAT down the backup cannot run again. On a node already on a bridge this step does
-   nothing.
+   remove them), and both come back below on Docker Compose. OMOP, Orthanc and XNAT data are not touched. A container
+   outside the trust still attached to the overlay stops the upgrade before anything is stopped, named: disconnect it
+   (``docker network disconnect``) and run the upgrade again. If the step fails after stopping XNAT, run the same
+   upgrade again with ``XNAT_PREPARED=1``: XNAT was backed up just before, and with XNAT down the backup cannot run
+   again. On a node already on a bridge this step does nothing.
 #. **Recreate** only the containers whose image or configuration changed. OMOP, Orthanc and XNAT data stay on their
    bind mounts.
 #. **Re-apply the OMOP read-only role's grants** in the running ``omop-db``, from the script its new image ships. The
@@ -283,7 +279,10 @@ The upgrade never re-seeds data and never resets XNAT.
 .. note::
 
    **After a PostgreSQL major upgrade** the old XNAT database stays on disk, so going back to the previous release
-   (pin ``XNAT_TAG`` to it) still finds it. Once XNAT is confirmed on the new release, remove it:
+   (pin ``XNAT_TAG`` to it) still finds it. A pin to a release before web-proxy (FLIP#2549) asks for a
+   ``web-proxy`` image that was never published: on Compose the XNAT stack does not start, so roll back the whole
+   checkout instead ("Rolling back to a release before web-proxy"); on Kubernetes web-proxy alone waits to pull,
+   and XNAT runs without its web pages until the pin is removed. Once XNAT is confirmed on the new release, remove it:
 
    .. code-block:: shell
 
@@ -342,8 +341,8 @@ The upgrade never re-seeds data and never resets XNAT.
      - Check out the release you want and re-run.
    * - 5
      - An image is not published at the target tag, or the registry could not be asked.
-     - Pick a tag built for every image, or pin the odd image; for a registry fault check ``docker login`` and the
-       network.
+     - Pick a tag built for every image, or pin the odd image; for a registry fault run
+       ``docker logout ghcr.io`` and check this host's route to the registry.
    * - 6
      - The checkout is not at the target tag, or git could not read the checkout.
      - Check out the tag (step 3), or apply the printed ``safe.directory`` fix.
@@ -433,9 +432,9 @@ If ``xnat-db`` has refused to start:
 
 .. warning::
 
-   Unlike Compose, the chart's mock-data seed also runs on upgrade. While ``trustData.seed.enabled`` is on, every
-   upgrade re-applies the listed mock projects (only those projects' rows are replaced). For a site whose stores
-   hold real data only, set ``TRUST_DATA_SEED=false`` in the kit; ``sync-kit`` carries it into the release.
+   The chart's sample-data seed also runs on upgrade, but fills only an empty store: an OMOP database with no imaging
+   rows, or an Orthanc with no studies. A site with its own data must still set ``TRUST_DATA_SEED=false`` in the kit,
+   because a real OMOP database with no imaging rows counts as empty. ``sync-kit`` carries the setting into the release.
 
 **Databases initialised before the role split.** If your XNAT database volume was created by an older chart, it
 holds a single superuser named ``xnat`` and no ``postgres`` role. Releases from ``v0.14.0`` connect as whichever role
@@ -443,7 +442,8 @@ the volume has, so the upgrade completes and re-syncs the application role's pas
 the application role stays the database superuser (see :ref:`ts-k8s-xnat-db-roles`). The move to PostgreSQL 16
 converges them, because the database is restored into a cluster with the current two roles.
 
-**The two XNAT database passwords must differ.** xnat-db's ``guard-xnat-db-passwords.sh`` refuses to start it when these are equal:
+**The two XNAT database passwords must differ.** xnat-db's ``guard-xnat-db-passwords.sh`` refuses to start it when these
+are equal:
 
 - in the kit: ``XNAT_DATASOURCE_PASSWORD`` and ``XNAT_DATASOURCE_ADMIN_PASSWORD``;
 - in ``values-secrets.yaml``: ``xnat-datasource-password`` and ``xnat-datasource-admin-password``.
@@ -469,9 +469,9 @@ rotate one of them before the upgrade, or the pod stops for that reason instead.
      - ``flClient.image.pin`` (on NVFLARE, an image from FLIP#1570 or later; see the note on release versus
        ``sha-`` tags)
 
-A release tag never needs a pin. They are the only way to move a Kubernetes site to a ``sha-`` tag that some images
-were never built at: a StatefulSet rolled onto a tag that does not exist stays down. The three XNAT builds no longer
-share ``sha-`` tags, so set ``XNAT_TAG`` (or ``xnat.image.pin``) to a release tag (or ``stag``/``prod``) published for all
+A release tag never needs a pin. They are the only way to move a Kubernetes site to a ``sha-`` tag that some images were
+never built at: a StatefulSet rolled onto a tag that does not exist stays down. The three XNAT builds no longer share
+``sha-`` tags, so set ``XNAT_TAG`` (or ``xnat.image.pin``) to a release tag (or ``stag``/``prod``) published for all
 three.
 
 .. note::
@@ -495,9 +495,25 @@ Docker context as ``make deploy`` in ``trust/deploy/terraform/aws/ec2``.
    make -C trust/deploy/terraform/aws/ec2 upgrade KIT=<CODE> HUB=<env> [TAG=vX.Y.Z]
 
 It takes the same options as the on-premises upgrade and never re-seeds data. It ends with the node check, as the
-on-premises upgrade does; ``make -C trust/deploy/terraform/aws/ec2 check-node KIT=<CODE> HUB=<env>`` runs it again. ``make deploy`` remains the
-first-install command: it seeds an empty OMOP and Orthanc and resets the XNAT archive. On a node whose XNAT holds
-data it stops before touching anything; ``RESET_XNAT=1`` is the deliberate wipe.
+on-premises upgrade does; ``make -C trust/deploy/terraform/aws/ec2 check-node KIT=<CODE> HUB=<env>`` runs it again.
+``make deploy`` remains the first-install command: it seeds an empty OMOP and Orthanc and resets the XNAT archive. On a
+node whose XNAT holds data it stops before touching anything; ``RESET_XNAT=1`` is the deliberate wipe.
+
+Azure VM node
+=============
+
+*Who: whoever deployed the node*, from their workstation. The node is reached only through Azure Run Command, so the
+upgrade runs on the node: it moves the node's own checkout to the release, then runs ``make upgrade-onprem-trust``
+there with ``YES=1``. Your workstation's checkout need not be at the release.
+
+.. code-block:: shell
+
+   make -C trust/deploy/terraform/azure/vm upgrade AZ_SUBSCRIPTION="<name>" KIT=<CODE> HUB=<env> [TAG=vX.Y.Z]
+   make -C trust/deploy/terraform/azure/vm logs AZ_SUBSCRIPTION="<name>" UNIT=flip-upgrade-<CODE>
+
+Without ``TAG`` it targets the release the hub runs, as the on-premises upgrade does. It moves only forward, to a
+``vX.Y.Z`` release, so it takes no ``FORCE``, ``FL_TAG`` or ``ALLOW_CHECKOUT_DRIFT``. What it runs, and how to start
+on a node whose code predates it: :ref:`deploy-flip-node-azure-upgrade`. ``make join`` remains the first install.
 
 .. _upgrade-rolling-back:
 
@@ -510,34 +526,29 @@ Check out the previous release's tag, then run the upgrade with that tag and ``F
 
    make upgrade-onprem-trust KIT=<CODE> TAG=vX.Y.Z FORCE=1
 
-**Rolling back to v0.7.0 or earlier.** Those releases have no ``:vX.Y.Z`` images (the registry check refuses
-``TAG=v0.7.0``) and their checkouts have no upgrade command. Stay on your current checkout and use the images built from
-that release's commit:
-
-.. list-table::
-   :header-rows: 1
-
-   * - Release
-     - Image tag
-   * - v0.7.0
-     - ``sha-23cf331``
-   * - v0.6.0
-     - ``sha-22d845f``
+**Rolling back to a release before web-proxy (FLIP#2549).** Older releases do not know the ``web-proxy`` container
+and do not remove it, so it keeps ``XNAT_WEB_PORT`` and ``PACS_UI_PORT`` and the rollback stops when Orthanc cannot
+bind its port. Remove it first (``docker ps --filter name=web-proxy`` shows its name), then run the rollback:
 
 .. code-block:: shell
 
-   make upgrade-onprem-trust KIT=<CODE> TAG=sha-23cf331
-
-A ``sha-`` tag has no release order, so the command does not see this as a downgrade and needs no ``FORCE=1``: check the
-printed ``site <current> → target sha-…`` yourself. The old images then run under the newer checkout's compose files, a
-pairing no release was tested in. Use it to get back, not to stay. On NVFLARE the FL client does not start in that
-pairing at all: those images predate the read-only client kit (FLIP#1570) that the newer compose files expect.
+   docker rm -f <xnat-stack>-web-proxy-1
 
 .. warning::
 
    **XNAT schema migrations are forward-only.** To roll back across an XNAT version change, stop the stack, restore the
    dump the upgrade took (``$XNAT_DATA_DIR/backups/xnat-db-<stamp>.sql.gz``) into a fresh ``xnat-db-data``
    directory, and redeploy at the old tag.
+
+**On Kubernetes**, check out the previous release's tag (the chart comes from the checkout) and run:
+
+.. code-block:: shell
+
+   make -C trust/deploy/helm upgrade-trust-k8s KIT=<CODE> TAG=vX.Y.Z FORCE=1
+
+FLIP takes no XNAT database dump on Kubernetes, except before a move to a newer PostgreSQL major version. To be able
+to roll back across an XNAT version change, snapshot the volumes with your cluster's tooling before the upgrade
+(:ref:`admin-backup-and-restore`), and restore the XNAT database volume before redeploying at the old tag.
 
 ****************
 The admin's part
@@ -576,10 +587,10 @@ until it is re-keyed. On the admin workstation:
 Then mark *Refreshed kit needed: yes* in the release's Site upgrade section, with the keys that changed, so operators
 replace the block before upgrading.
 
-A site on a Docker Compose host or a Kubernetes cluster needs none of these three steps. Once the hub runs the new values, the site's Trust
-Admin downloads an update kit from Trust settings on My Trust and the operator installs it with ``install-kit``
-(step 2 of the operator's part). A kit downloaded from the UI is built from the deployed hub's own settings, not from
-your env file.
+A site on a Docker Compose host or a Kubernetes cluster needs none of these three steps. Once the hub runs the new
+values, the site's Trust Admin downloads an update kit from Trust settings on My Trust and the operator installs it with
+``install-kit`` (step 2 of the operator's part). A kit downloaded from the UI is built from the deployed hub's own
+settings, not from your env file.
 
 .. _upgrade-hub:
 
@@ -602,7 +613,7 @@ Approved cohorts after an upgrade
 *Who: project approver or FLIP admin*
 
 A site releases row-level data only for a cohort membership **frozen** when the project was approved. A project approved
-on an earlier release has no frozen membership, so every site refuses it (training and the imaging pull both stop) until
+before v0.13.0 has no frozen membership, so every site refuses it (training and the imaging pull both stop) until
 it is frozen. The project page shows those sites as *not frozen*.
 
 To freeze them:
@@ -623,23 +634,72 @@ What can go wrong
 *****************
 
 ``Could not read the hub's version … Pass the release explicitly: TAG=vX.Y.Z``
-   The hub is unreachable from this host, or it is on v0.7.0 or earlier and reports a version number rather than an
-   image tag. Pass ``TAG=`` from the release page.
+   The hub is unreachable from this host. Pass ``TAG=`` from the release page.
 
 ``this kit's AES key differs from the hub's``
    Your Hub-shared block is stale. Ask the admin for a refreshed kit (see `Refreshing site kits`_) and replace the
-   block, or download an update kit from Trust settings on My Trust and install it (step 2). Once the kit carries the hub's key, the row becomes a warning that trust-api still runs the old key, and the
-   upgrade recreates it.
+   block, or download an update kit from Trust settings on My Trust and install it (step 2). Once the kit carries the
+   hub's key, the row becomes a warning that trust-api still runs the old key, and the upgrade recreates it.
 
 ``Could not ask the registry whether … is published``
-   Not a missing image: the registry refused or did not answer. Check ``docker login`` for the registry and this host's
-   route to it, then re-run. Nothing was changed. The site images are public, so ``denied`` from ``ghcr.io`` means this
+   Not a missing image: the registry refused or did not answer. Check this host's route to ``ghcr.io``, then
+   re-run. Nothing was changed. The site images are public, so ``denied`` from ``ghcr.io`` means this
    host presents a stale or expired login: run ``docker logout ghcr.io`` (with ``sudo`` as well, if you upgrade under
    ``sudo``) and re-run.
 
 ``XNAT_WEB_PORT (…) and XNAT_PORT (…) must differ``
    A kit written before FLIP#993 sets only ``XNAT_PORT``, which was then the web UI's port and is now the DICOM
    receiver's. Add ``XNAT_WEB_PORT`` to the kit with a free port for the web UI, then re-run. Nothing was changed.
+
+``xnat-web's loopback port for KIT=… is '…'`` or ``XNAT_LOOPBACK_PORT (…) must differ``
+   Since FLIP#2524 the XNAT web UI on ``XNAT_WEB_PORT`` is HTTPS, and xnat-web keeps plain HTTP only on the host's
+   loopback, at ``XNAT_WEB_PORT`` + 10000 unless the kit sets ``XNAT_LOOPBACK_PORT``. Set ``XNAT_LOOPBACK_PORT`` to a
+   free port up to 65535 that differs from the other two, then re-run. Nothing was changed.
+
+XNAT's web UI answers only ``https://`` after the upgrade
+   Expected since FLIP#2524: plain ``http://`` to the same port is redirected. With no ``WEB_TLS_CERT_FILE`` in the kit
+   the certificate is self-signed, so browsers warn until the trust's CA, ``xnat-data/tls/ca.crt`` under the kit's
+   ``XNAT_DATA_DIR``, is installed on clinicians' machines; or set ``WEB_TLS_CERT_FILE`` and ``WEB_TLS_KEY_FILE`` to a
+   certificate from your trust's CA and upgrade again. Since FLIP#2549 Orthanc's UI on ``PACS_UI_PORT``, and MONAI
+   Label on ``MONAI_LABEL_PORT``, are ``https://`` too, under the same certificate; Orthanc's own plain HTTP is on the
+   host's loopback only, at ``PACS_LOOPBACK_PORT``. Orthanc's UI is now bound to ``PACS_UI_BIND_HOST``, loopback
+   unless the kit sets it, rather than ``TRUST_BIND_ADDRESS``: a site whose staff open it from the hospital network
+   sets ``PACS_UI_BIND_HOST`` to the host's address on that network.
+
+``… is not published for every image this site runs`` naming ``web-proxy:<tag>``
+   The kit pins ``XNAT_TAG`` to a release from before FLIP#2549, which has no ``web-proxy`` image. Set ``XNAT_TAG`` to
+   the release you are upgrading to, or remove it, then re-run. Nothing was changed. On Kubernetes the same pin,
+   ``xnat.image.pin``, leaves the web-proxy pod unable to pull its image: raise or remove it and upgrade again.
+
+``MONAI_LABEL_PUBLIC_URL is http://…, but web-proxy serves MONAI Label over https``
+   Since FLIP#2549 ``MONAI_LABEL_PORT`` is web-proxy's HTTPS listener, and the https viewer blocks an http MONAI Label.
+   Change the kit's value to the ``https://`` address the message prints, then re-run. Nothing was changed. On
+   Kubernetes, ``monailabel.publicUrl`` is refused the same way: set it to web-proxy's address,
+   ``https://<node>:<webProxy.listeners.monailabel.service.nodePort>``.
+
+``XNAT_TLS_CERT_FILE is now WEB_TLS_CERT_FILE (FLIP#2549)`` (or ``_KEY_FILE``, ``_HOSTNAMES``)
+   The proxy that serves XNAT's web UI now serves Orthanc's and MONAI Label's too, so its kit keys were renamed. Rename
+   the key in the kit file the message names, keeping its value, then re-run. Nothing was changed.
+
+``xnat.nginx is now webProxy (FLIP#2549)``, or a ``monailabel`` key "is now" or "is gone"
+   On Kubernetes the proxy's values moved to ``webProxy``, and MONAI Label is reached through it rather than on its own
+   NodePort. Move the keys in the site's values file as the message says, then upgrade again. A Service of
+   ``xnat-web``, ``orthanc`` or ``monailabel`` set to anything but ``ClusterIP`` is refused the same way: expose
+   ``webProxy.listeners.<name>`` instead (the chart README, "Opening the trust web UIs").
+
+``orthanc.dicomService.type is … but networkPolicies.allowedIngressCIDRsWithPorts has no entry on port 4242``
+   Orthanc's DICOM port, opened to systems outside the cluster that send it studies, must list their addresses: add an
+   ``allowedIngressCIDRsWithPorts`` entry on port 4242 (never ``0.0.0.0/0``) and, for a ``NodePort``, set
+   ``orthanc.dicomService.nodePort``. Then upgrade again.
+
+``webProxy.listeners.<name>.service.type is … but networkPolicies.enabled is false`` (or ``orthanc.dicomService.type is …``)
+   The allowed ranges are enforced only by NetworkPolicies, so the chart will not expose a web page or Orthanc's
+   DICOM port without them. Turn ``networkPolicies.enabled`` back on, or set the Service back to ``ClusterIP``
+   while they are off. Then upgrade again.
+
+``PACS_LOOPBACK_PORT is '…' (PACS_UI_PORT is '…'), not a port``
+   Orthanc's own HTTP is published on loopback at ``PACS_UI_PORT`` + 10000, which must be a port: set
+   ``PACS_UI_PORT`` below 55536, or ``PACS_LOOPBACK_PORT`` to a free port, in the kit file. Nothing was changed.
 
 *Data dir paths* fails: ``COHORT_SNAPSHOT_STORAGE_DIR (unset, so /opt/flip/cohort-snapshots/trust-<N>; … is not writable)``
    A site installed before approved cohorts were frozen (FLIP#857) has no ``COHORT_SNAPSHOT_STORAGE_DIR`` in its kit,

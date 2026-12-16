@@ -268,8 +268,7 @@ const hubVersion = useHubVersion();
 
 // The trust on show: one a hub admin picked (or Add Trust sent them to, ?trust=), else the caller's own, else the
 // first listed.
-const trustOptions = computed(() => [...(trusts.value ?? [])].sort((a, b) =>
-    (a.code ?? a.name).localeCompare(b.code ?? b.name)));
+const trustOptions = computed(() => trusts.value ?? []);
 const fromQuery = typeof route.query.trust === "string" && canSupport.value ? route.query.trust : null;
 const picked = ref<string | null>(fromQuery);
 const selectedId = computed<string | null>({

@@ -42,16 +42,24 @@ RUN chmod +x /docker-entrypoint-initdb.d/50_create_readonly_users.sh
 # Job free of any dependency on a package mirror: a trust behind an egress
 # allowlist can reach its S3 bucket but not necessarily Amazon Linux's repos.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends unzip awscli \
+    && apt-get install -y --no-install-recommends ca-certificates unzip awscli \
     && rm -rf /var/lib/apt/lists/*
+
+# The authorities that sign a managed PostgreSQL server's certificate, for prepare_database.sh: the public
+# ones (Azure) and Amazon's own for RDS, which no system bundle holds. data-access-api's image has the same.
+ADD --chmod=644 https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem /etc/ssl/certs/rds-global-bundle.pem
+RUN cat /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/rds-global-bundle.pem > /etc/ssl/certs/omop-ca-bundle.pem
 
 # Seed-time helpers, shipped in the image so any environment (dev host, EC2,
 # k8s job) can run them with the image's own psql:
 # - load_core_vocab.sh streams a vocabulary bundle into a RUNNING database
 # - constraints.sql is applied AFTER data load (importing after constraints
-#   fails), by the loader or `make apply-constraints`
+#   fails), by `make load-omop-vocab` or the vocab-load Job and play
+# - prepare_database.sh creates the schema and the read-only login in a database
+#   this image does not run (`prepare-omop`)
 COPY ./files/load_core_vocab.sh /flip/omop/load_core_vocab.sh
 RUN chmod +x /flip/omop/load_core_vocab.sh
 COPY ./files/OMOPCDM_postgresql_5.4_constraints.sql /flip/omop/constraints.sql
+COPY --chmod=755 ./files/prepare_database.sh /flip/omop/prepare_database.sh
 
 EXPOSE 5432

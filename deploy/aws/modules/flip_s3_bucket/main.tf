@@ -13,12 +13,10 @@
 # limitations under the License.
 
 # FLIP application S3 bucket — one bucket per tenant (model file uploads, FL
-# results, FL app bundles). Splitting the previously-shared flip_bucket into
-# three purpose-built buckets lets each tenant carry the minimum CORS surface
-# it needs. Each caller passes `cors_methods` for the tenant it's standing
-# up — at the time of writing the model-files-uploads bucket is on `["PUT"]`
-# pending PR #438 (presigned PUT → POST migration), fl-results is on
-# `["GET"]`, and app-bundles passes an empty list (server-only).
+# results, FL app bundles), so each tenant carries the minimum CORS surface it
+# needs. Each caller passes `cors_methods` for its tenant (services.tf):
+# model-files-uploads `["POST", "GET"]`, fl-results `["GET"]`, and app-bundles
+# none (server-only).
 
 locals {
   # Build the list of policy statements. The HTTPS-only DenyHTTP statement is
@@ -183,11 +181,6 @@ resource "aws_s3_bucket_lifecycle_configuration" "this" {
   }
 
   depends_on = [aws_s3_bucket_versioning.this]
-}
-
-moved {
-  from = aws_s3_bucket_lifecycle_configuration.this[0]
-  to   = aws_s3_bucket_lifecycle_configuration.this
 }
 
 # CORS is only created when cors_methods is non-empty. Server-only buckets

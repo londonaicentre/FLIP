@@ -101,6 +101,9 @@ full = [
     "monai[skimage,scipy,pyyaml]>=1.6.1",  # GHSA-6hp3-vr39-rqw8
     "nibabel>=5.3.2",
     "pydicom>=3.0.2",
+    # flip.export.checkpoint reads and writes .safetensors checkpoints (FLIP#2547). NVFLARE depends on
+    # it too, but a Flower image has no NVFLARE.
+    "safetensors>=0.7.0",
     # scikit-learn and timm are NOT MONAI extras, so declare them directly
     # for FL apps that import them.
     "scikit-learn>=1.5.0",

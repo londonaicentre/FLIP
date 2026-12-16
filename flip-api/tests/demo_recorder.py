@@ -23,6 +23,7 @@ frame is held until the next one arrives, so a still page keeps its real length 
 from __future__ import annotations
 
 import html
+import os
 import shutil
 import subprocess
 import time
@@ -32,12 +33,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import imageio_ffmpeg
 from playwright.sync_api import Browser, Locator, Page
 
 from tests.e2e_smoke import _log
 
-# The design viewport. Chromium renders it at `scale`× device pixels: 3 gives 3840x2400.
-WIDTH, HEIGHT = 1280, 800
+# The page size a take lays FLIP out at, in CSS pixels: a 14" MacBook Pro's 1512-point-wide screen at
+# Chrome's 100%, less the toolbars, so the video shows FLIP as it looks when presented. 16:9 fills YouTube's player.
+VIEWPORT = (1512, 850)
 FPS = 30
 ENCODE_THREADS = 8
 
@@ -142,9 +145,10 @@ class FrameSink:
 class Take:
     """One recorded segment: a page, its captions and pointer, and the frames it produced."""
 
-    def __init__(self, page: Page, frames_dir: Path, scale: int) -> None:
+    def __init__(self, page: Page, frames_dir: Path, scale: int, viewport: tuple[int, int] = VIEWPORT) -> None:
         self.page = page
         self.scale = scale
+        self.width, self.height = viewport[0] * scale, viewport[1] * scale
         self.sink = FrameSink(frames_dir)
         self._caption: Any = None
         self._recording = False
@@ -153,9 +157,7 @@ class Take:
     def start(self) -> None:
         """Wait for the current page's fonts, then start recording."""
         self.page.evaluate(LOAD_FONTS_JS)
-        self.page.screencast.start(
-            on_frame=self.sink.on_frame, size={"width": WIDTH * self.scale, "height": HEIGHT * self.scale}
-        )
+        self.page.screencast.start(on_frame=self.sink.on_frame, size={"width": self.width, "height": self.height})
         self._recording = True
 
     def stop(self) -> None:
@@ -216,13 +218,13 @@ class Take:
         if not self.sink.frames:
             raise RuntimeError("the take recorded no frames")
         concat = self.sink.write_concat(self._stop_ms)
-        width, height = WIDTH * self.scale, HEIGHT * self.scale
-        fit = f"scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2"
+        size = f"{self.width}:{self.height}"
+        fit = f"scale={size}:force_original_aspect_ratio=decrease,pad={size}:(ow-iw)/2:(oh-ih)/2"
         out.parent.mkdir(parents=True, exist_ok=True)
         # At 4K, x264's defaults (a frame per thread at 1.5 threads per core, a 50-frame lookahead on
         # "slow") reached 5.5 GB on a 32-core dev box already short of memory; capped, about 2 GB.
         subprocess.run(
-            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", concat.name,
+            [ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", concat.name,
              "-vf", f"{fit},fps={FPS},format=yuv420p", "-c:v", "libx264", "-preset", "slow", "-crf", "18",
              "-threads", str(ENCODE_THREADS), "-rc-lookahead", "20", "-movflags", "+faststart", str(out.resolve())],
             cwd=self.sink.directory,
@@ -231,8 +233,19 @@ class Take:
         return out
 
 
+def ffmpeg_exe() -> str:
+    """The ffmpeg every encode runs: ``$FFMPEG`` when set, else the static build flip-api's dev group installs.
+
+    imageio-ffmpeg ships an ffmpeg with libx264 for Linux and macOS, so ``uv sync`` is all a recording host
+    needs: none of the dev boxes is guaranteed a system ffmpeg, nor the rights to install one.
+    """
+    return os.environ.get("FFMPEG") or imageio_ffmpeg.get_ffmpeg_exe()
+
+
 @contextmanager
-def take(browser: Browser, out: Path, base_url: str, scale: int) -> Iterator[Take]:
+def take(
+    browser: Browser, out: Path, base_url: str, scale: int, viewport: tuple[int, int] = VIEWPORT
+) -> Iterator[Take]:
     """Record one segment to ``out``, in its own browser context.
 
     On failure the page is screenshotted beside ``out`` and no video is written; on success the
@@ -243,18 +256,19 @@ def take(browser: Browser, out: Path, base_url: str, scale: int) -> Iterator[Tak
         out (Path): The segment mp4 to write.
         base_url (str): What relative ``page.goto`` paths resolve against.
         scale (int): Device pixels per CSS pixel.
+        viewport (tuple[int, int]): The page's width and height in CSS pixels.
     """
     frames_dir = out.with_suffix(".frames")
     shutil.rmtree(frames_dir, ignore_errors=True)
     frames_dir.mkdir(parents=True)
     out.unlink(missing_ok=True)
     context = browser.new_context(
-        viewport={"width": WIDTH, "height": HEIGHT}, device_scale_factor=scale, base_url=base_url
+        viewport={"width": viewport[0], "height": viewport[1]}, device_scale_factor=scale, base_url=base_url
     )
     context.add_init_script(CURSOR_JS)
     page = context.new_page()
     page.set_default_timeout(60000)
-    recording = Take(page, frames_dir, scale)
+    recording = Take(page, frames_dir, scale, viewport)
     try:
         yield recording
     except BaseException:

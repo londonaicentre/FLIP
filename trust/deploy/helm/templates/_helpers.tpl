@@ -154,6 +154,58 @@ Namespace name
 {{- end }}
 
 {{/*
+What seed_trust.sh reads besides its stores' addresses, shared by the trust-seed and omop-prepare Jobs.
+*/}}
+{{- define "flip-trust.seedDataEnv" -}}
+- name: TRUST_DATA_VERSION
+  value: {{ required "trustData.version is required — the trust-data tag every artefact is fetched at" .Values.trustData.version | quote }}
+- name: HF_TRUST_DATA_REPO
+  value: {{ .Values.trustData.hfRepo | quote }}
+- name: FLIP_REF
+  value: {{ include "flip-trust.seedSourceRef" . | quote }}
+- name: PROJECTS
+  value: {{ .Values.trustData.seed.projects | quote }}
+- name: SOURCE_TRUST
+  value: {{ include "flip-trust.seedSourceTrust" . | quote }}
+{{- if not .Values.trustData.seed.sourceTrust }}
+- name: FL_SLOT
+  value: {{ .Values.trustNumber | quote }}
+{{- end }}
+- name: NUM_TRUSTS
+  value: {{ .Values.trustData.seed.numTrusts | quote }}
+- name: VOCAB_DICOM_BUNDLE
+  value: {{ .Values.trustData.seed.dicomVocabBundle | quote }}
+- name: FORCE_DICOM_VOCAB
+  value: {{ ternary "1" "" .Values.trustData.seed.forceDicomVocab | quote }}
+- name: RESEED
+  value: {{ .Values.trustData.seed.reseed | quote }}
+- name: WORK_DIR
+  value: /work
+{{- end }}
+
+{{/*
+The seed container's image, and its command: seed_trust.sh, fetched at the same ref as the loaders it runs.
+*/}}
+{{- define "flip-trust.seedImage" -}}
+{{- with .Values.trustData.seed.image -}}
+{{ .repository }}{{ if .digest }}@{{ .digest }}{{ else }}:{{ .tag }}{{ end }}
+{{- end -}}
+{{- end }}
+{{- define "flip-trust.seedCommand" -}}
+- /bin/bash
+- -c
+- |
+  set -euo pipefail
+  # One seeding procedure for every deployment shape — trust/seed_trust.sh in the
+  # repository, fetched at the same ref the loaders come from. Everything it needs
+  # is in the environment below.
+  mkdir -p /work
+  python3 -c 'import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], sys.argv[2])' \
+    "https://raw.githubusercontent.com/londonaicentre/FLIP/${FLIP_REF}/trust/seed_trust.sh" /work/seed_trust.sh
+  exec bash /work/seed_trust.sh
+{{- end }}
+
+{{/*
 OMOP database connection environment, shared by the vocab-load and trust-seed Jobs. Both
 talk to the same database with the same credentials — keeping one definition means a
 rename here cannot leave one Job reading a different database than the other writes to.
@@ -216,16 +268,8 @@ nothing is listening on. `externalTrafficPolicy: Local` does render — it is ga
 — but with a random node port no packet reaches it. That is the same queries-succeed /
 retrievals-time-out failure, reached through the one combination the other refusals leave open.
 
-The web console is held at ClusterIP for a real-PACS install, rather than only being documented as
-such. The split means `xnat.web.service.type` no longer has anything to do with DICOM reachability,
-so the one reason an operator ever had to raise it is gone — but an install that set it to NodePort
-under the *old* single-Service chart carries that value across the upgrade, where it now exposes the
-Tomcat console (session cookies, the admin login, the whole archive's metadata) on a node address
-instead of the DICOM port it was set for. That is a silent widening on upgrade, in the one direction
-this split exists to make impossible, so it is refused with a message that names the upgrade as the
-likely cause. It is scoped to a real PACS for the same reason every other check here is: a mocked
-Orthanc install is a developer's cluster, and `make port-forward` is not the only legitimate way to
-reach a console there.
+The web console's own Service is held at ClusterIP by flip-trust.validateWebExposure, on every install:
+browsers reach it through web-proxy (FLIP#2549).
 
 The wide-open-CIDR check at the end of this partial is a tripwire, not a CIDR validator: Go
 templates cannot evaluate a CIDR, so it compares each entry against the exact literal 0.0.0.0/0
@@ -240,9 +284,6 @@ binds whether or not this check can see it.
 {{- if and .Values.xnat.enabled .Values.xnat.web.enabled (ne .Values.pacs.host "orthanc") }}
 {{- if eq .Values.xnat.web.dicomService.type "ClusterIP" }}
 {{- fail (printf "pacs.host is %s but xnat.web.dicomService.type is ClusterIP, so the DICOM receiver is unreachable from outside the cluster and the C-STORE return leg the PACS opens after C-MOVE can never arrive. Set xnat.web.dicomService.type: NodePort plus xnat.web.dicomNodePort (equal to xnat.web.dicomPort), or set it to LoadBalancer." .Values.pacs.host) }}
-{{- end }}
-{{- if ne .Values.xnat.web.service.type "ClusterIP" }}
-{{- fail (printf "pacs.host is %s but xnat.web.service.type is %s. That Service is the Tomcat web console, not the DICOM receiver: exposing it puts the admin login and the archive's metadata on an external address, and it does nothing for retrieval. If you are upgrading an install that set this to reach DICOM, that is what it used to do — the DICOM SCP now has its own Service, so move the value to xnat.web.dicomService.type and return xnat.web.service.type to ClusterIP. Reach the console with `kubectl port-forward` (see the chart README) rather than by exposing it." .Values.pacs.host .Values.xnat.web.service.type) }}
 {{- end }}
 {{- if and (eq .Values.xnat.web.dicomService.type "NodePort") (not .Values.xnat.web.dicomNodePort) }}
 {{- fail (printf "pacs.host is %s and xnat.web.dicomService.type is NodePort, but xnat.web.dicomNodePort is unset, so the receiver's node port is allocated at random. The PACS cannot be given a stable destination port — it is told to dial xnat.web.dicomPort while the node answers on whatever Kubernetes picked, so queries succeed and retrievals silently time out. Set xnat.web.dicomNodePort (equal to xnat.web.dicomPort, %v), widening the API server's --service-node-port-range if needed." .Values.pacs.host (.Values.xnat.web.dicomPort | default 8104)) }}
@@ -298,25 +339,40 @@ How the trust runs an FL job, reported by trust-api in its heartbeat (FLIP#1739)
 {{- end }}
 
 {{/*
-trust-api's ConfigMap data, a helper so the pod template can hash it (checksum/config in trust-api.yaml).
+Where the trust's OMOP lives: "postgres" or "snowflake" (dataAccessApi.omop.backend).
 */}}
-{{- define "flip-trust.trustApiConfigData" -}}
-CENTRAL_HUB_API_URL: {{ .Values.trustApi.env.CENTRAL_HUB_API_URL | quote }}
-DATA_ACCESS_API_URL: {{ .Values.trustApi.env.dataAccessApiUrl | default "http://data-access-api:8000" | quote }}
-IMAGING_API_URL: {{ .Values.trustApi.env.imagingApiUrl | default "http://imaging-api:8000" | quote }}
-POLL_INTERVAL_SECONDS: {{ .Values.trustApi.env.POLL_INTERVAL_SECONDS | quote }}
-TRUST_API_KEY_HEADER: {{ .Values.trustApi.env.TRUST_API_KEY_HEADER | quote }}
-EXPECTED_TRUST_ID: {{ .Values.trustApi.env.EXPECTED_TRUST_ID | default "" | quote }}
-TRUST_NAME: {{ .Values.trustName | quote }}
-ENV: {{ .Values.environment | quote }}
-LOG_LEVEL: {{ .Values.logLevel | quote }}
-TRUST_NUMBER: {{ .Values.trustNumber | quote }}
-# The fl-client has no health endpoint; the health collector reports the image tag this
-# release pins for it, so the hub's Connection Status names the FL build (FLIP#1204).
-# Must stay in step with the tag flip-trust.flClientImage renders.
-FL_CLIENT_IMAGE_TAG: {{ include "flip-trust.imageTag" (dict "pin" .Values.flClient.image.pin "global" .Values.global.image.tag "own" .Values.flClient.image.tag) | quote }}
-# Reported beside the tag: whether each FL job runs in a pod of its own (FLIP#1739).
-FL_CLIENT_JOB_MODE: {{ include "flip-trust.flClientJobMode" . | quote }}
+{{- define "flip-trust.omopBackend" -}}
+{{- .Values.dataAccessApi.omop.backend | default "postgres" -}}
+{{- end }}
+
+{{/*
+The Secret holding the Snowflake service user's private key: the one `make snowflake-key-secret` writes,
+unless the site names its own.
+*/}}
+{{- define "flip-trust.snowflakeKeySecret" -}}
+{{- .Values.dataAccessApi.omop.snowflake.keySecretName | default (printf "%s-snowflake-key" (include "flip-trust.fullname" .)) -}}
+{{- end }}
+
+{{/*
+The same for its programmatic access token: the one `make snowflake-pat-secret` writes, unless the site names its own.
+*/}}
+{{- define "flip-trust.snowflakePatSecret" -}}
+{{- .Values.dataAccessApi.omop.snowflake.patSecretName | default (printf "%s-snowflake-pat" (include "flip-trust.fullname" .)) -}}
+{{- end }}
+
+{{/*
+"true" when OMOP is a PostgreSQL database outside the release (omopDb.external). Empty otherwise.
+*/}}
+{{- define "flip-trust.omopExternal" -}}
+{{- if and (not .Values.omopDb.enabled) (ne (include "flip-trust.omopBackend" .) "snowflake") -}}true{{- end -}}
+{{- end }}
+
+{{/*
+"true" when the release runs its own omop-db: omopDb.enabled, and OMOP is not in Snowflake. Empty
+otherwise, so it reads as a condition.
+*/}}
+{{- define "flip-trust.omopDbPod" -}}
+{{- if and .Values.omopDb.enabled (ne (include "flip-trust.omopBackend" .) "snowflake") -}}true{{- end -}}
 {{- end }}
 
 {{/*
@@ -362,4 +418,95 @@ deploy passes its hash as secrets.xnatCredentialsChecksum.
 {{- else -}}
 {{- .Values.secrets.xnatCredentialsChecksum -}}
 {{- end -}}
+{{- end }}
+
+{{/*
+web-proxy's listeners, one per trust web UI that this install runs (FLIP#2549), as a JSON list of
+{name, port, upstream}. The port is the listener's own in the image (trust/xnat/nginx/40-web-proxy-listeners.sh).
+Orthanc's only when the chart runs it: an external PACS's UI is the site's.
+*/}}
+{{- define "flip-trust.webProxyListeners" -}}
+{{- $listeners := list }}
+{{- if and .Values.xnat.enabled .Values.xnat.web.enabled }}
+{{- $listeners = append $listeners (dict "name" "xnat" "port" 8443 "upstream" (printf "xnat-web:%v" .Values.xnat.web.service.port)) }}
+{{- end }}
+{{- if .Values.orthanc.enabled }}
+{{- $listeners = append $listeners (dict "name" "orthanc" "port" 8444 "upstream" (printf "orthanc:%v" .Values.orthanc.service.port)) }}
+{{- end }}
+{{- if .Values.monailabel.enabled }}
+{{- $listeners = append $listeners (dict "name" "monailabel" "port" 8445 "upstream" (printf "monailabel:%v" .Values.monailabel.port)) }}
+{{- end }}
+{{- toJson $listeners }}
+{{- end }}
+
+{{/*
+A browser reaches the trust web UIs only through web-proxy, and only from the ranges the site lists
+(FLIP#2549). Included from web-proxy.yaml, so it fires whether or not the proxy renders.
+*/}}
+{{- define "flip-trust.validateWebExposure" -}}
+{{- if hasKey .Values.xnat "nginx" }}
+{{- fail "xnat.nginx is now webProxy (FLIP#2549): the proxy serves XNAT, Orthanc's UI and MONAI Label over HTTPS, a Service per UI. Move xnat.nginx.image to webProxy.image, and expose XNAT with webProxy.listeners.xnat.service and its allowedCIDRs." }}
+{{- end }}
+{{- range $key := list "allowedIngressCIDRs" }}
+{{- if hasKey $.Values.monailabel $key }}
+{{- fail (printf "monailabel.%s is now webProxy.listeners.monailabel.allowedCIDRs (FLIP#2549): browsers reach MONAI Label only through web-proxy, over HTTPS." $key) }}
+{{- end }}
+{{- end }}
+{{- range $key := list "nodePort" "allowExternalIngress" }}
+{{- if hasKey $.Values.monailabel.service $key }}
+{{- fail (printf "monailabel.service.%s is gone (FLIP#2549): browsers reach MONAI Label only through web-proxy, over HTTPS. Expose it with webProxy.listeners.monailabel.service (type, nodePort) and its allowedCIDRs." $key) }}
+{{- end }}
+{{- end }}
+{{- range $value, $listener := dict "xnat.web.service.type" (list .Values.xnat.web.service.type "xnat") "orthanc.service.type" (list .Values.orthanc.service.type "orthanc") "monailabel.service.type" (list .Values.monailabel.service.type "monailabel") }}
+{{- if ne (index $listener 0) "ClusterIP" }}
+{{- fail (printf "%s is %s, but it must stay ClusterIP: that port is the app's plain HTTP (MONAI Label's is also unauthenticated), so exposing it bypasses TLS and the site's allowed ranges. Browsers reach it through web-proxy (FLIP#2549): set webProxy.listeners.%s.service (type, nodePort) and webProxy.listeners.%s.allowedCIDRs instead. Operators can still use `kubectl port-forward`." $value (index $listener 0) (index $listener 1) (index $listener 1)) }}
+{{- end }}
+{{- end }}
+{{- range include "flip-trust.webProxyListeners" . | fromJsonArray }}
+{{- $name := .name }}
+{{- $listener := index $.Values.webProxy.listeners $name }}
+{{- if ne $listener.service.type "ClusterIP" }}
+{{- if not $listener.allowedCIDRs }}
+{{- fail (printf "webProxy.listeners.%s.service.type is %s but webProxy.listeners.%s.allowedCIDRs is empty: list the ranges clinicians browse from. The listener's NetworkPolicy admits only those." .name $listener.service.type .name) }}
+{{- end }}
+{{- if not $.Values.networkPolicies.enabled }}
+{{- fail (printf "webProxy.listeners.%s.service.type is %s but networkPolicies.enabled is false: the listener's allowedCIDRs are enforced only by its NetworkPolicy, so it would be open to every source. Keep network policies on, or set the listener back to ClusterIP while they are off." .name $listener.service.type) }}
+{{- end }}
+{{- range $listener.allowedCIDRs }}
+{{- if eq (trim .) "0.0.0.0/0" }}
+{{- fail (printf "webProxy.listeners.%s.allowedCIDRs contains 0.0.0.0/0, which opens the UI to every source rather than the site's clinicians. Scope it to their ranges. (This matches the literal 0.0.0.0/0 only: Helm cannot evaluate a CIDR, so 0.0.0.0/1 and ::/0 pass this check and are forbidden by the same rule.)" $name) }}
+{{- end }}
+{{- end }}
+{{- if and (eq $listener.service.type "NodePort") (not $listener.service.nodePort) }}
+{{- fail (printf "webProxy.listeners.%s.service.type is NodePort but webProxy.listeners.%s.service.nodePort is unset, so Kubernetes would pick a port at random: the address clinicians bookmark, the firewall rule and MONAI Label's publicUrl all need a fixed one." .name .name) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- /* Orthanc answers C-FIND and C-MOVE to XNAT's AE title from any caller, so its DICOM port opens
+only to the senders' addresses listed for 4242. */}}
+{{- if and .Values.orthanc.enabled (ne .Values.orthanc.dicomService.type "ClusterIP") }}
+{{- if not .Values.networkPolicies.enabled }}
+{{- fail (printf "orthanc.dicomService.type is %s but networkPolicies.enabled is false: the ranges on port 4242 are enforced only by NetworkPolicy, so Orthanc's DICOM port would be open to every source. Keep network policies on, or set orthanc.dicomService.type back to ClusterIP while they are off." .Values.orthanc.dicomService.type) }}
+{{- end }}
+{{- $ranges := list }}
+{{- range .Values.networkPolicies.allowedIngressCIDRsWithPorts }}
+{{- if eq (int .port) 4242 }}
+{{- $ranges = concat $ranges (.cidrs | default list) }}
+{{- end }}
+{{- end }}
+{{- if not $ranges }}
+{{- fail (printf "orthanc.dicomService.type is %s but networkPolicies.allowedIngressCIDRsWithPorts has no entry on port 4242: list the addresses of the systems that send it studies there. Orthanc answers queries for XNAT's AE title from any caller." .Values.orthanc.dicomService.type) }}
+{{- end }}
+{{- range $ranges }}
+{{- if eq (trim .) "0.0.0.0/0" }}
+{{- fail "networkPolicies.allowedIngressCIDRsWithPorts contains 0.0.0.0/0 on port 4242, which opens Orthanc's DICOM port to every source. Scope it to the senders' addresses. (This matches the literal 0.0.0.0/0 only.)" }}
+{{- end }}
+{{- end }}
+{{- if and (eq .Values.orthanc.dicomService.type "NodePort") (not .Values.orthanc.dicomService.nodePort) }}
+{{- fail "orthanc.dicomService.type is NodePort but orthanc.dicomService.nodePort is unset, so Kubernetes would pick a port at random, and the senders need a fixed one to dial." }}
+{{- end }}
+{{- end }}
+{{- if and .Values.monailabel.enabled .Values.monailabel.publicUrl (not (hasPrefix "https://" .Values.monailabel.publicUrl)) }}
+{{- fail (printf "monailabel.publicUrl is %s, but it must be web-proxy's https address (https://<node>:<webProxy.listeners.monailabel.service.nodePort>): the viewer is served over https and blocks an http MONAI Label as mixed content (FLIP#2549)." .Values.monailabel.publicUrl) }}
+{{- end }}
 {{- end }}

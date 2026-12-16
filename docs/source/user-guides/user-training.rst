@@ -55,8 +55,8 @@ Before you start, the model's required files must all be uploaded and checked (s
    no upload: select them as a column in your cohort query. See :ref:`data-enrichment` for both routes.
 
 1. Open the model from the project page.
-2. On the right-hand side, switch on **Dataset enriched**. You must confirm this even if your data needed no
-   enrichment.
+2. On the right-hand side, switch on **Dataset enriched** (**Data ready** in a project without imaging). You must
+   confirm this even if your data needed no enrichment.
 3. Under **Participating Trusts**, switch on each Trust the model should train at. Select at least one.
 4. Optionally, switch on **GPUs per trust** to set how many GPUs this run needs at every selected Trust.
 

@@ -15,15 +15,15 @@ Reads the canonical <data-dir>/<project>/<table>.csv files (see dataset.py for
 how they are built/fetched), extracts this trust's deterministic slice, and
 appends it into the ``omop`` schema.
 
-Two callers, one loader (FLIP#1100):
+Two clean modes, one loader (FLIP#1100):
 
-* The build-stack ``populate`` path (``--clean all``): a freshly-initialised
-  database with no constraints, every mock-data table emptied first, then
-  ``make apply-constraints``.
-* The seed path (``--clean projects``, the default): a *running* trust database
-  that already carries the vocabulary and the FK constraints, and possibly rows
-  that are not ours to touch — Synthea EHR persons (FLIP#1068), other projects.
-  Only the listed projects' own rows are removed, keyed by their ``person_id``s.
+* ``--clean projects`` (the default): a *running* trust database that may
+  already carry the vocabulary, the FK constraints and rows that are not ours
+  to touch — Synthea EHR persons (FLIP#1068), other projects. Only the listed
+  projects' own rows are removed, keyed by their ``person_id``s.
+* ``--clean all`` (``make seed-omop CLEAN=all``): every mock-data table is
+  emptied first, to move a trust off a re-cut project whose person ids all
+  changed.
 
 Both work on a constrained database because ``CANONICAL_TABLES`` is in FK-safe
 order and each project is loaded inside one transaction: a failure part-way
@@ -88,11 +88,11 @@ def validate_data_dir(data_dir: Path, projects: list[str]) -> None:
 
 
 def clean_tables(engine: Engine) -> None:
-    """Delete ALL rows from the mock-data tables — the build-stack ``--clean all`` path.
+    """Delete ALL rows from the mock-data tables — the ``--clean all`` path.
 
-    Reverse insert order, which is FK-safe (see ``CANONICAL_TABLES``). Never run
-    this against a running trust: it takes Synthea EHR rows and every other
-    project with it. ``clean_project`` is the seed path's scoped equivalent.
+    Reverse insert order, which is FK-safe (see ``CANONICAL_TABLES``). It takes
+    Synthea EHR rows and every other project with it; ``clean_project`` is the
+    scoped equivalent.
     """
     with engine.begin() as conn:
         for table_name in reversed(CANONICAL_TABLES):
@@ -288,7 +288,7 @@ def main(argv: list[str] | None = None) -> None:
         default="projects",
         help="'projects' (default) removes only the listed projects' existing rows, by their person_ids, so a "
         "running trust keeps its Synthea EHR rows and other projects; 'all' empties every mock-data table "
-        "first — the build-stack populate path, never a running trust.",
+        "first, Synthea EHR rows and other projects included.",
     )
     parser.add_argument(
         "--data-dir",

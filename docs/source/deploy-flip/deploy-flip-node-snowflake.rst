@@ -38,13 +38,46 @@ Azure VM (:doc:`/deploy-flip/deploy-flip-node-azure`).
    :local:
    :depth: 2
 
+************
+Architecture
+************
+
+The diagrams are drawn from the three Terraform roots, so they match what those create. Dashed items are optional:
+the way out to a hub, the account policies and the GPU pool.
+
+.. figure:: ../assets/generated/trust-node-snowflake-workload.png
+   :align: center
+   :alt: In the Snowflake account, the service pool runs one service per container, with no public endpoint:
+         trust-api, data-access-api, imaging-api, the FL client, XNAT (xnat-web and its database) and Orthanc. The
+         job pool runs the DICOM to NIfTI conversion and the one-shot jobs on demand. The trust database holds the
+         OMOP tables, the two conversion procedures and seven stages: converter output, XNAT's archive, seed
+         data, frozen cohorts, governance, images and the FL kit. data-access-api reads OMOP with a read-only role.
+         The FL client's services belong to a role of their own, with no OMOP access and no warehouse; a second role
+         owns the other services. trust-api and the FL client leave the account only through the optional external
+         access integration, to the Central Hub.
+
+   What runs on the node, the stage each service mounts, and the only way out of the account.
+
+.. figure:: ../assets/generated/trust-node-snowflake-account.png
+   :align: center
+   :alt: The three tiers in one Snowflake account, each with its own Terraform state. A person applies the identity
+         tier as USERADMIN (seven trust roles and the deploy user) and the platform tier as ACCOUNTADMIN or SYSADMIN
+         (the warehouse and its resource monitor, the account grant and policies, the optional hub egress
+         integration, and the FLIP_PLATFORM database with the event table, its views and the prune task). The deploy
+         user applies the workload tier: the trust database with the image repository, stages, conversion
+         procedures and nightly suspend task, and the service, job and optional GPU pools. The operator pulls images
+         from GHCR and seed data from Hugging Face and pushes both into the account.
+
+   Who applies each root, and what each one creates (see `The three roots`_).
+
 *************
 What you need
 *************
 
 - **A Snowflake account, Enterprise edition or above** (SPCS is not in Standard). The account's
   region is the node's region: clinical data never leaves it.
-- **`snow` (the Snowflake CLI) and OpenTofu or Terraform** on the machine that deploys. `snow` is the
+- ``snow`` **(the Snowflake CLI) and OpenTofu** on the machine that deploys. Terraform also works, if you keep its state
+  in a remote backend of your own (see `Infrastructure`_). ``snow`` is the
   only thing that talks to SPCS; Terraform only manages account and database objects.
 - **Docker**, to copy the images into the account's image repository.
 - **A trust code**, a short upper-case name (``GSTT``, ``SF1``) from which every object name is
@@ -106,6 +139,13 @@ Each root reads ``terraform.<env>.tfvars`` (``env`` follows ``HUB``: ``developme
 ``stag``, ``prod``), copied from the ``terraform.tfvars.example`` beside it. The tfvars and the
 state are gitignored. No target skips the confirmation prompt.
 
+**Choose where the state is kept, in each root.** It is never written in clear, so a root refuses to run until you do
+one of these:
+
+- With OpenTofu, copy ``encryption.tf.example`` to ``encryption.tf`` and export ``TF_VAR_state_passphrase``. The state
+  then stays on your machine, encrypted. Keep the passphrase: without it the state cannot be read.
+- Add a ``backend_override.tf`` that names a remote backend of your own.
+
 First generate the deploy user's key pair. Whoever will run the workload root keeps the private
 half; only the public half is an input:
 
@@ -119,13 +159,13 @@ Then the three roots, in this order:
 .. code-block:: bash
 
    # 1. Identity: the FLIP_<CODE>_* roles and the deploy user. As the role that administers users.
-   make -C trust/deploy/terraform/snowflake-identity plan apply HUB=stag
+   make -C trust/deploy/terraform/snowflake-identity plan apply HUB=<env>
 
    # 2. Platform: the warehouse, the egress integration, the event table views. As a person.
-   make -C trust/deploy/terraform/snowflake-platform plan apply HUB=stag
+   make -C trust/deploy/terraform/snowflake-platform plan apply HUB=<env>
 
    # 3. Workload: database, schemas, pools, stages, repository, grants. As the deploy user.
-   make -C trust/deploy/terraform/snowflake plan apply HUB=stag
+   make -C trust/deploy/terraform/snowflake plan apply HUB=<env>
 
 The identity and platform roots sign in as a person; how (a programmatic access token restricted to
 one role, or a key pair) is in the platform root's README under *Credentials*, with the sign-in
@@ -140,32 +180,37 @@ deployed ahead of them fails at ``make up`` naming the role that does not exist.
 The node itself
 ***************
 
-The node lives in ``trust/deploy/snowflake``, beside ``helm/``. Add a `snow` connection for the
+The node lives in ``trust/deploy/snowflake``, beside ``helm/``. Add a ``snow`` connection for the
 deploy user (``snow connection add``, key-pair authentication, role ``FLIP_<CODE>_DEPLOY``) and name
 it in ``SNOW_CONNECTION``: every target that reaches Snowflake refuses to run without it, rather than
-fall back to a default. A first deployment runs, in this order:
+fall back to a default.
+
+``sync-kit`` also uploads the trust's FL kit, so unpack the kit on this machine first. Pass its folder, the one that
+holds ``net-1/``, as an absolute path in ``FL_KIT_DIR``; the default is the kit file's own ``FL_KIT_DIR``, then
+``/opt/flip/fl-kit``. A first deployment runs, in this order:
 
 .. code-block:: bash
 
+   cd trust/deploy/snowflake              # every command below runs from here
    export SNOW_CONNECTION=<name>
-   make render         KIT=GSTT HUB=stag   # one service spec per service, from the kit
-   make mirror-images  KIT=GSTT HUB=stag   # GHCR -> the account's image repository, by digest
-   make sync-kit       KIT=GSTT HUB=stag   # SECRET objects, the FL kit, the governance document
-   make up             KIT=GSTT HUB=stag   # CREATE (or ALTER and RESUME) every service
-   make xnat-configure KIT=GSTT HUB=stag   # register XNAT's DICOM receiver and the PACS
-   make job-status     KIT=GSTT HUB=stag JOB=xnat-configure
-   make selftest       KIT=GSTT HUB=stag   # the node proves itself; see below
+   make render         KIT=<CODE> HUB=<env>   # one service spec per service, from the kit
+   make mirror-images  KIT=<CODE> HUB=<env>   # GHCR -> the account's image repository, by digest
+   make sync-kit       KIT=<CODE> HUB=<env>   # SECRET objects, the FL kit, the governance document
+   make up             KIT=<CODE> HUB=<env>   # CREATE (or ALTER and RESUME) every service
+   make xnat-configure KIT=<CODE> HUB=<env>   # register XNAT's DICOM receiver and the PACS
+   make job-status     KIT=<CODE> HUB=<env> JOB=xnat-configure
+   make selftest       KIT=<CODE> HUB=<env>   # the node proves itself; see below
 
 and the rest of the lifecycle:
 
 .. code-block:: bash
 
-   make status         KIT=GSTT HUB=stag  # services and compute pools
-   make suspend        KIT=GSTT HUB=stag  # suspend every service and pool: stop paying
-   make up             KIT=GSTT HUB=stag  # ...and bring a suspended trust back
-   make down           KIT=GSTT HUB=stag  # drop every service (stages and volumes survive)
-   make seed-orthanc   KIT=GSTT HUB=stag  # mocked PACS only: push the DICOM set on the SEED stage
-   make smoke-cstore   KIT=GSTT HUB=stag  # a real C-STORE through the mocked PACS
+   make status         KIT=<CODE> HUB=<env>  # services and compute pools
+   make suspend        KIT=<CODE> HUB=<env>  # suspend every service and pool: stop paying
+   make up             KIT=<CODE> HUB=<env>  # ...and bring a suspended trust back
+   make down           KIT=<CODE> HUB=<env>  # drop every service, and XNAT's and Orthanc's databases
+   make seed-orthanc   KIT=<CODE> HUB=<env>  # mocked PACS only: push the DICOM set on the SEED stage
+   make smoke-cstore   KIT=<CODE> HUB=<env>  # a real C-STORE through the mocked PACS
 
 Add ``DRY_RUN=true`` to any target that talks to Snowflake to print the SQL instead of running it.
 
@@ -198,7 +243,14 @@ no published image, build the image locally for ``linux/amd64``, tag it as GHCR 
 Connecting to a hub
 *******************
 
-A hubless node needs nothing here. To join a hub:
+A hubless node needs nothing here.
+
+.. important::
+
+   The hub must run Flower. On Snowflake the NVIDIA FLARE client does not start yet
+   (`FLIP#2092 <https://github.com/londonaicentre/FLIP/issues/2092>`__).
+
+To join a hub:
 
 1. The hub admin registers the trust and hands over the kit and the FL kit
    (:doc:`/deploy-flip/onboarding-a-trust`).
@@ -223,9 +275,10 @@ Moving a node to a new FLIP release is the same three steps as a first deploy, w
 
 .. code-block:: bash
 
-   make mirror-images KIT=GSTT HUB=stag
-   make render        KIT=GSTT HUB=stag
-   make up            KIT=GSTT HUB=stag
+   cd trust/deploy/snowflake
+   make mirror-images KIT=<CODE> HUB=<env>
+   make render        KIT=<CODE> HUB=<env>
+   make up            KIT=<CODE> HUB=<env>
 
 ``up`` alters each service in place, so xnat-db and Orthanc keep their volumes. It restarts the FL
 client: run it when no training round is in flight. An infrastructure change is a ``plan`` and
@@ -239,14 +292,20 @@ In this order, because a pool will not drop under a running service:
 
 .. code-block:: bash
 
-   make down          KIT=GSTT HUB=stag
-   make suspend       KIT=GSTT HUB=stag
-   make -C trust/deploy/terraform/snowflake          destroy HUB=stag
-   make -C trust/deploy/terraform/snowflake-platform destroy HUB=stag
-   make -C trust/deploy/terraform/snowflake-identity destroy HUB=stag
+   # from the repo root
+   make -C trust/deploy/snowflake down    KIT=<CODE> HUB=<env>
+   make -C trust/deploy/snowflake suspend KIT=<CODE> HUB=<env>
+   make -C trust/deploy/terraform/snowflake          destroy HUB=<env>
+   make -C trust/deploy/terraform/snowflake-platform destroy HUB=<env>
+   make -C trust/deploy/terraform/snowflake-identity destroy HUB=<env>
 
-Stages and block volumes hold the trust's images, the FL kit and XNAT's archive. ``make down`` and
-``make suspend`` leave them; ``destroy`` on the workload root removes them.
+What each step deletes:
+
+- ``make suspend`` deletes nothing. Use it, and not ``make down``, to stop paying and keep the node.
+- ``make down`` deletes the XNAT and Orthanc databases, whose volumes belong to their services. Snowflake keeps a
+  snapshot of each for a limited time, but FLIP has no command to restore one. The stages stay, with the trust's images,
+  the FL kit and XNAT's archive.
+- ``destroy`` on the workload root removes the stages too.
 
 ********************
 Network and security
@@ -321,18 +380,18 @@ failure mode: suspend it when a test is over, and bring it back with ``make up``
 Troubleshooting
 ***************
 
-**``up`` fails: the integration does not exist.** The specs attach
+``up`` **fails: the integration does not exist.** The specs attach
 ``FLIP_<CODE>_HUB_EAI`` but the platform root was applied with ``enable_hub_egress = false``.
 Either apply it with egress (and the two host settings), or set ``HUB_EGRESS=false`` in the kit and
 deploy a hubless trust.
 
-**``render`` refuses the kit: it asks for an FL site privacy filter.** ``FL_SITE_PRIVACY_*`` in the
+``render`` **refuses the kit: it asks for an FL site privacy filter.** ``FL_SITE_PRIVACY_*`` in the
 kit, or an ``[fl_privacy]`` section in its governance document, is not applied on Snowflake yet:
 nothing there renders the FL client's ``privacy.json``. Rather than start the client without the
 filter the kit asks for, ``render`` (and so ``up``) stops and names the setting. Remove it to deploy
 with no site filter, or run the trust on Compose or Kubernetes.
 
-**``up`` fails: role ``FLIP_<CODE>_FL`` does not exist.** The identity root was applied from an
+``up`` **fails: role** ``FLIP_<CODE>_FL`` **does not exist.** The identity root was applied from an
 older commit. Re-apply the identity, platform and workload roots, then ``make sync-kit`` (it grants
 that role its one secret) and ``make up``.
 
@@ -353,7 +412,7 @@ DICOM receiver and the PACS, and a retrieval cannot complete without it.
 server does not admit the node's address. Send the hub's operators the Snowflake egress ranges of
 the account's region.
 
-**``GRANT`` or ``REVOKE`` in Snowsight appears to do nothing.** Run the statement on its own:
+``GRANT`` **or** ``REVOKE`` **in Snowsight appears to do nothing.** Run the statement on its own:
 "Run all" executes only the first statement in a worksheet. A ``USE ROLE`` at the top of the
 worksheet is a common way to lose the statement that mattered.
 

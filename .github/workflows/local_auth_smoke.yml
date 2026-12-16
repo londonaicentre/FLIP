@@ -32,6 +32,7 @@ on:
       - "deploy/instance.mk"
       - "deploy/env_mode.mk"
       - "deploy/fl_backend.mk"
+      - "deploy/portable.mk"
       - ".env.development.example"
       - "Makefile"
       - ".github/workflows/local_auth_smoke.yml"
@@ -65,6 +66,7 @@ jobs:
         deploy/instance.mk
         deploy/env_mode.mk
         deploy/fl_backend.mk
+        deploy/portable.mk
         .env.development.example
         Makefile
         .github/workflows/local_auth_smoke.yml

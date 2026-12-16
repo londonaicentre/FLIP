@@ -34,7 +34,18 @@ class Results(BaseModel):
 # when a result is received, aggregated or read, so a series named after a column of the query's
 # result, from a trust on an older release or a row stored by one, is not shown. Adding a chart
 # means adding its name here and at the trust.
-COHORT_SERIES_NAMES: frozenset[str] = frozenset({"Age Distribution", "Sex Distribution", "Modality Distribution"})
+COHORT_SERIES_NAMES: frozenset[str] = frozenset(
+    {
+        "Age Distribution",
+        "Sex Distribution",
+        "Ethnicity Distribution",
+        "Condition Distribution",
+        "Modality Distribution",
+        "Body Site Distribution",
+        "Study Year Distribution",
+        "Studies Per Patient Distribution",
+    }
+)
 
 
 class OmopData(BaseModel):
@@ -47,6 +58,10 @@ class OmopCohortResults(BaseModel):
     trust_id: UUID
     created: str
     record_count: int
+    # Distinct patients behind record_count (FLIP#2582); 0 when suppressed. None from a trust that
+    # predates the field. The two differ for an imaging cohort (one row per study) and a tabular
+    # cohort with one row per visit.
+    subject_count: int | None = None
     data: list[OmopData]
     # Populated by trust-api when the cohort query fails (data-access-api error,
     # decryption failure, etc.). When set, the hub records the trust as errored
@@ -219,6 +234,8 @@ class TrainingLog(BaseModel):
 
 class TrustSpecificData(BaseModel):  # Parsed from query_result.data JSON string
     record_count: int
+    # See OmopCohortResults.subject_count; None in a row stored before it existed.
+    subject_count: int | None = None
     data: list[OmopData]
     error: str | None = None
     # Kept for an ``invalid_query`` error only; see OmopCohortResults.error_detail.
@@ -241,6 +258,10 @@ class AggregatedFieldResult(BaseModel):
 
 class AggregatedCohortStats(BaseModel):  # Stored as JSON in query_stats.stats
     record_count: int
+    # Distinct patients across the trusts that answered (FLIP#2582). None when a trust that
+    # answered with rows did not report its patient count (it predates the field), since a sum
+    # missing that trust would undercount.
+    subject_count: int | None = None
     trusts_results: list[AggregatedFieldResult]
     # trust_id (str) -> record_count for trusts that responded successfully.
     # Distinguishes "responded with 0 (privacy-suppressed)" from "never
@@ -254,13 +275,6 @@ class AggregatedCohortStats(BaseModel):  # Stored as JSON in query_stats.stats
     # list tells the UI to render a "suppressed" chip instead of a literal 0 that
     # would read as "no data available". See issue #519.
     trust_suppressed: list[str] = Field(default_factory=list)
-
-
-# Helper structure for data fetched from DB for aggregation
-class FetchedAggregationData(BaseModel):
-    trust_name: list[str]
-    trust_id: list[str]
-    data: list[str]  # List of JSON strings, each is a TrustSpecificData
 
 
 class TrustTaskResponse(BaseModel):

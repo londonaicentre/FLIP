@@ -27,7 +27,7 @@
 # latest ACTIVE revision of its family, and every service tracks
 #   max(<Terraform-owned revision>, <latest ACTIVE revision>)
 # (the provider-documented pattern for externally-updated task definitions), so an
-# unrelated `terraform apply` no longer repoints services at the older Terraform
+# unrelated `terraform apply` does not repoint services at the older Terraform
 # revision — i.e. it does not roll back a CLI-deployed image. When Terraform itself
 # changes a task-definition config (new revision registered at apply), its revision
 # wins the max() and goes live with the env-file bootstrap image tag — re-run
@@ -107,9 +107,14 @@ resource "aws_ecs_service" "flip_api" {
   # module.fl_server_internal_nlb: the flip-api TG is only "associated with a load balancer"
   # once the NLB's web-listener exists; without this the service update can race it
   # (InvalidParameterException).
+  # null_resource.db_app_role: flip-api's database role exists, and owns the schema,
+  # before a task that connects as it starts (db_app_role.tf). The task role's policy
+  # lets that task sign a token for the role.
   depends_on = [
     aws_ecs_task_definition.flip_api,
     module.fl_server_internal_nlb,
+    null_resource.db_app_role,
+    aws_iam_role_policy.ecs_flip_api_task,
   ]
 
   # FLIP#1596. Staging is stopped outside a deploy, its hold window and the end to
@@ -124,7 +129,7 @@ resource "aws_ecs_service" "flip_api" {
   # Unconditional, so it holds in production as well: a prod service scaled by
   # hand stays where it was put, and is neither restored by an apply nor reported
   # by drift. Nothing stops production, so no automation moves it, but the
-  # desired count there is now operational state rather than code. README,
+  # desired count there is operational state rather than code. README,
   # "Staging is stopped between deploys".
   lifecycle {
     ignore_changes = [desired_count]

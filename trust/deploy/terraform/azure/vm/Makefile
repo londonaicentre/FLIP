@@ -34,14 +34,15 @@ endef
 # Run Command hands its script to a shell on the node, so every argument is checked here, before it
 # goes into that script: flip-node's own checks run only after the node's shell has parsed it. The
 # patterns are flip-node's.
-REF_PATTERN := ([0-9a-f]{40}|v[0-9]+\.[0-9]+\.[0-9]+)
+RELEASE_PATTERN := v[0-9]+\.[0-9]+\.[0-9]+
+REF_PATTERN := ([0-9a-f]{40}|$(RELEASE_PATTERN))
 BACKEND_PATTERN := (nvflare|flower)
 BLOB_PATTERN := [A-Za-z0-9][A-Za-z0-9._-]*\.tar\.gz
 HUB_PATTERN := (stag|prod)
 UNIT_PATTERN := [A-Za-z0-9][A-Za-z0-9@._-]*
 LINES_PATTERN := [0-9]{1,5}
 
-.PHONY: help init plan apply destroy status reprovision selftest kit-upload kit-upload-ui selftest-kit join logs report stop start
+.PHONY: help init plan apply destroy status reprovision selftest kit-upload kit-upload-ui selftest-kit prepare-omop join upgrade logs report stop start
 
 help: ## Show this help message
 	$(call list_targets,FLIP Azure trust node on a VM (bootstrap, test and lint: make -C .. help):)
@@ -110,15 +111,18 @@ kit-upload: ## Put a kit tarball in the node's kit drop (TARBALL=<path> [NAME=<b
 # `package-onprem-trust-kit` does, uploads that and removes it. The passphrase never reaches the node.
 UI_KIT_BUILD = build/ui-kit-$(KIT)
 UI_KIT_BLOB = flip-trust-kit-$(KIT).tar.gz
+# With OMOP_ADMIN_ENV_FILE, the tarball also carries an external OMOP database's admin login, for prepare-omop.
 kit-upload-ui: ## Put a kit downloaded from the FLIP UI in the node's kit drop (FILE=<path> KIT=<code> HUB=<env>)
-	@[ -f "$(FILE)" ] && [ -n "$(KIT)" ] && [ -n "$(HUB)" ] || { echo "❌ FILE=<kit downloaded from the FLIP UI> KIT=<trust code> HUB=<env> are required."; exit 1; }
+	@[ -n "$(FILE)" ] && [ -n "$(KIT)" ] && [ -n "$(HUB)" ] || { echo "❌ FILE=<kit downloaded from the FLIP UI> KIT=<trust code> HUB=<env> are required."; exit 1; }
+	@[ -f "$(FILE)" ] || { echo "❌ FILE=$(FILE) not found: give the path of the kit downloaded from the FLIP UI."; exit 1; }
 	@$(call check_arg,KIT,$(KIT),$(KIT_PATTERN))
 	@$(call check_arg,HUB,$(HUB),$(HUB_PATTERN))
 	@rm -rf "$(UI_KIT_BUILD)"; trap 'rm -rf "$(UI_KIT_BUILD)"' EXIT; mkdir -p -m 700 "$(UI_KIT_BUILD)"; \
 	$(MAKE) --no-print-directory -C $(REPO_ROOT)/trust install-kit FILE='$(subst ','"'"',$(abspath $(FILE)))' HUB=$(HUB) KIT=$(KIT) \
 		FL_KIT_OUT="$(abspath $(UI_KIT_BUILD))/fl-kit" NO_NEXT_STEP=1 || exit 1; \
+	$(if $(OMOP_ADMIN_ENV_FILE),install -m 0600 "$(OMOP_ADMIN_ENV_FILE)" "$(UI_KIT_BUILD)/omop-admin.env" &&) \
 	install -m 0600 "$(REPO_ROOT)/trust/.env.$(KIT).$(HUB)" "$(UI_KIT_BUILD)/.env.$(KIT).$(HUB)" && \
-	COPYFILE_DISABLE=1 tar --no-xattrs -C "$(UI_KIT_BUILD)" -czf "$(UI_KIT_BUILD)/$(UI_KIT_BLOB)" ".env.$(KIT).$(HUB)" fl-kit && \
+	COPYFILE_DISABLE=1 tar --no-xattrs -C "$(UI_KIT_BUILD)" -czf "$(UI_KIT_BUILD)/$(UI_KIT_BLOB)" ".env.$(KIT).$(HUB)" fl-kit $(if $(OMOP_ADMIN_ENV_FILE),omop-admin.env) && \
 	$(MAKE) --no-print-directory kit-upload TARBALL="$(UI_KIT_BUILD)/$(UI_KIT_BLOB)"
 	@echo "✅ Next: make join NAME=$(UI_KIT_BLOB) KIT=$(KIT) HUB=$(HUB)"
 
@@ -128,6 +132,13 @@ selftest-kit: ## Pack a self-test FL kit here and put it in the kit drop (FL_BAC
 	$(MAKE) kit-upload TARBALL=build/selftest-$(FL_BACKEND).tar.gz NAME=selftest-$(FL_BACKEND).tar.gz
 	@rm -f build/selftest-$(FL_BACKEND).tar.gz
 
+prepare-omop: ## Test trusts: set up the empty database the kit names, before join (NAME=<blob> KIT=<code> HUB=stag)
+	$(require_subscription)
+	@$(call check_arg,NAME,$(NAME),$(BLOB_PATTERN))
+	@$(call check_arg,KIT,$(KIT),$(KIT_PATTERN))
+	@$(call check_arg,HUB,$(HUB),$(HUB_PATTERN))
+	@$(call run_on_node,flip-node prepare-omop $(NAME) $(KIT) $(HUB))
+
 join: ## Install a hub-registered kit on the node and bring the trust up (NAME=<blob> KIT=<code> HUB=stag)
 	$(require_subscription)
 	@[ -n "$(NAME)" ] && [ -n "$(KIT)" ] && [ -n "$(HUB)" ] || { echo "❌ NAME=<uploaded kit blob> KIT=<trust code> HUB=<env> are required."; exit 1; }
@@ -135,6 +146,18 @@ join: ## Install a hub-registered kit on the node and bring the trust up (NAME=<
 	@$(call check_arg,KIT,$(KIT),$(KIT_PATTERN))
 	@$(call check_arg,HUB,$(HUB),$(HUB_PATTERN))
 	@$(call run_on_node,flip-node join $(NAME) $(KIT) $(HUB))
+
+# The data-safe release upgrade of the trust join installed: the node moves its checkout to the
+# release (TAG, else the one the hub runs) and runs upgrade-onprem-trust, never join's first install.
+# XNAT_PREPARED=1 TAG=vX.Y.Z resumes one that stopped after XNAT was backed up and stopped, as its error says.
+upgrade: ## Move the joined trust to a release, data kept (KIT=<code> HUB=<env> [TAG=vX.Y.Z], default the hub's)
+	@[ -n "$(KIT)" ] && [ -n "$(HUB)" ] || { echo "❌ KIT=<trust code> HUB=<env> are required."; exit 1; }
+	@$(call check_arg,KIT,$(KIT),$(KIT_PATTERN))
+	@$(call check_arg,HUB,$(HUB),$(HUB_PATTERN))
+	@$(if $(TAG),$(call check_arg,TAG,$(TAG),$(RELEASE_PATTERN)),true)
+	@$(if $(XNAT_PREPARED),$(if $(or $(filter-out 1,$(XNAT_PREPARED)),$(if $(TAG),,missing)),echo "❌ XNAT_PREPARED=1 resumes an upgrade to a TAG=vX.Y.Z: give both." && exit 1,true),true)
+	$(require_subscription)
+	@$(call run_on_node,flip-node upgrade $(KIT) $(HUB) $(TAG)$(if $(XNAT_PREPARED), xnat-prepared))
 
 logs: ## Tail a node unit's log (UNIT=flip-selftest-nvflare LINES=80)
 	@$(call check_arg,UNIT,$(UNIT),$(UNIT_PATTERN))

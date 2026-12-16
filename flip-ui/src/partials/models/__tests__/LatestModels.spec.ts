@@ -216,7 +216,7 @@ describe("LatestModels — defensive data access", () => {
         for (const cls of ["flex-1", "items-center", "justify-center"]) {
             expect(empty.classes()).toContain(cls);
         }
-        // No framed box around the icon + copy any more.
+        // No framed box around the icon + copy.
         expect(empty.html()).not.toContain("border-2");
     });
 
@@ -278,8 +278,7 @@ describe("LatestModels — defensive data access", () => {
         expect(wrapper.text()).toContain("Beta");
         // The View-All button only renders when data.data.length > 0.
         expect(wrapper.text()).toContain("View All Models");
-        // It deep-links into the estate list scoped to this project — the per-project models
-        // page it used to open no longer exists.
+        // It deep-links into the estate list scoped to this project.
         expect(wrapper.find("[data-test='view-all-models-btn']").attributes("link"))
             .toBe("/models?project=project-1");
     });

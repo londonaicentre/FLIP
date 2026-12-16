@@ -11,17 +11,18 @@
 
 # Re-record the documentation GIFs whenever the UI changes on develop and publish
 # the recording as one commit on main of the public Hugging Face dataset
-# aicentreflip/docs-gifs (FLIP#1236). The GIFs never enter git, and nothing comes
+# londonaicentre/docs-gifs (FLIP#1236). The GIFs never enter git, and nothing comes
 # back to it: every docs build without a set of its own fetches the newest
 # recording, and release.yml tags the one each release ships (FLIP#1547;
 # docs/scripts/fetch_docs_gifs.py, called from docs/source/conf.py).
 #
 # Two jobs on purpose. `record` runs Cypress + ffmpeg with no secrets and a read-only
 # token, and mints the version before recording so its timestamp is the recording
-# instant the manifest's `recorded_at` claims; `publish` reads HF_TOKEN from the
-# `flip` environment in exactly one step, and only on develop — the environment is
-# the shared CI one (no deployment-branch policy), so the ref gate, not the
-# environment, is what keeps a branch dispatch from publishing to main.
+# instant the manifest's `recorded_at` claims; `publish` runs only on develop and
+# holds a Hugging Face token in exactly one step. No secret is stored for it: the
+# dataset's trusted publisher admits this workflow on refs/heads/develop alone, and
+# exchanges the run's GitHub OIDC identity for a token that can write docs-gifs and
+# nothing else, valid for an hour (docs/developer/hugging-face.md).
 #
 # Functional CI (test_flip_ui.yml) is untouched — video stays off there so the
 # 6-shard PR pipeline isn't slowed down. See flip-ui/test/cypress/docs/ for the demo
@@ -48,11 +49,12 @@ permissions:
 
 env:
   GIFS_DIR: docs/source/assets/generated/gifs
-  DATASET: aicentreflip/docs-gifs
+  DATASET: londonaicentre/docs-gifs
 
 jobs:
   record:
-    # Skip on forks: they hold no HF_TOKEN, so the run would only produce a spurious failure.
+    # Skip on forks: the dataset's trusted publisher admits londonaicentre/FLIP alone, so a fork's run
+    # would only produce a spurious failure.
     if: github.repository == 'londonaicentre/FLIP'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -124,12 +126,9 @@ jobs:
     if: github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # The `flip` environment is where the CI secrets live; HF_TOKEN is read from it
-    # by the publish step alone. It is the shared CI environment, so it adds no
-    # isolation of its own — the ref gate above is the control.
-    environment: flip
     permissions:
       contents: read
+      id-token: write # the OIDC identity the publish step exchanges for its Hugging Face token
     # A publish in flight completes; a later one queues behind it, so main's newest
     # commit is always the newest recording.
     concurrency:
@@ -154,12 +153,16 @@ jobs:
           path: ${{ env.GIFS_DIR }}
 
       - name: Publish to the dataset
+        # The token lives in this step's shell alone, so the verification below stays anonymous.
         # CI cannot record the live-trust GIFs; docs/scripts/live-recorded-gifs.txt pins their sha256
         # and the publisher fetches those bytes from whichever dataset branch holds them.
         env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_OIDC_RESOURCE: datasets/${{ env.DATASET }}
           VERSION: ${{ needs.record.outputs.version }}
         run: |
+          HF_TOKEN="$(uvx --exclude-newer "3 days" --from "huggingface_hub>=1.19" hf auth token)"
+          echo "::add-mask::$HF_TOKEN"
+          export HF_TOKEN
           uv run docs/scripts/publish_docs_gifs.py \
             --repo "$DATASET" \
             --branch main \

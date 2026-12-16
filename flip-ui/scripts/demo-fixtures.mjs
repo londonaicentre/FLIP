@@ -257,7 +257,7 @@ export function scrubProjects(slugs = [], demoDir = DEMO_DIR) {
         const scrubbed = scrubFiles(readJsonDir(join(dir, "data")), readCapture(dir).trustMap ?? {});
         for (const [name, body] of Object.entries(scrubbed)) {
             // Pretty-printed for review, except a file that would outgrow the repo's
-            // 1000 KB large-file hook that way (a 250-round metrics series).
+            // 2000 KB large-file hook that way (a 250-round metrics series).
             const pretty = JSON.stringify(body, null, 2);
             writeFileSync(join(dir, "data", name), (pretty.length > 500_000 ? JSON.stringify(body) : pretty) + "\n");
         }

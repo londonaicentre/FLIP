@@ -22,7 +22,12 @@ from sqlalchemy.exc import DBAPIError
 from data_access_api.main import app
 from data_access_api.routers.cohort import _NO_SNAPSHOT_DETAIL
 from data_access_api.routers.schema import StatisticsResponse
-from data_access_api.services.cohort import INVALID_QUERY, REFUSAL_HEADER, UNCOUNTABLE_SUBJECTS_DETAIL
+from data_access_api.services.cohort import (
+    DUPLICATE_ACCESSION_ROWS_DETAIL,
+    INVALID_QUERY,
+    REFUSAL_HEADER,
+    UNCOUNTABLE_SUBJECTS_DETAIL,
+)
 from tests.conftest import AUTH_HEADERS, FL_CLIENT_HEADERS, auth_headers_for
 
 client = TestClient(app)
@@ -86,7 +91,7 @@ sample_statistics_response = StatisticsResponse(
 @patch("data_access_api.routers.cohort.get_statistics")
 def test_receive_cohort_query_success(mock_get_statistics, mock_validate_query, mock_get_settings, mock_get_records):
     mock_get_settings.return_value.COHORT_QUERY_THRESHOLD = 5
-    mock_get_statistics.return_value = sample_statistics_response
+    mock_get_statistics.return_value = StatisticsResponse(**sample_statistics_response)
 
     # Mock DataFrame
     mock_df = pd.DataFrame({"col1": range(10)})
@@ -239,6 +244,37 @@ def test_receive_cohort_query_zero_rows_with_person_id_is_not_misdiagnosed(
     assert "neither person_id nor accession_id" not in caplog.text
 
 
+@pytest.mark.parametrize("subjects", [0, 3])
+@patch("data_access_api.routers.cohort.forget_cached_result")
+@patch("data_access_api.routers.cohort.get_records")
+@patch("data_access_api.routers.cohort.get_settings")
+@patch("data_access_api.routers.cohort.validate_query")
+def test_a_suppressed_result_is_not_kept_whether_zero_or_small(
+    mock_validate_query, mock_get_settings, mock_get_records, mock_forget, subjects
+):
+    """A cached zero would hide rows loaded later; keeping only one of the two would time apart (#519)."""
+    mock_get_settings.return_value.COHORT_QUERY_THRESHOLD = 5
+    mock_get_records.return_value = pd.DataFrame({"person_id": range(subjects)})
+
+    response = client.post("/cohort", json=sample_query_input, headers=AUTH_HEADERS)
+
+    assert response.json()["suppressed"] is True
+    mock_forget.assert_called_once_with(mock_get_records.call_args.args[0])
+
+
+@patch("data_access_api.routers.cohort.forget_cached_result")
+@patch("data_access_api.routers.cohort.get_statistics", return_value=StatisticsResponse(**sample_statistics_response))
+@patch("data_access_api.routers.cohort.get_records")
+@patch("data_access_api.routers.cohort.validate_query")
+def test_a_result_above_the_floor_stays_cached(mock_validate_query, mock_get_records, mock_statistics, mock_forget):
+    mock_get_records.return_value = pd.DataFrame({"person_id": range(30)})
+
+    response = client.post("/cohort", json=sample_query_input, headers=AUTH_HEADERS)
+
+    assert response.json()["suppressed"] is False
+    mock_forget.assert_not_called()
+
+
 # Stands in for anything the query itself decides: a result column's alias and its values.
 _QUERY_MARKER = "QRYMARK7"
 
@@ -261,12 +297,22 @@ def test_receive_cohort_query_publishes_only_the_fixed_distributions(mock_get_re
 
     def fixed_lookups(query=None, params=None, **kwargs):
         text = str(query)
-        if "birth_datetime" in text:
+        if "year_of_birth" in text:
             return pd.DataFrame({"age_group": [30.0, 40.0], "count": [18, 12]})
         if "gender_source_value" in text:
             return pd.DataFrame({"sex": ["F", "M"], "count": [16, 14]})
         if "modality_concept_id" in text:
             return pd.DataFrame({"modality": ["Computed tomography"], "count": [30]})
+        if "race_concept_id" in text:
+            return pd.DataFrame({"ethnicity": ["White", "Asian"], "count": [20, 10]})
+        if "condition_occurrence" in text:
+            return pd.DataFrame({"condition_category": ["Disorder of respiratory system"], "count": [12]})
+        if "anatomic_site_concept_id" in text:
+            return pd.DataFrame({"body_site": ["Chest"], "count": [30]})
+        if "image_occurrence_date" in text:
+            return pd.DataFrame({"study_year": [2024], "count": [30]})
+        if "studies_band" in text:
+            return pd.DataFrame({"studies_band": ["1"], "count": [30]})
         raise AssertionError(f"unexpected lookup: {text}")
 
     one_subject_per_accession.side_effect = fixed_lookups
@@ -284,7 +330,15 @@ def test_receive_cohort_query_publishes_only_the_fixed_distributions(mock_get_re
     assert body["data"] == [
         {"name": "Age Distribution", "results": [{"value": "30-39", "count": 18}, {"value": "40-49", "count": 12}]},
         {"name": "Sex Distribution", "results": [{"value": "F", "count": 16}, {"value": "M", "count": 14}]},
+        {
+            "name": "Ethnicity Distribution",
+            "results": [{"value": "White", "count": 20}, {"value": "Asian", "count": 10}],
+        },
+        {"name": "Condition Distribution", "results": [{"value": "Disorder of respiratory system", "count": 12}]},
         {"name": "Modality Distribution", "results": [{"value": "Computed tomography", "count": 30}]},
+        {"name": "Body Site Distribution", "results": [{"value": "Chest", "count": 30}]},
+        {"name": "Study Year Distribution", "results": [{"value": "2024", "count": 30}]},
+        {"name": "Studies Per Patient Distribution", "results": [{"value": "1", "count": 30}]},
     ]
     assert _QUERY_MARKER.lower() not in response.text.lower()
 
@@ -310,7 +364,7 @@ def _driver_error(pg_cls, message):
     ],
     ids=["undefined-table", "undefined-column", "invalid-text", "division-by-zero"],
 )
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_receive_cohort_query_database_error_text_stays_in_the_database(
     mock_read_sql, caplog, pg_cls, message, expected_status, expected_detail
 ):
@@ -339,10 +393,10 @@ def test_receive_cohort_query_database_error_text_stays_in_the_database(
     ids=["database", "conversion"],
 )
 @patch("data_access_api.routers.cohort.get_records")
-def test_receive_cohort_query_statistics_failure_is_logged_by_class(
+def test_receive_cohort_query_lookup_failure_is_logged_by_class(
     mock_get_records, one_subject_per_accession, caplog, lookup_error
 ):
-    """A failure while building the distributions is a fixed 500, and its text is not logged."""
+    """A failed lookup leaves its chart empty, and its text is neither returned nor logged."""
     mock_get_records.return_value = pd.DataFrame({"person_id": range(30)})
     one_subject_per_accession.side_effect = lookup_error
 
@@ -353,8 +407,11 @@ def test_receive_cohort_query_statistics_failure_is_logged_by_class(
             headers=AUTH_HEADERS,
         )
 
-    assert response.status_code == 500
-    assert response.json() == {"detail": "Statistics aggregation failed."}
+    assert response.status_code == 200
+    body = response.json()
+    assert body["record_count"] == 30
+    assert [series["results"] for series in body["data"]] == [[]] * 4
+    assert _ROW_MARKER not in response.text
     assert _ROW_MARKER not in caplog.text
     assert type(lookup_error).__name__ in caplog.text
 
@@ -392,7 +449,7 @@ def test_receive_cohort_query_a_non_numeric_person_id_is_not_quoted_in_the_log(m
     ],
     ids=["function", "two-statements", "not-a-select", "schema", "type", "limit", "unparseable"],
 )
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_a_validation_refusal_is_marked_and_says_why(mock_read_sql, query, reason):
     """The reason is made from the submitted text before anything runs, so it is for the submitter."""
     response = client.post("/cohort", json={**sample_query_input, "query": query}, headers=AUTH_HEADERS)
@@ -415,7 +472,7 @@ def test_a_validation_refusal_is_marked_and_says_why(mock_read_sql, query, reaso
     ],
     ids=["undefined-table", "undefined-table-named", "undefined-column", "invalid-text"],
 )
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_a_database_error_is_never_marked_as_a_validation_refusal(mock_read_sql, pg_cls, message):
     """Even the 400 that names a missing table: the name came back from the database."""
     mock_read_sql.side_effect = _driver_error(pg_cls, message)
@@ -489,7 +546,8 @@ def test_a_star_query_with_no_subject_column_is_still_suppressed_whatever_it_mat
 def test_a_below_threshold_cohort_with_a_subject_column_is_reported_as_before(
     mock_get_records, mock_get_settings, frame
 ):
-    """Zero and below-threshold answer identically, and the response carries nothing new."""
+    """Zero and below-threshold answer identically, and the response carries nothing new: the patient
+    count is the same constant 0 as the record count."""
     mock_get_settings.return_value.COHORT_QUERY_THRESHOLD = 10
     mock_get_records.return_value = frame
 
@@ -503,7 +561,14 @@ def test_a_below_threshold_cohort_with_a_subject_column_is_reported_as_before(
     assert REFUSAL_HEADER not in response.headers
     body = response.json()
     assert body.pop("created")
-    assert body == {"query_id": "1", "trust_id": "mock_trust", "record_count": 0, "data": [], "suppressed": True}
+    assert body == {
+        "query_id": "1",
+        "trust_id": "mock_trust",
+        "record_count": 0,
+        "subject_count": 0,
+        "data": [],
+        "suppressed": True,
+    }
 
 
 @patch("data_access_api.routers.cohort.get_records")
@@ -987,3 +1052,81 @@ def test_snapshot_never_counts_more_subjects_than_rows(
 
     assert response.status_code == 403
     mock_save_snapshot.assert_not_called()
+
+
+# One row is one study for an imaging cohort (FLIP#2582); a tabular cohort may repeat a patient, and the
+# patient count is reported beside the row count. The rows are judged only once the cohort has cleared
+# the threshold, so a small cohort is answered as before.
+
+_SERIES_ROWS = pd.DataFrame(
+    {
+        "person_id": [p for p in range(12) for _ in range(3)],
+        "accession_id": [f"ACC{p}" for p in range(12) for _ in range(3)],
+    }
+)
+
+
+@patch("data_access_api.routers.cohort.get_statistics")
+@patch("data_access_api.routers.cohort.get_records")
+def test_a_releasable_cohort_with_one_row_per_series_is_refused_for_its_shape(mock_get_records, mock_get_statistics):
+    mock_get_records.return_value = _SERIES_ROWS
+    mock_get_statistics.return_value = StatisticsResponse(
+        query_id="1", trust_id="mock_trust", record_count=36, created="2026-12-14", data=[], suppressed=False
+    )
+
+    response = client.post(
+        "/cohort",
+        json={**sample_query_input, "query": "SELECT person_id, accession_id FROM omop.image_occurrence"},
+        headers=AUTH_HEADERS,
+    )
+
+    assert response.status_code == 400
+    assert response.headers[REFUSAL_HEADER] == INVALID_QUERY
+    assert response.json() == {"detail": DUPLICATE_ACCESSION_ROWS_DETAIL}
+
+
+@patch("data_access_api.routers.cohort.get_settings")
+@patch("data_access_api.routers.cohort.get_records")
+def test_a_below_threshold_cohort_with_repeated_rows_is_suppressed_not_refused(mock_get_records, mock_get_settings):
+    """Three patients, three series rows of one study each, under a floor of ten: the answer is the
+    ordinary suppression, so the repeated rows of a small cohort cannot be read off the response."""
+    mock_get_settings.return_value.COHORT_QUERY_THRESHOLD = 10
+    mock_get_records.return_value = pd.DataFrame(
+        {"person_id": [1, 1, 1, 2, 2, 2, 3, 3, 3], "accession_id": ["A"] * 3 + ["B"] * 3 + ["C"] * 3}
+    )
+
+    response = client.post(
+        "/cohort",
+        json={**sample_query_input, "query": "SELECT person_id, accession_id FROM omop.image_occurrence"},
+        headers=AUTH_HEADERS,
+    )
+
+    assert response.status_code == 200
+    assert REFUSAL_HEADER not in response.headers
+    body = response.json()
+    assert (body["record_count"], body["subject_count"], body["data"], body["suppressed"]) == (0, 0, [], True)
+
+
+@patch("data_access_api.services.cohort.get_records")
+@patch("data_access_api.routers.cohort.get_settings")
+@patch("data_access_api.routers.cohort.get_records")
+def test_a_releasable_tabular_cohort_with_one_row_per_visit_reports_both_counts(
+    mock_get_records, mock_get_settings, mock_chart_records
+):
+    """Twelve patients with three visits each: a longitudinal tabular cohort is answered, with the
+    rows as the record count and the patients beside it."""
+    mock_get_settings.return_value.COHORT_QUERY_THRESHOLD = 10
+    mock_get_records.return_value = pd.DataFrame(
+        {"person_id": [p for p in range(12) for _ in range(3)], "visit_date": ["2020", "2021", "2022"] * 12}
+    )
+    mock_chart_records.return_value = pd.DataFrame()
+
+    response = client.post(
+        "/cohort",
+        json={**sample_query_input, "query": "SELECT person_id, visit_start_date FROM omop.visit_occurrence"},
+        headers=AUTH_HEADERS,
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["record_count"], body["subject_count"], body["suppressed"]) == (36, 12, False)

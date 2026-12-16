@@ -36,10 +36,11 @@ A Trust stays on "Awaiting creation…"
 
 *Who: FLIP admin, with the trust operator*
 
-**Cause.** The Trust has not yet created the matching imaging project in its XNAT. The Trust picks up the
-request the next time it polls the hub; if that fails, the hub retries on a schedule. By default it looks for
-projects with unimported studies every 30 minutes and re-imports any one project at most once an hour, so a retry
-can take up to an hour and a half to appear.
+**Cause.** The Trust has not yet created the matching imaging project in its XNAT. It picks up the request the
+next time it polls the hub. A request the Trust took but never answered is handed out again after 30 minutes, at
+most three times. A creation the Trust **reports as failed is not retried**: the Trust stays on *Awaiting creation*
+until a FLIP admin queues the request again (see the note at the end of this entry), once the cause at the Trust is
+fixed.
 
 **Fix.**
 
@@ -51,9 +52,9 @@ can take up to an hour and a half to appear.
      :ref:`ts-compose-xnat-401`.
    - Kubernetes: :ref:`ts-k8s-xnat-401`.
 
-.. seealso::
+.. note::
 
-   For a FLIP admin who needs to force the retry from the hub database, the SQL is in
+   There is no button to queue the creation again. A FLIP admin does it in the hub database; the SQL is in
    :gh:`deploy/aws/TROUBLESHOOTING.md` (section 3.3).
 
 .. _ts-queuefailed:
@@ -158,11 +159,16 @@ A model stays on ``Model Queued``
 
 *Who: researcher, with the FLIP admin*
 
-**Cause.** Each net trains one job at a time, first come, first served. The number in brackets is the model's
-place in the queue; position 1 starts next.
+**Cause.** Each net trains one job at a time, in the order the jobs were queued. The number in brackets is the
+model's place in the queue. Two things hold a job back even at position 1:
 
-**Fix.** Wait, or ask your FLIP administrator which job holds the net. You can withdraw your own queued model with
-**Abort job** (:ref:`user-training`).
+- **Deployment mode** is on (:ref:`deployment-mode`): no queued job starts until a FLIP admin turns it off.
+- **One of its trusts is upgrading itself**, or its last automatic upgrade failed. No job that involves that
+  trust starts until the upgrade ends or an operator clears the failure on My Trust
+  (:ref:`admin-trust-auto-upgrade`); jobs behind it that do not involve the trust go ahead.
+
+**Fix.** Wait, or ask your FLIP administrator which of these holds the job. You can withdraw your own queued model
+with **Abort job** (:ref:`user-training`).
 
 .. _ts-waiting-for-resources:
 

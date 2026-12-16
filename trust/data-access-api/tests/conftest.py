@@ -12,6 +12,7 @@
 
 import hashlib
 import os
+from unittest.mock import MagicMock
 
 # Plaintext test key used by tests to authenticate against the /cohort router.
 # Provisioned via TRUST_INTERNAL_SERVICE_KEY below so Settings() picks it up at
@@ -35,13 +36,24 @@ def auth_headers_for(path: str) -> dict[str, str]:
     return FL_CLIENT_HEADERS if path == "/cohort/dataframe" else AUTH_HEADERS
 
 
+def engine_returning(columns: list[str], rows: list[tuple]) -> MagicMock:
+    """An engine whose every query string answers ``rows``, with the values a driver would hand over."""
+    engine = MagicMock()
+    engine.execution_options.return_value = engine
+    execute = engine.connect.return_value.__enter__.return_value.exec_driver_sql
+    execute.side_effect = lambda _query: MagicMock(
+        **{"keys.return_value": columns, "__iter__.return_value": iter(rows)}
+    )
+    return engine
+
+
 # Set dummy environment variables required by Settings() before any app code
 # is imported.  These are only used in tests; real values come from Docker
 # Compose environment or .env files in deployed environments.
 _TEST_ENV_DEFAULTS = {
-    "DATA_ACCESS_POSTGRES_USER": "test_user",
-    "DATA_ACCESS_POSTGRES_PASSWORD": "test_password",  # pragma: allowlist secret
-    "OMOP_POSTGRES_DB": "test_omop_db",
+    "POSTGRES_USER": "test_user",
+    "POSTGRES_PASSWORD": "test_password",  # pragma: allowlist secret
+    "POSTGRES_DB": "test_omop_db",
 }
 # The keys the test request headers are built from are pinned, not defaulted: a developer's exported key (a dev
 # instance's env file mints a real one) would otherwise win and every authenticated route would answer 403.

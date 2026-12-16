@@ -18,13 +18,13 @@
 
 <template>
     <!-- Framed like the Projects/Models views: page gutters around a bordered rounded
-         box. The box keeps the old AiCard's load-bearing overflow clipping + white
-         canvas without its shadow/ring chrome. -->
+         box. The box's overflow clipping and white canvas are load-bearing; it has no
+         shadow or ring chrome. -->
     <div data-test="admin-page-gutter" class="w-full h-full p-4 pt-3 md:p-8 md:pt-5">
         <div data-test="users-shell" class="flex w-full h-full overflow-hidden bg-white border border-gray-200 rounded-xl dark:bg-dark-canvas dark:border-dark-border">
             <!-- LEFT RAIL — searchable user list. Below lg only one pane renders at a
                  time (drill-in): the full-width list, or the detail after a row tap.
-                 On lg+ it sits beside the editor at 384px, shrinking down to a 240px floor. -->
+                 On lg+ it sits beside the detail at 384px, shrinking down to a 240px floor. -->
             <div
                 data-test="user-list-rail"
                 class="flex-col shrink min-w-[15rem] h-full bg-white lg:border-r border-gray-200 w-full lg:w-96 dark:bg-dark-surface dark:border-dark-border"
@@ -130,7 +130,7 @@
                 </div>
             </div>
 
-            <!-- RIGHT PANE — selected user editor -->
+            <!-- RIGHT PANE — the selected user, read-only; Edit User opens the drawer -->
             <div
                 data-test="user-detail-pane"
                 class="flex-col flex-grow min-w-0 overflow-hidden"
@@ -160,11 +160,15 @@
                             :size="48"
                         />
                         <div class="min-w-0 grow">
-                            <h2 class="text-xl font-semibold text-gray-900 truncate dark:text-gray-100">
+                            <h2
+                                class="text-xl font-semibold text-gray-900 truncate dark:text-gray-100"
+                                data-test="selected-user-name"
+                            >
                                 {{ selectedUser.name }}
                             </h2>
                             <p class="text-sm text-gray-500 truncate dark:text-gray-300">
-                                {{ selectedUser.organisation }} · {{ selectedUser.email }}
+                                {{ selectedUser.organisation }} ·
+                                <span data-test="selected-user-email">{{ selectedUser.email }}</span>
                             </p>
                             <!-- Mobile: the pill drops under the name so nothing shares a
                                  non-wrapping row with the truncating title. -->
@@ -192,227 +196,58 @@
                             {{ selectedUser.isDisabled ? "Disabled" : "Active" }}
                         </span>
                         <AiButton
-                            data-test="save-user-btn"
-                            class="hidden lg:block"
-                            primary
-                            aria-label="Save User"
-                            tooltip="Save User"
-                            :disabled="!canSave"
-                            @click="saveUser"
+                            light
+                            data-test="edit-user-btn"
+                            aria-label="Edit User"
+                            tooltip="Edit User"
+                            @click="editOpen = true"
                         >
-                            <icon-mdi-content-save-outline class="w-4 h-4 mr-2" />
-                            Save User
+                            <icon-ph-pencil-simple class="lg:mr-2" />
+                            <span class="hidden lg:inline">Edit User</span>
                         </AiButton>
                     </div>
-                    <div
-                        class="flex flex-col overflow-y-auto grow"
-                        :class="isDirty ? 'pb-28 lg:pb-0' : ''"
-                    >
-                        <div class="grid gap-4 p-6 border-b border-gray-100 md:grid-cols-3 dark:border-dark-border">
-                            <div>
-                                <label
-                                    for="selected-user-name"
-                                    class="block text-xs font-bold text-gray-700 dark:text-gray-300"
-                                >
-                                    Name
-                                </label>
-                                <input
-                                    id="selected-user-name"
-                                    v-model="selectedUser.name"
-                                    data-test="selected-user-name-field"
-                                    class="block w-full mt-1 text-sm text-gray-700 transition duration-300 border-gray-300 rounded-md shadow-sm dark:text-gray-300 dark:bg-dark-raised dark:border-dark-border focus:ring-1 focus:border-primary-500 focus:ring-primary-500 dark:focus:ring-primary-400 dark:focus:border-primary-400"
-                                    @input="markProfileDirty"
-                                >
+                    <div class="flex flex-col overflow-y-auto grow">
+                        <div class="p-6 space-y-2 border-b border-gray-100 dark:border-dark-border">
+                            <h3 class="text-base font-bold text-gray-900 dark:text-gray-100">
+                                Role
+                            </h3>
+                            <div v-if="selectedUser.roles?.[0]" class="flex flex-wrap items-center gap-2" data-test="selected-user-role">
+                                <RoleBadge
+                                    :role-name="selectedUser.roles[0].rolename"
+                                    :suffix="selectedUser.trustAdminOf?.code ?? selectedUser.trustAdminOf?.name"
+                                />
+                                <span class="text-sm text-gray-600 dark:text-gray-300">
+                                    {{ selectedUser.roles[0].roledescription }}
+                                </span>
                             </div>
-                            <div>
-                                <label
-                                    for="selected-user-organisation"
-                                    class="block text-xs font-bold text-gray-700 dark:text-gray-300"
-                                >
-                                    Organisation
-                                </label>
-                                <input
-                                    id="selected-user-organisation"
-                                    v-model="selectedUser.organisation"
-                                    data-test="selected-user-organisation-field"
-                                    class="block w-full mt-1 text-sm text-gray-700 transition duration-300 border-gray-300 rounded-md shadow-sm dark:text-gray-300 dark:bg-dark-raised dark:border-dark-border focus:ring-1 focus:border-primary-500 focus:ring-primary-500 dark:focus:ring-primary-400 dark:focus:border-primary-400"
-                                    @input="markProfileDirty"
-                                >
-                            </div>
-                            <div>
-                                <div class="text-xs font-bold text-gray-700 dark:text-gray-300">
-                                    Email
-                                </div>
-                                <div
-                                    data-test="selected-user-email"
-                                    class="mt-2 text-sm text-gray-600 break-words dark:text-gray-300"
-                                >
-                                    {{ selectedUser.email }}
-                                </div>
-                            </div>
+                            <p v-else class="text-sm text-gray-500 dark:text-gray-300">
+                                This user has no role.
+                            </p>
                         </div>
-                        <div class="p-6 space-y-3 border-b border-gray-100 dark:border-dark-border">
-                            <div>
+                        <div class="p-6 space-y-3">
+                            <div class="flex items-baseline gap-2">
                                 <h3 class="text-base font-bold text-gray-900 dark:text-gray-100">
-                                    Role
+                                    Projects
                                 </h3>
-                                <p class="text-sm text-gray-500 dark:text-gray-300">
-                                    One role per user. Determines what they can see and do.
-                                </p>
-                            </div>
-                            <div class="space-y-2">
-                                <label
-                                    v-for="role in allRoles?.roles ?? []"
-                                    :key="role.id"
-                                    class="flex items-start gap-3 p-3 transition border rounded-md cursor-pointer"
-                                    :class="roleCardClasses(role.id)"
-                                    :data-test="`select-${roleSlug(role.rolename)}-role`"
-                                >
-                                    <input
-                                        type="radio"
-                                        name="selected-user-role"
-                                        class="mt-0.5 text-primary-600 border-gray-300 focus:ring-primary-500"
-                                        :value="role.id"
-                                        :checked="selectedRoleId === role.id"
-                                        @change="selectRole(role)"
+                                <template v-if="userProjects">
+                                    <span
+                                        data-test="user-project-count"
+                                        class="rounded-full bg-gray-100 px-2 py-px text-xs font-bold text-gray-700 dark:bg-dark-raised dark:text-gray-200"
                                     >
-                                    <span class="flex flex-col min-w-0 gap-1 grow">
-                                        <span class="flex flex-wrap items-center gap-2">
-                                            <RoleBadge :role-name="role.rolename" />
-                                            <span
-                                                v-if="role.rolename === 'Admin'"
-                                                class="text-xs text-gray-500 dark:text-gray-300"
-                                            >
-                                                Includes platform admin access
-                                            </span>
-                                        </span>
-                                        <span class="text-sm leading-relaxed text-gray-600 dark:text-gray-300">
-                                            {{ role.roledescription }}
-                                        </span>
-                                        <!-- A Trust Admin administers exactly one trust (FLIP#1258). Inside the
-                                             card's <label>: the caption is a span, the select named by aria-label. -->
-                                        <span
-                                            v-if="role.rolename === TRUST_ADMIN_ROLE_NAME && selectedRoleId === role.id"
-                                            class="flex flex-col gap-1 pt-2"
-                                        >
-                                            <span class="text-sm font-medium text-gray-700 dark:text-gray-200" aria-hidden="true">
-                                                Administers
-                                            </span>
-                                            <select
-                                                data-test="trust-admin-trust-select"
-                                                aria-label="Trust this Trust Admin administers"
-                                                class="block w-full py-2 pl-3 pr-8 text-sm text-gray-900 bg-white border border-gray-300 rounded-md shadow-sm dark:bg-gray-700 dark:text-gray-100 dark:border-gray-700 focus:border-primary-500 focus:ring-primary-500"
-                                                :value="selectedTrustId ?? ''"
-                                                @change="selectTrust(($event.target as HTMLSelectElement).value)"
-                                            >
-                                                <option value="" disabled>
-                                                    Choose a trust
-                                                </option>
-                                                <option v-for="trust in trusts ?? []" :key="trust.id" :value="trust.id">
-                                                    {{ trust.code ? `${trust.name} (${trust.code})` : trust.name }}
-                                                </option>
-                                            </select>
-                                            <span
-                                                v-if="!selectedTrustId"
-                                                class="text-sm text-gray-500 dark:text-gray-300"
-                                            >
-                                                Choose the trust this Trust Admin approves or declines projects for.
-                                            </span>
-                                        </span>
+                                        {{ userProjects.length }}
                                     </span>
-                                </label>
+                                    <span
+                                        v-if="userProjects.length"
+                                        data-test="user-owned-project-count"
+                                        class="text-sm text-gray-500 dark:text-gray-300"
+                                    >
+                                        Owner of {{ ownedProjectCount }}
+                                    </span>
+                                </template>
                             </div>
-                            <div
-                                v-if="!(allRoles?.roles?.length)"
-                                class="text-sm text-center text-gray-500 dark:text-gray-300"
-                            >
-                                There are no roles available
-                            </div>
+                            <!-- Keyed by user so a newly selected user's list starts on its first page. -->
+                            <UserProjects :key="selectedUser.id" :projects="userProjects" :page-size="6" />
                         </div>
-                        <div class="p-6">
-                            <div class="p-4 border border-red-200 rounded-lg bg-red-50 dark:bg-red-950/30 dark:border-red-800">
-                                <div class="flex items-start gap-2.5 text-red-700 dark:text-red-300">
-                                    <icon-mdi-alert-outline class="flex-shrink-0 w-5 h-5 mt-px" />
-                                    <div>
-                                        <h3 class="text-sm font-bold">
-                                            Danger Zone
-                                        </h3>
-                                        <p class="text-sm text-gray-600 dark:text-gray-300">
-                                            Account-level operations. Each action is irreversible without user action.
-                                        </p>
-                                    </div>
-                                </div>
-                                <div data-test="danger-zone-actions" class="grid gap-2 mt-3 sm:grid-cols-2 lg:grid-cols-4">
-                                    <AiButton
-                                        data-test="reset-password-btn"
-                                        error
-                                        block
-                                        :disabled="!authStore.capabilities.adminResetPassword"
-                                        :tooltip="resetPasswordTooltip"
-                                        @click="dialogResetPassword = true;"
-                                    >
-                                        Reset Password
-                                    </AiButton>
-                                    <AiButton
-                                        data-test="reset-mfa-btn"
-                                        error
-                                        block
-                                        @click="dialogResetMfa = true;"
-                                    >
-                                        Reset MFA
-                                    </AiButton>
-                                    <AiButton
-                                        v-if="!selectedUser.isDisabled"
-                                        data-test="disable-user-btn"
-                                        error
-                                        block
-                                        @click="dialogDisable = true;"
-                                    >
-                                        Disable User
-                                    </AiButton>
-                                    <AiButton
-                                        v-if="selectedUser.isDisabled"
-                                        data-test="enable-user-btn"
-                                        error
-                                        block
-                                        @click="dialogEnable = true;"
-                                    >
-                                        Enable User
-                                    </AiButton>
-                                    <!-- Always shown, so admins can find it; usable once the user is disabled. -->
-                                    <AiButton
-                                        data-test="delete-user-btn"
-                                        danger
-                                        block
-                                        :disabled="!selectedUser.isDisabled"
-                                        :tooltip="selectedUser.isDisabled ? '' : 'Disable the user first'"
-                                        @click="dialogDelete = true;"
-                                    >
-                                        Delete User
-                                    </AiButton>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                    <!-- Sticky mobile Save bar — slides in whenever the record is dirty,
-                         keeping Save thumb-reachable while the detail page-scrolls. -->
-                    <div
-                        data-test="mobile-save-bar"
-                        class="fixed inset-x-0 bottom-0 z-10 px-4 py-3 bg-white/95 dark:bg-dark-surface/95 border-t border-gray-200 dark:border-dark-border shadow-[0_-4px_12px_rgba(0,0,0,0.04)] transition-transform duration-[250ms] ease-out lg:hidden"
-                        :class="isDirty ? 'translate-y-0' : 'translate-y-[130%]'"
-                    >
-                        <AiButton
-                            primary
-                            large
-                            block
-                            data-test="mobile-save-user-btn"
-                            aria-label="Save User"
-                            :disabled="!canSave"
-                            @click="saveUser"
-                        >
-                            <icon-mdi-content-save-outline class="w-5 h-5 mr-2" />
-                            Save User
-                        </AiButton>
                     </div>
                 </template>
                 <div v-else class="flex items-center justify-center h-full p-8">
@@ -431,63 +266,17 @@
         @close-modal="showRegisterUserModal = false"
         @on-success="refreshUsers()"
     />
-    <AiConfirmModal
-        :dialog="dialogDisable"
-        confirmation-text="Are you sure you want to disable this user?"
-        close-button-text="Cancel"
-        continue-button-text="Disable User"
-        :continue-action="disableUser"
-        @close-modal="dialogDisable = false;"
-    />
-    <AiConfirmModal
-        :dialog="dialogEnable"
-        confirmation-text="Are you sure you want to enable this user?"
-        close-button-text="Cancel"
-        continue-button-text="Enable User"
-        :continue-action="enableUser"
-        @close-modal="dialogEnable = false;"
-    />
-    <AiConfirmModal
-        :dialog="dialogDelete"
-        :typing-confirmation="selectedUser?.email ?? ''"
-        :submitting="deletingUser"
-        title="Delete this user?"
-        placeholder="User email"
-        close-button-text="Cancel"
-        continue-button-text="Delete User"
-        :continue-action="deleteSelectedUser"
-        @close-modal="dialogDelete = false;"
-    >
-        <template #confirmation>
-            <div class="my-4 space-y-2">
-                <strong>This cannot be undone.</strong>
-                <p>
-                    The account and its sign-in are removed. Projects, models and approvals keep their history and show
-                    the user as "Former user ({{ selectedUser?.name || 'no name' }})".
-                </p>
-                <p>
-                    To delete this user, enter
-                    <code class="p-1 font-bold tracking-tight bg-gray-100 rounded dark:bg-dark-raised dark:text-primary-200">{{ selectedUser?.email }}</code>
-                    below.
-                </p>
-            </div>
-        </template>
-    </AiConfirmModal>
-    <AiConfirmModal
-        :dialog="dialogResetPassword"
-        confirmation-text="Are you sure you want to reset this user's password?"
-        close-button-text="Cancel"
-        continue-button-text="Reset Password"
-        :continue-action="resetPassword"
-        @close-modal="dialogResetPassword = false;"
-    />
-    <AiConfirmModal
-        :dialog="dialogResetMfa"
-        confirmation-text="Reset this user's MFA device? They will need to enrol a new authenticator on their next sign-in."
-        close-button-text="Cancel"
-        continue-button-text="Reset MFA"
-        :continue-action="resetMfa"
-        @close-modal="dialogResetMfa = false;"
+    <EditUserDrawer
+        v-if="selectedUser"
+        :show="editOpen"
+        :user="selectedUser"
+        :roles="allRoles?.roles ?? []"
+        :trusts="trusts ?? []"
+        :projects="userProjects"
+        @close="editOpen = false"
+        @saved="refreshUsers()"
+        @changed="refreshUsers()"
+        @deleted="onUserDeleted()"
     />
 </template>
 
@@ -496,51 +285,34 @@ import useSWRV from "swrv";
 import { computed, onBeforeMount, ref } from "vue";
 
 import AiButton from "@/components/AiButton/AiButton.vue";
-import AiConfirmModal from "@/components/AiModal/AiConfirmModal.vue";
 import AiPagination from "@/components/AiPagination/AiPagination.vue";
 import AiSearch from "@/components/AiSearch/AiSearch.vue";
 import AiSkeleton from "@/components/AiSkeleton/AiSkeleton.vue";
+import EditUserDrawer from "@/partials/users/EditUserDrawer.vue";
 import RegisterUserModal from "@/partials/users/RegisterUserModal.vue";
 import RoleBadge from "@/partials/users/RoleBadge.vue";
 import UserAvatar from "@/partials/users/UserAvatar.vue";
+import UserProjects from "@/partials/users/UserProjects.vue";
 import { routeChange } from "@/router";
-import { getRoles, IRole, TRUST_ADMIN_ROLE_NAME } from "@/services/role-service";
+import { apiPath } from "@/services/api-path";
+import { getRoles } from "@/services/role-service";
 import { getTrustStatuses } from "@/services/trust-service";
-import { deleteUser,
-    getUsers,
-    IUser,
-    IUserDisabledStateDto,
-    resetUserMfa,
-    resetUserPassword,
-    updateUserDisabledState,
-    updateUserProfile,
-    updateUserRoles } from "@/services/user-service";
+import { getUserProjects, getUsers, IUser } from "@/services/user-service";
 import { useAuthStore } from "@/store/auth";
 import { useErrorStore } from "@/store/error";
 import { canAccessRoute } from "@/utils/route-validator";
-import { Snackbar } from "@/utils/snackbar";
-
-interface IManagedUser extends IUser {
-    profileDirty: boolean,
-    rolesDirty: boolean
-}
 
 const authStore = useAuthStore();
 const errorStore = useErrorStore();
 const pageSize = 20;
 const pageNumber = ref(1);
 const search = ref("");
-const selectedUser = ref<IManagedUser>();
+const selectedUser = ref<IUser>();
 // Which pane shows below lg (drill-in). Back keeps selectedUser so a resize
 // to desktop still shows the editor; at lg+ both panes render regardless.
 const mobileDetailOpen = ref(false);
 const showRegisterUserModal = ref(false);
-const dialogDisable = ref(false);
-const dialogEnable = ref(false);
-const dialogDelete = ref(false);
-const deletingUser = ref(false);
-const dialogResetPassword = ref(false);
-const dialogResetMfa = ref(false);
+const editOpen = ref(false);
 
 onBeforeMount(async () => {
     if(!(await canAccessRoute(authStore, ["CanManageUsers"]))){
@@ -581,6 +353,24 @@ const { data: trusts } = useSWRV(
     }
 );
 
+// The selected user's projects, for the read-only view and the edit drawer. No key, no request.
+const userProjectsKey = computed(() => selectedUser.value && apiPath`/users/${selectedUser.value.id}/projects`);
+const { data: userProjectsData, mutate: userProjectsMutate } = useSWRV(
+    () => userProjectsKey.value,
+    async (url: string) => ({
+        url,
+        projects: await getUserProjects(url)
+    }),
+    {
+        dedupingInterval: 5_000,
+        shouldRetryOnError: false
+    }
+);
+// swrv keeps the previous key's data until the new key's request succeeds, so a list is shown
+// only for the user it was fetched for: the drawer's Remove acts on the selected user.
+const userProjects = computed(() =>
+    userProjectsData.value?.url === userProjectsKey.value ? userProjectsData.value?.projects : undefined);
+
 // Search filters the loaded page client-side — the hub's /users endpoint has no
 // search parameter. The handoff calls for server-side search only past ~200 users.
 const filteredUsers = computed<IUser[]>(() => {
@@ -620,12 +410,9 @@ const updateUserList = (newPageNumber: number) => {
 };
 
 const setSelectedUser = (user: IUser) => {
-    selectedTrustId.value = user.trustAdminOf?.id ?? null;
     selectedUser.value = {
         ...user,
-        roles: user.roles ?? [], // Ensure it's not undefined
-        profileDirty: false,
-        rolesDirty: false
+        roles: user.roles ?? [] // Ensure it's not undefined
     };
 };
 
@@ -634,36 +421,7 @@ const openUser = (user: IUser) => {
     mobileDetailOpen.value = true;
 };
 
-const markProfileDirty = () => {
-    if (selectedUser.value) {
-        selectedUser.value.profileDirty = true;
-    }
-};
-
-const selectedRoleId = computed(() => selectedUser.value?.roles?.[0]?.id);
-
-// "Trust Admin" -> "trust-admin", for the role card's data-test.
-const roleSlug = (rolename: string | undefined) => (rolename || "").toLowerCase().replace(/\s+/g, "-");
-
-// The trust a Trust Admin administers; required before a Trust Admin can be saved.
-const selectedTrustId = ref<string | null>(null);
-const trustAdminSelected = computed(() => selectedUser.value?.roles?.[0]?.rolename === TRUST_ADMIN_ROLE_NAME);
-const isDirty = computed(() => !!(selectedUser.value?.profileDirty || selectedUser.value?.rolesDirty));
-const canSave = computed(() => isDirty.value && !(trustAdminSelected.value && !selectedTrustId.value));
-
-const selectTrust = (trustId: string) => {
-    if (!selectedUser.value || selectedTrustId.value === trustId) return;
-
-    selectedTrustId.value = trustId;
-    selectedUser.value.rolesDirty = true;
-};
-
-const selectRole = (role: IRole) => {
-    if (!selectedUser.value || selectedRoleId.value === role.id) return;
-
-    selectedUser.value.roles = [role];
-    selectedUser.value.rolesDirty = true;
-};
+const ownedProjectCount = computed(() => (userProjects.value ?? []).filter(project => project.isOwner).length);
 
 // Tailwind classes shared by the mobile and desktop status pills.
 const statusPillClasses = computed(() =>
@@ -671,163 +429,17 @@ const statusPillClasses = computed(() =>
         ? "bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200"
         : "bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-200");
 
-// Tailwind classes for a role card; the selected card gets the primary accent.
-const roleCardClasses = (roleId: string) =>
-    selectedRoleId.value === roleId
-        ? "border-primary-500 bg-primary-100 dark:border-primary-400 dark:bg-primary-900/30"
-        : "border-gray-200 hover:border-gray-300 hover:bg-gray-50 dark:border-dark-border dark:hover:bg-dark-canvas";
-
-const saveUser = async () => {
-    if (!selectedUser.value || !canSave.value) return;
-    try {
-        if (selectedUser.value.profileDirty) {
-            await updateUserProfile(
-                selectedUser.value.id,
-                {
-                    name: selectedUser.value.name,
-                    organisation: selectedUser.value.organisation
-                }
-            );
-        }
-        if (selectedUser.value.rolesDirty) {
-            await updateUserRoles(
-                selectedUser.value.id,
-                selectedUser.value.roles[0] ? [selectedUser.value.roles[0].id] : [],
-                trustAdminSelected.value ? selectedTrustId.value : null
-            );
-        }
-        selectedUser.value.profileDirty = false;
-        selectedUser.value.rolesDirty = false;
-        // Revalidate the SWRV list so the left rail (and the re-selected
-        // user) reflect the edit without a manual page reload.
-        await refreshUsers();
-        Snackbar.success({
-            text: "The user has been updated.",
-            title: "User updated"
-        });
-    } catch {
-        Snackbar.error({
-            text: "The user could not be updated, please try again.",
-            title: "Update failed"
-        });
-    }
-};
-
-const disableUser = async () => {
-    dialogDisable.value = false;
-    await updateUserState(true);
-    Snackbar.success({
-        text: "The user has been disabled.",
-        title: "User disabled"
-    });
-};
-
-const enableUser = async () => {
-    dialogEnable.value = false;
-    await updateUserState(false);
-    Snackbar.success({
-        text: "The user has been enabled.",
-        title: "User enabled"
-    });
-};
-
-const updateUserState = async (disabled: boolean) => {
-    try {
-        const state: IUserDisabledStateDto = { disabled: disabled };
-        await updateUserDisabledState(selectedUser.value?.id as string, state);
-        await refreshUsers();
-    } catch {
-        Snackbar.error({
-            text: "There was an error, please try again.",
-            title: "User not updated"
-        });
-        errorStore.setError();
-    }
-};
-
-// The hub explains a refused delete (still enabled, owns a project, is a Trust Admin) with a 409; show it verbatim.
-const deleteRefusal = (error: unknown): string | undefined => {
-    const response = (error as { response?: { status?: number, data?: { detail?: unknown } } })?.response;
-
-    return response?.status === 409 && typeof response.data?.detail === "string" ? response.data.detail : undefined;
-};
-
-const deleteSelectedUser = async () => {
-    if (!selectedUser.value) return;
-    deletingUser.value = true;
-
-    try {
-        await deleteUser(selectedUser.value.id);
-        selectedUser.value = undefined;
-        mobileDetailOpen.value = false;
-        await refreshUsers();
-        Snackbar.success({
-            text: "The user has been deleted.",
-            title: "User deleted"
-        });
-    } catch (error) {
-        Snackbar.error({
-            text: deleteRefusal(error) ?? "There was an error deleting the user, please try again.",
-            title: "User not deleted"
-        });
-        // A failure after the hub's own cleanup can still have removed the account; show what is there now.
-        await refreshUsers();
-    } finally {
-        deletingUser.value = false;
-        dialogDelete.value = false;
-    }
-};
-
-// flip-api picks the flow: a user who never finished signing in gets their
-// invite re-sent, anyone else a reset email. A backend without admin resets
-// disables the button and says so. The tooltip
-// sits on AiButton's wrapper, so it still shows on the disabled button.
-const resetPasswordTooltip = authStore.capabilities.adminResetPassword
-    ? ""
-    : "Not available with this sign-in backend";
-
-const resetPassword = async () => {
-    if (!selectedUser.value) return;
-    dialogResetPassword.value = false;
-
-    try {
-        await resetUserPassword(selectedUser.value.id);
-        Snackbar.success({
-            text: "The user has been emailed a way to set a new password.",
-            title: "Password reset"
-        });
-    } catch {
-        Snackbar.error({
-            text: "There was an error resetting the password, please try again.",
-            title: "Password not reset"
-        });
-        errorStore.setError();
-    }
-};
-
-const resetMfa = async () => {
-    if (!selectedUser.value) return;
-    dialogResetMfa.value = false;
-
-    try {
-        await resetUserMfa(selectedUser.value.id);
-        Snackbar.success({
-            text: "The user's authenticator has been cleared. They will enrol a new one on next sign-in.",
-            title: "MFA reset"
-        });
-    } catch {
-        Snackbar.error({
-            text: "There was an error resetting MFA, please try again.",
-            title: "MFA reset failed"
-        });
-        errorStore.setError();
-    }
+const onUserDeleted = async () => {
+    editOpen.value = false;
+    selectedUser.value = undefined;
+    mobileDetailOpen.value = false;
+    await userMutate();
 };
 
 const refreshUsers = async () => {
     const previous = selectedUser.value;
 
-    await userMutate();
+    await Promise.all([userMutate(), userProjectsMutate()]);
 
     if (!previous) return;
 
@@ -836,6 +448,7 @@ const refreshUsers = async () => {
     if (newSelectedUser) {
         setSelectedUser(newSelectedUser);
     } else {
+        editOpen.value = false;
         selectedUser.value = undefined;
         mobileDetailOpen.value = false;
     }

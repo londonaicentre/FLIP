@@ -71,6 +71,7 @@ TF_VARS = -var 'name=$(NAME)' -var 'region=$(REGION)' -var 'subnet_id=$(SUBNET_I
 	-var 'instance_type=$(INSTANCE_TYPE)' -var 'permissions_boundary_arn=$(BOUNDARY_ARN)' \
 	-var 'kit_bucket_name=$(TF_KIT_BUCKET)' $(if $(TF_KIT_BUCKET),-var 'kit_slot=$(KIT_SLOT)') \
 	-var 'kit_kms_key_arn=$(TF_KIT_KMS_KEY_ARN)' -var 'fl_server_ports=[$(FL_PORT)]' \
+	-var 'omop_db_port=$(or $(call kit_get,OMOP_EXTERNAL_PORT),5432)' \
 	-var 'ssm_endpoints=$(SSM_ENDPOINTS)' -var 'schedule_enabled=$(SCHEDULE)'
 DESTROY_PUBLIC_KEY := ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINNJS9sQraFNfnq0au6+vksilL+ct4B2O0yRqzcYY+oe destroy-only
 
@@ -83,14 +84,16 @@ endef
 
 # What this root's state says of its node, as "<name> <kit bucket> <kit KMS key>", `-` for an empty
 # one: both are given to plan once and read back here, so no later verb is given them again (a
-# forgotten bucket made the seed skip the vocabulary and provision lay down an empty kit tree; a
-# forgotten key dropped the node's kms:Decrypt). The name is checked against this KIT's, since
+# forgotten bucket made provision lay down an empty kit tree; a forgotten key dropped the node's kms:Decrypt). The name is checked against this KIT's, since
 # .terraform/ points at whichever node `make init` last named. KIT_BUCKET= on the command line, empty
 # for none, wins and reads no state; the key then comes from KIT_KMS_KEY_ARN alone. The read replaces
 # itself with its result: it runs once, and only in a recipe that names it, so help, test and lint
 # never run terraform for it. `!` is a node applied before the state recorded these, `-` a root with
-# no node yet or a state that cannot be read.
-STATE_NODE_READ = n=$$($(TF) output -raw node_name 2>/dev/null) && b=$$($(TF) output -raw kit_bucket_name 2>/dev/null) \
+# no node yet or a state that cannot be read. An empty state answers `output -raw` with exit 0 and a
+# warning on stdout, which is not a name.
+STATE_NODE_READ = n=$$($(TF) output -raw node_name 2>/dev/null) \
+	&& case "$$n" in (*"No outputs found"*) echo '-'; exit ;; esac \
+	&& b=$$($(TF) output -raw kit_bucket_name 2>/dev/null) \
 	&& k=$$($(TF) output -raw kit_kms_key_arn 2>/dev/null) && echo "$$n $${b:--} $${k:--}" \
 	|| { $(TF) output -raw instance_id >/dev/null 2>&1 && echo '!' || echo '-'; }
 STATE_NODE = $(eval STATE_NODE := $$(shell $$(STATE_NODE_READ)))$(STATE_NODE)
@@ -110,10 +113,14 @@ define require_node_state
 		   echo "   Run: make init KIT=$(KIT) HUB=$(HUB) STATE_BUCKET=<state bucket>"; exit 1 ;; esac)
 endef
 
+# The logging config provision copied to the node. trust/Makefile looks for it on the machine it runs on,
+# which here is not the node, and would mount this checkout's path there. A kit that names one wins.
+export OBSERVABILITY_CONFIG_DIR = /opt/flip/config/observability
+
 # deploy and upgrade evaluate compose here and drive the node over the ssh docker context, so a
 # relative host path in the kit resolves to this checkout and the node's daemon creates it
 # root-owned: Orthanc then cannot open its database, and XNAT and the image dirs land in /Users/….
-NODE_DIR_KEYS := ORTHANC_STORAGE_DIR BASE_IMAGES_DOWNLOAD_DIR XNAT_DATA_DIR OMOP_DATA_DIR COHORT_SNAPSHOT_STORAGE_DIR FL_KIT_DIR
+NODE_DIR_KEYS := ORTHANC_STORAGE_DIR BASE_IMAGES_DOWNLOAD_DIR XNAT_DATA_DIR COHORT_SNAPSHOT_STORAGE_DIR FL_KIT_DIR
 define require_node_dirs
 	@bad="$(strip $(foreach k,$(NODE_DIR_KEYS),$(if $(filter-out /%,$(call kit_get,$(k))),$(k))))"; [ -z "$$bad" ] || { \
 		echo "❌ $(notdir $(KIT_FILE)) sets relative host paths for a remote node: $$bad."; \
@@ -132,18 +139,16 @@ define require_absolute_fl_kit_dir
 	@case "$(FL_KIT)" in ""|/*) ;; *) echo "❌ FL_KIT_DIR=$(FL_KIT) in $(notdir $(KIT_FILE)) is relative: name the path on the node."; exit 1 ;; esac
 endef
 
-# A first install only (deploy). The play, the seed and the vocabulary load read no kit path but
-# FL_KIT_DIR: they prepare and fill the trees below (the roles' defaults and aws-ec2-host.yml's), so
-# compose pointed anywhere else starts on directories that are empty, or that the node's daemon
-# created root-owned. Each path counts only where this install writes it: Orthanc's with the sample
-# data on, OMOP's with that or a kit bucket's vocabulary. upgrade writes none of them, and a live node
-# keeps the paths its kit names. XNAT_DATA_DIR and COHORT_SNAPSHOT_STORAGE_DIR are prepared at
+# A first install only (deploy). The play and the seed read no kit path but FL_KIT_DIR: they prepare
+# and fill the trees below (the roles' defaults and aws-ec2-host.yml's), so compose pointed anywhere
+# else starts on directories that are empty, or that the node's daemon created root-owned. Orthanc's
+# counts only with the sample data on. upgrade writes none of them, and a live node keeps the paths
+# its kit names. XNAT_DATA_DIR and COHORT_SNAPSHOT_STORAGE_DIR are prepared at
 # bring-up from the kit's own value.
 # $(call node_dir_moved,<KEY>,<path>): KEY=<path> when the kit sets KEY to anything else.
 node_dir_moved = $(if $(filter-out $(2) $(2)/,$(call kit_get,$(1))),$(1)=$(2))
 NODE_DIRS_MOVED = $(call node_dir_moved,BASE_IMAGES_DOWNLOAD_DIR,/opt/flip/data/trust-$(KIT_SLOT)) \
-	$(if $(SAMPLE_DATA_OFF),,$(call node_dir_moved,ORTHANC_STORAGE_DIR,/opt/flip/orthanc/orthanc-storage)) \
-	$(if $(and $(SAMPLE_DATA_OFF),$(if $(NODE_KIT_BUCKET),,off)),,$(call node_dir_moved,OMOP_DATA_DIR,/opt/flip/omop/db_data))
+	$(if $(SAMPLE_DATA_OFF),,$(call node_dir_moved,ORTHANC_STORAGE_DIR,/opt/flip/orthanc/orthanc-storage))
 define require_provisioned_dirs
 	@bad="$(strip $(NODE_DIRS_MOVED))"; [ -z "$$bad" ] || { \
 		echo "❌ $(notdir $(KIT_FILE)) names host paths other than the ones this first install prepares, stages and fills:"; \
@@ -175,7 +180,7 @@ KIT_SOURCE_ARGS = $(if $(KIT_SRC),-e fl_kit_source=local -e fl_kit_local_src=$(a
 	$(NODE_KIT_BUCKET),-e flip_aicentre_bucket=$(NODE_KIT_BUCKET) -e fl_kit_date=$(FL_KIT_DATE),-e fl_kit_source=precreate \
 	-e fl_kit_precreate_slot=Trust_$(KIT_SLOT)))
 
-.PHONY: help init plan apply destroy output ssh-config provision install-kit stage-kit seed deploy upgrade check-node shell test lint
+.PHONY: help init plan apply destroy output ssh-config provision install-kit stage-kit prepare-omop seed deploy upgrade check-node shell test lint
 
 help: ## Show this help message
 	@echo "FLIP AWS EC2 trust node (KIT=<CODE> HUB=<env>):"
@@ -206,7 +211,7 @@ apply: ## Show the saved plan and the target account, then apply it only after a
 
 destroy: ## Destroy the node, its data and, if created, its network (names the account, then asks)
 	$(require_kit)
-	@echo "The root volume goes with the node: its OMOP data, XNAT archive and DICOM store cannot be recovered."
+	@echo "The root volume goes with the node: its XNAT archive and DICOM store cannot be recovered. The OMOP database is the site's and stays."
 	$(call confirm_target,Destroy this node)
 	$(TF) destroy $(TF_VARS) -var 'public_key=$(DESTROY_PUBLIC_KEY)'
 
@@ -217,12 +222,12 @@ ssh-config: ## Write the ~/.ssh/config entry that reaches the node over SSM (Hos
 	python3 scripts/ssh_config.py --alias $(NAME) --instance-id "$$($(TF) output -raw instance_id)" \
 		--region $(REGION) --key $(SSH_KEY) $(if $(AWS_PROFILE),--profile $(AWS_PROFILE))
 
-provision: ## Configure the host (aws-ec2.yml), all but the data plays
+provision: ## Configure the host (aws-ec2.yml), all but the Orthanc seed
 	$(require_kit)
 	$(require_absolute_fl_kit_dir)
 	$(require_node_state)
 	@[ -n "$(TRUST_DATA_VERSION)" ] || { echo "❌ trust/.data_version not found."; exit 1; }
-	$(call play,--skip-tags omop-vocab$(,)seed)
+	$(call play,--skip-tags seed)
 	@# The play puts ubuntu in the docker group; a multiplexed ssh connection opened before it keeps
 	@# the old groups, and deploy's docker context would then be refused by the socket.
 	@ssh -O exit $(NAME) 2>/dev/null || true
@@ -260,61 +265,71 @@ stage-kit: ## Stage the FL kit for the trust's registered slot (from the node's 
 	$(call play,--tags flkit)
 endif
 
-# A trust with its own data sets TRUST_DATA_SEED=false in its kit (FLIP#1687): seed then loads no sample data,
-# only the vocabulary, so deploy leaves its OMOP and Orthanc as they are. Any other value is refused before deploy
-# stops the stack: read as true, it would seed a real trust's OMOP.
+# The node runs no OMOP database: it reads the site's own, Amazon RDS for PostgreSQL or any other the VPC reaches
+# (the kit's OMOP_EXTERNAL_HOST), or the site's Snowflake. Without one the stack would start a database container.
+define require_site_omop
+	@[ -n "$(call kit_get,OMOP_EXTERNAL_HOST)$(filter snowflake,$(call kit_get,OMOP_BACKEND))" ] || { \
+		echo "❌ $(notdir $(KIT_FILE)) sets no OMOP_EXTERNAL_HOST: an EC2 node reads its OMOP from a PostgreSQL the site runs, such as Amazon RDS."; exit 1; }
+endef
+
+# A trust with its own data sets TRUST_DATA_SEED=false in its kit (FLIP#1687): deploy then leaves its Orthanc as it
+# is. Any other value is refused before deploy stops the stack: read as true, it would seed a real trust's PACS.
 TRUST_DATA_SEED_EFFECTIVE = $(call kit_trust_data_seed,$(KIT_FILE))
 define require_trust_data_seed
 	@case "$(TRUST_DATA_SEED_EFFECTIVE)" in true|false) ;; *) \
 		echo "❌ TRUST_DATA_SEED must be true or false in $(notdir $(KIT_FILE)), not '$(TRUST_DATA_SEED_EFFECTIVE)'."; exit 1;; esac
 endef
 SAMPLE_DATA_OFF = $(filter false,$(TRUST_DATA_SEED_EFFECTIVE))
-SEED_SKIP_TAGS = $(if $(NODE_KIT_BUCKET),$(if $(SAMPLE_DATA_OFF),--skip-tags seed),--skip-tags omop-vocab)
-# The seed's images at the tags compose runs them at: the kit's OMOP_DB_TAG / ORTHANC_TAG pin, else DOCKER_TAG.
-seed_tag = $(or $(call kit_get,$(1)),$(call kit_get,DOCKER_TAG))
 # The partition the seed loads: the command line, else the kit file, as `make -C trust` reads it.
 SEED_SOURCE_TRUST = $(or $(SOURCE_TRUST),$(call kit_get,SOURCE_TRUST))
 
-# The vocabulary comes from the kit bucket; without one the seed loads the dataset only, as on the
-# Azure node, and cohort queries need the vocabulary-free form. Each store is seeded only while it is
-# empty (FLIP#2111); RESEED=1 seeds a seeded one again (Orthanc cleared first), the step after a
-# .data_version bump.
-seed: ## Seed OMOP + Orthanc from the canonical dataset (not with TRUST_DATA_SEED=false), then (on a node with a kit bucket) load the vocabulary (stack stopped)
+# Orthanc alone: prepare-omop seeds OMOP. It is seeded only while it is empty (FLIP#2111); RESEED=1 clears it and
+# seeds it again, the step after a .data_version bump. Orthanc's image at the tag compose runs it at.
+seed: ## Seed Orthanc from the canonical dataset, with the stack stopped (not with TRUST_DATA_SEED=false)
 	$(require_kit)
 	$(require_trust_data_seed)
 	$(require_node_state)
-	$(if $(and $(SAMPLE_DATA_OFF),$(if $(NODE_KIT_BUCKET),,off)),@echo "⏭️  Sample data is off for $(KIT) (TRUST_DATA_SEED=false) and there is no KIT_BUCKET for the vocabulary: nothing to load.",$(call play,--tags data $(SEED_SKIP_TAGS) \
-		-e omop_postgres_user=$(call kit_get,OMOP_POSTGRES_USER) -e omop_postgres_password=$(call kit_get,OMOP_POSTGRES_PASSWORD) \
-		-e omop_postgres_db=$(call kit_get,OMOP_POSTGRES_DB) -e data_access_postgres_password=$(call kit_get,DATA_ACCESS_POSTGRES_PASSWORD) \
+	$(if $(SAMPLE_DATA_OFF),@echo "⏭️  Sample data is off for $(KIT) (TRUST_DATA_SEED=false): nothing to load.",$(call play,--tags seed \
 		-e orthanc_username=$(call kit_get,ORTHANC_USERNAME) -e orthanc_password=$(call kit_get,ORTHANC_PASSWORD) \
-		-e vocab_s3_bucket=$(NODE_KIT_BUCKET) -e omop_db_tag=$(call seed_tag,OMOP_DB_TAG) -e orthanc_tag=$(call seed_tag,ORTHANC_TAG) \
-		$(if $(SEED_PROJECTS),-e seed_projects="$(SEED_PROJECTS)") $(if $(SEED_ORTHANC),-e seed_orthanc=$(SEED_ORTHANC)) \
-		$(if $(SEED_SOURCE_TRUST),-e source_trust=$(SEED_SOURCE_TRUST)) $(if $(filter 1,$(FORCE_DICOM_VOCAB)),-e force_dicom_vocab=true) \
+		-e orthanc_tag=$(or $(call kit_get,ORTHANC_TAG),$(call kit_get,DOCKER_TAG)) \
+		$(if $(SEED_PROJECTS),-e seed_projects="$(SEED_PROJECTS)") $(if $(SEED_SOURCE_TRUST),-e source_trust=$(SEED_SOURCE_TRUST)) \
 		$(if $(filter 1,$(RESEED)),-e seed_reseed=true)))
+
+# A test trust has no OMOP database of its own, so this sets one up before deploy, in the empty database the kit
+# names. It runs on the node, the only machine the database admits, through its docker context; the admin file is
+# read here and never copied there.
+prepare-omop: ## Test trusts: set up the empty database the kit names, from the node: OMOP_ADMIN_ENV_FILE=<its admin login>
+	$(require_kit)
+	@docker context inspect $(NAME) >/dev/null 2>&1 || docker context create $(NAME) --docker "host=ssh://$(NAME)"
+	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust prepare-omop KIT=$(KIT) HUB=$(HUB) \
+		OMOP_ADMIN_ENV_FILE="$(abspath $(OMOP_ADMIN_ENV_FILE))"
 
 # First install: the stack is stopped before the seed and started after it. The kit is read here, on
 # this workstation, and the node's daemon is driven over the ssh docker context, so the kit never
-# has to exist on the host.
+# has to exist on the host. The swarm is the node's own Container Service's, reached through its
+# socket, so it listens on the node's loopback only (FLIP#2506).
 deploy: ## First install: networks, seed with the stack down, then start the trust stack and XNAT
 	$(require_kit)
+	$(require_site_omop)
 	$(require_trust_data_seed)
 	$(require_node_dirs)
 	$(require_node_state)
 	$(require_provisioned_dirs)
 	@docker context inspect $(NAME) >/dev/null 2>&1 || docker context create $(NAME) --docker "host=ssh://$(NAME)"
-	@out=$$(docker --context $(NAME) swarm init 2>&1) || case "$$out" in \
+	@out=$$(docker --context $(NAME) swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377 2>&1) || case "$$out" in \
 		*"already part of a swarm"*) echo "   Swarm already initialised";; \
 		*) echo "$$out" >&2; exit 1;; esac
 	@# A first install: a node whose XNAT holds data is refused before it is stopped (FLIP#2286); upgrade moves it.
 	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust xnat-first-install-guard KIT=$(KIT) HUB=$(HUB)
 	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust create-networks create-trust-network KIT=$(KIT) HUB=$(HUB)
-	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust down-trust-ec2 KIT=$(KIT) HUB=$(HUB) 2>/dev/null || true
+	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust down-trust-ec2 KIT=$(KIT) HUB=$(HUB)
 	$(MAKE) seed KIT=$(KIT) HUB=$(HUB)
 	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust up-trust-ec2 KIT=$(KIT) HUB=$(HUB)
 	@$(MAKE) --no-print-directory check-node KIT=$(KIT) HUB=$(HUB) || echo "$(CHECK_LATER)"
 
 upgrade: ## Move the node to a release tag, data in place (TAG=, FL_TAG=, FORCE=1, YES=1)
 	$(require_kit)
+	$(require_site_omop)
 	$(require_node_dirs)
 	@docker context inspect $(NAME) >/dev/null 2>&1 || docker context create $(NAME) --docker "host=ssh://$(NAME)"
 	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust upgrade-trust KIT=$(KIT) HUB=$(HUB) TAG=$(TAG) FL_TAG=$(FL_TAG) \

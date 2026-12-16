@@ -55,9 +55,13 @@ MAKE_USE = r"\$[({]KEY[)}]|\$\$\{?KEY(?![A-Za-z0-9_])|\^KEY="
 QUOTED = r'"KEY"'
 # The text is joined, so `\s*` spans a call that wraps after `kit.get(`.
 KIT_LOOKUP = r'\bkit(?:\.get\(\s*|\[)"KEY"'
-# The XNAT stack file and the two Makefiles serve the deployed and the development trust alike.
+# The XNAT stack files, the two OMOP overlays and the two Makefiles serve the deployed and the
+# development trust alike.
 COMPOSE_SHARED = (
     ("trust/xnat/docker-compose-stack.yml", COMPOSE_VAR),
+    ("trust/xnat/docker-compose-stack.monailabel.yml", COMPOSE_VAR),
+    ("trust/deploy/compose/compose_trust.snowflake-omop.yml", COMPOSE_VAR),
+    ("trust/deploy/compose/compose_trust.external-omop.yml", COMPOSE_VAR),
     ("trust/Makefile", MAKE_USE),
     ("trust/xnat/Makefile", MAKE_USE),
 )
@@ -83,23 +87,23 @@ READERS = {
 }
 
 HOST_PORTS = (
-    "OMOP_DB_PORT PACS_UI_PORT XNAT_WEB_PORT GRAFANA_PORT LOKI_PORT DATA_ACCESS_API_PORT IMAGING_API_PORT "
-    "TRUST_API_PORT TRUST_BIND_ADDRESS"
+    "OMOP_DB_PORT PACS_UI_PORT PACS_LOOPBACK_PORT PACS_UI_BIND_HOST XNAT_WEB_PORT XNAT_LOOPBACK_PORT "
+    "GRAFANA_PORT LOKI_PORT DATA_ACCESS_API_PORT "
+    "IMAGING_API_PORT TRUST_API_PORT TRUST_BIND_ADDRESS"
 )
+WEB_TLS = "WEB_TLS_CERT_FILE WEB_TLS_KEY_FILE WEB_TLS_HOSTNAMES"
 MONAI_LABEL = (
     "MONAI_LABEL MONAI_LABEL_PORT MONAI_LABEL_MODELS MONAI_LABEL_PROJECTS MONAI_LABEL_PUBLIC_URL "
     "MONAI_LABEL_SHM_SIZE MONAI_LABEL_BIND_HOST MONAI_LABEL_AUTH_ENABLE"
 )
-SNOWFLAKE_OMOP = (
-    "OMOP_BACKEND SNOWFLAKE_ACCOUNT SNOWFLAKE_WAREHOUSE SNOWFLAKE_DATABASE SNOWFLAKE_SCHEMA SNOWFLAKE_ROLE "
-    "SNOWFLAKE_USER SNOWFLAKE_PRIVATE_KEY_FILE SNOWFLAKE_PRIVATE_KEY_PASSPHRASE SNOWFLAKE_HOST"
-)
+# Why no shape outside Snowflake reads SNOWFLAKE_HOST.
+SPCS_SETS_THE_HOST = {"set by SPCS inside a container service; elsewhere the account names the host": "SNOWFLAKE_HOST"}
 
 # shape -> reason -> keys. Keep the reason to a few words.
 COMPOSE_BOTH = {
     "Helm only": "OMOP_VOCAB_DIR K8S_PLATFORM_VALUES K8S_AUTO_UPGRADE",
     "Snowflake only: the hub's external access integration": "HUB_EGRESS",
-    "no effect off SPCS yet, as trust/.env.example says": SNOWFLAKE_OMOP,
+    **SPCS_SETS_THE_HOST,
     "the hub's kit prefix; only an EC2 node's S3 kit fetch reads it": "FLOWER_KIT_DATE FLARE_KIT_DATE",
     "not wired (#2047, no stack file reads it on any shape)": "XNAT_ACTIVEMQ_PASSWORD",
 }
@@ -129,9 +133,10 @@ NOT_APPLICABLE = {
             "PACS_UTILIZATION_PERCENT DQR_MAX_PACS_REQUEST_ATTEMPTS DQR_RETRY_WAIT_SECONDS POLL_INTERVAL_SECONDS "
             "TRUST_LOG_LEVEL FL_LOG_LEVEL NUM_AVAILABLE_GPUS MEMORY_PER_GPU_IN_GIB " + MONAI_LABEL
         ),
-        "no effect off SPCS yet, as trust/.env.example says": SNOWFLAKE_OMOP,
+        **SPCS_SETS_THE_HOST,
         "Snowflake only: the hub's external access integration": "HUB_EGRESS",
         "Compose only for now: the converter pod's route to XNAT on Kubernetes is unchecked (#1945)": "NIFTI_TO_SEG",
+        "Helm reads webProxy.tls from the site's values file, not the kit (#2549)": WEB_TLS,
         "not wired (#2047 H10)": "COHORT_REMOVAL_GRACE_HOURS COHORT_RECONCILE_MINUTES IMAGE_CACHE_RETENTION_HOURS",
         "not wired (#2316, Compose only so far)": "SITE_CA_BUNDLE",
         "Docker network range; the cluster's network plugin assigns pod addresses": "TRUST_NETWORK_SUBNET",
@@ -144,20 +149,21 @@ NOT_APPLICABLE = {
             "OMOP_VOCAB_DIR FLIP_DATA_ROOT"
         ),
         "derived on SPCS from the trust's object names": (
-            "OMOP_BACKEND SNOWFLAKE_WAREHOUSE SNOWFLAKE_DATABASE SNOWFLAKE_SCHEMA SNOWFLAKE_ROLE "
-            "DATA_ACCESS_API_URL IMAGING_API_URL"
+            "OMOP_BACKEND SNOWFLAKE_WAREHOUSE SNOWFLAKE_DATABASE SNOWFLAKE_SCHEMA SNOWFLAKE_ROLE DATA_ACCESS_API_URL "
+            "IMAGING_API_URL"
         ),
         "container uid; SPCS runs the image's user": "FLIP_UID FLIP_GID",
         "no omop-db container; OMOP is the Snowflake database": (
             "OMOP_POSTGRES_USER OMOP_POSTGRES_PASSWORD OMOP_POSTGRES_DB DATA_ACCESS_POSTGRES_USER "
-            "DATA_ACCESS_POSTGRES_PASSWORD OMOP_DB_TAG"
+            "DATA_ACCESS_POSTGRES_PASSWORD OMOP_DB_TAG OMOP_EXTERNAL_HOST OMOP_EXTERNAL_PORT OMOP_EXTERNAL_SSLMODE"
         ),
-        "key-pair auth is for off SPCS; the service token carries the identity": (
-            "SNOWFLAKE_USER SNOWFLAKE_PRIVATE_KEY_FILE SNOWFLAKE_PRIVATE_KEY_PASSPHRASE"
+        "a service user's credential is for off SPCS; the service token carries the identity": (
+            "SNOWFLAKE_USER SNOWFLAKE_PRIVATE_KEY_FILE SNOWFLAKE_PAT_FILE"
         ),
         "SPCS injects it into every container": "SNOWFLAKE_ACCOUNT SNOWFLAKE_HOST",
         "no Grafana on SPCS; logs go to the event table": "GRAFANA_ADMIN_PASSWORD",
         "MONAI Label is not deployed on SPCS": MONAI_LABEL,
+        "web-proxy is not deployed on SPCS": WEB_TLS,
         "Compose only for now: nifti_to_seg is not registered on SPCS (#1945)": "NIFTI_TO_SEG",
         "host file; SPCS egress passes no site proxy": "SITE_CA_BUNDLE",
         "Docker network range; SPCS assigns its own": "TRUST_NETWORK_SUBNET",

@@ -12,14 +12,13 @@
 
 import datetime
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import pandas as pd
 import sqlglot
 from fastapi import HTTPException
-from pandas.errors import DatabaseError as PandasDatabaseError
-from sqlalchemy import bindparam, text
+from sqlalchemy import Engine, bindparam, text
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.sql.elements import TextClause
 from sqlglot import exp
@@ -35,9 +34,25 @@ from data_access_api.routers.schema import CohortQueryInput, StatisticsResponse
 from data_access_api.services.query_cache import get_cached_result, set_cached_result
 from data_access_api.utils.logger import logger
 
-# OMOP schema is the only schema callers may reference. Any qualified
-# reference to a different schema is rejected by validate_query.
+# The one schema cohort SQL may name. A logical name, the same on every trust: the validator
+# points each reference at the backend's real schema (``OmopBackend.schema_name``), so the hub's
+# one query string serves every trust whatever its OMOP schema is called. FLIP's own SQL is
+# written the same way (``_omop_sql``).
 ALLOWED_SCHEMA = "omop"
+_OMOP_QUALIFIER = re.compile(rf"\b{ALLOWED_SCHEMA}\.")
+
+
+def _omop_sql(sql: str) -> TextClause:
+    """FLIP's own SQL, written against ``omop.`` like a cohort query, naming this backend's schema.
+
+    Args:
+        sql (str): The statement, with every OMOP table qualified as ``omop.<table>``.
+
+    Returns:
+        TextClause: The statement with ``omop.`` replaced by the backend's schema.
+    """
+    return text(_OMOP_QUALIFIER.sub(f"{get_backend().schema_name}.", sql))
+
 
 # The dialect cohort SQL is AUTHORED in. The central hub fans out ONE query string to every
 # trust in a project and every ``query.sql`` in this repo is written as PostgreSQL, so the
@@ -70,7 +85,7 @@ SOURCE_DIALECT = "postgres"
 # Cheapest possible "is the vocabulary there?" test: an existence probe, not a count. On a
 # loaded trust concept_ancestor holds ~33M rows, so COUNT(*) would be a seq scan on the very
 # path we are trying not to slow down.
-_VOCABULARY_PROBE = text("SELECT 1 FROM omop.concept_ancestor LIMIT 1")
+_VOCABULARY_PROBE = "SELECT 1 FROM omop.concept_ancestor LIMIT 1"
 
 
 def _warn_if_vocabulary_missing() -> None:
@@ -88,11 +103,11 @@ def _warn_if_vocabulary_missing() -> None:
     """
     try:
         with get_engine().connect() as connection:
-            if connection.execute(_VOCABULARY_PROBE).first() is not None:
+            if connection.execute(_omop_sql(_VOCABULARY_PROBE)).first() is not None:
                 return
     except SQLAlchemyError as exc:
         # Never escalate: the caller's response is already correct without this diagnosis.
-        logger.debug(f"Could not check whether the OMOP vocabulary is loaded: {exc}")
+        logger.debug(f"Could not check whether the OMOP vocabulary is loaded ({type(exc).__name__})")
         return
 
     logger.error(
@@ -100,9 +115,7 @@ def _warn_if_vocabulary_missing() -> None:
         "(omop.concept_ancestor is empty). Cohort queries resolve concept sets through the "
         "vocabulary, so every query on this trust will match nothing until it is loaded. "
         "The licensed core vocabulary is loaded separately from the trust-data seed — run: "
-        "make -C trust/omop-db load-omop-vocab OMOP_DB_PORT=<this trust's port>. "
-        "Restart this service afterwards: query results are cached, so the 0-row answer would "
-        "otherwise be replayed."
+        "make -C trust/omop-db load-omop-vocab OMOP_DB_PORT=<this trust's port>."
     )
 
 
@@ -117,13 +130,21 @@ MAX_QUERY_LENGTH = 10_240  # 10 KiB
 SUBJECT_ID_COLUMN = "person_id"
 ACCESSION_ID_COLUMN = "accession_id"
 
-# The answer to a cohort that exposes neither column. It describes the query's shape and never its
-# contents, so unlike a below-threshold refusal it is safe to be specific: it cannot be used as a
-# membership oracle, and the researcher needs to know which column to add.
+# The answer to a cohort whose SELECT list provably has no person_id. It describes the query's shape
+# and never its contents, so unlike a below-threshold refusal it is safe to be specific: it cannot be
+# used as a membership oracle, and the researcher needs to know which column to add.
 UNCOUNTABLE_SUBJECTS_DETAIL = (
-    "Cohort query must expose the subjects it covers so the disclosure threshold can be applied "
-    "per subject: add a person_id column to the SELECT list, or an accession_id column for an "
-    "imaging cohort."
+    "Cohort query must return person_id: add a person_id column to the SELECT list (and an "
+    "accession_id column for an imaging cohort), so the cohort can be counted per patient."
+)
+# The answer to an imaging cohort with more than one row per study (FLIP#2582). One row is one study,
+# which is what lets the row count be shown as "N studies" and is what the import pulls. It is given
+# only once the cohort has cleared the disclosure threshold (see require_one_row_per_study), so it
+# says nothing about a small cohort. A cohort without accession_id may repeat a person_id (one row per
+# visit or measurement); its patient count is reported beside the row count instead.
+DUPLICATE_ACCESSION_ROWS_DETAIL = (
+    "Cohort query returns more than one row for an accession_id: an imaging cohort has one row per "
+    "study. Collapse the per-series rows, for example with SELECT DISTINCT or GROUP BY accession_id."
 )
 
 # Top-level statement shapes that count as SELECT-like for the cohort API. This is an
@@ -548,7 +569,7 @@ def _validate_query_ast(query: str) -> str:
 
                 # ``db`` is usually an Identifier, but not always: sqlglot hands back a bare
                 # ``str`` for degenerate shapes such as the empty schema slot above, so reading
-                # ``.name`` unguarded used to escape as an AttributeError. Reject anything that
+                # ``.name`` unguarded would escape as an AttributeError. Reject anything that
                 # is not a plain Identifier outright.
                 if not isinstance(schema_node, exp.Identifier):
                     raise _invalid_query("Malformed table reference.")
@@ -573,7 +594,8 @@ def _validate_query_ast(query: str) -> str:
                 if not table.name:
                     _reject_disallowed_table_function(table, backend)
 
-                # Already qualified to omop — nothing to pin.
+                # Qualified to omop: point it at the backend's schema.
+                table.set("db", exp.to_identifier(backend.schema_name))
                 continue
 
             table_name = table.name
@@ -601,7 +623,7 @@ def _validate_query_ast(query: str) -> str:
             # Pinning rather than rejecting is deliberate — unqualified references are ordinary in
             # the cohort queries researchers write, and rejecting them would break saved queries to
             # close a hole that pinning closes completely.
-            table.set("db", exp.to_identifier(ALLOWED_SCHEMA))
+            table.set("db", exp.to_identifier(backend.schema_name))
             # On a backend with a catalog namespace (Snowflake), pin that too: a session's
             # current database is a connection property, and pinning it in the tree means the
             # emitted query names the trust's own OMOP database explicitly rather than relying
@@ -631,6 +653,8 @@ def _validate_query_ast(query: str) -> str:
             isinstance(schema_node, exp.Identifier) and backend.names_schema(schema_node, ALLOWED_SCHEMA)
         ):
             raise _invalid_query(f"Only the '{ALLOWED_SCHEMA}' schema is allowed in a column reference.")
+        if schema_node is not None:
+            column.set("db", exp.to_identifier(backend.schema_name))
 
     # The scope walk above only reaches functions that sqlglot parsed into an exp.Table (a bare
     # ``FROM func(...)`` item). A dangerous function reached any other way — ``FROM LATERAL
@@ -787,6 +811,27 @@ def _check_emitted(stmt: exp.Expression, emitted: str, backend: OmopBackend) -> 
         raise _invalid_query(refusal)
 
 
+def _read_frame(query: str | TextClause, engine: Engine, params: Mapping[str, Any] | None = None) -> pd.DataFrame:
+    """Run a query once and build its frame as ``pd.read_sql_query`` would, with integer person ids exact.
+
+    pandas turns an integer column holding a NULL into float64, which rounds ids beyond 2**53. Such a
+    ``person_id`` column keeps the driver's own values instead: Python ints, and None for the NULLs.
+    Every other column has the dtype pandas gives it.
+    """
+    with engine.connect() as connection:
+        result = connection.exec_driver_sql(query) if isinstance(query, str) else connection.execute(query, params)
+        columns = list(result.keys())
+        rows = [tuple(row) for row in result]
+    df = pd.DataFrame.from_records(rows, columns=columns, coerce_float=True)
+    for position, column in enumerate(columns):
+        # Any case: Snowflake's names are still upper case here. By position: a name can repeat.
+        if column.lower() == SUBJECT_ID_COLUMN and df.dtypes.iloc[position] == "float64":
+            ids = [row[position] for row in rows]
+            if all(value is None or isinstance(value, int) for value in ids):
+                df.isetitem(position, pd.Series(ids, dtype=object))
+    return df
+
+
 def get_records(
     query: str | TextClause,
     params: Mapping[str, Any] | None = None,
@@ -840,9 +885,7 @@ def get_records(
         # Therefore, we need to validate the query is safe, e.g. only SELECT queries, and does not contain sensitive
         # data.
         # TODO check if we can check column types -- could be used to exclude primary keys, foreign keys, etc.
-        # read_sql_query, not read_sql: given a string, read_sql first asks the catalog whether it
-        # names a table, a second statement on the server for every cohort query.
-        df = pd.read_sql_query(query, engine, params=params)
+        df = _read_frame(query, engine, params=params)
         # Fold result column names to the canonical lower case BEFORE anything downstream sees
         # the frame, including the cache. Postgres lower-folds unquoted identifiers, Snowflake
         # upper-folds them, and every consumer indexes in lower case — ``routers/cohort.py``'s
@@ -868,20 +911,8 @@ def get_records(
     # call path, and binding the diagnostic to one driver is exactly what made these
     # degrade to an opaque 500 on any other (FLIP#13).
     #
-    # Pandas 3.x wraps SQLAlchemy errors in pandas.errors.DatabaseError (a subclass
-    # of OSError, not SQLAlchemyError) with the original SQLAlchemy exception as
-    # __cause__. We unwrap the cause here so the diagnostic path still works when
-    # pd.read_sql_query is used directly.
-    #
     # Every raise below is ``from None``: the driver exception's text (message, statement and
     # bound parameters) must not travel with the HTTPException into a traceback a caller logs.
-    except PandasDatabaseError as e:
-        cause = e.__cause__
-        if isinstance(cause, DBAPIError):
-            raise _database_error(backend, cause.orig, query) from None
-        logger.error(f"Pandas database error ({_error_class(cause)})")
-        raise HTTPException(status_code=500, detail="internal_error") from None
-
     except DBAPIError as e:
         raise _database_error(backend, e.orig, query) from None
 
@@ -966,13 +997,16 @@ def _database_error(backend: OmopBackend, orig: BaseException | None, query: str
 
 
 def require_subject_column(query: str) -> None:
-    """Refuse, as an invalid query, a query whose SELECT list provably exposes no subject column.
+    """Refuse, as an invalid query, a query whose SELECT list provably has no ``person_id``.
 
-    Such a cohort can never be counted per subject, so ``get_statistics`` would suppress it whatever
-    it matched and ``/cohort/snapshot`` would refuse it. Saying so up front tells the researcher what
-    to fix instead of reporting a privacy refusal (FLIP#1219). The decision reads the query text
-    alone, before anything runs, so it cannot depend on the rows; that is what makes it safe to mark
-    as the validator's refusal and relay.
+    Every cohort returns ``person_id`` (FLIP#2582): it is what the threshold counts directly and what
+    the age and sex charts are drawn from, and an imaging cohort returns ``accession_id`` beside it
+    (the hub checks that one, as only it knows whether a project has imaging). A query that returns
+    neither could never be counted, and one that returns only ``accession_id`` was counted through
+    ``omop.image_occurrence`` and drew no age or sex chart. Saying so up front tells the researcher
+    what to fix instead of reporting a privacy refusal (FLIP#1219). The decision reads the query
+    text alone, before anything runs, so it cannot depend on the rows; that is what makes it safe to
+    mark as the validator's refusal and relay.
 
     Only an outermost SELECT list made entirely of aliases and bare column references is judged (a
     set operation takes its names from its left-most SELECT). A star, or an item Postgres names
@@ -984,7 +1018,7 @@ def require_subject_column(query: str) -> None:
         query (str): The cohort query, already accepted by ``validate_query``.
 
     Raises:
-        HTTPException: 400 marked ``invalid_query`` when no output column can be a subject column.
+        HTTPException: 400 marked ``invalid_query`` when no output column can be ``person_id``.
     """
     node = sqlglot.parse_one(query, read=SOURCE_DIALECT).unnest()
     while isinstance(node, exp.SetOperation):
@@ -1003,9 +1037,38 @@ def require_subject_column(query: str) -> None:
         if not isinstance(identifier, exp.Identifier):
             return
         name = identifier.name if identifier.quoted else identifier.name.lower()
-        if name in (SUBJECT_ID_COLUMN, ACCESSION_ID_COLUMN):
+        if name == SUBJECT_ID_COLUMN:
             return
     raise _invalid_query(UNCOUNTABLE_SUBJECTS_DETAIL)
+
+
+def require_one_row_per_study(df: pd.DataFrame) -> None:
+    """Refuse, as an invalid query, an imaging cohort with more than one row per study.
+
+    An imaging cohort, the one that returns ``accession_id``, has one row per study (FLIP#2582), so
+    the row count the trust reports is the study count the import will pull (imaging-api pulls
+    distinct accessions); a cohort with one row per series was counted three times over for a
+    three-series study. A cohort without ``accession_id`` is not judged: it may repeat a
+    ``person_id`` for a patient's visits or measurements, and the patient count is reported beside
+    the row count (``StatisticsResponse.subject_count``).
+
+    Unlike :func:`require_subject_column` this reads the rows, because the text cannot show whether
+    a join fans out. The caller must therefore call it only for a cohort that has already cleared
+    the disclosure threshold: a refusal here then says only that a releasable cohort repeats a
+    study, which nothing below the threshold can be made to reveal. Rows with no accession are not
+    judged; a missing accession is not a repeated one.
+
+    Args:
+        df (pd.DataFrame): The cohort's rows, as the statistics route ran them.
+
+    Raises:
+        HTTPException: 400 marked ``invalid_query`` when an ``accession_id`` appears on more than
+            one row.
+    """
+    if ACCESSION_ID_COLUMN not in df.columns:
+        return
+    if _first_column(df, ACCESSION_ID_COLUMN).dropna().duplicated().any():
+        raise _invalid_query(DUPLICATE_ACCESSION_ROWS_DETAIL)
 
 
 def count_distinct_subjects(df: pd.DataFrame, use_cache: bool = True) -> int | None:
@@ -1078,7 +1141,7 @@ def keep_imaging_accessions(df: pd.DataFrame, use_cache: bool = True) -> pd.Data
     if not ids:
         return df.iloc[0:0]
 
-    lookup = text("""
+    lookup = _omop_sql("""
     SELECT DISTINCT io.accession_id AS accession_id
     FROM omop.image_occurrence io
     WHERE io.accession_id IN :accession_ids
@@ -1131,7 +1194,7 @@ def _subjects_behind_accessions(accession_ids: pd.Series, use_cache: bool = True
     if not ids:
         return 0
 
-    subject_count_query = text("""
+    subject_count_query = _omop_sql("""
     SELECT COUNT(DISTINCT io.person_id) AS subject_count
     FROM omop.image_occurrence io
     WHERE io.accession_id IN :accession_ids
@@ -1163,9 +1226,9 @@ def get_sex_distribution(df: pd.DataFrame) -> dict:
     if "person_id" not in df.columns:
         return {"name": "Sex Distribution", "results": []}
 
-    person_ids = [int(pid) for pid in df["person_id"].unique()]
+    person_ids = _cohort_person_ids(df)
 
-    sex_counts_database_query = text("""
+    sex_counts_database_query = _omop_sql("""
     SELECT sex, COUNT(*) AS count
     FROM (
         SELECT COALESCE(
@@ -1197,21 +1260,19 @@ def get_age_distribution(df: pd.DataFrame) -> dict:
 
     Returns:
         dict: ``{"name": "Age Distribution", "results": [{"value": "<decade>", "count": <int>},
-        ...]}`` where each value is a ten-year age bucket.
+        ...]}`` where each value is a ten-year age bucket, or ``Not recorded``.
     """
     if "person_id" not in df.columns:
         return {"name": "Age Distribution", "results": []}
 
-    person_ids = [int(pid) for pid in df["person_id"].unique()]
+    person_ids = _cohort_person_ids(df)
 
-    # FLIP's own statistics SQL is raw text that never passes through validate_query, so it is
-    # not transpiled either: the one expression OMOP's CDM cannot state portably — completed
-    # years from a birth datetime — comes from the backend. PostgreSQL's ``AGE()`` does not
-    # exist on Snowflake at all, so leaving it hardcoded failed /cohort at runtime there
-    # (FLIP#13). Both forms yield the same integer, so the decade buckets agree across backends.
-    age_distribution_database_query = text(f"""
+    # year_of_birth is the birth field the CDM requires; birth_datetime is optional, and a trust may
+    # not have the column. The year alone reads one too high until the birthday, which a ten-year
+    # band can carry. Spelled the same on PostgreSQL and Snowflake (this SQL is not transpiled).
+    age_distribution_database_query = _omop_sql("""
     SELECT
-    FLOOR({get_backend().age_years_sql("p.birth_datetime")} / 10) * 10 AS age_group,
+    FLOOR((EXTRACT(YEAR FROM CURRENT_DATE) - p.year_of_birth) / 10) * 10 AS age_group,
     COUNT(*) AS count
     FROM omop.person p
     WHERE p.person_id IN :person_ids
@@ -1225,7 +1286,12 @@ def get_age_distribution(df: pd.DataFrame) -> dict:
     return {
         "name": "Age Distribution",
         "results": [
-            {"value": f"{int(row['age_group'])}-{int(row['age_group']) + 9}", "count": int(row["count"])}
+            {
+                "value": NOT_RECORDED_LABEL
+                if pd.isna(row["age_group"])
+                else f"{int(row['age_group'])}-{int(row['age_group']) + 9}",
+                "count": int(row["count"]),
+            }
             for _, row in age_distribution.iterrows()
         ],
     }
@@ -1239,9 +1305,11 @@ def get_modality_distribution(df: pd.DataFrame) -> dict:
     flag (that is hub state), and it does not need to: a cohort with no accession numbers has no
     studies to describe.
 
-    Counted in **studies**, not people, because modality is a property of an imaging study rather
-    than of a patient: one person contributing a CT and an MR is one row in the age and sex
-    distributions and two here. That is a different unit from its sibling charts on purpose.
+    Counted in **studies** (distinct accessions), not people and not series, because modality is a
+    property of an imaging study rather than of a patient: one person contributing a CT and an MR is
+    one row in the age and sex distributions and two here. That is a different unit from its sibling
+    charts on purpose. A three-series MR study is one MR, not three (FLIP#2582); a study whose series
+    have different modalities (a PET/CT) counts once under each.
 
     The concept join is a LEFT JOIN falling back to the raw ``modality_concept_id``, because a
     trust can be missing its OMOP vocabulary entirely (FLIP#967) and a readable label is worth
@@ -1262,10 +1330,10 @@ def get_modality_distribution(df: pd.DataFrame) -> dict:
     if not accession_ids:
         return {"name": "Modality Distribution", "results": []}
 
-    modality_database_query = text("""
+    modality_database_query = _omop_sql("""
     SELECT
     COALESCE(c.concept_name, CAST(io.modality_concept_id AS VARCHAR)) AS modality,
-    COUNT(DISTINCT io.image_occurrence_id) AS count
+    COUNT(DISTINCT io.accession_id) AS count
     FROM omop.image_occurrence io
     LEFT JOIN omop.concept c ON c.concept_id = io.modality_concept_id
     WHERE io.accession_id IN :accession_ids
@@ -1288,83 +1356,405 @@ def get_modality_distribution(df: pd.DataFrame) -> dict:
     }
 
 
-def verify_cardinality(df: pd.DataFrame, threshold: float = 0.05) -> bool:
-    """
-    Verifies that the number of unique values in each column of the DataFrame is not smaller than the threshold.
+# The named series ``get_statistics`` emits beyond age, sex and modality. Every name here must also
+# be in the hub's ``COHORT_SERIES_NAMES`` (flip-api ``domain/schemas/private.py``), which drops any
+# series it does not list.
+BODY_SITE_SERIES = "Body Site Distribution"
+STUDY_YEAR_SERIES = "Study Year Distribution"
+STUDIES_PER_PATIENT_SERIES = "Studies Per Patient Distribution"
+ETHNICITY_SERIES = "Ethnicity Distribution"
+CONDITION_SERIES = "Condition Distribution"
 
-    This is to prevent leaking information about individuals in the cohort.
+# The labels this service makes up, as opposed to a concept's name. Each is worded so no standard
+# concept shares it: OMOP has race and site concepts named plain "Other" and "Unknown", and a
+# synthetic bucket with the same label would be summed with the real one downstream, mixing two
+# meanings in one bar. "Not recorded" means the same as a concept of that name would, so a match
+# there is harmless.
+OTHER_LABEL = "Other (grouped)"
+NOT_RECORDED_LABEL = "Not recorded"
+
+# The SNOMED CT grouper the condition chart rolls conditions up to: the direct children of
+# "Disorder of body system" are the body-system disorders (cardiovascular, respiratory, nervous,
+# ...). Named by its SNOMED code rather than its OMOP concept_id so it resolves against whichever
+# vocabulary release a trust loaded.
+CONDITION_CATEGORY_ROOT_SNOMED_CODE = "362965005"
+
+# How many condition categories the chart shows at most, largest first.
+TOP_CONDITION_CATEGORIES = 10
+
+
+def _distribution(name: str, query: TextClause, params: Mapping[str, Any], value_column: str) -> dict:
+    """Runs one of this service's fixed distribution queries and shapes it as a named series.
+
+    The query must yield ``value_column`` and ``count``. A result without them is reported as no
+    results, with a log line, rather than raising over a chart the response can do without.
 
     Args:
-        df (pd.DataFrame): The cohort DataFrame to check.
-        threshold (float): Minimum acceptable proportion of unique values per column. Defaults to
-            ``0.05``.
+        name (str): The series name.
+        query (TextClause): FLIP's own SQL, with bind parameters.
+        params (Mapping[str, Any]): The bind parameters.
+        value_column (str): The column holding each bucket's label.
 
     Returns:
-        bool: ``True`` if every column has enough unique values (either above
-        ``COHORT_QUERY_THRESHOLD`` in absolute terms, or above ``threshold`` in relative terms).
-        ``False`` if any column falls below both thresholds.
+        dict: ``{"name": name, "results": [{"value": <str>, "count": <int>}, ...]}``, in the
+        query's order.
     """
-    for col in df.columns:
-        unique_count = df[col].nunique()
-        percentage_unique = unique_count / len(df) if len(df) > 0 else 0
-        logger.info(f"Column '{col}' has {unique_count} unique values ({percentage_unique:.2%} of total)")
-        if all(
-            [
-                unique_count < get_settings().COHORT_QUERY_THRESHOLD,  # Absolute threshold
-                percentage_unique < threshold,  # Relative threshold
-            ]
-        ):
-            logger.info(f"Column '{col}' has insufficient unique values ({threshold=}, {unique_count=})")
-            return False
-    return True
+    rows = get_records(query=query, params=params)
+    if rows.empty:
+        return {"name": name, "results": []}
+    if not {value_column, "count"} <= set(rows.columns):
+        logger.error(f"{name} query returned an unexpected shape; reporting no results")
+        return {"name": name, "results": []}
+    return {
+        "name": name,
+        "results": [{"value": str(row[value_column]), "count": int(row["count"])} for _, row in rows.iterrows()],
+    }
+
+
+def _cohort_accession_ids(df: pd.DataFrame) -> list[str]:
+    """The cohort's distinct, non-null accession numbers, or none when it does not project them."""
+    if ACCESSION_ID_COLUMN not in df.columns:
+        return []
+    return [str(value) for value in df[ACCESSION_ID_COLUMN].dropna().unique()]
+
+
+def _cohort_person_ids(df: pd.DataFrame) -> list[int]:
+    """The cohort's distinct, non-null person ids, or none when it does not project them."""
+    if SUBJECT_ID_COLUMN not in df.columns:
+        return []
+    return [int(pid) for pid in df[SUBJECT_ID_COLUMN].dropna().unique()]
+
+
+def get_body_site_distribution(df: pd.DataFrame) -> dict:
+    """Returns how the cohort's imaging studies break down by anatomic site.
+
+    The imaging counterpart to the modality chart, counted the same way: distinct accessions, not
+    series (FLIP#2582), so a study whose series cover two sites counts once under each. Labelled from
+    the standard ``anatomic_site_concept_id`` only, never a source value. A study with no site
+    recorded (NULL or concept 0) is ``Not recorded``; a site whose concept is missing from the trust's
+    vocabulary falls back to the raw id, as modality does (FLIP#967).
+
+    Args:
+        df (pd.DataFrame): The cohort DataFrame. Must include an ``accession_id`` column;
+            otherwise an empty result set is returned.
+
+    Returns:
+        dict: ``{"name": "Body Site Distribution", "results": [{"value": <site>, "count": <int>},
+        ...]}``, ordered by descending count.
+    """
+    accession_ids = _cohort_accession_ids(df)
+    if not accession_ids:
+        return {"name": BODY_SITE_SERIES, "results": []}
+
+    body_site_query = _omop_sql("""
+    SELECT body_site, COUNT(DISTINCT accession_id) AS count
+    FROM (
+        SELECT
+        CASE
+            WHEN COALESCE(io.anatomic_site_concept_id, 0) = 0 THEN :not_recorded
+            ELSE COALESCE(c.concept_name, CAST(io.anatomic_site_concept_id AS VARCHAR))
+        END AS body_site,
+        io.accession_id
+        FROM omop.image_occurrence io
+        LEFT JOIN omop.concept c ON c.concept_id = io.anatomic_site_concept_id
+        WHERE io.accession_id IN :accession_ids
+    ) studies
+    GROUP BY body_site
+    ORDER BY count DESC
+    """).bindparams(bindparam("accession_ids", expanding=True))
+    return _distribution(
+        BODY_SITE_SERIES,
+        body_site_query,
+        {"accession_ids": accession_ids, "not_recorded": NOT_RECORDED_LABEL},
+        "body_site",
+    )
+
+
+def get_study_year_distribution(df: pd.DataFrame) -> dict:
+    """Returns how the cohort's imaging studies spread across calendar years.
+
+    Counted in distinct studies (accessions, not series). The year only: a month or a day would make
+    the buckets small enough to line a study up against a known visit. A study with no date is
+    ``Not recorded``: the year is made text in the SQL, so a NULL never reaches pandas, which would
+    turn the whole column to floats and label every year ``2024.0``.
+
+    Args:
+        df (pd.DataFrame): The cohort DataFrame. Must include an ``accession_id`` column;
+            otherwise an empty result set is returned.
+
+    Returns:
+        dict: ``{"name": "Study Year Distribution", "results": [{"value": "<year>", "count": <int>},
+        ...]}``, in year order.
+    """
+    accession_ids = _cohort_accession_ids(df)
+    if not accession_ids:
+        return {"name": STUDY_YEAR_SERIES, "results": []}
+
+    # EXTRACT(YEAR FROM ...) and the casts are spelled the same on PostgreSQL and Snowflake, so this
+    # needs no backend hook (this SQL is not transpiled). Four-digit years sort as text, and the
+    # letters of "Not recorded" after them.
+    study_year_query = _omop_sql("""
+    SELECT study_year, COUNT(DISTINCT accession_id) AS count
+    FROM (
+        SELECT
+        CASE
+            WHEN io.image_occurrence_date IS NULL THEN :not_recorded
+            ELSE CAST(CAST(EXTRACT(YEAR FROM io.image_occurrence_date) AS INTEGER) AS VARCHAR)
+        END AS study_year,
+        io.accession_id
+        FROM omop.image_occurrence io
+        WHERE io.accession_id IN :accession_ids
+    ) studies
+    GROUP BY study_year
+    ORDER BY study_year
+    """).bindparams(bindparam("accession_ids", expanding=True))
+    return _distribution(
+        STUDY_YEAR_SERIES,
+        study_year_query,
+        {"accession_ids": accession_ids, "not_recorded": NOT_RECORDED_LABEL},
+        "study_year",
+    )
+
+
+def get_studies_per_patient_distribution(df: pd.DataFrame) -> dict:
+    """Returns how many of the cohort's imaging studies each of its patients has, in bands.
+
+    Counted in **subjects**: each patient falls in exactly one band (``1``, ``2-4``, ``5-9``,
+    ``10+``) by the number of the cohort's studies that are theirs. It says whether a cohort is one
+    scan per patient or longitudinal follow-up, and the bands are wide so a patient with an unusual
+    number of studies is not singled out.
+
+    Args:
+        df (pd.DataFrame): The cohort DataFrame. Must include an ``accession_id`` column;
+            otherwise an empty result set is returned.
+
+    Returns:
+        dict: ``{"name": "Studies Per Patient Distribution", "results": [{"value": <band>,
+        "count": <int>}, ...]}``.
+    """
+    accession_ids = _cohort_accession_ids(df)
+    if not accession_ids:
+        return {"name": STUDIES_PER_PATIENT_SERIES, "results": []}
+
+    studies_per_patient_query = _omop_sql("""
+    SELECT
+    CASE
+        WHEN studies = 1 THEN '1'
+        WHEN studies <= 4 THEN '2-4'
+        WHEN studies <= 9 THEN '5-9'
+        ELSE '10+'
+    END AS studies_band,
+    COUNT(*) AS count
+    FROM (
+        SELECT io.person_id, COUNT(DISTINCT io.accession_id) AS studies
+        FROM omop.image_occurrence io
+        WHERE io.accession_id IN :accession_ids
+        GROUP BY io.person_id
+    ) per_person
+    GROUP BY studies_band
+    """).bindparams(bindparam("accession_ids", expanding=True))
+    return _distribution(
+        STUDIES_PER_PATIENT_SERIES, studies_per_patient_query, {"accession_ids": accession_ids}, "studies_band"
+    )
+
+
+def get_ethnicity_distribution(df: pd.DataFrame) -> dict:
+    """Returns the distribution of the cohort's ethnic groups.
+
+    Read from ``person.race_concept_id``, the CDM field UK conversions map ethnic group to
+    (``ethnicity_concept_id`` holds only the US Hispanic / not Hispanic flag). The label is the
+    standard concept's name, never ``race_source_value``: a source value is free text. A person
+    with no ethnic group recorded (NULL or concept 0) is ``Not recorded``; a concept missing from the
+    trust's vocabulary falls back to its raw id.
+
+    Ethnicity is special category data, so this chart passes through ``make_other_category``
+    like the others and no group below the trust's threshold is published.
+
+    Args:
+        df (pd.DataFrame): The cohort DataFrame. Must include a ``person_id`` column; otherwise an
+            empty result set is returned.
+
+    Returns:
+        dict: ``{"name": "Ethnicity Distribution", "results": [{"value": <group>, "count": <int>},
+        ...]}``, ordered by descending count.
+    """
+    person_ids = _cohort_person_ids(df)
+    if not person_ids:
+        return {"name": ETHNICITY_SERIES, "results": []}
+
+    ethnicity_query = _omop_sql("""
+    SELECT ethnicity, COUNT(*) AS count
+    FROM (
+        SELECT
+        CASE
+            WHEN COALESCE(p.race_concept_id, 0) = 0 THEN :not_recorded
+            ELSE COALESCE(c.concept_name, CAST(p.race_concept_id AS VARCHAR))
+        END AS ethnicity
+        FROM omop.person p
+        LEFT JOIN omop.concept c ON c.concept_id = p.race_concept_id
+        WHERE p.person_id IN :person_ids
+    ) persons
+    GROUP BY ethnicity
+    ORDER BY count DESC
+    """).bindparams(bindparam("person_ids", expanding=True))
+    return _distribution(
+        ETHNICITY_SERIES, ethnicity_query, {"person_ids": person_ids, "not_recorded": NOT_RECORDED_LABEL}, "ethnicity"
+    )
+
+
+def get_condition_distribution(df: pd.DataFrame) -> dict:
+    """Returns how many of the cohort's patients have a condition in each body-system category.
+
+    Each standard ``condition_concept_id`` is rolled up through ``omop.concept_ancestor`` to the
+    SNOMED CT body-system disorders (the direct children of "Disorder of body system"), and each
+    category counts the distinct patients with at least one condition under it. Rolling up is the
+    point: an individual diagnosis can be rare enough to identify someone alongside age and sex, a
+    body system cannot.
+
+    The categories overlap (a patient with asthma and hypertension counts in two), so they are not a
+    partition of the cohort and are never summed into "Other (grouped)"; ``get_statistics`` drops
+    the ones below the threshold instead. A condition coded only to concept 0, or one the trust's
+    vocabulary cannot place under a body system, counts nowhere, and a trust without the vocabulary
+    loaded (FLIP#967) returns no categories.
+
+    Args:
+        df (pd.DataFrame): The cohort DataFrame. Must include a ``person_id`` column; otherwise an
+            empty result set is returned.
+
+    Returns:
+        dict: ``{"name": "Condition Distribution", "results": [{"value": <category>,
+        "count": <int>}, ...]}``, ordered by descending count.
+    """
+    person_ids = _cohort_person_ids(df)
+    if not person_ids:
+        return {"name": CONDITION_SERIES, "results": []}
+
+    # concept_ancestor carries each concept as its own ancestor (level 0), so a condition coded to a
+    # category concept itself counts in it.
+    condition_query = _omop_sql("""
+    WITH condition_category AS (
+        SELECT ca.descendant_concept_id AS category_concept_id
+        FROM omop.concept_ancestor ca
+        JOIN omop.concept root ON root.concept_id = ca.ancestor_concept_id
+        WHERE root.vocabulary_id = 'SNOMED'
+        AND root.concept_code = :root_code
+        AND ca.min_levels_of_separation = 1
+    )
+    SELECT c.concept_name AS condition_category, COUNT(DISTINCT co.person_id) AS count
+    FROM omop.condition_occurrence co
+    JOIN omop.concept_ancestor ca ON ca.descendant_concept_id = co.condition_concept_id
+    JOIN condition_category cc ON cc.category_concept_id = ca.ancestor_concept_id
+    JOIN omop.concept c ON c.concept_id = cc.category_concept_id
+    WHERE co.person_id IN :person_ids
+    GROUP BY c.concept_name
+    ORDER BY count DESC
+    """).bindparams(bindparam("person_ids", expanding=True))
+    return _distribution(
+        CONDITION_SERIES,
+        condition_query,
+        {"person_ids": person_ids, "root_code": CONDITION_CATEGORY_ROOT_SNOMED_CODE},
+        "condition_category",
+    )
 
 
 def make_other_category(results: list[dict], min_count: int | None = None) -> list[dict]:
-    """
-    Groups entries in the results list with counts less than min_count into an "Other" category.
+    """Folds the buckets of a partition below ``min_count`` into one "Other (grouped)" bucket.
 
-    "Other" is itself held to the threshold: it is only emitted when the folded total is at least
-    ``min_count``, and dropped otherwise. A single sub-threshold bucket folded alone would publish
-    that bucket's exact count under a different label (``[CT: 300, Other: 4]`` says four studies
-    carry the one other modality), and two small buckets summing below the floor are a
-    sub-threshold count all the same. No count below the floor leaves this function, so the rule
-    is the same for the modality, age and sex charts.
+    For a distribution whose buckets partition a population, each patient or study in exactly one:
+    every chart but the overlapping condition categories.
+
+    "Other (grouped)" is itself held to the threshold. A single sub-threshold bucket folded alone
+    would publish that bucket's exact count under a different label (``[CT: 300, Other: 4]`` says
+    four studies carry the one other modality), and two small buckets summing below the floor are a
+    sub-threshold count all the same.
+
+    Dropping that sub-threshold remainder is not enough on its own, because each chart's total is
+    published elsewhere: every patient chart sums to the cohort's patients (the sex chart is a
+    complete count of them), and the imaging charts to its studies. Taking the shown buckets from the
+    total gives back the dropped count (``Sex: 20 patients``, ``Ethnicity: White 12`` says 8 have
+    another ethnic group). So when the small buckets come to less than ``min_count``, the smallest
+    shown bucket is folded in with them as well (secondary suppression). Every shown bucket reaches
+    the floor, so one is always enough, and what a chart leaves out is either nothing or a single
+    bucket of at least ``min_count``: no count below the floor can be read off it, directly or by
+    subtraction. Only when nothing reaches the floor is everything dropped, which can only happen to
+    a chart whose whole total is below it.
 
     Args:
         results (list[dict]): List of dictionaries with 'value' and 'count' keys.
-        min_count (int | None): Minimum count threshold to avoid grouping into "Other".
-            Defaults to ``COHORT_QUERY_THRESHOLD``, resolved at call time — a default
-            argument would bind the setting at import and ignore a per-trust override.
+        min_count (int | None): The smallest count a bucket is shown with. Defaults to
+            ``COHORT_QUERY_THRESHOLD``, resolved at call time — a default argument would bind
+            the setting at import and ignore a per-trust override.
 
     Returns:
-        list[dict]: Updated list with low-count entries grouped into "Other", or dropped when
-        even their total is below ``min_count``.
+        list[dict]: The buckets that reach ``min_count``, in their order, then "Other (grouped)"
+        when anything was folded; empty when even the whole total is below ``min_count``.
     """
     if min_count is None:
         min_count = get_settings().COHORT_QUERY_THRESHOLD
 
+    shown = [item for item in results if item["count"] >= min_count]
     other_count = sum(item["count"] for item in results if item["count"] < min_count)
-    filtered_results = [item for item in results if item["count"] >= min_count]
+
+    if 0 < other_count < min_count and shown:
+        # The last of the smallest, so a tie gives up the bucket listed later.
+        smallest = min(reversed(range(len(shown))), key=lambda index: shown[index]["count"])
+        other_count += shown.pop(smallest)["count"]
 
     if other_count >= min_count:
-        filtered_results.append({"value": "Other", "count": other_count})
+        shown.append({"value": OTHER_LABEL, "count": other_count})
 
-    return filtered_results
+    return shown
+
+
+def drop_small_buckets(results: list[dict], min_count: int, limit: int | None = None) -> list[dict]:
+    """Keeps the buckets of an overlapping distribution that reach ``min_count``, largest first.
+
+    For a distribution whose buckets are not a partition of the cohort (one patient can count in
+    several condition categories), summing the small ones into "Other (grouped)" would publish a
+    number that counts nobody in particular, so they are dropped instead. No count below the floor
+    leaves.
+
+    Args:
+        results (list[dict]): List of dictionaries with 'value' and 'count' keys.
+        min_count (int): The smallest count kept.
+        limit (int | None): The most buckets kept, or every one that reaches ``min_count``.
+
+    Returns:
+        list[dict]: The buckets at or above ``min_count``, by descending count, at most ``limit``.
+    """
+    kept = sorted((item for item in results if item["count"] >= min_count), key=lambda item: -item["count"])
+    return kept[:limit] if limit is not None else kept
+
+
+def _guarded_series(name: str, compute: Callable[[pd.DataFrame], dict], df: pd.DataFrame) -> dict:
+    """Computes one chart, reporting it empty instead of failing the response when its lookup fails.
+
+    The chart is descriptive, the response is not: a failed lookup must not turn a cohort the
+    route has already agreed to answer into a 500. Only the exception class is logged, since one
+    raised over the cohort frame can quote its values.
+    """
+    try:
+        return compute(df)
+    except Exception as e:
+        logger.error(f"{name} lookup failed ({type(e).__name__}); reporting no results")
+        return {"name": name, "results": []}
 
 
 def get_statistics(df: pd.DataFrame, query_input: CohortQueryInput, threshold: int) -> StatisticsResponse:
     """Returns aggregated statistics from the query results.
 
     - Counts the number of records.
-    - Adds the age and sex distributions when the cohort projects ``person_id``, and the modality
-      distribution when it projects ``accession_id``. Each chart is a named series. A trust that
-      omits a chart is simply skipped for it, which is what lets one roster mix imaging and
-      tabular trusts.
+    - Adds the age, sex, ethnicity and condition-category distributions when the cohort projects
+      ``person_id``, and the modality, body-site, study-year and studies-per-patient distributions
+      when it projects ``accession_id``. Each chart is a named series. A trust that omits a chart
+      is simply skipped for it, which is what lets one roster mix imaging and tabular trusts.
 
     Those distributions are the only series, and each is computed by this service's own fixed
-    SQL over ``omop.person`` / ``omop.image_occurrence``. Nothing in the response is named after,
-    or counted per, a column of the query's result: a result column can be any expression under
-    any alias, so a per-column figure describes whatever the query chose to compute.
+    SQL over ``omop.person`` / ``omop.image_occurrence`` / ``omop.condition_occurrence`` and the
+    vocabulary, labelled from standard concepts (sex alone falls back to ``gender_source_value``). Nothing in
+    the response is named after, or counted per, a column of the query's result: a result column
+    can be any expression under any alias, so a per-column figure describes whatever the query
+    chose to compute.
 
     Below-threshold counts are privacy-suppressed by returning a ``StatisticsResponse``
     with ``record_count=0``, empty ``data`` and ``suppressed=True`` — the count itself is
@@ -1376,9 +1766,9 @@ def get_statistics(df: pd.DataFrame, query_input: CohortQueryInput, threshold: i
     Suppression is intentional rather than an HTTPException: the response shape stays uniform
     whatever the reason a count fell short, so the reason cannot be read off it. A cohort whose
     subjects cannot be established is suppressed the same way. The route refuses beforehand, from
-    the text alone, a query whose SELECT list provably has no subject column
-    (``require_subject_column``, FLIP#1219), so what reaches this backstop is a projection the text
-    could not judge (a star, a cast, a function) or a count that failed.
+    the text alone, a query whose SELECT list provably has no ``person_id``
+    (``require_subject_column``, FLIP#1219, FLIP#2582), so what reaches this backstop is a
+    projection the text could not judge (a star, a cast, a function) or a count that failed.
 
     Args:
         df (pd.DataFrame): Query results dataframe.
@@ -1421,11 +1811,13 @@ def get_statistics(df: pd.DataFrame, query_input: CohortQueryInput, threshold: i
         # zero and a small (1..threshold-1) count return identically (record_count=0,
         # suppressed=True) so the response can't reveal that >=1 patient matched.
         # Distinguishing them would leak membership/existence (issue #519, security review).
-        logger.info(
-            f"Query returned {record_count} records covering {subject_count} subject(s) "
-            f"(< {threshold}); returning privacy-suppressed 0-count response"
-        )
-        if record_count == 0:
+        if record_count:
+            logger.info(
+                f"Query returned {record_count} records covering {subject_count} subject(s) "
+                f"(< {threshold}); returning privacy-suppressed 0-count response"
+            )
+        else:
+            logger.info("Query returned no records; returning the 0-count response")
             # Trust-side only, and deliberately AFTER the response has been decided — this
             # cannot and must not change what goes on the wire (see above). It exists because
             # the honest refusal is, by design, indistinguishable and therefore undiagnosable:
@@ -1445,6 +1837,7 @@ def get_statistics(df: pd.DataFrame, query_input: CohortQueryInput, threshold: i
         query_id=query_input.query_id,
         trust_id=query_input.trust_id,
         record_count=record_count,
+        subject_count=subject_count,
         created=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
         data=[],
         suppressed=False,
@@ -1452,13 +1845,26 @@ def get_statistics(df: pd.DataFrame, query_input: CohortQueryInput, threshold: i
 
     if "person_id" in df.columns:
         logger.info("person_id column found in the query results; including age and sex distribution calculations.")
-        age = get_age_distribution(df)
+        # Outside the guards below: a person_id that is not a number is some other column under that
+        # name, and its count must not be answered as a count of people.
+        _cohort_person_ids(df)
+
+        age = _guarded_series("Age Distribution", get_age_distribution, df)
         age["results"] = make_other_category(age["results"], min_count=threshold)
 
-        sex = get_sex_distribution(df)
+        sex = _guarded_series("Sex Distribution", get_sex_distribution, df)
         sex["results"] = make_other_category(sex["results"], min_count=threshold)
 
-        stats.data += [age, sex]
+        ethnicity = _guarded_series(ETHNICITY_SERIES, get_ethnicity_distribution, df)
+        ethnicity["results"] = make_other_category(ethnicity["results"], min_count=threshold)
+
+        # Overlapping categories: dropped below the floor, never folded into "Other (grouped)".
+        conditions = _guarded_series(CONDITION_SERIES, get_condition_distribution, df)
+        conditions["results"] = drop_small_buckets(
+            conditions["results"], min_count=threshold, limit=TOP_CONDITION_CATEGORIES
+        )
+
+        stats.data += [age, sex, ethnicity, conditions]
 
     if ACCESSION_ID_COLUMN in df.columns:
         logger.info("accession_id column found in the query results; including modality distribution.")
@@ -1469,9 +1875,22 @@ def get_statistics(df: pd.DataFrame, query_input: CohortQueryInput, threshold: i
             # rather than turning a cohort this route has already agreed to answer into a 500.
             logger.error(f"Modality lookup failed ({type(e).__name__}); reporting no modalities")
             modality = {"name": "Modality Distribution", "results": []}
-        # Small buckets group into "Other" like every other distribution: a modality carried by one
-        # study is as identifying as an age bracket carried by one patient.
+        # Small buckets fold into "Other (grouped)" like every other distribution: a modality carried
+        # by one study is as identifying as an age bracket carried by one patient.
         modality["results"] = make_other_category(modality["results"], min_count=threshold)
 
-        stats.data += [modality]
+        # Each partitions the cohort's studies (body site, year) or its imaged patients (studies per
+        # patient), so small buckets fold into "Other (grouped)" like modality.
+        imaging = [
+            _guarded_series(name, compute, df)
+            for name, compute in (
+                (BODY_SITE_SERIES, get_body_site_distribution),
+                (STUDY_YEAR_SERIES, get_study_year_distribution),
+                (STUDIES_PER_PATIENT_SERIES, get_studies_per_patient_distribution),
+            )
+        ]
+        for series in imaging:
+            series["results"] = make_other_category(series["results"], min_count=threshold)
+
+        stats.data += [modality, *imaging]
     return stats

@@ -15,14 +15,17 @@ Two halves of one pipeline (merged from the retired private `flip-omop-db` repo,
    services). FK **constraints are deliberately absent from init** — they are applied only AFTER data
    load (loading after constraints fails).
 2. **Seed loaders** for the dev trust stacks (FLIP#1187): the container initialises an empty schema on
-   `volumes/Trust_<N>/db_data` (which `trust/deploy/compose/compose_trust.<env>.yml` mounts) and
+   `trust/data/<CODE>/omop` (which `trust/deploy/compose/compose_trust.<env>.yml` mounts) and
    `omop_db_tools.import_tables` then loads this trust's `source_trust` slice of the published
    per-project tables (`omop-csv/<project>/`, fetched anonymously from the public HF dataset
-   `aicentreflip/trust-data` at the tag pinned by `trust/.data_version`). Bring-up downloads no
+   `londonaicentre/trust-data` at the tag pinned by `trust/.data_version`). Bring-up downloads no
    pgdata snapshot — `make -C trust up-trust` runs the seed.
 
-`compose.yml` here is the **standalone build/populate stack** (one empty DB per trust + opt-in pgadmin
-profile; config from gitignored `.env.build`), NOT the runtime trust stack.
+
+**A database this image does not run** (`OMOP_EXTERNAL_HOST`, FLIP#2604) gets the same schema, roles and rows from
+`files/prepare_database.sh`, run from this image by `prepare-omop`, then `seed_trust.sh`. It reuses the init chain's own
+SQL, so there is one schema of record. Its admin is not a superuser: `create_readonly_users.sql` withdraws what it may and
+warns about what stays, and must keep working for both.
 
 ## The vocabulary seeding model (FLIP#842/#843)
 
@@ -50,7 +53,7 @@ indexes intact, and the table is locked against readers until it commits:
 ## Load-bearing facts
 
 - **`trust/.data_version` is THE pin and must not move**: one value for the OMOP and Orthanc mock
-  data together, a git tag on `aicentreflip/trust-data` (the dataset holds one copy of every artefact
+  data together, a git tag on `londonaicentre/trust-data` (the dataset holds one copy of every artefact
   at an unversioned path; consumers fetch `resolve/<tag>/<path>`). `trust/.data_manifest.json` beside it
   holds the tag's commit and each file's sha256: a fetch at the pin resolves at that commit and refuses
   other bytes. The pin's path is hardcoded in
@@ -99,9 +102,8 @@ indexes intact, and the table is locked against readers until it commits:
   there: it asks `omop.image_occurrence` for a row, so a later `up` skips a seeded trust and a
   `.data_version` bump is an explicit `make -C trust seed … CLEAR=1` (FLIP#2111; no marker file).
   `load-dicom-vocab` runs first (skipped when present — its
-  relationship rows have no unique key). `populate` is the same loader with `--clean all`
-  (`seed-omop CLEAN=all` does the same on a running trust — the one-time move off a re-cut project
-  whose person ids all changed). `seed-omop CANONICAL_DIR=<dir>` loads a local canonical tree
+  relationship rows have no unique key). `seed-omop CLEAN=all` empties every mock-data table
+  first — the one-time move off a re-cut project whose person ids all changed. `seed-omop CANONICAL_DIR=<dir>` loads a local canonical tree
   instead of fetching the tag (#1221): spleen and brain_mri regenerate their DICOMs locally and are
   seeded from `make -C fl-tutorials seed-<dataset> KIT=<CODE>`, both halves local. `unseed-omop` (`import_tables --remove-only`) deletes
   the listed projects' rows by the person ids in the given tables and loads nothing — the surgical
@@ -124,11 +126,15 @@ indexes intact, and the table is locked against readers until it commits:
 - **Synthea EHR cohort** (`src/omop_db_tools/synthea_ehr.py`, `make load-synthea-ehr`; on a site's trust
   `make -C trust load-synthea-ehr KIT=<CODE>`, which hands it the kit's OMOP login and port and the
   trust's `SOURCE_TRUST` as `TRUST_INDEX`, FLIP#2107 — this directory's Makefile alone falls back to the
-  GSTT dev template's credentials): the populate
+  GSTT dev template's credentials): the load
   side of the EHR risk-prediction tutorial. The shipped mock OMOP has NO `condition_occurrence`
-  rows, so that tutorial's `query.sql` returns nothing until this loads the public 1k-person
-  Synthea-in-OMOP set (AWS Open Data Registry, anonymous HTTPS, downloaded at run time, never
-  committed) into a running DB. Synthea ids are shifted by `PERSON_ID_OFFSET` so they never collide
+  rows, so that tutorial's `query.sql` returns nothing until this loads the synthetic 29,028-person
+  Synthea cohort (`omop-csv/synthea_ehr_project` on `londonaicentre/trust-data` at the pinned data
+  version, anonymous HTTPS, ~120 MB, downloaded at run time, never committed; six tables: persons,
+  conditions, visits, observations, measurements, deaths) into a running DB, each file checked
+  against the manifest's sha256 like the seeders' (`SYNTHEA_EHR_BASE_URL=` loads from elsewhere,
+  unchecked). Synthea ids are
+  shifted by `PERSON_ID_OFFSET` so they never collide
   with the imaging cohorts' keys at INSERT time (the per-trust split is taken on the raw id before
   the shift, and the raw id is kept in `person_source_value` — never re-derive a trust from a
   shifted id) — but that offset is not what makes reloading safe: imaging `person_id` is
@@ -163,16 +169,10 @@ make load-adni-cohort TRUST_INDEX=1 OMOP_DB_PORT=5434  # biomarker causal-discov
                                     # from `make -C fl-tutorials convert-adni-cohort`) into a LOCAL trust DB —
                                     # nothing downloaded, nothing ADNI-derived may reach a shared trust
 make load-synthea-ehr TRUST_INDEX=1 OMOP_DB_PORT=5434  # EHR risk-prediction tutorial: load public
-                                    # Synthea-in-OMOP conditions/visits/persons into a running trust DB
+                                    # Synthea persons and their records into a running trust DB
                                     # (once per trust; downloads ~5MB from AWS Open Data at run time)
-cp .env.build.example .env.build    # once, before any build-pipeline target
 make build                          # plain docker build — no data inputs, no credentials
-make up-build / down-build          # the standalone per-trust build DBs
-make populate [NUM_TRUSTS=N PARTITION=modulo]  # core vocab + DICOM vocab + N trust slices (shipped
-                                               # stack is two-trust; N>2 needs a compose service + port)
-make populate CORE_VOCAB=0          # skip the licensed core vocab (then skip apply-constraints!)
 make seed-omop TRUST_INDEX=2 OMOP_DB_PORT=5436 PROJECTS="…"  # seed a RUNNING trust; normally via `make -C trust seed KIT=…`
-make apply-constraints              # AFTER a full populate
 make push [OMOP_DB_TAG=...]         # manual publish escape hatch (CI publishes normally); confirms first
 make local_test                     # ruff + mypy + pytest tests/unit + tests/test_load_core_vocab.sh (no DB needed)
 ```
@@ -184,5 +184,4 @@ make local_test                     # ruff + mypy + pytest tests/unit + tests/te
   `tests/test_load_core_vocab.sh`) — anything touching a real
   Postgres belongs in `tests/integration/` (none yet).
 - SQL identifiers interpolated into statements must pass `import_tables.validate_identifier`.
-- The vocab/dataset bundles under `data/` and the build env (`.env.build`) are gitignored — keep it
-  that way.
+- The vocab/dataset bundles under `data/` are gitignored — keep it that way.

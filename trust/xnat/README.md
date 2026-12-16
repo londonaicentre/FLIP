@@ -114,9 +114,14 @@ development, where two trusts share a host (the names are in `deploy/instance.mk
 
 **Prerequisites:**
 
-- Swarm mode, as a manager: `docker swarm init`. XNAT itself does not run on the swarm, but its Container Service
-  launches every job (dcm2niix, export_mask, nifti_to_seg) as a one-shot swarm service, and Swarm's memory
-  reservation is what queues a bulk import's jobs instead of starting them all at once.
+- Swarm mode, as a manager: `docker swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377` (a development
+  `make up` runs it when inactive). XNAT itself does not run on the swarm, but its Container Service launches every job
+  (dcm2niix, export_mask, nifti_to_seg) as a one-shot swarm service, and Swarm's memory reservation is what queues a bulk
+  import's jobs instead of starting them all at once. It does so through the local Docker socket and no other host
+  joins, so the swarm's ports (2377/tcp, 7946/tcp+udp) listen on loopback only; a plain `docker swarm init` opens them on
+  every interface. 4789/udp, whenever open, is on every interface whatever the flags, for the host firewall to keep
+  shut. Moving an existing host: "Swarm on loopback" in `docs/source/deploy-flip/deploy-flip-node-on-prem.rst`
+  (FLIP#2506).
 - The trust network is created by the Make targets (`create-xnat-network`, run by `up-xnat`), on the kit's
   `TRUST_NETWORK_SUBNET` when it sets one.
 
@@ -131,12 +136,12 @@ development, where two trusts share a host (the names are in `deploy/instance.mk
   | Development (default) | `docker-compose-stack.yml` + `docker-compose-stack.development.yml` |
   | Staging / Production | `docker-compose-stack.yml` + `docker-compose-stack.prod.yml` |
 
-  The base file defines the four services (`xnat-web`, `xnat-db`, `xnat-nginx`, `xnat-socket-proxy`). The development overlay adds host bind-mounts for hot-reload and resource limits sized for dev machines. The production overlay mounts persistent data volumes under `XNAT_DATA_DIR`: `$FLIP_DATA_ROOT/xnat` when the kit sets `FLIP_DATA_ROOT`, else `/opt/flip/xnat-trust<N>`.
+  The base file defines the four services (`xnat-web`, `xnat-db`, `web-proxy`, `xnat-socket-proxy`). `web-proxy` serves the trust's web UIs over HTTPS, one listener each: XNAT on `XNAT_WEB_PORT`, Orthanc's UI on `PACS_UI_PORT` and, with `MONAI_LABEL=true` (`docker-compose-stack.monailabel.yml`), MONAI Label on `MONAI_LABEL_PORT` (FLIP#2549). The development overlay adds host bind-mounts for hot-reload and resource limits sized for dev machines. The production overlay mounts persistent data volumes under `XNAT_DATA_DIR`: `$FLIP_DATA_ROOT/xnat` when the kit sets `FLIP_DATA_ROOT`, else `/opt/flip/xnat-trust<N>`.
 - Two XNAT instances are deployed as separate Compose projects (`xnat1`, `xnat2`), one per trust. Their containers
   are `xnat<N>-<service>-1`: `docker compose -p xnat<N> ps`, `docker compose -p xnat<N> logs xnat-web`
 - The two jobs that call XNAT's REST API, `export_mask` (`MONAI_LABEL=true`) and `nifti_to_seg` (`NIFTI_TO_SEG=true`),
   run on the host network (`XNAT_JOB_NETWORK=host`): a swarm service can join only an overlay or the host's network,
-  not a bridge. They reach xnat-web through XNAT's `processingUrl`, `http://127.0.0.1:${XNAT_WEB_PORT}`
+  not a bridge. They reach xnat-web through XNAT's `processingUrl`, `http://127.0.0.1:${XNAT_LOOPBACK_PORT}`
   (`XNAT_PROCESSING_URL`, set by `configure-xnat.sh`). On the host network a job can also reach services listening
   only on the host's loopback and, on a cloud VM, the instance metadata endpoint; FLIP#2360 makes them network-free.
   dcm2niix needs no network.
@@ -147,7 +152,8 @@ development, where two trusts share a host (the names are in `deploy/instance.mk
   the tree. Any other non-root operator on a deployed host deletes nothing: the reset accepts the
   empty tree `make -C trust prepare-host-dirs` made and refuses one that holds files, naming the
   root `rm -rf` (FLIP#1723). In development any other developer, or a root-created directory, gets
-  the `sudo` prompt. Never use it to move a live site to a release: on a deployed trust whose `XNAT_DATA_DIR` holds
+  the `sudo` prompt; the root `make up` avoids it by writing the operator's ids into each development kit it seeds
+  as `FLIP_UID`/`FLIP_GID`, unless they have passwordless sudo (FLIP#2487). Never use it to move a live site to a release: on a deployed trust whose `XNAT_DATA_DIR` holds
   files, `up-xnat` first runs `xnat-first-install-guard`, which refuses before anything is stopped unless
   `RESET_XNAT=1` (FLIP#2286). `make upgrade-xnat KIT=<CODE> HUB=<env>` (driven
   by `make -C trust upgrade-trust`) keeps the data dir. In order, it:
@@ -205,7 +211,7 @@ make build
 ```
 
 This downloads the XNAT WAR and plugins from their upstream URLs in `artifacts.manifest` (or copies them from
-`ARTIFACTS_DIR=<dir>`) and checks their SHA-256, then builds all three images (`xnat-web`, `xnat-db`, `xnat-nginx`) tagged as `${DOCKER_REGISTRY}xnat-<service>:${XNAT_TAG}`
+`ARTIFACTS_DIR=<dir>`) and checks their SHA-256, then builds all three images (`xnat-web`, `xnat-db`, `web-proxy`) tagged as `${DOCKER_REGISTRY}<image>:${XNAT_TAG}`
 (`XNAT_TAG` defaults to `DOCKER_TAG`).
 
 `xnat-web` builds on the moving `tomcat:9.0-jdk21-temurin-noble` tag, so every build, in CI or `make build`
@@ -319,7 +325,7 @@ registration, dcm2niix command). The repo-root `make up` follows the same path a
 Every configuration call is checked: a rejected XNAT API call (non-2xx) aborts the deploy with the failing request's
 HTTP status and response body (see `trust/xnat/xnat/config/configure-xnat-<stack>.log` on the host that ran the
 bring-up — the log is written host-side), instead of silently skipping
-that step. The three configuration scripts share that request handling from one file,
+that step. The configuration scripts share that request handling from one file,
 `xnat/config/xnat-lib.sh`, which also keeps credentials and payloads out of the log. Configuration waits up to 15 minutes for an authenticated DQR plugin endpoint, rather than treating the
 earlier Tomcat login page as proof that plugins are ready. When `make` configures XNAT (the
 `xnat-configure` recipe), that wait also checks XNAT loaded every plugin its jars declare
@@ -338,12 +344,10 @@ In development (when `HUB` is not set), `make up` also mounts the local `xnat/pl
 > can reach. Either way the containers it spawns run on the *host*, so they need XNAT's data through
 > host paths — the data directories (`archive`, `build`, `cache`, `prearchive`, `tomcat_logs`) must therefore be
 > bind-mounted rather than using named volumes. Per-instance isolation comes from `XNAT_DATA_DIR`,
-> which the kit file's Host-local profile sets and every shipped kit carries (`./xnat-data` in
-> `trust/.env.example`, hence in anything `make new-trust` scaffolds; `./xnat-data-GSTT` /
-> `./xnat-data-KCH` in the dev examples) — a relative value resolves against `trust/xnat/`. Only
-> when the kit omits the key does `Makefile` fall back: to `<FLIP_DATA_ROOT>/xnat` when the kit sets
-> `FLIP_DATA_ROOT` (FLIP#2113), else to a per-slot default derived from `TRUST_NUM` (= `FL_KIT_SLOT_NUMBER`): `/opt/flip/xnat-trust<N>` under `HUB=stag|prod`,
-> `./xnat-data-trust<N>` in development. See `docker-compose-stack.development.yml` for the full
+> which the kit file's Host-local profile can set (a relative value resolves against `trust/xnat/`).
+> No shipped kit does. The `Makefile` then uses `<FLIP_DATA_ROOT>/xnat` (FLIP#2113), which in
+> development is `trust/data/<CODE>/xnat`, or `/opt/flip/xnat-trust<N>` for a deployed kit that sets
+> no root. See `docker-compose-stack.development.yml` for the full
 > volume configuration.
 
 If successful, you will be able to log in to XNAT with the service account credentials (specified in the trust's kit file, `trust/.env.<CODE>.<env>`) and see the registered PACS in the DICOM Query-Retrieve plugin.
@@ -372,7 +376,10 @@ rather than silently falling back.
 | --- | --- | --- |
 | `XNAT_AETITLE` | `FLIP_XNAT` | XNAT's **own** AE title. Applied in three places that must agree: the SCP receiver, the DQR calling AE, and the C-MOVE destination handed to the PACS. DQR matches that destination against a registered receiver by exact `AE:port`, so no translation is possible on that leg. |
 | `XNAT_PORT` | `8104` | XNAT's **DICOM SCP receiver** port. Defaults to the Trust_1 allocation so a single-trust host need not set it. |
-| `XNAT_WEB_PORT` | — (required) | The host-published **web-UI** port. No default of its own: it falls back to `XNAT_PORT`, which collides, so every kit must set it. |
+| `XNAT_WEB_PORT` | — (required) | The host-published **web-UI** port, HTTPS from `web-proxy` (FLIP#2524). No default of its own: it falls back to `XNAT_PORT`, which collides, so every kit must set it. |
+| `XNAT_LOOPBACK_PORT` | `XNAT_WEB_PORT` + 10000 | xnat-web's plain-HTTP port, published on 127.0.0.1 only: XNAT's `processingUrl` for its Container Service jobs, and the URL for tools run on the host. |
+| `WEB_TLS_CERT_FILE` / `WEB_TLS_KEY_FILE` | — | The site's certificate (the chain, leaf first) and key for the web UIs, as paths on the host. `make web-tls` copies them into `xnat-data/tls/` before every start, and `web-proxy` serves a changed pair within a few minutes, without a restart. So after a renewal, upgrade or run `make -C trust/xnat web-tls KIT=<CODE> HUB=<env>`: nothing else copies the new files in. Without them `web-proxy` makes a self-signed certificate on first start, under a CA of the trust's own (`xnat-data/tls/ca.crt`, to install on clinicians' machines), and keeps it. Were `XNAT_TLS_*` until FLIP#2549; a kit that still sets those is refused with the new name. |
+| `WEB_TLS_HOSTNAMES` | — | Comma-separated names for the self-signed certificate, beside localhost and 127.0.0.1: the host's name or address as clinicians type it. The CA is limited to these names, so changing them makes a new CA, which clinicians install again. |
 | `PACS_HOST` | `orthanc` | Upstream PACS hostname — the compose/k8s service name, or a real PACS host. |
 | `PACS_AETITLE` | `ORTHANC` | The PACS's AE title. |
 | `PACS_QR_PORT` | `4242` | The PACS query/retrieve port XNAT dials. Must be reachable **from the XNAT container** — not a host-published port. |
@@ -472,7 +479,8 @@ The XNAT WAR and plugins are third-party, public upstream downloads that FLIP do
 (`war` or `plugin`), its SHA-256 and its upstream URL. That one file serves every path that needs them:
 
 - **Development** bind-mounts the gitignored `xnat/plugins/` directory over the image's plugins, so a dev trust needs
-  that cache filled before its first start. Prepare it once, and again after a pull that changes the manifest:
+  that cache filled before its first start. `make up` fills it, and again after a pull that changes the manifest;
+  by hand:
 
   ```bash
   make -C trust prepare-artifacts                          # downloads from the upstream URLs

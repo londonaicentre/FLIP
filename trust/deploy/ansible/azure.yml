@@ -19,8 +19,7 @@
 #   ansible-playbook -i localhost, -c local trust/deploy/ansible/azure.yml \
 #     -e flip_owner=azureuser -e fl_backend=nvflare
 # The node holds no credentials for the hub's cloud, so the bucket-based FL kit download is not
-# used, and the site loads its own licensed OMOP vocabulary instead of the vocabulary role;
-# seeding pulls the public trust data.
+# used; seeding pulls the public trust data.
 
 ---
 - name: Provision an Azure Trust node
@@ -74,6 +73,9 @@
       register: swarm_state
       changed_when: false
 
+    # Only this host's Container Service uses the swarm, through the local socket, so its manager
+    # (2377/tcp) and gossip (7946/tcp+udp) ports listen on loopback: --advertise-addr alone leaves
+    # both on every interface (FLIP#2506).
     - name: Initialise a single-node swarm (XNAT's Container Service runs its jobs as swarm services)
-      ansible.builtin.command: docker swarm init --advertise-addr 127.0.0.1
+      ansible.builtin.command: docker swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377
       when: swarm_state.stdout | trim != "active"

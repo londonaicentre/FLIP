@@ -291,11 +291,10 @@ def test_net_dirs_are_writable_by_the_fl_client(playbook: list[dict]) -> None:
 def test_onprem_play_loads_no_mock_data(playbook: list[dict]) -> None:
     """Provisioning never puts data on a trust host: the stores start empty and ``make -C trust
     up-trust`` seeds them from the canonical dataset at bring-up (FLIP#1187). The snapshot
-    restore roles are retired, and the vocabulary role needs the hub's S3 bucket via an instance
-    role an on-prem host does not have."""
+    restore roles are retired."""
     names = [_role_name(entry) for play in playbook for entry in (play.get("roles", []) or [])]
     assert names, "no roles found in the on-prem play — this guard has drifted"
-    for data_role in ("flip_omop_restore", "flip_orthanc_restore", "flip_omop_vocab"):
+    for data_role in ("flip_omop_restore", "flip_orthanc_restore", "flip_trust_seed"):
         assert data_role not in names, f"the on-prem play composes {data_role}"
     assert not (ROLES_DIR / "flip_omop_restore").exists()
     assert not (ROLES_DIR / "flip_orthanc_restore").exists()

@@ -15,13 +15,8 @@ from typing import Annotated
 import requests
 from fastapi import APIRouter, Depends, HTTPException
 
-from imaging_api.routers.schemas import CreateUser, UpdateUser, User
-from imaging_api.services.users import (
-    add_user_to_project,
-    create_user,
-    get_user_profile_by,
-    get_xnat_users,
-)
+from imaging_api.routers.schemas import UpdateUser, User
+from imaging_api.services.users import get_user_profile_by
 from imaging_api.utils.auth import get_xnat_auth_headers
 from imaging_api.utils.exceptions import NotFoundError
 from imaging_api.utils.internal_auth import authenticate_internal_service
@@ -31,40 +26,6 @@ from imaging_api.utils.xnat_url import XNAT_REQUEST_TIMEOUT, xnat_url
 router = APIRouter(prefix="/users", tags=["Users"], dependencies=[Depends(authenticate_internal_service)])
 
 XNATAuthHeaders = Annotated[dict[str, str], Depends(get_xnat_auth_headers)]
-
-
-@router.get("", summary="Get XNAT Users")
-def get_users(headers: XNATAuthHeaders) -> list[User]:
-    """Get a list of all users on XNAT.
-
-    Args:
-        headers (XNATAuthHeaders): XNAT authentication headers injected via FastAPI dependency.
-
-    Returns:
-        list[imaging_api.routers.schemas.User]: All users currently registered on the XNAT instance.
-    """
-    return get_xnat_users(headers)
-
-
-@router.post("", summary="Create XNAT User")
-def create_user_endpoint(user: CreateUser, headers: XNATAuthHeaders) -> User:
-    """
-    Creates a new user on XNAT.
-
-    Args:
-        user (imaging_api.routers.schemas.CreateUser): User data to create.
-        headers (XNATAuthHeaders): XNAT authentication headers.
-
-    Returns:
-        imaging_api.routers.schemas.User: The created user profile.
-
-    Raises:
-        HTTPException: If there is an error during the creation of the user.
-    """
-    try:
-        return create_user(user, headers)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.put("", summary="Update XNAT User")
@@ -111,47 +72,3 @@ def update_user_profile(update_profile_request: UpdateUser, headers: XNATAuthHea
     # If the user was updated successfully, return the updated user profile
     user_data = response.json()
     return User(**user_data)
-
-
-@router.put(
-    "/add-to-project/{username}/{project_id}",
-    summary="Add User to Project",
-    description="Add a user to an imaging project.",
-)
-def add_user_to_project_endpoint(username: str, project_id: str, headers: XNATAuthHeaders) -> User:
-    """
-    Adds an XNAT user to a project.
-
-    In XNAT, username is unique, so it can be used to identify the user. If you try to add a user with an existing
-    username, XNAT will return an error. The error message will look like this:
-
-        "ERROR: The username {username} is already in use. Please enter a different username value and try again."
-
-    Added checks to ensure the user exists and is enabled before adding them to the project. This is not something that
-    is done in the XNAT function.
-
-    Args:
-        username (str): The username of the user to add.
-        project_id (str): The ID of the project to add the user to.
-        headers (XNATAuthHeaders): XNAT authentication headers.
-
-    Returns:
-        imaging_api.routers.schemas.User: The updated user profile.
-
-    Raises:
-        HTTPException: If there is an error getting the user profile or if there is an error adding the user to the
-        project.
-    """
-    try:
-        user = get_user_profile_by("username", username, headers)
-    except NotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-    try:
-        return add_user_to_project(user, project_id, headers)
-    except NotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))

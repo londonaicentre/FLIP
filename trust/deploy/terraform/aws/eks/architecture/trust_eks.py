@@ -23,8 +23,9 @@ diagrams (or an explicit exemption) changing with it. The Sphinx build (``docs/s
 for the Amazon EKS node page.
 
 The cluster reads nothing from a hub and admits nothing inbound: every arrow to the hub, GHCR and Hugging Face
-starts on a node. Dashed nodes and clusters exist only in the created-network mode (no ``subnet_ids``): the public
-subnet, the NAT gateway and the internet gateway.
+starts on a node. Dashed nodes and clusters exist only in some configurations: the public subnet, the NAT gateway and
+the internet gateway in the created-network mode (no ``subnet_ids``). The OMOP database is the site's own RDS (the
+kit's ``OMOP_EXTERNAL_HOST``), which no Terraform here creates.
 
 Graphviz is not installed on the dev hosts; without ``dot`` this module refuses to render. Run it in docker::
 
@@ -43,6 +44,7 @@ from pathlib import Path
 
 from diagrams import Cluster, Diagram, Edge, Node
 from diagrams.aws.compute import EC2Instances, ElasticKubernetesService
+from diagrams.aws.database import RDSPostgresqlInstance
 from diagrams.aws.general import Users
 from diagrams.aws.management import CloudwatchLogs
 from diagrams.aws.network import IGW, Endpoint, NATGateway
@@ -131,7 +133,7 @@ TERRAFORM_ADDRESSES: dict[str, tuple[str, ...]] = {
     "imaging-api": (),
     "data-access-api": (),
     "fl-client-net-1": (),
-    "omop-db": (),
+    "Managed PostgreSQL": (),
     "orthanc": (),
     "xnat-web": (),
     "xnat-db": (),
@@ -236,8 +238,14 @@ def _externals(drawn: _Drawn) -> tuple[Node, Node, Node]:
     """The three places the cluster dials out to; it reads nothing else from the hub."""
     hub = drawn.node("Central Hub", Server, caption="Central Hub\n(any FLIP hub)")
     ghcr = drawn.node("GHCR", Github, caption="GHCR\n(trust images)")
-    hf = drawn.node("Hugging Face", Internet, caption="Hugging Face\naicentreflip/trust-data\n(seed data)")
+    hf = drawn.node("Hugging Face", Internet, caption="Hugging Face\nlondonaicentre/\ntrust-data\n(seed data)")
     return hub, ghcr, hf
+
+
+def _managed_postgres(drawn: _Drawn) -> Node:
+    """The site's own OMOP database, which the kit names as OMOP_EXTERNAL_HOST and no Terraform here creates."""
+    with _cluster("The site's OMOP database\n(its own: OMOP_EXTERNAL_HOST)"):
+        return drawn.node("Managed PostgreSQL", RDSPostgresqlInstance, caption="Amazon RDS\nfor PostgreSQL")
 
 
 def _draw_network(drawn: _Drawn) -> None:
@@ -265,6 +273,7 @@ def _draw_network(drawn: _Drawn) -> None:
                     Endpoint,
                     caption="Private API endpoint\n(EKS-managed ENIs\nin both subnets)",
                 )
+            database = _managed_postgres(drawn)
             with _cluster(drawn.mark("Public subnet") + "\n(created VPC only)", optional=True):
                 nat = drawn.node("NAT gateway", NATGateway, caption="NAT gateway\n+ Elastic IP", style="dashed")
             igw = drawn.node("Internet gateway", IGW, caption="Internet gateway\n(created VPC only)", style="dashed")
@@ -303,6 +312,7 @@ def _draw_network(drawn: _Drawn) -> None:
     nodes - Edge(style="dotted", label="NFS mount") - efs
     efs_role >> Edge(style="dotted", label="access points") >> efs
     control_plane >> Edge(label="control-plane logs") >> logs
+    nodes >> Edge(label="cohort SQL :5432\n(TLS, inside the VPC)") >> database
 
     # Outbound only: the nodes dial everything; nothing dials them.
     nodes >> Edge(label="trust-api HTTPS :443\nFL TLS :443, :8002 / :8003\nimages, seed data :443") >> nat
@@ -321,7 +331,7 @@ def _draw_workload(drawn: _Drawn) -> None:
         nodes = drawn.node("Nodes", EC2Instances, caption="Nodes\nkubelet, containerd")
         with _cluster("kube-system (EKS add-ons)"):
             cni = drawn.node("VPC CNI", Pod, caption="VPC CNI\n(NetworkPolicy\nenforcement on)")
-            drawn.node("Cluster add-ons", Pod, caption="kube-proxy · CoreDNS\nPod Identity agent")
+            drawn.node("Cluster add-ons", Pod, caption="kube-proxy\nCoreDNS · Pod\nIdentity agent")
             csi = drawn.node("EBS CSI driver", Pod, caption="EBS CSI driver\n(default class: gp3)")
             efs_csi = drawn.node("EFS CSI driver", Pod, caption="EFS CSI driver\n(class xnat-efs)")
         with _cluster("Namespace flip-trust (flip-trust chart · values-eks + values-small-node)"):
@@ -329,14 +339,13 @@ def _draw_workload(drawn: _Drawn) -> None:
             fl_client = drawn.node("fl-client-net-1", Pod, caption="fl-client-net-1\n(NVFLARE or Flower)")
             imaging_api = drawn.node("imaging-api", Pod)
             data_access = drawn.node("data-access-api", Pod)
-            omop = drawn.node("omop-db", PostgreSQL, caption="omop-db\n(OMOP CDM)")
             orthanc = drawn.node("orthanc", Pod, caption="orthanc\n(mock PACS)")
             xnat_web = drawn.node("xnat-web", Pod, caption="xnat-web\n(+ nginx)")
             xnat_db = drawn.node("xnat-db", PostgreSQL)
             drawn.node("Observability", Pod, caption="observability\nalloy · loki\ngrafana")
             seed = drawn.node("Seed job", Job, caption="trust-seed Job\n(install, upgrade hook)")
             kit = drawn.node("FL kit Secret", Secret, caption="FL kit Secret\n(this slot's\nkit only)")
-            pvcs = drawn.node("PVCs", PVC, caption="PVCs (RWO)\nomop-db · orthanc\nDBs · images")
+            pvcs = drawn.node("PVCs", PVC, caption="PVCs (RWO)\northanc · xnat-db\nimages")
             policies = drawn.node("NetworkPolicies", NetworkPolicy, caption="NetworkPolicies\n(default deny\n+ allows)")
 
     volumes = drawn.node("EBS volumes", EBS, caption="EBS gp3 volumes\n(AZ a)")
@@ -344,9 +353,10 @@ def _draw_workload(drawn: _Drawn) -> None:
     efs = drawn.node(
         "XNAT archive (EFS)",
         ElasticFileSystemEFS,
-        caption="EFS: XNAT archive\n(RWX: Container Service\npods on any node)",
+        caption="EFS: XNAT archive\n(RWX: Container\nService pods on\nany node)",
     )
     efs_role = drawn.node("EFS CSI role", IAMRole, caption="EFS CSI role")
+    database = _managed_postgres(drawn)
     hub, ghcr, hf = _externals(drawn)
 
     operator >> Edge(label="helm, kubectl") >> control_plane
@@ -355,7 +365,7 @@ def _draw_workload(drawn: _Drawn) -> None:
     trust_api >> Edge(label="cohort tasks") >> data_access
     fl_client >> Edge(label="cohort data") >> data_access
     fl_client >> Edge(label="images") >> imaging_api
-    data_access >> Edge(label="SQL") >> omop
+    data_access >> Edge(label="SQL :5432 (TLS)") >> database
     imaging_api >> Edge(label="REST") >> xnat_web
     xnat_web >> Edge(label="DQR: C-MOVE / C-STORE", dir="both") >> orthanc
     xnat_web >> xnat_db
@@ -366,7 +376,6 @@ def _draw_workload(drawn: _Drawn) -> None:
     efs_role >> Edge(style="dotted", label="Pod Identity") >> efs_csi
     efs_csi >> Edge(label="access point") >> efs
     xnat_web - Edge(style="dotted", label="archive, build") - efs
-    seed >> Edge(label="load") >> omop
     seed >> Edge(label="load") >> orthanc
 
     trust_api >> Edge(label="HTTPS :443 poll tasks, heartbeat\nTRUST_API_KEY") >> hub

@@ -10,8 +10,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Helpers shared by configure-xnat.sh, configure-dcm2niix.sh and wait-for-xnat-plugins.sh, which
-# source this file from their own directory. It only defines functions and jq definitions.
+# Helpers shared by configure-xnat.sh, configure-dcm2niix.sh, configure-export-mask.sh,
+# configure-nifti-to-seg.sh and wait-for-xnat-plugins.sh, which source this file from their own
+# directory. It only defines functions and jq definitions.
 # Credentials always travel in the caller's arguments: configure-xnat.sh changes admin password
 # part-way through a run.
 

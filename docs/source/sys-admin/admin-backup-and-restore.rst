@@ -112,7 +112,7 @@ It **removes**:
 
 - the database (once you have lifted its deletion protection), after a final snapshot on production-grade estates,
   with its parameter and subnet groups;
-- the bastion, the security groups, the EC2 IAM role and the key pairs;
+- the bastion, the security groups and the EC2 IAM role and instance profile;
 - the SES email templates;
 - any resources Terraform finds depend on these.
 
@@ -150,7 +150,7 @@ Restoring the hub
 
 The hub database
    AWS restores a snapshot, or a point in time within the last 7 days, into a **new** DB instance. FLIP has no
-   runbook for putting that instance behind the hub (flip-api reaches the database through RDS Proxy, and Terraform
+   runbook for putting that instance behind the hub (flip-api is given the instance's address by Terraform, which
    manages the instance by its name), so plan the cut-over with the AWS documentation. Restore onto the release that
    wrote the backup or a later one: flip-api upgrades the schema when it starts, but cannot move it backward.
 
@@ -215,7 +215,9 @@ names each directory; the table gives the default the production stack uses when
        a lost archive.
    * - Cohort snapshot store
      - ``COHORT_SNAPSHOT_STORAGE_DIR`` (``/opt/flip/cohort-snapshots/trust-<N>``)
-     - The frozen cohort of each approved project: person and accession IDs, no clinical values.
+     - The frozen cohort of each approved project: person and accession IDs. Also ``rows.json``, the project's cohort
+       rows: patient data, deleted from the store after 10 days. Leave those files out of the backup; they are read
+       from OMOP again.
      - Partly. Re-freezing rebuilds it from the live database, which may no longer match the original cohort.
    * - Kit file
      - ``trust/.env.<CODE>.prod`` in the checkout. For an EC2 trust it stays on the admin's workstation.
@@ -331,7 +333,8 @@ FLIP has no restore command for a trust. When you restore one with your own tool
    **Do not delete a trust on the hub and register it again to give it new credentials**
    (``make -C deploy/aws delete-trust NAME=<trust-name> HUB=<env>``). Deleting a
    trust also deletes its records on the hub: its task queue, project and model links, FL job participation, metrics
-   and logs, cohort results, cohort snapshot and imaging status, and user roles scoped to it.
+   and logs, cohort results, cohort snapshot and imaging status, and user roles scoped to it. It also retires the
+   trust's FL slot for good, so the hub needs a free one for the new registration.
 
 ************************
 Trust node on Kubernetes
@@ -379,7 +382,9 @@ The Helm chart keeps each store on a PersistentVolumeClaim. Whether it survives
 
 Outside the cluster's volumes, the FL kit stays on the node where ``stage-kit`` put it (``flClient.kitHostPath``) or,
 with ``flClient.kit.source=secret`` (the default on AKS), in a Kubernetes Secret created by ``kit-secret``. The kit
-file stays on your workstation; the chart's Secret is generated from it.
+file stays on your workstation; the chart's Secret is generated from it. On a trust with automatic upgrades the
+trust Secret (``<release>-flip-trust-secrets``: every password of the node and its hub API key) stays too, because
+FLIP applies it outside the release. Both Secrets survive an undeploy.
 
 .. warning::
 

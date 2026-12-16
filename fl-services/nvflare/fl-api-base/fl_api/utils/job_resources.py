@@ -57,7 +57,8 @@ PORTABLE_DEFAULT_KEY = "@default"
 FLIP_OWNED_META_KEYS = frozenset({"name", "deploy_map", "min_clients", "mandatory_clients"})
 # Taken from the researcher's file.
 RESEARCHER_META_KEYS = frozenset({"resource_spec", "custom_props"})
-# The custom_props key FLIP published its model id under before it moved to config.json.
+# The custom_props key that holds the model id of a SimEnv/PocEnv recipe run (the templates hold a placeholder).
+# FLIP writes the hub's model id into the app's config.json, so it drops this key from the job's custom_props.
 LEGACY_MODEL_ID_PROP = "model_id"
 
 
@@ -100,7 +101,7 @@ def parse_job_meta(raw: Any) -> JobMeta:
         raw (Any): the parsed ``meta.json``.
 
     Returns:
-        JobMeta: the job's portable resources and its ``custom_props``, without FLIP's legacy ``model_id``.
+        JobMeta: the job's portable resources and its ``custom_props``, without a ``model_id``.
 
     Raises:
         ResearcherRefusal: naming the key, if the file holds something FLIP refuses (see the module docstring).

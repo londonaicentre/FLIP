@@ -10,7 +10,7 @@
 # limitations under the License.
 #
 
-FROM python:3.13-slim-bookworm
+FROM python:3.13-slim-trixie
 
 # Build identity (FLIP#1204): CI passes the release tag (v<X.Y.Z>) or the sha-<short7>
 # tag it is publishing; /api/health reports it so a trust site can pick the release the
@@ -22,6 +22,10 @@ LABEL org.opencontainers.image.version=${FLIP_RELEASE}
 # Install system dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
     postgresql-client
+
+# The certificate authorities that sign RDS server certificates, in every region:
+# on AWS flip-api verifies the database it connects to against them (db/database.py).
+ADD --chmod=644 https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem /etc/ssl/certs/rds-global-bundle.pem
 
 # Fixed image identity, defaulted here rather than taken from the building
 # developer's environment (FLIP#1171), so a BUILD=true image and the pulled GHCR

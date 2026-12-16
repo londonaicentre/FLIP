@@ -114,7 +114,7 @@ def test_validate_bundle_url_accepts_explicit_443():
 
 
 # FLIP#893: ipaddress.ip_address only accepts the canonical dotted-quad form, so every other
-# numeric spelling used to fall into the "not an IP literal" branch and skip the range checks
+# numeric spelling would fall into the "not an IP literal" branch and skip the range checks
 # entirely — while glibc's resolver resolves all of them to loopback or a private address.
 @pytest.mark.parametrize(
     ("host", "resolves_to"),

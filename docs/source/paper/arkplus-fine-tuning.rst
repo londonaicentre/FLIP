@@ -91,7 +91,7 @@ plus the DICOM images. The quickest start is the published reference dataset:
    make -C fl-tutorials download-arkplus-finetuning-data
 
 This downloads the site-1 and site-2 training splits from
-`aicentreflip/tutorials-arkplus-cxr-classification <https://huggingface.co/datasets/aicentreflip/tutorials-arkplus-cxr-classification>`_
+`londonaicentre/tutorials-arkplus-cxr-classification <https://huggingface.co/datasets/londonaicentre/tutorials-arkplus-cxr-classification>`_
 into ``fl-tutorials/data/arkplus/``.
 
 To run the simulator on your own data, set the per-site values in ``.env.app`` — ``SITE1_IMAGES_DIR``,

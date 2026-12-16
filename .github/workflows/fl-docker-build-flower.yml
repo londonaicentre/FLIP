@@ -69,7 +69,6 @@ jobs:
         --build-arg UID=1000
         --build-arg GID=1000
         --build-arg UNAME=flip
-        --build-arg LOCAL_DEV=false
 
     steps:
       - name: Checkout code

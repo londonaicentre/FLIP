@@ -9,7 +9,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-# AWS CLI v2, for the S3 kit and vocabulary sources. Skipped when one is already installed.
+# AWS CLI v2, for the S3 kit source. Skipped when one is already installed.
 ---
 - name: check if aws cli is already installed
   command: aws --version

@@ -169,30 +169,39 @@ Imaging API
 ***********
 
 The ``imaging-api`` is the only FLIP service that reads or changes anything in XNAT; ``trust-api`` only checks
-that XNAT is up. Every route except ``/health`` requires the Trust-internal service key.
+that XNAT is up. Every route except ``/health`` needs a key, and each router takes exactly one of the two: the
+Trust-internal service key, or the FL client's key (``TRUST_FL_CLIENT_KEY``, derived from it). The FL client runs
+researcher code, so it holds only its own key, which opens ``/download`` and ``/upload`` and nothing else.
 
 .. list-table::
    :header-rows: 1
-   :widths: 18 82
+   :widths: 16 16 68
 
    * - Router
+     - Key
      - Purpose
    * - ``/projects``
-     - Create, list, inspect and delete XNAT projects; the hub-driven create is
-       ``POST /projects/create-project-from-central-hub-project``.
+     - Trust-internal
+     - Create a hub project's XNAT project (``POST /projects/create-project-from-central-hub-project``) and delete
+       it (``DELETE /projects/{id}``).
    * - ``/retrieval``
+     - Trust-internal
      - Import status counts and study re-import for a project. Counts come from XNAT's REST API;
        ``imaging-api`` has no access to XNAT's database.
    * - ``/imaging``
-     - Ping the PACS, query it by accession number, queue an import.
+     - Trust-internal
+     - Ping the PACS.
    * - ``/download``
+     - FL client
      - Fetch a study's resources out of XNAT for FL training (``POST /download/images/{net_id}``).
        ``GET /download/project/{hub project id}`` tells the NVFLARE job launcher which XNAT project this trust
        holds for a hub project, and whether a session is archived in it.
    * - ``/upload``
+     - FL client
      - Write result files back into an XNAT experiment (``PUT /upload/images/{net_id}``).
    * - ``/users``
-     - Create and update XNAT users and add them to projects.
+     - Trust-internal
+     - Update a hub user's XNAT profile (``PUT /users``). Creating a project creates its users and adds them to it.
 
 Creating a project from the hub
 ===============================
@@ -241,14 +250,16 @@ What this means for training code:
 Imaging follows the approved cohort
 ===================================
 
-A patient who leaves a project's approved cohort after approval, for example through the national data opt-out,
-stops being served by ``data-access-api`` at once. ``imaging-api`` keeps the project's imaging to the same list:
+A patient who has left a project's approved cohort, for example through the national data opt-out, stops being served
+by ``data-access-api`` within 10 days, when it next looks in OMOP (``COHORT_REFRESH_DAYS``, below). From then
+``imaging-api`` keeps the project's imaging to the same list:
 
 - **Downloads** of that patient's studies are refused within a minute.
-- **The cached copy** on the Trust host is removed within 15 minutes.
+- **The cached copy** on the Trust host is removed within a day.
 - **The study in XNAT** is deleted once it has been off the list for 24 hours, and the patient's XNAT subject
   with it when none of their studies is left. The wait is there because a Trust that reloads its OMOP tables
-  serves a shorter list for a while, and only a new pull from the PACS brings a deleted study back. Each removal
+  can give a shorter list for a while, and only a new pull from the PACS brings a deleted study back; OMOP is asked
+  once more before anything is deleted. Each removal
   is logged at the Trust with the project and the accession number.
 
 Nothing is removed while ``data-access-api`` cannot say what the list is. Both times are settings of the Trust
@@ -258,21 +269,27 @@ Nothing is removed while ``data-access-api`` cannot say what the list is. Both t
 Data Access API
 ***************
 
-The ``data-access-api`` runs the project's cohort query against the Trust's OMOP database in three ways:
+The ``data-access-api`` runs the project's cohort query against the Trust's OMOP database in three ways. As in
+``imaging-api``, each route takes one key: the FL client's key opens only ``/cohort/dataframe``.
 
 .. list-table::
    :header-rows: 1
-   :widths: 32 68
+   :widths: 30 16 54
 
    * - Endpoint
+     - Key
      - Returns
    * - ``POST /cohort``
-     - Aggregate statistics the researcher sees while refining the query: the record count and the age, sex and
-       modality breakdowns. Only ``trust-api`` may call it: it needs the same second proof as the routes that
-       record a frozen cohort, which the FL client does not hold.
+     - Trust-internal
+     - Aggregate statistics the researcher sees while refining the query: the record count, the age, sex,
+       ethnicity and condition-category breakdowns of its patients, and the modality, body site, study year and
+       studies-per-patient breakdowns of its imaging. Called by ``trust-api``; researcher code cannot run live
+       queries against OMOP.
    * - ``POST /cohort/dataframe``
+     - FL client
      - The row-level table an FL client trains on (``flip.get_dataframe``).
    * - ``POST /cohort/accession-ids``
+     - Trust-internal
      - The accession numbers whose imaging is pulled into XNAT.
 
 Query validation
@@ -307,10 +324,18 @@ Disclosure threshold
 ``COHORT_QUERY_THRESHOLD`` (default 10), set in the kit file, is the Trust's own **disclosure floor**:
 
 - Aggregate statistics are suppressed when the cohort has fewer distinct patients than the threshold, and
-  smaller categories are folded into *Other*.
-- Patients are counted from the query's ``person_id`` or ``accession_id`` column. A query whose SELECT list names
-  neither is refused as invalid before it runs, with a reason naming the column to add; one that selects ``*``
-  from a table with neither is suppressed like a small cohort.
+  smaller categories are folded into *Other (grouped)*. When those come to less than the threshold, the smallest
+  category shown joins them, so a hidden count cannot be worked out by subtracting the rest from the total.
+- Patients are counted from the query's ``person_id`` column, which every query returns. A query whose SELECT list
+  leaves it out is refused as invalid before it runs, with a reason naming the column to add; one that selects
+  ``*`` is counted from ``person_id`` or, failing that, ``accession_id``, and suppressed like a small cohort when it
+  has neither.
+- An imaging cohort, one with ``accession_id``, has one row per study. A cohort that clears the threshold but repeats
+  an ``accession_id`` is refused as invalid, with a reason saying how to collapse the series rows, so its record
+  count is a study count. A cohort without ``accession_id`` may repeat a ``person_id`` (one row per visit); the Trust
+  then reports its distinct patients beside the record count. The check reads the rows, so it runs only past the
+  threshold, where a refusal cannot reveal anything about a small cohort, and the patient count is released only
+  there too.
 - Both row-level endpoints refuse a cohort with fewer distinct patients than the threshold. They use one fixed
   message, so a below-threshold cohort looks the same as an empty one.
 - The FL client is given the same value, so an app that releases site-level statistics instead of model weights
@@ -326,19 +351,28 @@ Approved cohort membership
 ==========================
 
 The row-level endpoints serve only the cohort **as it stood at project approval**. At approval, each Trust runs the
-approved query once (the ``persist_cohort`` task) and records which patients and studies it returned; it stores
-identifiers only, not their data. Recording or deleting a cohort needs proof that the caller holds ``AES_KEY_BASE64``
-(the key shared with the hub) as well as the Trust-internal key. FL training code does not hold the AES key, so it
-cannot change the recorded cohort. After that:
+approved query once (the ``persist_cohort`` task), records which patients and studies it returned, and saves the
+rows. Recording or deleting a cohort (``/cohort/snapshot`` and
+``/cohort/snapshot/delete``) takes the Trust-internal key, which the FL client never holds, so training code cannot
+change the recorded cohort. After that:
 
-- ``/cohort/dataframe`` re-runs the approved query and keeps only the approved patients and studies.
-- ``/cohort/accession-ids`` serves the approved studies that are still in OMOP.
+- ``/cohort/dataframe`` serves the saved rows to every model and every round of training. Once they are 10 days old
+  (``COHORT_REFRESH_DAYS``), the next training read runs the approved query again, keeps only the approved patients
+  and studies, and saves the result in their place.
+- ``/cohort/accession-ids`` serves the approved studies that were in OMOP when it last looked: with the rows, and at
+  least every 10 days even if nobody trains.
 - Both ignore any SQL the caller sends, and refuse a project with no recorded membership.
 
 So a cohort can **shrink but never grow**. A patient removed from OMOP, for example after an opt-out, drops out
-on the next request; no new patient or study can join. Only the membership is fixed, not the records: a new
-measurement, visit or condition added later for an approved patient is served. The national data opt-out works
-per patient, so it acts on membership. The Trust keeps no copy of the records outside OMOP.
+when the rows are next read; no new patient or study can join. Only the membership is fixed, not the records: a new
+measurement, visit or condition added later for an approved patient is served from then on. The national data
+opt-out works per patient, so it acts on membership.
+
+**The saved rows are patient data on the Trust's node.** They hold only the columns the approved query returns, only
+the Data Access API's own user can read the file, and it is deleted when it is 10 days old, whether or not the project
+still exists on the hub. FLIP does not encrypt it, because the key would be on the same node: keep
+``COHORT_SNAPSHOT_STORAGE_DIR`` on an encrypted disk. A Trust can shorten the interval, to 1 day at least. To make a
+removal from OMOP take effect at once, delete the project's ``rows.json`` and ``imaging.json`` in that directory.
 
 Query cache
 ===========
@@ -348,8 +382,7 @@ against OMOP each time. By default an entry lasts up to 60 days, the cache holds
 over 50,000 rows are never cached. The cache is per container and is lost on restart.
 
 The cache is never invalidated by changes in OMOP: re-running the same statistics query within 60 days can
-return the earlier result. The approval-time snapshot and the row-level endpoints always bypass it and read live
-OMOP. The schema that queries run against is on :doc:`component-omop-database`.
+return the earlier result. The approval-time snapshot and the row-level endpoints always bypass it. The schema that queries run against is on :doc:`component-omop-database`.
 
 *************
 Observability

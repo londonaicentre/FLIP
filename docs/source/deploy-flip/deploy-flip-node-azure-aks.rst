@@ -39,7 +39,8 @@ Architecture
          and one system node pool running the flip-trust chart's pods: trust-api, the FL client and the other
          trust services. A NAT gateway with its own public IP exists only on a standalone cluster. The operator
          uses kubectl and Helm through Entra ID; every arrow to the Central Hub, GHCR and Hugging Face leaves the
-         cluster.
+         cluster. The Data Access API reads the site's OMOP from Azure Database for PostgreSQL over TLS
+         on port 5432: the cluster runs no OMOP database.
 
    The one-node AKS cluster running the ``flip-trust`` chart.
 
@@ -104,8 +105,17 @@ Build the cluster
 Join a hub
 **********
 
-The hub admin registers the trust and packages its kit as for the VM (:ref:`deploy-flip-node-azure-join`). With
-the tarball in hand:
+The hub admin registers the trust and packages its kit as for the VM (:ref:`deploy-flip-node-azure-join`).
+
+.. important::
+
+   ``join`` deploys straight away, so the kit must already name the trust's OMOP database as ``OMOP_EXTERNAL_HOST``: the
+   cluster runs none, and a kit without the line is refused. A test trust sets one up first (:ref:`aks-omop-postgres`).
+   For a trust with its own data, the kit also says ``TRUST_DATA_SEED=false``, or a mock PACS is filled with sample
+   studies. Ask the hub admin to add both lines before packaging the tarball, or install a kit downloaded from the UI and
+   add them before ``join``.
+
+With the tarball in hand:
 
 .. code-block:: bash
 
@@ -120,8 +130,7 @@ place of ``TARBALL=``: ``join`` asks for its passphrase, and nothing is unpacked
 #. unpacks the tarball under ``aks/build/kits/`` and installs the kit file as ``trust/.env.<CODE>.<env>``;
 #. generates the chart's ``values-secrets.yaml`` from the kit file;
 #. stores the FL kit in a Kubernetes Secret, because a managed node can be replaced at any time. For Flower, the Secret
-   holds only ``ca.crt`` and the slot's own SuperNode credential. The tarball's ``certificates/`` also contains the
-   SuperLink's ``server.key``, which must never be placed on a trust;
+   holds only ``ca.crt`` and the slot's own SuperNode credential;
 #. deploys the chart with ``values-aks.yaml`` and ``values-small-node.yaml``, and records them in the kit file as
    ``K8S_PLATFORM_VALUES`` so that later deploys and upgrades of that slot keep them. The first install takes up to half
    an hour, most of it XNAT's first start. ``MOCK_PACS=1`` seeds the published mock studies into the chart's Orthanc,
@@ -129,10 +138,6 @@ place of ``TARBALL=``: ``join`` asks for its passphrase, and nothing is unpacked
    it). It is an argument of ``join`` only: its overlay is recorded with the other two, and ``make deploy`` reads all
    of them from the kit file. ``deploy`` refuses ``MOCK_PACS`` or ``AKS_VALUES`` (change the kit line instead), and
    refuses a kit file that records no overlays.
-
-The chart loads no OMOP core vocabulary: it is licensed, so each site loads its own copy, as
-:ref:`onprem-core-vocabulary` describes. Until then, cohort queries that name concepts through
-``omop.concept`` return nothing, so test with a query that does not.
 
 ``selftest`` runs the same checks as the VM self-test against the deployed Helm release and writes its report under
 ``build/selftest/`` at the repo root. It needs no hub.
@@ -143,9 +148,51 @@ The trust has joined the hub once its heartbeat is answered. Look for ``200 OK``
 
    kubectl --context flipaz-aks -n flip-trust logs deploy/trust-release-flip-trust-trust-api | grep heartbeat   # 200 OK
 
+.. _aks-omop-postgres:
+
+*************************************
+OMOP in Azure Database for PostgreSQL
+*************************************
+
+The cluster runs no OMOP database. It connects to the one the site already has, in Azure Database for PostgreSQL or any
+PostgreSQL it reaches: :ref:`omop-managed-postgres` has the kit lines and the read-only login. A production site gives
+the server private access in its own VNet, and passes the cluster a subnet that reaches it (``SUBNET_ID``).
+
+Setting up a test database
+==========================
+
+A test trust has no OMOP of its own, so create one after ``credentials`` and fill it before ``join``
+(:ref:`omop-test-database`).
+
+Create the server and its database in a resource group of their own, with a firewall that admits the cluster's outbound IP
+alone (``terraform output -raw outbound_ip``):
+
+.. code-block:: bash
+
+   az provider register --subscription "$SUB" --namespace Microsoft.DBforPostgreSQL --wait   # once per subscription
+   az group create --subscription "$SUB" -n <resource group> -l <location>
+   az postgres flexible-server create --subscription "$SUB" -g <resource group> -n <server name> -l <location> \
+     --version 17 --tier Burstable --sku-name Standard_B1ms --storage-size 32 \
+     --admin-user omopadmin --admin-password '<password>' --public-access <outbound IP>
+   az postgres flexible-server db create --subscription "$SUB" -g <resource group> -s <server name> -n trustomopdb
+
+With ``OMOP_EXTERNAL_HOST=<server name>.postgres.database.azure.com`` in the kit file, from the repo root:
+
+.. code-block:: bash
+
+   # the kit file, trust/.env.<CODE>.<env>: from the hub admin's tarball, or from a kit downloaded from the FLIP UI
+   tar -xzf flip-trust-kit-<slot>-<date>.tar.gz -C trust .env.<CODE>.<env>
+   make -C trust install-kit FILE=<downloaded file> HUB=<env> KIT=<CODE> FL_KIT_OUT="$(mktemp -d)"   # then add the line
+
+   make -C trust/deploy/helm prepare-omop KIT=<CODE> HUB=<env> KUBE_CONTEXT=<cluster> OMOP_ADMIN_ENV_FILE="$PWD/omop-admin.env"
+
+Then ``join`` as above. The admin's login is in the cluster only while ``prepare-omop`` runs.
+
 ******************
 Operate and remove
 ******************
+
+``stop``, ``start``, ``allow-ip``, ``destroy`` and ``destroy-bootstrap`` also need ``AZ_SUBSCRIPTION="$SUB"``, as above.
 
 - ``make stop`` stops the cluster so its node stops billing. ``make start`` starts it again and admits your current IP
   to the API server.
@@ -164,5 +211,5 @@ Troubleshooting
 - **kubectl times out or is refused.** Your IP has changed: ``make allow-ip``.
 - **Pods stay Pending while the node is full of dcm2niix Jobs.** dcm2niix Jobs created before the chart capped
   conversions each request a full CPU; the chart now registers the converter without a CPU limit. ``make clear-jobs``
-  lists every Container Service Job (label ``XNAT_PROJECT``) whose pod template sets a CPU limit and deletes them once you type ``yes``. Then relaunch
-  dcm2niix on those scans from XNAT (see :ref:`ts-k8s-dcm2niix-jobs-cap`).
+  lists every Container Service Job (label ``XNAT_PROJECT``) whose pod template sets a CPU limit and deletes them once
+  you type ``yes``. Then relaunch dcm2niix on those scans from XNAT (see :ref:`ts-k8s-dcm2niix-jobs-cap`).

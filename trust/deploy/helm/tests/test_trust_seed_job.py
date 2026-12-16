@@ -23,6 +23,7 @@ import yaml
 CHART_DIR = Path(__file__).resolve().parents[1]
 TEMPLATES = CHART_DIR / "templates"
 SEED_JOB = TEMPLATES / "trust-seed-job.yaml"
+HELPERS = TEMPLATES / "_helpers.tpl"  # the seed command and environment the omop-prepare Job shares
 VOCAB_JOB = TEMPLATES / "omop-db-vocab-load-job.yaml"
 VALUES = yaml.safe_load((CHART_DIR / "values.yaml").read_text())
 
@@ -68,7 +69,7 @@ def test_a_succeeded_seed_job_is_removed_and_a_failed_one_kept():
 
 def test_seed_job_runs_the_shared_script_at_a_pinned_ref():
     """The Job fetches trust/seed_trust.sh (the one procedure EC2 runs too) at the release's ref (FLIP#2118)."""
-    text = SEED_JOB.read_text()
+    text = SEED_JOB.read_text() + HELPERS.read_text()
     assert "raw.githubusercontent.com/londonaicentre/FLIP/${FLIP_REF}/trust/seed_trust.sh" in text
     assert "exec bash /work/seed_trust.sh" in text
     assert "flip-trust.seedSourceRef" in text
@@ -90,7 +91,8 @@ def test_the_half_loaded_vocabulary_can_be_reloaded_from_the_chart():
     """The vocab load skips on one concept committed before the bulk load, so a Job killed between
     them leaves a database that reports itself loaded. Without a way to reach --force from the
     chart, recovery is a hand-run psql against the trust's cluster."""
-    assert "- name: FORCE_DICOM_VOCAB\n" in SEED_JOB.read_text()
+    assert "- name: FORCE_DICOM_VOCAB\n" in HELPERS.read_text()
+    assert 'include "flip-trust.seedDataEnv"' in SEED_JOB.read_text()
     assert VALUES["trustData"]["seed"]["forceDicomVocab"] is False
     script = (CHART_DIR.parents[2] / "trust" / "seed_trust.sh").read_text()
     assert '[ "${FORCE_DICOM_VOCAB:-}" = "1" ] && mode=--force' in script

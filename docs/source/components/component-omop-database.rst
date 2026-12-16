@@ -255,8 +255,8 @@ them, and the tutorial matches them by exact string against the ``LESIONS`` map 
    :caption: ``fl-tutorials/nvflare/image_segmentation/3d_spleen_segmentation/query.sql``
 
 The query is short because there is nothing to pivot. A segmentation mask is a 3D volume and OMOP has no column for
-one, so the query only names the studies (``modality_concept_id = 4300757`` is *Computed tomography*) and lets
-``SELECT *`` carry ``accession_id`` through. The masks reach the model separately: they are uploaded into XNAT
+one, so the query only names the studies (``modality_concept_id = 4300757`` is *Computed tomography*), returning
+the ``person_id`` and ``accession_id`` of each. The masks reach the model separately: they are uploaded into XNAT
 alongside the converted images during :doc:`data enrichment </user-guides/user-data-enrichment>`.
 
 This gives a simple test for a new app:
@@ -287,9 +287,10 @@ Two consequences:
 
 .. note::
 
-   A cohort query must be a single ``SELECT``-shaped statement of at most 10 KiB, using only tables in the
-   ``omop`` schema, with literal integer ``LIMIT``/``OFFSET`` values. The Trust's Data Access API enforces
-   this: it parses the query, checks it and runs its own re-emitted copy. See :ref:`create-cohort-query` for
+   A cohort query must be a single ``SELECT``-shaped statement of at most 10 KiB, using only tables in the ``omop``
+   schema, with literal integer ``LIMIT``/``OFFSET`` values. The Trust's Data Access API enforces this: it parses the
+   query, checks it and runs its own re-emitted copy, in which ``omop`` names the Trust's real OMOP schema
+   (``POSTGRES_SCHEMA`` or ``SNOWFLAKE_SCHEMA``; ``omop`` unless the Trust sets it). See :ref:`create-cohort-query` for
    the user workflow.
 
 .. _omop-backends:
@@ -310,9 +311,13 @@ it, are the Trust's decisions.
      - Where OMOP is
      - Notes
    * - ``postgres`` (default)
-     - The PostgreSQL database on the Trust node, or another PostgreSQL the node can reach on port 5432
+     - The PostgreSQL database on the Trust node
      - The shipped default and the dev/CI path. A kit file that names no backend selects this, so an existing
        Trust needs no change at all.
+   * - ``postgres`` with ``OMOP_EXTERNAL_HOST``
+     - A PostgreSQL the node does not run: Azure Database for PostgreSQL, Amazon RDS, or a server of the site's own
+     - The node runs no OMOP database. Prepared once with the database admin's login, then read over TLS with a
+       read-only one (:ref:`omop-managed-postgres`).
    * - ``snowflake``
      - The Trust's own Snowflake warehouse
      - For a Trust that has migrated its OMOP into Snowflake. The query executes in the Trust's own Snowflake
@@ -324,6 +329,162 @@ it for its own engine with ``sqlglot``. There is no per-Trust query authoring an
 Trust migrates. Result column names also come back as PostgreSQL names them on every backend (Snowflake's
 upper-cased unquoted names are folded back to lower case), so ``flip.get_dataframe`` consumers and the tutorial
 transform chains cannot tell the difference.
+
+.. _omop-schema-mapping:
+
+Where ``omop`` points at each Trust
+===================================
+
+A cohort query names its tables ``omop.<table>``, and the same query goes to every Trust. Each Trust's Data Access
+API rewrites ``omop`` to wherever that Trust keeps its OMOP tables, from its kit, before it runs the query:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 35 35
+
+   * - The query says
+     - A Trust on PostgreSQL runs
+     - A Trust on Snowflake with ``SNOWFLAKE_SCHEMA=CDM`` runs
+   * - ``FROM omop.person``
+     - ``FROM omop.person`` in the database ``OMOP_POSTGRES_DB`` (``POSTGRES_SCHEMA`` changes the schema)
+     - ``FROM FLIP_TRUST_GSTT.CDM.person`` (the database is ``SNOWFLAKE_DATABASE``)
+
+FLIP's own statistics SQL is rewritten the same way. A query that names the Trust's real schema, or any schema but
+``omop``, is refused.
+
+The table and column names are OMOP's. A Trust whose tables are named or keyed differently creates views with the
+OMOP names, in the schema FLIP reads, over its own tables:
+
+.. code-block:: sql
+
+   CREATE VIEW CDM.PERSON AS
+   SELECT patient_id AS person_id, sex_concept_id AS gender_concept_id, …
+   FROM PROD.EHR.PATIENTS;
+
+That keeps one query meaning the same thing at every Trust, and FLIP's read-only role sees only what the Trust put
+in those views.
+
+.. _omop-managed-postgres:
+
+OMOP in a managed PostgreSQL
+============================
+
+A Trust connects to the OMOP database it already has when that database is in a PostgreSQL the Trust runs: Azure
+Database for PostgreSQL, Amazon RDS or any server its node can reach. FLIP reads it through a read-only login, and never
+creates, upgrades or backs up the server.
+
+A node in a cloud (:doc:`Azure VM </deploy-flip/deploy-flip-node-azure>`,
+:doc:`AKS </deploy-flip/deploy-flip-node-azure-aks>`,
+:doc:`EC2 </deploy-flip/deploy-flip-node-aws-ec2>`, :doc:`EKS </deploy-flip/deploy-flip-node-aws-eks>`) always reads its
+OMOP this way, or from the Trust's Snowflake: it runs no OMOP database, and a kit that names none is refused. On an
+on-premises host or a Kubernetes cluster of the Trust's own it is a choice.
+
+Connecting a Trust to its database
+----------------------------------
+
+The Trust's database administrator does this once, on a database that holds the OMOP CDM 5.4 tables in a schema named
+``omop``:
+
+#. Let the node, and nothing else of FLIP's, reach the server on its port.
+#. Create the read-only login. The script below, run as the database's admin from a FLIP checkout, creates
+   ``data_analyst_reader`` with ``SELECT`` on the ``omop`` schema and nothing else:
+
+   .. code-block:: shell
+
+      psql "host=<server> dbname=<database> user=<admin> sslmode=require" -v ON_ERROR_STOP=1 \
+        -v data_analyst_password='<password>' -f trust/omop-db/files/create_readonly_users.sql
+
+#. Set these lines in the Trust's kit file. With a kit from the hub admin, ask them to add the lines before they package
+   the tarball. With one downloaded from the UI, install it first and add them to ``trust/.env.<CODE>.<env>``:
+   installing the same kit again keeps them.
+
+.. list-table::
+   :widths: 36 18 46
+   :header-rows: 1
+
+   * - Kit line
+     - Default
+     - What it is
+   * - ``OMOP_EXTERNAL_HOST``
+     - unset
+     - The server's name, as the cloud gives it. Setting it is what selects this mode.
+   * - ``OMOP_EXTERNAL_PORT``
+     - ``5432``
+     - The server's port.
+   * - ``OMOP_EXTERNAL_SSLMODE``
+     - ``verify-full``
+     - The connection is encrypted, and the server's certificate and name are checked against the public certificate
+       authorities and Amazon RDS's. Any libpq ``sslmode`` is accepted, for a server of the Trust's own.
+   * - ``OMOP_POSTGRES_DB``
+     - ``trustomopdb``
+     - The database on that server.
+   * - ``DATA_ACCESS_POSTGRES_PASSWORD``
+     - generated
+     - The read-only login's password. It is the only database login the node holds.
+   * - ``TRUST_DATA_SEED``
+     - ``true``
+     - ``false`` for a Trust with its own data, so that FLIP's sample studies are not loaded into its PACS either.
+
+Leave ``OMOP_BACKEND`` unset: a kit with both ``OMOP_BACKEND=snowflake`` and ``OMOP_EXTERNAL_HOST`` is refused.
+
+Then start the Trust as on any node of its kind (``join``, ``deploy`` or ``up-onprem-trust``). The start ends by reading
+the database as a cohort query would: when it is unreachable, its certificate is refused or it holds no ``omop`` schema,
+the start fails and prints the reason. Run the same check at any time with
+``make -C trust check-omop KIT=<CODE> HUB=<env>``, or with the ``check-omop`` target of ``trust/deploy/helm`` on
+Kubernetes.
+
+The Trust API keeps asking the Data Access API's ``/health/omop``, which opens a session with the read-only login, so
+the hub shows OMOP down when the database stops answering.
+
+.. _omop-test-database:
+
+Setting up a test database
+--------------------------
+
+A test Trust has no OMOP of its own, so one is made for it first, in two steps that are separate from starting the
+Trust:
+
+#. Create a small server and an empty database named as ``OMOP_POSTGRES_DB``. FLIP uses no extension; PostgreSQL 17 is
+   the version its own OMOP image runs. The page of each kind of node has the commands, with the smallest size the cloud
+   sells.
+#. Put the server's name in the kit as ``OMOP_EXTERNAL_HOST`` and run ``prepare-omop``. It signs in as the database's
+   admin, creates the ``omop`` schema and the read-only login, then loads the DICOM vocabulary and FLIP's sample
+   patients.
+
+The Trust then connects to that database as it would to a real one. The admin's login goes in a file of its own, and
+never in the kit:
+
+.. code-block:: shell
+
+   # omop-admin.env, readable by you alone (chmod 600); the values are not quoted
+   OMOP_POSTGRES_USER=<admin>
+   OMOP_POSTGRES_PASSWORD=<password>
+
+.. list-table::
+   :widths: 26 74
+   :header-rows: 1
+
+   * - Node
+     - ``prepare-omop``
+   * - On-premises host
+     - ``make -C trust prepare-omop KIT=<CODE> HUB=<env> OMOP_ADMIN_ENV_FILE=<file>``, on the host
+   * - AWS EC2
+     - The same target of ``trust/deploy/terraform/aws/ec2``, after ``provision`` (:ref:`ec2-omop-rds`)
+   * - Azure VM
+     - The file goes in the kit tarball, then ``make prepare-omop`` before ``join`` (:ref:`azure-vm-omop-postgres`)
+   * - Kubernetes, with AKS and EKS
+     - The same target of ``trust/deploy/helm``, before the first deploy (:ref:`aks-omop-postgres`, :ref:`eks-omop-rds`)
+
+It runs on the node, or in the cluster, so the database never has to admit an operator's machine. It can be repeated: a
+database that already holds the OMOP tables keeps them and their rows, and only the read-only login, its password and
+its grants are applied again. ``RESEED=true`` loads the sample patients again. It is refused for a Trust with
+``TRUST_DATA_SEED=false``, which connects to its own data.
+
+The licensed vocabulary is not loaded, and cohort queries that name concepts through ``omop.concept`` need it. The x-ray
+tutorial ships a ``query_novocab.sql`` that does not. To load your own copy (:ref:`onprem-core-vocabulary`), run
+``trust/omop-db/files/load_core_vocab.sh`` with the admin's login on a machine that reaches the database.
+
+Removing the node leaves the database, and its bill, in place: delete a test database when the test is over.
 
 Configuring a Snowflake Trust
 =============================
@@ -338,27 +499,30 @@ never written by ``register-trust``:
    SNOWFLAKE_ACCOUNT=<account locator>
    SNOWFLAKE_WAREHOUSE=FLIP_<CODE>_WH
    SNOWFLAKE_DATABASE=FLIP_TRUST_<CODE>
-   SNOWFLAKE_SCHEMA=OMOP                       # default
+   SNOWFLAKE_SCHEMA=OMOP   # optional: the schema the OMOP views are in
    SNOWFLAKE_ROLE=FLIP_<CODE>_OMOP_READER
-   # Key-pair auth only (off Snowpark Container Services):
+   # Off Snowpark Container Services only: the service user and its private key
    SNOWFLAKE_USER=<service user>
-   SNOWFLAKE_PRIVATE_KEY_FILE=/run/secrets/snowflake_key.pem
+   SNOWFLAKE_PRIVATE_KEY_FILE=/etc/flip/snowflake_key.p8
+   # or, in place of the key, a programmatic access token
+   # SNOWFLAKE_PAT_FILE=/etc/flip/snowflake_pat
 
-.. note::
+A Docker Compose or Kubernetes node reads them from the kit (:ref:`omop-snowflake-node`). The Snowpark Container
+Services node sets them in its own service spec and signs in with its token.
 
-   Only the Snowpark Container Services node sets these variables on the Data Access API today, in its service
-   spec, from the Trust's own Snowflake object names rather than the kit file. The Docker Compose files and the
-   Helm chart do not pass them, so the kit-file values have no effect on any node and a Compose or Kubernetes
-   Trust keeps reading PostgreSQL.
-
-Authentication is **never** by password, and there is no setting for one. Two modes are supported:
+Authentication is **never** by password, and there is no setting for one. Three modes are supported:
 
 - **Snowpark Container Services OAuth token.** A service running inside SPCS is handed a short-lived token at
   ``/snowflake/session/token`` and connects back to its own account through ``SNOWFLAKE_HOST``. Nothing is
   stored, and the token is re-read on every connect so a rotation is picked up. This is how an SPCS service is
-  meant to authenticate, and it is used automatically whenever the token file is present.
-- **Key-pair.** For a Trust node reading Snowflake over the internet: a ``TYPE = SERVICE`` Snowflake user, which
-  cannot have a password at all, with the private key mounted on the node.
+  meant to authenticate, and it is used when the Trust sets neither of the files below.
+- **Key pair**, the one to prefer for a Trust node outside Snowflake: a ``TYPE = SERVICE`` Snowflake user, which cannot
+  have a password at all, with its private key mounted into the Data Access API as a read-only file. The key is an
+  unencrypted PKCS#8 PEM: a passphrase would be stored beside it on the same node, so it would protect nothing. Convert
+  an encrypted key with ``openssl pkcs8 -topk8 -nocrypt -in <key> -out <file>``.
+- **Programmatic access token**, for a site that issues its service users tokens and not key pairs
+  (:ref:`omop-snowflake-pat`). It expires, and the token itself is sent at each sign-in, which a private key never
+  is. A kit names a key or a token, not both.
 
 **The read-only role is a prerequisite, and the Trust creates it.** FLIP cannot: the Trust owns its Snowflake
 account. The script to run is shipped at :gh:`trust/data-access-api/sql/snowflake_readonly_grants.sql`; it
@@ -366,13 +530,174 @@ grants ``SELECT`` on the OMOP schema and nothing else, no write or DDL privilege
 timeout. Treat it exactly as the PostgreSQL read-only role below is treated: the Trust cannot be onboarded until
 it exists.
 
-**Network.** One new outbound destination from the Trust node, HTTPS 443 to
-``<account>.snowflakecomputing.com``. No inbound rule, and no change to the claim that Trust systems accept no
-inbound connections. A Trust that egresses through a proxy needs that proxy configured for the connector.
+**Network.** One new outbound destination from the Trust node: the Trust's own Snowflake account, on HTTPS 443.
+The account's host is not the only one the connector calls (large results come from the account's stage storage,
+and certificates are checked against OCSP hosts on port 80), so take the list from the account itself:
+``SELECT SYSTEM$ALLOWLIST()``, or ``SYSTEM$ALLOWLIST_PRIVATELINK()`` for an account reached over a private link.
+No inbound rule, and no change to the claim that Trust systems accept no inbound connections. A Trust that
+egresses through a proxy needs that proxy configured for the connector.
 
-**Health.** ``data-access-api`` exposes ``/health/omop``, which opens a session and reports what happened; the
-Trust API uses it instead of the TCP port probe whenever the backend is not ``postgres``, so a Snowflake Trust
+**Health.** ``data-access-api`` exposes ``/health/omop``, which opens a session and reports what happened (on
+Snowflake with the driver's heartbeat, which runs no query: the Trust API asks every 30 seconds); the
+Trust API uses it instead of the TCP port probe whenever the OMOP database is not on the node, so a Snowflake Trust
 reports a truthful OMOP status rather than a permanently red port.
+
+.. _omop-snowflake-node:
+
+A Docker Compose or Kubernetes node on Snowflake
+================================================
+
+With ``OMOP_BACKEND=snowflake`` in the kit, the node's services stay where they are and only the cohort queries
+leave it, for the Trust's own Snowflake account. No copy of the OMOP database is made. The node does save the rows
+of an approved project's cohort, for up to 10 days, so that training does not query Snowflake every round; a patient
+removed from the Trust's OMOP is gone from them when they are next read (:doc:`component-trust-apis`).
+
+What changes on the node:
+
+- **No OMOP database runs.** Docker Compose starts no ``omop-db`` and the Helm chart renders none, nor its
+  vocabulary load. The first install loads no sample OMOP rows; sample imaging still goes to the PACS unless
+  the kit has ``TRUST_DATA_SEED=false``. The ``make`` targets that work on ``omop-db`` (``seed-omop``,
+  ``omop-db-roles`` and the rest) refuse, saying why.
+- **The private key is a file, never a value.** ``SNOWFLAKE_PRIVATE_KEY_FILE`` is the key's path outside the
+  container. On Docker Compose that is a path on the Trust host, mounted read-only into the Data Access API; the
+  container's user (``FLIP_UID``, else 1000) must be able to read it. On Kubernetes it is a path on the machine
+  that runs the deploy: ``make deploy`` copies the key into a Secret of its own,
+  ``<release>-flip-trust-snowflake-key``, which the pod mounts
+  (``make -C trust/deploy/helm snowflake-key-secret KIT=<CODE>`` does that step alone, for a rotated key). The key
+  is in no values file and not in ``helm get values``. An access token (``SNOWFLAKE_PAT_FILE``) is handled the same
+  way, in the Secret ``<release>-flip-trust-snowflake-pat``, which ``snowflake-pat-secret`` writes.
+- **A kit that is half filled in is refused** before any container is touched, naming the missing line.
+
+To move a running Docker Compose node from its own ``omop-db`` to Snowflake, stop it first
+(``make -C trust down-trust KIT=<CODE>``), then edit the kit and start it again. The old database's data
+directory is left as it is.
+
+What the Trust's Snowflake administrator provides:
+
+- **A service user, the read-only role and a warehouse**, with
+  :gh:`trust/data-access-api/sql/snowflake_readonly_grants.sql` (section 5 creates the user and its network policy). You
+  make the key pair and send only the public half (:ref:`omop-snowflake-key`). Give FLIP a small warehouse of its own
+  with a credit limit: the script sets a statement timeout on the warehouse, and a warehouse of its own shows what FLIP
+  costs.
+- **A schema of OMOP views**, ``OMOP`` unless the kit's ``SNOWFLAKE_SCHEMA`` names another. Cohort queries
+  still call it ``omop`` (:ref:`omop-schema-mapping`), and a Trust whose tables are named or keyed differently
+  builds views with the OMOP names there.
+- **A route from the node to the account**: the hosts under *Network* above, and the node's outbound address in
+  the account's network policy if it has one.
+
+FLIP's own SQL reads these columns, whatever the cohort queries read on top. The cohort's charts are drawn from
+them: a chart whose column is missing comes back empty, and the rest of the answer is unchanged.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Table
+     - Columns
+   * - ``person``
+     - ``person_id`` (integer), ``gender_concept_id``, ``gender_source_value``, ``year_of_birth``,
+       ``race_concept_id``
+   * - ``image_occurrence``
+     - ``person_id``, ``accession_id``, ``modality_concept_id``, ``anatomic_site_concept_id``,
+       ``image_occurrence_date``
+   * - ``condition_occurrence``
+     - ``person_id``, ``condition_concept_id``
+   * - ``concept``
+     - ``concept_id``, ``concept_name``, ``vocabulary_id``, ``concept_code``
+   * - ``concept_ancestor``
+     - ``ancestor_concept_id``, ``descendant_concept_id``, ``min_levels_of_separation``. When it is empty,
+       queries still run, but a cohort of no one logs an error saying the vocabulary is not loaded
+
+**Cost.** Every query runs on the Trust's warehouse. Cohort statistics are cached. An approved project's cohort is
+read once at approval and again when training finds it more than 10 days old (``COHORT_REFRESH_DAYS``); training
+rounds and the project page are served from the saved copy. Give FLIP a warehouse of its own with a
+credit limit, and a short ``AUTO_SUSPEND`` (60 seconds): the default keeps it running for 10 minutes after each query.
+
+.. _omop-snowflake-key:
+
+Making and keeping the key
+--------------------------
+
+Make the key pair where the private key will be kept, and send only the public half. On Docker Compose that is
+the Trust host; on Kubernetes, the machine you deploy from.
+
+.. code-block:: shell
+
+   openssl genrsa 2048 | openssl pkcs8 -topk8 -nocrypt -out snowflake_key.p8   # the private key
+   chmod 600 snowflake_key.p8
+   openssl rsa -in snowflake_key.p8 -pubout | grep -v -- '-----' | tr -d '\n'   # the public key, on one line
+
+The last command prints the value the Snowflake administrator sets as the user's ``RSA_PUBLIC_KEY``. To check
+that the account holds the matching key, compare the ``RSA_PUBLIC_KEY_FP`` of ``DESC USER <user>`` with
+``SHA256:`` followed by the output of
+``openssl rsa -in snowflake_key.p8 -pubout -outform DER | openssl dgst -sha256 -binary | openssl enc -base64``.
+
+**Keep one copy, and no backup.** A lost key is replaced with a new pair, as in a rotation below, so a copy
+anywhere else only adds a place it can leak from. It never travels by email, chat or a shared drive.
+
+- **On Docker Compose** the key stays on the Trust host, outside the repository, at the kit's
+  ``SNOWFLAKE_PRIVATE_KEY_FILE``. It is owned by the Data Access API's user (``FLIP_UID``, else 1000), mode
+  ``600``.
+- **On Kubernetes** it stays on the machine you deploy from, outside the repository, mode ``600``: every deploy
+  reads it again into the ``<release>-flip-trust-snowflake-key`` Secret. In the cluster, whoever can read Secrets
+  in the namespace can read the key. Ask the cluster's administrator whether Secrets are encrypted at rest, and
+  check who can read them with ``kubectl auth can-i get secrets -n <namespace> --as=<user>``.
+
+**Make a stolen key useless elsewhere.** Ask the Snowflake administrator for a network policy on the user that
+admits only the node's outbound address (section 5 of the grant script). A policy on a user takes precedence over
+the account's.
+
+**Rotating the key**, with no downtime:
+
+#. Make a new pair as above, in a new file.
+#. The Snowflake administrator adds the new public key in the user's second slot:
+   ``ALTER USER <user> SET RSA_PUBLIC_KEY_2 = '<new public key>';``. Both keys now sign in.
+#. Put the new key in place.
+
+   - Docker Compose: copy it over the old file, ``cp <new file> <SNOWFLAKE_PRIVATE_KEY_FILE>``, which keeps the
+     file the container mounts, then restart the Data Access API container.
+   - Kubernetes: replace the file at the kit's path, then
+     ``make -C trust/deploy/helm snowflake-key-secret KIT=<CODE>`` and
+     ``kubectl rollout restart deployment/<release>-flip-trust-data-access-api -n <namespace>``.
+
+#. Once the Trust's OMOP status is healthy again, the administrator removes the old key:
+   ``ALTER USER <user> UNSET RSA_PUBLIC_KEY;``. The next rotation uses the first slot.
+
+.. _omop-snowflake-pat:
+
+Signing in with a programmatic access token
+-------------------------------------------
+
+Use a token only where the Snowflake administrator will not set a public key on the service user. The administrator
+creates it for the read-only role:
+
+.. code-block:: sql
+
+   ALTER USER <user> ADD PROGRAMMATIC ACCESS TOKEN FLIP_DATA_ACCESS
+     ROLE_RESTRICTION = '<SNOWFLAKE_ROLE>'
+     DAYS_TO_EXPIRY = 90;
+
+By default Snowflake gives a service user a token only if a network policy applies to that user (section 5 of the
+grant script) and the token names its role. A token lasts 15 days unless ``DAYS_TO_EXPIRY`` says otherwise, 365 at
+most, and its expiry cannot be changed later.
+
+Put the token, and nothing else, in a file of mode ``600``, where the key would be kept (above), and name the file in
+the kit as ``SNOWFLAKE_PAT_FILE``, with no ``SNOWFLAKE_PRIVATE_KEY_FILE``. Write it with an editor: a token typed into
+a command stays in the shell's history.
+
+**Renew it before it expires.** Once it has, the Trust's OMOP status goes down, and new cohort queries, approvals and
+the renewal of saved cohort rows fail until there is a new one. Put the date in a calendar; FLIP does not warn of it.
+
+#. The administrator runs ``ALTER USER <user> ROTATE PROGRAMMATIC ACCESS TOKEN FLIP_DATA_ACCESS;``, which prints a new
+   token with the same lifetime. The old one works for 24 more hours.
+#. Put the new token in place. The Data Access API reads the file each time it opens a session, so it needs no restart.
+
+   - Docker Compose: copy it over the old file with ``cp``, which keeps the file the container mounts.
+   - Kubernetes: replace the file at the kit's path, then
+     ``make -C trust/deploy/helm snowflake-pat-secret KIT=<CODE>``. The pod sees it within a couple of minutes.
+
+A node that moves from a token to a key keeps the old Secret: delete ``<release>-flip-trust-snowflake-pat`` once the
+Trust's OMOP status is healthy, and have the administrator remove the token from the user.
 
 **************
 Access control
@@ -387,7 +712,15 @@ On the ``postgres`` backend the Data Access API runs cohort queries as a **read-
 
 This is the database half of the Data Access API's query validation. Compose and Kubernetes apply the same
 grants, at different times: Compose when the database is first initialised, the Kubernetes chart on every pod
-start, so an upgrade also narrows a role created by an older chart.
+start, so an upgrade also narrows a role created by an older chart. A database the node does not run gets them from
+``prepare-omop`` (:ref:`omop-managed-postgres`).
+
+.. note::
+
+   The admin of a managed PostgreSQL is not a superuser, so it cannot withdraw what the service itself grants to every
+   login, such as connecting to the server's other databases or calling some built-in functions. ``prepare-omop``
+   withdraws what it may and prints one warning for each kind that stays. Writing to OMOP is refused either way. Give
+   FLIP a server of its own if the others on it must stay out of reach.
 
 .. note::
 
@@ -412,10 +745,10 @@ project's cohort membership is fixed at approval. Both are described on :doc:`co
 Mocked instance for development
 *******************************
 
-Development and staging Trust stacks run a mocked OMOP database, the ``ghcr.io/londonaicentre/omop-db``
-PostgreSQL image built from ``trust/omop-db/``. Its synthetic cohort data is a single canonical CSV dataset on
-the public Hugging Face dataset `aicentreflip/trust-data <https://huggingface.co/datasets/aicentreflip/trust-data>`_,
-split deterministically across however many mock Trusts you stand up.
+Development and staging Trust stacks run a mocked OMOP database, the ``ghcr.io/londonaicentre/omop-db`` PostgreSQL image
+built from ``trust/omop-db/``. Its synthetic cohort data is a single canonical CSV dataset on the public Hugging Face
+dataset `londonaicentre/trust-data <https://huggingface.co/datasets/londonaicentre/trust-data>`_, split
+deterministically across however many mock Trusts you stand up.
 
 Getting the data
 ================
@@ -456,23 +789,19 @@ Condition rows for the EHR tutorial
 
 The seeded data carries the imaging cohorts (persons, visits, ``image_occurrence``) but **no**
 ``condition_occurrence`` rows, so any query that filters on a diagnosis returns nothing on a fresh dev Trust.
-The EHR risk-prediction tutorial adds them with a separate step. It downloads the public 1k-person
-Synthea-in-OMOP dataset from the AWS Open Data Registry (anonymous) and appends this Trust's slice.
+The EHR risk-prediction tutorial adds them with a separate step. It downloads a synthetic 29,028-person
+Synthea cohort from the ``londonaicentre/trust-data`` dataset on Hugging Face (anonymous, about 120 MB) and
+appends this Trust's slice.
 
-Run it once per Trust, with the stack up:
-
-.. code-block:: shell
-
-   make -C trust load-synthea-ehr TRUST_INDEX=1 OMOP_DB_PORT=5434   # Trust_1 (GSTT)
-   make -C trust load-synthea-ehr TRUST_INDEX=2 OMOP_DB_PORT=5436   # Trust_2 (KCH)
-
-On a site's own Trust, name its kit instead. The loader then logs in with the kit's OMOP credentials, takes
-the Trust's half from its slot (or ``SOURCE_TRUST=``, as the seed does), and refuses a Trust whose kit sets
-``TRUST_DATA_SEED=false``:
+Run it once per Trust, with the stack up, naming the Trust's kit. The loader logs in with the kit's OMOP
+credentials, takes the Trust's half from its slot (or ``SOURCE_TRUST=``, as the seed does), and refuses a
+Trust whose kit sets ``TRUST_DATA_SEED=false``:
 
 .. code-block:: shell
 
-   make -C trust load-synthea-ehr KIT=<CODE> HUB=prod
+   make -C trust load-synthea-ehr KIT=GSTT          # the dev stack's two Trusts
+   make -C trust load-synthea-ehr KIT=KCH
+   make -C trust load-synthea-ehr KIT=<CODE> HUB=prod   # a site's own Trust
 
 - Each Trust gets a disjoint slice by ``person_id``, so the federated run sees genuinely partitioned cohorts.
 - The loader is safe to re-run: it tags its rows in ``person_source_value`` and replaces only those, leaving the
@@ -483,6 +812,15 @@ the Trust's half from its slot (or ``SOURCE_TRUST=``, as the seed does), and ref
    A Trust on Kubernetes publishes no host port. Port-forward ``svc/omop-db``, pass the connection as ``make``
    variables, then restart its data-access-api. The recipe is in the
    :gh:`chart README <trust/deploy/helm/README.md>`, "OMOP core vocabulary".
+
+``KIT=`` is refused on a Trust whose OMOP is a database of its own (:ref:`omop-managed-postgres`). For a test Trust,
+run the loader from a machine that reaches the database, with the login that set it up:
+
+.. code-block:: shell
+
+   PGSSLMODE=require make -C trust/omop-db load-synthea-ehr TRUST_INDEX=<i> NUM_TRUSTS=<n> \
+     OMOP_DB_HOST=<host> OMOP_DB_PORT=5432 OMOP_POSTGRES_USER=<admin> \
+     OMOP_POSTGRES_PASSWORD='<password>' OMOP_POSTGRES_DB=<database>
 
 The ADNI cohort for the causal-discovery tutorial
 =================================================
@@ -509,8 +847,8 @@ licensed, so each environment loads the bundle it is licensed to use into its ow
 first, in one of two ways:
 
 - **AI Centre developers**: ``AWS_PROFILE=dev make -C trust/omop-db fetch-vocab-core``, with the ``dev`` profile
-  set up as in Step 3 of :doc:`/deploy-flip/deploy-local-dev`. It reads the AI Centre staging bucket by default
-  (``VOCAB_S3_BUCKET`` names another). ``load-omop-vocab`` runs this for you; it skips the download if the
+  set up as in :gh:`Setting up AWS access <docs/developer/dev-environment.md>`. It reads the AI Centre staging bucket by
+  default (``VOCAB_S3_BUCKET`` names another). ``load-omop-vocab`` runs this for you; it skips the download if the
   directory exists, and fails without AWS access if it does not.
 - **Every other site**: build an equivalent export from `OHDSI Athena <https://athena.ohdsi.org/>`_ under your
   own licences and unpack it into that directory, as :ref:`onprem-core-vocabulary` describes.
@@ -529,8 +867,8 @@ With the bundle in place, load it:
 
    To diagnose it, do not count ``omop.concept`` (it holds the DICOM vocabulary either way). The empty table is
    ``omop.concept_ancestor``. When a cohort comes back empty, the Data Access API checks it and logs an error
-   naming this cause and the command to fix it. After loading, restart the Trust's data-access-api: it caches
-   query results and would otherwise replay the empty answer.
+   naming this cause and the command to fix it. The empty answer is not cached, so the query works as soon
+   as the vocabulary is loaded.
 
    The spleen query still works on an unseeded stack: it filters on a concept id but never joins
    ``omop.concept``.

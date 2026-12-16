@@ -78,8 +78,10 @@ Within that estate:
   resources rather than wildcards. Compromise of one component therefore grants nothing
   beyond that component's own function.
 - **Private by default.** Compute runs in private subnets with no public IP addresses.
-- **Encryption under managed keys.** S3 storage, RDS, and EBS volumes are encrypted,
-  under a customer-managed KMS key where the data is FLIP's own.
+- **Encryption at rest.** S3, RDS, EFS and EBS storage is encrypted. The buckets that hold
+  model files, results and app bundles, and the hub's secrets, use a customer-managed KMS
+  key. The database, the shared file system (FL kits and server checkpoints) and the
+  volumes use AWS-managed keys.
 - **No standing database credential.** The production database is reached through RDS
   Proxy using a short-lived IAM authentication token minted per connection. There is no
   long-lived password to leak or rotate.
@@ -236,25 +238,37 @@ execute:
   way.
 - **Small results suppressed.** A cohort with fewer distinct patients than
   ``COHORT_QUERY_THRESHOLD`` is suppressed whole. A genuine zero is deliberately
-  indistinguishable from a small suppressed cohort, so a response cannot reveal that a
-  handful of patients matched the query. Above the threshold, the trust releases the
-  record count and the age, sex and modality breakdowns, which group small categories.
-  It computes those breakdowns with its own fixed queries, and releases no figure, and
+  indistinguishable from a small suppressed cohort, so one response cannot reveal that a
+  handful of patients matched the query. Two responses can: the counts and breakdowns of
+  two queries that differ by a few patients can be subtracted. Cohort queries return
+  statistics before any trust has approved the project, and their number is not limited.
+  A trust can restrict ``cohort.statistics`` per project in its governance document
+  (:ref:`trust-governance-document`). Above the threshold, the trust releases the
+  record count and fixed breakdowns: age, sex, ethnicity and condition category (rolled
+  up to SNOMED body systems) per patient, and modality, body site, study year and studies
+  per patient for imaging. Each groups or drops categories below the threshold. A breakdown
+  whose categories add up to a total shown elsewhere (all but condition category) also
+  groups its smallest shown category with them when they come to less than the threshold,
+  so no hidden count can be worked out by subtraction. Ethnicity
+  is special category data under UK GDPR, so a trust's governance should cover releasing
+  it. It computes those breakdowns with its own fixed queries, and releases no figure, and
   no name, taken from a column of the researcher's result. The threshold is the trust's
   own disclosure floor (default 10), set by each trust in its deployment kit. Trusts
   need not agree on a shared value, and the hub cannot lower it.
 - **Row-level data only for the approved cohort.** Row-level data is released only for the
   **cohort frozen at project approval**. Each trust records the approved query and the
-  patient and study identifiers it returned (no clinical values). From then on it serves
-  only that query, restricted to those identifiers, ignoring any SQL supplied at request
-  time. No patient or imaging study outside the approved cohort can therefore reach
+  patient and study identifiers it returned, and saves the rows for a limited time. From
+  then on it serves only that query, restricted to those identifiers, ignoring any SQL
+  supplied at request time. No patient or imaging study outside the approved cohort can therefore reach
   training, and training code cannot run queries of its own.
 
-  The freeze is of patients, not records. An approved patient's records are read live, so
-  one added after approval (a new measurement, visit or condition) is served. The
-  national data opt-out is per patient, so it acts on that membership. A patient removed
-  from the trust's database, for instance after an opt-out, drops out on the next fetch,
-  and a cohort that falls below the disclosure threshold stops being served.
+  The saved rows serve every round of training until they are 10 days old (a setting of
+  the trust). They are then deleted, and the next training run reads the trust's database
+  again. A patient removed from it, for instance after an opt-out, drops out at that
+  point, and a cohort that falls below the disclosure threshold stops being served. The
+  freeze is of patients, not records, so a record added for an approved patient (a new
+  measurement, visit or condition) is served from then on. The rows stay on the trust's
+  node, readable only by the service that serves them.
 
 This is achieved **without restricting researchers to a fixed menu of queries**:
 arbitrary analytical SQL remains available. The constraint is on the shape and privilege
@@ -338,16 +352,23 @@ information governance panel would misstate it.
 Data in transit and at rest
 ***************************
 
-**All traffic is encrypted in transit.** Every connection between a trust and the Central
-Hub runs over HTTPS, outbound from the trust only. On top of that transport encryption,
-task payloads are themselves encrypted before they are handed to the transport. So the
-payload body is never carried in the clear inside an established session.
+**Traffic between a trust and the Central Hub is encrypted in transit.** Every connection
+between them is TLS-encrypted, and outbound from the trust only. On top of that transport
+encryption, task payloads are themselves encrypted before they are handed to the transport.
+So the payload body is never carried in the clear inside an established session.
+
+**Traffic inside a trust, and inside the hub's network, is not.** Between a trust's own
+services, from its FL client to them, and from its PACS to XNAT, traffic is plain HTTP or
+DICOM on the trust's host or cluster network. On the hub, the internal load balancer
+forwards to flip-api over plain TCP inside the hub's private network. Both rely on those
+networks being private.
 
 **The payload layer is authenticated encryption (AES-256-GCM), checked end to end.** TLS
 terminates at CloudFront and again at the load balancer in front of the hub, so transport
 integrity is only ever hop by hop. The payload's authentication tag, by contrast, is
-verified by the receiving service itself. That includes the leg from an FL client to the
-trust's own services, which has no TLS at all.
+verified by the receiving service itself. On the leg from an FL client to the trust's own
+services, which has no TLS, only the project token the hub sealed is encrypted: the
+request and the rows that come back are not.
 
 - A payload altered at any hop or boundary fails decryption outright rather than
   yielding altered content.

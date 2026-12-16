@@ -39,7 +39,6 @@ export DOCKER_GID := $(shell id -g)
 DEV_COMPOSE      := DOCKER_FL_TAG=$(FL_BUILD_TAG) docker compose -f $(REPO_ROOT)/fl-services/flower/compose.dev.yml
 SECURE_COMPOSE   := DOCKER_FL_TAG=$(FL_BUILD_TAG) docker compose -f $(REPO_ROOT)/fl-services/flower/compose.secure.yml
 PROVISION_SCRIPT := $(REPO_ROOT)/fl-services/flower/provision/scripts/generate-tls-certificates.sh
-LOCAL_DEV        ?= false
 NET_NUMBER       ?= 1
 APP              ?= xray_classification
 # Host dir bind-mounted as /app/runs (Flower run state); gitignored.
@@ -51,8 +50,8 @@ export WORKING_DIR := $(REPO_ROOT)/fl-services/flower/runs
 # Build the flower-* images, tagged $(FL_BUILD_TAG) (:dev unless DOCKER_FL_TAG is given). flwr-base builds first (own invocation) — a plain
 # FROM flower-fl-base in the derived Dockerfiles is invisible to Compose's build graph.
 build: ## Build the flower-* images at :dev (or DOCKER_FL_TAG)
-	@echo "🛠️  Building flower-fl-base:$(FL_BUILD_TAG) (LOCAL_DEV=$(LOCAL_DEV))..."
-	LOCAL_DEV=$(LOCAL_DEV) $(DEV_COMPOSE) --profile build-only build flwr-base
+	@echo "🛠️  Building flower-fl-base:$(FL_BUILD_TAG)..."
+	$(DEV_COMPOSE) --profile build-only build flwr-base
 	@echo "🛠️  Building flower-{fl-api,superlink,supernode,fleet-proxy}:$(FL_BUILD_TAG)..."
 	$(DEV_COMPOSE) build fl-api superlink supernode-1
 	$(SECURE_COMPOSE) build fleet-proxy
@@ -111,11 +110,14 @@ _EMPTY_DRYRUN = $(if $(filter undefined,$(origin DRYRUN)),,$(if $(DRYRUN),,yes))
 _UPLOAD_ASKED = $(or $(filter 0 false no,$(_CLI_DRY_RUN)),$(_EMPTY_DRYRUN))
 _PREVIEW_ASKED = $(or $(filter-out 0 false no,$(_CLI_DRY_RUN)),$(filter --dryrun,$(DRYRUN)))
 S3_DRYRUN = $(if $(_UPLOAD_ASKED),$(if $(_PREVIEW_ASKED),--dryrun),--dryrun)
+# A real upload refuses to delete anything in S3 unless ALLOW_S3_DELETE=1 (FLIP#2565): it is for a net's first upload.
+REFUSE_S3_DELETE = $(REPO_ROOT)/deploy/aws/scripts/refuse-s3-sync-delete.sh
 upload-creds-to-s3: ## Upload net-NET_NUMBER's creds to the kit bucket (HUB=stag|prod; a dry run until DRY_RUN=0)
 	@[ "$(origin DRYRUN)" = undefined ] || echo "ℹ️  DRYRUN is deprecated: DRY_RUN=0 uploads, DRY_RUN=1 previews."
 	@[ -n "$(AICENTRE_BUCKET_NAME)" ] || { echo "❌ AICENTRE_BUCKET_NAME not set — run with HUB=stag|prod"; exit 1; }
 	@[ -n "$(FLOWER_KIT_DATE)" ] || { echo "❌ FLOWER_KIT_DATE not set — add it to the env file (e.g. 20260811)"; exit 1; }
 	@echo "⬆️  Uploading Flower creds (net-$(NET_NUMBER)) → s3://$(AICENTRE_BUCKET_NAME)/fl-flower-participant-kits/$(FLOWER_KIT_DATE)/net-$(NET_NUMBER) $(S3_DRYRUN)"
+	$(if $(S3_DRYRUN),,$(REFUSE_S3_DELETE) ./provision/creds/net-$(NET_NUMBER) s3://$(AICENTRE_BUCKET_NAME)/fl-flower-participant-kits/$(FLOWER_KIT_DATE)/net-$(NET_NUMBER) --exclude "certificates/ca.key")
 	aws s3 sync ./provision/creds/net-$(NET_NUMBER) s3://$(AICENTRE_BUCKET_NAME)/fl-flower-participant-kits/$(FLOWER_KIT_DATE)/net-$(NET_NUMBER) --delete --exclude "certificates/ca.key" $(S3_DRYRUN)
 # Deprecated: the same as `make provision NET_NUMBER=1`, which it runs.
 generate-tls-certificates-net-1: ## Deprecated: make provision NET_NUMBER=1

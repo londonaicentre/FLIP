@@ -28,7 +28,7 @@
                                 There is no cohort query assigned to this project.
                             </div>
                         </div>
-                        <AiButton v-if="!isViewer" primary data-test="create-query-btn" @click="addCohortQuery">
+                        <AiButton v-if="!isViewer" primary data-test="create-query-btn" @click="openCohortQuery">
                             Create Cohort Query
                         </AiButton>
                     </div>
@@ -44,7 +44,7 @@
                         data-test="view-results-btn"
                         aria-label="View Query"
                         tooltip="View Query"
-                        @click="viewCohortQueryResults"
+                        @click="openCohortQuery"
                     >
                         <icon-ph-eye class="lg:mr-2" />
                         <span class="hidden lg:inline">View Query</span>
@@ -86,6 +86,7 @@ import AiCard from "@/components/AiCard/AiCard.vue";
 import { usePermissions } from "@/composables/usePermissions";
 import { IProjectQuery } from "@/services/project-service";
 import { useProjectStore } from "@/store/project";
+import { cohortSizeLabel } from "@/utils/cohort-units";
 
 
 interface IQueryDetails {
@@ -93,21 +94,23 @@ interface IQueryDetails {
 }
 
 const router = useRouter();
-const project = useProjectStore().project;
+const projectStore = useProjectStore();
+const project = projectStore.project;
 
 const { isViewer } = usePermissions();
 
 const props = defineProps<IQueryDetails>();
 
+// Studies for an imaging project; patients, and records when they differ, for a tabular one (FLIP#2582).
 const totalCount = computed(() => {
-    return props.queryDetails?.totalCohort.toLocaleString() ?? "Unknown";
+    const total = props.queryDetails?.totalCohort;
+
+    return total === undefined
+        ? "Unknown"
+        : cohortSizeLabel(total, props.queryDetails?.totalSubjects, projectStore.project?.has_imaging);
 });
 
-const viewCohortQueryResults = () => {
-    router.push({ path: `/project/${project?.id}/cohort-query` });
-};
-
-const addCohortQuery = () => {
+const openCohortQuery = () => {
     router.push({ path: `/project/${project?.id}/cohort-query` });
 };
 

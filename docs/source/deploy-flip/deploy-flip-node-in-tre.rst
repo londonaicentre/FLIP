@@ -38,6 +38,10 @@ To install the node itself, treat it as a **Docker Compose host**:
    on-premise model remains the recommended approach where Trust infrastructure and
    governance permit it.
 
+   For production trusts in general we recommend Kubernetes (:ref:`why <onprem-kubernetes-recommended>`). In a TRE,
+   choose it only if the TRE offers a cluster with a direct route out. FLIP has not tested a Kubernetes node behind a
+   forward proxy, and the Helm chart has no setting for the certificate of a proxy that inspects HTTPS.
+
 TRE operator responsibilities
 =============================
 
@@ -54,9 +58,9 @@ operator. The TRE operator is responsible for:
 **Compute provisioning**
 
 - Providing a host that meets the `Prerequisites`_ below.
-- Creating the writable host paths the FLIP stack expects under ``/opt/flip/``, for certs,
-  FL data, OMOP DB volumes, and observability storage. The
-  :gh:`on-prem Ansible playbook <trust/deploy/ansible/onprem.yml>` shows the full list.
+- Creating the writable host folders the FLIP stack expects: set ``FLIP_DATA_ROOT`` in the kit and run
+  ``make -C trust prepare-host-dirs KIT=<CODE> HUB=prod`` as root, or run the containers under your own ids
+  (:ref:`onprem-operator-access`).
 
 **Container images**
 
@@ -123,10 +127,17 @@ Two communication pathways connect the FLIP node to the Central Hub (hosted on A
 
 Both pathways use **outbound-only** connections; the next section explains how.
 
-.. figure:: ../assets/tre/TRE_FLIP_diagram_steps.png
+.. figure:: ../assets/tre/flip-tre-deployment.svg
    :align: center
+   :width: 100%
+   :alt: Five workflow steps beside three zones. The Trust's data team sends a DAC-approved, anonymised extract of
+         its EHR and PACS through the TRE's ingress process into an OMOP project subset and a PACS project subset
+         inside the TRE. Inside the TRE, the FLIP node's data-access-api reads the OMOP subset and XNAT retrieves
+         studies from the PACS subset. trust-api polls the hub's flip-api over HTTPS 443, and the FL client connects
+         out to the FL server over TLS. Nothing connects in to the TRE.
 
-   FLIP TRE deployment: outbound-only connections from the FLIP node to the Central Hub.
+   A FLIP node in a TRE. Data comes in only through the TRE's own ingress; the node opens every connection to the
+   hub.
 
 Communication: outbound-only design
 -----------------------------------
@@ -157,15 +168,12 @@ The Trust API uses an outbound polling model to communicate with the Central Hub
 than the Central Hub pushing requests inbound, the Trust API periodically polls the
 Central Hub for new instructions:
 
-- The Trust API calls the Central Hub FLIP API to check for new projects, cohort query
-  requests, and status updates.
+- The Trust API asks the Central Hub for new tasks every few seconds.
 
-- When a new project is created on the Central Hub, the Trust API discovers it on its next
-  poll cycle and initiates the local workflow (cohort query against OMOP, imaging pull from
-  PACS into XNAT).
+- A cohort query arrives when a researcher submits one. The imaging pull from PACS into XNAT starts only after this
+  trust approves the project.
 
-- Results (cohort statistics, project status) are pushed outbound from the Trust API to the
-  Central Hub.
+- The Trust API sends the results (cohort statistics, project status) out to the Central Hub.
 
 The Trust API makes exactly four calls to the hub, which is the list a TRE's security team needs in
 order to allow the hub narrowly (a forward proxy that inspects HTTPS can limit it to these):
@@ -198,11 +206,11 @@ On-premise data flow
 
 1. FLIP user submits a cohort query on the Central Hub.
 2. The query is federated to all FLIP nodes.
-3. The Trust API queries the full OMOP database and returns aggregated cohort statistics.
-4. Once the project is approved by the Data Access Committee (DAC), the imaging API pulls
-   DICOMs from the Trust's production PACS into a DICOM staging server (e.g. Orthanc).
-5. XNAT pulls from the staging server into a dedicated project, where images can be
-   enriched.
+3. At each trust, the Data Access API runs the query on the full OMOP database, and the trust returns aggregated cohort
+   statistics.
+4. Each trust approves or declines the project. At a trust that approves, XNAT retrieves the cohort's studies straight
+   from the trust's PACS, into a project of their own.
+5. Images can be enriched in that XNAT project.
 6. FL training or evaluation jobs run on the local data.
 
 TRE data flow
@@ -233,13 +241,12 @@ Before the FLIP user interacts with the system, the Trust's data team:
 
 Once data is loaded, the FLIP workflow proceeds largely as normal:
 
-1. When a FLIP project is created on the Central Hub, the Trust API inside the TRE
-   discovers it (via outbound polling) and triggers the local workflow.
+1. A researcher creates a FLIP project on the Central Hub. Nothing is sent to the TRE yet.
 2. The FLIP user runs a cohort query. The ``data-access-api`` queries the OMOP database
    inside the TRE. This selects from the pre-loaded project subset, not the full Trust
    population.
-3. Once the cohort is selected, XNAT pulls DICOMs from the TRE's internal PACS, using the
-   same C-FIND/C-MOVE pattern it would use against a production PACS.
+3. Once the trust approves the project, its cohort is fixed and XNAT pulls the DICOMs from the TRE's internal PACS, with
+   the same C-FIND/C-MOVE requests it would send to a production PACS.
 4. The FLIP user submits FL training or evaluation jobs.
 
 .. important::
@@ -261,10 +268,10 @@ The host must meet the prerequisites of a Docker Compose host
 (:doc:`deploy-flip-node-on-prem`). In a TRE you typically install these yourself rather than
 with the Ansible playbook:
 
-- Docker Engine (>= 24.0) in swarm mode (XNAT's Container Service runs its jobs as swarm services), and Docker
-  Compose (>= 2.40)
+- Docker Engine (>= 24.0) in swarm mode (XNAT's Container Service runs its jobs as swarm services), initialised on
+  loopback (:ref:`onprem-swarm-loopback`), and Docker Compose (>= 2.40)
 - NVIDIA driver (>= 580) and the NVIDIA Container Toolkit, for GPU work
-- Python 3.13
+- ``uv``, and Python 3.11 or later, which ``uv`` installs where it can download it
 - PostgreSQL client libraries (``postgresql-client``)
 - Make
 
@@ -276,15 +283,24 @@ tutorial's CPU settings (fewer crops per step, no loader workers). Cap the FL cl
 ``mem_limit`` in a compose override; ``docker update --memory`` lasts only until the container is recreated),
 so a job that overruns ends itself rather than the node's other services.
 
-**A host where you cannot install software.** Some TREs give the operator Docker but not root, and an
-older Python. The FLIP node runs without root (:ref:`onprem-operator-access`): set ``FLIP_UID`` and
-``FLIP_GID`` in the kit to your own ids before the first install, not on the command line for some services
-only, or the FL client and imaging-api end up under different uids and the client cannot clean the image
-cache. The upgrade command (``make upgrade-onprem-trust``) runs its release check through ``uv``, so it fails
-on a host without ``uv``. There, upgrade by hand: check out the release tag, set ``DOCKER_TAG`` and
-``DOCKER_FL_TAG`` in the kit, and pull and recreate the services with ``docker compose`` and the same
-compose files and project name the bring-up used. XNAT's in-place upgrade (``make -C trust/xnat
-upgrade-xnat``) needs only ``make`` and Docker.
+**A host where you cannot install software.** Some TREs give the operator Docker but not root, and an older Python. The
+FLIP node runs without root (:ref:`onprem-operator-access`): set ``FLIP_UID`` and ``FLIP_GID`` in the kit to your own
+ids before the first install, not on the command line for some services only, or the FL client and imaging-api end up
+under different uids and the client cannot clean the image cache. The upgrade command (``make upgrade-onprem-trust``)
+runs its release check through ``uv``, so it fails on a host without ``uv``. There, upgrade by hand: check out the
+release tag, set ``DOCKER_TAG`` and ``DOCKER_FL_TAG`` in the kit, and pull and recreate the services with
+``docker compose`` and the same compose files and project name the bring-up used, then run
+``make -C trust omop-db-roles KIT=<CODE> HUB=prod``. This works only on a node installed at v0.18.0 or later: an older
+one must first move to the current layout, which the upgrade command does after backing up XNAT, so ask the FLIP team
+before you upgrade it by hand. XNAT's in-place upgrade (``make -C trust/xnat upgrade-xnat``) needs only ``make`` and
+Docker.
+
+Sample data
+-----------
+
+Set ``TRUST_DATA_SEED=false`` in the kit file before the node's first start. Otherwise the node fetches FLIP's
+synthetic patients from outside the TRE when it first starts, and loads them into its OMOP database and PACS, where
+they answer cohort queries beside the project's extract.
 
 Networking
 ----------
@@ -292,9 +308,11 @@ Networking
 Settle the questions on :ref:`readiness-network` first. Then allow the outbound connections
 in :ref:`deploy-trust-node-network`. No inbound connections are needed.
 
-The FL connection goes direct, not through an inspecting proxy (see below). If the TRE's firewall can
-allow it direct on 8002 but not on 443, the production default, set ``FL_EDGE_PORT_OVERRIDE=8002`` in the
-kit file; hub tooling never overwrites that key.
+The FL connection goes direct, not through an inspecting proxy (see below). Production kits dial 8002. If
+the TRE's firewall passes TLS only on 443, the FLIP team admits the node's address on production's 443
+listener and the kit file sets ``FL_EDGE_PORT_OVERRIDE=443``. If it opens 8002 and not 443, set
+``FL_EDGE_PORT_OVERRIDE=8002``, so the node stays on 8002 if the hub's default moves. Hub tooling never
+overwrites that key.
 
 The hub's HTTPS can go through a proxy that inspects it. Such a proxy re-signs each response with a
 certificate from the institution's own CA, which the TRE host trusts and a container does not. On a Docker
@@ -345,14 +363,14 @@ reading AzureTRE v0.29.1 (September 2026) and cover what differs from the requir
   Docker from cloud-init on Ubuntu 22.04; a workspace service of its own is the longer-lived option. FLIP's Azure
   VM Terraform (:doc:`deploy-flip-node-azure`) does not drop in, because it creates its own network and kit drop.
 - **Open the FL port at both layers.** A workspace's network security group allows outbound internet traffic on
-  443 only. That covers the production FL port (443); any other (8003 on staging, or an ``FL_EDGE_PORT_OVERRIDE``)
-  needs an outbound NSG rule. Either way the FL endpoint needs a firewall rule. The firewall runs no DNS proxy, so
+  443 only. The FL port (8002 on production, 8003 on staging) needs an outbound NSG rule, unless the node dials
+  production's 443 listener. Either way the FL endpoint needs a firewall rule. The firewall runs no DNS proxy, so
   that rule names the FL endpoint's fixed IP addresses, not its hostname.
-- **Allow the HTTPS hosts in the firewall.** Add the 443 hosts from :ref:`deploy-trust-node-network` as rules in
-  the template's ``pipeline`` section (AzureTRE's
-  `firewall rules guide <https://github.com/microsoft/AzureTRE/blob/main/docs/tre-workspace-authors/firewall-rules.md>`_).
-  The shared Nexus mirror proxies Docker Hub but not GHCR, so ``ghcr.io`` and
-  ``pkg-containers.githubusercontent.com`` need rules of their own.
+- **Allow the HTTPS hosts in the firewall.** Add the 443 hosts from :ref:`deploy-trust-node-network` as rules in the
+  template's ``pipeline`` section (AzureTRE's `firewall rules guide
+  <https://github.com/microsoft/AzureTRE/blob/main/docs/tre-workspace-authors/firewall-rules.md>`_). The shared Nexus
+  mirror proxies Docker Hub but not GHCR, so ``ghcr.io`` and ``pkg-containers.githubusercontent.com`` need rules of
+  their own.
 - **Agree the FL channel alongside the airlock.** The airlock is AzureTRE's route for data in and out, with human
   approval. Model updates over the FL port do not pass through it, so agree the egress policy first (see
   `What leaves the TRE, and under what policy`_). Federated evaluation, which returns metrics only, is the easier
@@ -477,8 +495,9 @@ and one of them does nothing until you turn it on.
    * - Model updates, FLARE backend
      - Every round
      - Each update is reduced before it leaves the node: a share of the values is discarded
-       rather than transmitted. FLIP applies this itself, and the researcher's uploaded code
-       cannot switch it off or weaken it.
+       rather than transmitted. FLIP applies this itself, and a job's settings cannot switch it
+       off or weaken it. The job's own code runs beside the filter, though, so reviewing that
+       code before approval remains the control on what the code does.
      - FLIP, on every training job
    * - Model updates, Flower backend
      - Every round
@@ -490,8 +509,9 @@ and one of them does nothing until you turn it on.
      - Every round
      - **The control you own.** On the FLARE backend a trust can apply its own reduction to
        every update leaving its node. It is set in the configuration file the trust holds
-       locally, no submitted job can override or weaken it, and a node whose setting is
-       invalid refuses to start rather than sending updates unprotected.
+       locally, a job's settings cannot override or weaken it (the job's code is a matter for
+       review, as above), and a node whose setting is invalid refuses to start rather than
+       sending updates unprotected.
      - You -- **inactive until enabled**
    * - Cohort results
      - On each query
@@ -500,8 +520,10 @@ and one of them does nothing until you turn it on.
      - You, in your node's configuration
    * - All of the above
      - Continuously
-     - The channel is mutually authenticated and outbound-only. FLIP nodes deliberately hold
-       no Central Hub credentials, so a compromised node yields no access to the platform.
+     - The channel is mutually authenticated and outbound-only. The FL client, which runs the
+       researcher's code, holds no Central Hub credentials. The node's trust service holds one
+       key that works for this trust alone, and a new key can be issued at any time, which
+       cuts off the old one.
      - FLIP
 
 .. admonition:: If you permit training, enable your own site control
@@ -515,7 +537,7 @@ and one of them does nothing until you turn it on.
 
    It is not on by default, so a node that has never been configured for it is sending updates
    constrained only by the platform-side reduction. See
-   :doc:`../components/component-fl-nets` for the parameters and exact semantics.
+   :doc:`../components/component-fl-privacy` for the parameters and exact semantics.
 
 What these controls do not do
 -----------------------------
@@ -661,6 +683,4 @@ active training or evaluation jobs. TRE operators may wish to:
 - Use spot/preemptible GPU instances for evaluation jobs (which can be restarted) and
   reserved instances for training jobs (which benefit from continuity).
 
-The FLIP Docker Compose configuration separates GPU-dependent services (FL client) from
-non-GPU services (Trust API, data access API, XNAT), making it straightforward to run
-them on different compute tiers within the TRE.
+A Docker Compose node runs every service on one host, so the GPU has to be attached to that host.

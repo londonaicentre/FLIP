@@ -66,11 +66,11 @@ variable "lza_web_demo_distribution_arn" {
 # as such consistently (FLIP#962): NOT `sensitive` here, and stored as GitHub
 # environment *variables* rather than environment secrets.
 #
-# The inconsistency this replaces was storing them as secrets while leaving them
-# un-`sensitive`. That bought nothing: both land in the flip-api container
-# definition (locals.tf), and the PR plan comment on this public repository is
-# built by tf-via-pr from the plan output — GitHub's log masking does not reach an
-# API payload, so a "secret" appeared there in the clear anyway.
+# Storing them as secrets while leaving them un-`sensitive` would buy nothing: both
+# land in the flip-api container definition (locals.tf), and the PR plan comment on
+# this public repository is built by tf-via-pr from the plan output — GitHub's log
+# masking does not reach an API payload, so a "secret" would appear there in the
+# clear anyway.
 #
 # Marking them `sensitive` is the other way to make it consistent, and is worse:
 # sensitivity propagates, so the whole `container_definitions` attribute renders
@@ -87,7 +87,8 @@ variable "lza_web_demo_distribution_arn" {
 # so it creates the variables, but the now-unread secrets of the same name linger
 # until an admin deletes them.
 variable "POSTGRES_USER" {
-  type = string
+  description = "The RDS master username. flip-api connects as its own role, not this one (db_app_role.tf)."
+  type        = string
 }
 
 variable "POSTGRES_DB" {

@@ -14,10 +14,10 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException
-from psycopg2 import DatabaseError
 from sqlalchemy import delete, desc, func
 from sqlmodel import Session, col, or_, select
 
@@ -64,6 +64,28 @@ from flip_api.project_services.utils.audit_helper import audit_project_action
 from flip_api.utils.logger import logger
 from flip_api.utils.paging_utils import IPagedResponse, PagingInfo
 from flip_api.utils.user_roles import profile_display_name
+
+
+def cohort_totals_from_stats(stats: dict[str, Any]) -> tuple[int, int | None]:
+    """Read a query's cohort totals from its parsed ``QueryStats.stats``.
+
+    Shared by the project list and the project detail, so the two never disagree.
+
+    Args:
+        stats: The parsed stats JSON (``AggregatedCohortStats``; rows stored by an early release
+            carry ``TotalCount`` instead of ``record_count``).
+
+    Returns:
+        The total row count, and the total patient count or None when it is not known (stats
+        aggregated before trusts reported it, or a trust that did not).
+
+    Raises:
+        ValueError, TypeError: A count that will not coerce to an int.
+        AttributeError: Stats that are not a JSON object.
+    """
+    total_cohort = int(stats.get("TotalCount") or stats.get("record_count") or 0)
+    subjects = stats.get("subject_count")
+    return total_cohort, None if subjects is None else int(subjects)
 
 
 def _classify_responded_trust_ids(
@@ -196,44 +218,33 @@ def create_project(
 
     Returns:
         UUID: The ID of the newly created project.
-
-    Raises:
-        HTTPException: If the request cannot be processed.
     """
-    try:
-        # Create the project instance
-        new_project = Projects(
-            name=payload.name,
-            description=payload.description,
-            owner_id=current_user_id,
-            status=ProjectStatus.UNSTAGED,  # Default status
-            creation_timestamp=datetime.utcnow(),
-            dicom_to_nifti=payload.dicom_to_nifti,
-            has_imaging=payload.has_imaging,
-        )
-        session.add(new_project)
-        session.flush()  # Ensure the project is added and has an ID
-        access_entry = ProjectUserAccess(
-            project_id=new_project.id,
-            user_id=current_user_id,  # Add the creator as the first user
-        )
-        session.add(access_entry)
-        session.commit()
-        project_id = new_project.id
+    new_project = Projects(
+        name=payload.name,
+        description=payload.description,
+        owner_id=current_user_id,
+        status=ProjectStatus.UNSTAGED,  # Default status
+        creation_timestamp=datetime.utcnow(),
+        dicom_to_nifti=payload.dicom_to_nifti,
+        has_imaging=payload.has_imaging,
+    )
+    session.add(new_project)
+    # Orders the INSERTs: with no Relationship() between the models, the access row could otherwise be
+    # written before the project its foreign key names. The id itself comes from default_factory.
+    session.flush()
+    access_entry = ProjectUserAccess(
+        project_id=new_project.id,
+        user_id=current_user_id,  # Add the creator as the first user
+    )
+    session.add(access_entry)
+    session.commit()
+    project_id = new_project.id
 
-        if payload.users:
-            update_project_user_access(project_id, payload.users, session)
+    if payload.users:
+        update_project_user_access(project_id, payload.users, session)
 
-        logger.info(f"Project {project_id} created successfully by user {current_user_id}.")
-        return project_id
-
-    except DatabaseError as e:
-        session.rollback()
-        logger.exception("Error creating project")
-        raise HTTPException(
-            status_code=500,
-            detail="Internal server error",
-        ) from e
+    logger.info(f"Project {project_id} created successfully by user {current_user_id}.")
+    return project_id
 
 
 def delete_project(project_id: UUID, current_user_id: UUID, session: Session) -> None:
@@ -979,7 +990,7 @@ def get_project(project_id: UUID, session: Session) -> IProjectResponse:
     # (same UserProfile LEFT JOIN pattern used in the list endpoint's batch
     # loader). created_by_name is null when the runner has no UserProfile row.
     query_row = session.exec(
-        select(Queries, profile_display_name())  # type: ignore[call-overload]
+        select(Queries, profile_display_name())
         .outerjoin(UserProfile, UserProfile.user_id == Queries.created_by)  # type: ignore[arg-type]
         .where(Queries.project_id == project.id)
         .order_by(col(Queries.created).desc())
@@ -1003,12 +1014,11 @@ def get_project(project_id: UUID, session: Session) -> IProjectResponse:
         # Step 4: total cohort size from QueryStats (stored as JSON).
         stats_entry = session.exec(select(QueryStats).where(QueryStats.query_id == query.id)).first()
 
-        total_cohort = 0
+        total_cohort, total_subjects = 0, None
         if stats_entry:
             try:
-                stats_json = json.loads(stats_entry.stats)
-                total_cohort = int(stats_json.get("TotalCount") or stats_json.get("record_count") or 0)
-            except (ValueError, TypeError) as e:
+                total_cohort, total_subjects = cohort_totals_from_stats(json.loads(stats_entry.stats))
+            except (ValueError, TypeError, AttributeError) as e:
                 logger.warning(f"Failed to parse stats JSON for query {query.id}: {e}")
 
         query_data = IProjectQuery(
@@ -1022,6 +1032,7 @@ def get_project(project_id: UUID, session: Session) -> IProjectResponse:
             errored_trust_ids=errored_trust_ids,
             empty_trust_ids=empty_trust_ids,
             total_cohort=total_cohort,
+            total_subjects=total_subjects,
             # `Z` suffix so the browser parses as UTC (naive UTC column).
             created=(query.created.isoformat(timespec="milliseconds") + "Z") if query.created else None,
             created_by=created_by_name or None,

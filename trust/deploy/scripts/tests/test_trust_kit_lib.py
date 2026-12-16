@@ -20,21 +20,72 @@ operator edits. It is the single implementation behind the dev distributor,
 the prod distributor, and sync — so these tests pin the behaviours the old
 distribute-trust-kits.sh and sync_trust_kit.py relied on.
 
+trust_kit_lib.read_kit() is the one kit-file reader, and every Python reader of a kit (the scripts here, the
+Helm chart's sync_k8s_kit.py and generate_values.py, the Snowflake kitfile.py) is run on one fixture here and
+held to what docker compose reads from it.
+
 Usage:
     uv run --no-config trust/deploy/scripts/tests/test_trust_kit_lib.py
 """
 
 from __future__ import annotations
 
+import contextlib
+import importlib.util
+import io
 import os
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+SCRIPTS_DIR = Path(__file__).resolve().parent.parent
+DEPLOY_DIR = SCRIPTS_DIR.parent
+sys.path.insert(0, str(SCRIPTS_DIR))
 
+import onboard_onprem_trust  # noqa: E402
+import site_upgrade  # noqa: E402
 import trust_kit_lib as tkl  # noqa: E402
+
+# Kit lines and what `docker compose config` reads from them (checked with Compose v5.1.1): one matching pair of
+# quotes around a value goes, every other quote stays.
+COMPOSE_KIT = (
+    "# a comment\n"
+    "\n"
+    'D="mixed"\n'
+    "S='single'\n"
+    "DS='\"mixed\"'\n"
+    "SD=\"'single'\"\n"
+    'E=pw"\n'
+    'AB=a"b"\n'
+    "EQ=a=b==\n"
+    "EMPTY=\n"
+    'EMPTY_QUOTED=""\n'
+    'PADDED=" kept "\n'
+    "  SPACED =  spaced value  \n"
+    "NAME=Guy's and St Thomas' Trust\n"
+    "TWICE=old\n"
+    "TWICE=new\n"
+    "CRLF=value\r\n"
+)
+COMPOSE_READS = {
+    "D": "mixed",
+    "S": "single",
+    "DS": '"mixed"',
+    "SD": "'single'",
+    "E": 'pw"',
+    "AB": 'a"b"',
+    "EQ": "a=b==",
+    "EMPTY": "",
+    "EMPTY_QUOTED": "",
+    "PADDED": " kept ",
+    "SPACED": "spaced value",
+    "NAME": "Guy's and St Thomas' Trust",
+    "TWICE": "new",
+    "CRLF": "value",
+}
 
 PASS = 0
 FAIL = 0
@@ -285,7 +336,66 @@ def test_a_symlinked_kit_is_written_through() -> None:
         _assert((real.stat().st_mode & 0o777) == 0o600, "the linked file is 0600")
 
 
+def _load(name: str, path: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _kit_readers() -> dict[str, Callable[[Path], dict[str, str]]]:
+    """Every Python reader of a kit file, each as the script that uses it calls it."""
+    sync_k8s_kit = _load("sync_k8s_kit", DEPLOY_DIR / "helm" / "sync_k8s_kit.py")
+    generate_values = _load("generate_values", DEPLOY_DIR / "helm" / "scripts" / "generate_values.py")
+    kitfile = _load("kitfile", DEPLOY_DIR / "snowflake" / "kitfile.py")
+    return {
+        "trust_kit_lib.read_kit": tkl.read_kit,
+        "site_upgrade.read_kit (plan, check_node)": site_upgrade.read_kit,
+        "onboard_onprem_trust.read_kit_vars (checklist, install_kit)": onboard_onprem_trust.read_kit_vars,
+        "helm sync_k8s_kit.read_env_vars": sync_k8s_kit.read_env_vars,
+        "helm generate_values.parse_env_file": lambda path: generate_values.parse_env_file(str(path)),
+        "snowflake kitfile.read_env_vars": kitfile.read_env_vars,
+    }
+
+
+def test_every_kit_reader_reads_a_line_as_compose_does() -> None:
+    """The Helm Secret, values-secrets.yaml, the Snowflake SECRETs and the Compose containers get one value."""
+    print("\n▶ every Python kit reader reads each line as compose does")
+    with tempfile.TemporaryDirectory() as td:
+        kit = Path(td) / ".env.SITE.prod"
+        kit.write_bytes(COMPOSE_KIT.encode())
+        for name, read in _kit_readers().items():
+            got = read(kit)
+            _assert(got == COMPOSE_READS, name, f"got      {got}\nexpected {COMPOSE_READS}")
+
+
+def test_a_missing_kit_is_empty_except_to_the_upgrade_verb() -> None:
+    """``site_upgrade.plan`` must not read a missing kit as one with no DOCKER_TAG; every other reader may."""
+    print("\n▶ a missing kit reads as empty, except to site_upgrade.read_kit")
+    with tempfile.TemporaryDirectory() as td:
+        missing = Path(td) / ".env.SITE.prod"
+        readers = _kit_readers()
+        for name in ("trust_kit_lib.read_kit", "site_upgrade.read_kit (plan, check_node)"):
+            try:
+                readers.pop(name)(missing)
+                raised = False
+            except FileNotFoundError:
+                raised = True
+            _assert(raised, f"{name} raises")
+        for name, read in readers.items():
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                got = read(missing)
+            _assert(got == {}, f"{name} reads it as empty", str(got))
+            if "generate_values" in name:
+                _assert("WARNING: Env file not found" in stderr.getvalue(), f"{name} warns", stderr.getvalue())
+
+
 def main() -> None:
+    test_every_kit_reader_reads_a_line_as_compose_does()
+    test_a_missing_kit_is_empty_except_to_the_upgrade_verb()
     test_new_kit_writes_creds_meta_and_hub_shared()
     test_a_kit_that_would_not_be_one_line_per_known_key_is_refused()
     test_an_interrupted_write_leaves_the_old_kit_whole()

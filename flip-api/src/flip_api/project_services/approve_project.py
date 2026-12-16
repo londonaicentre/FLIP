@@ -14,7 +14,7 @@ import asyncio
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlmodel import Session
 
 from flip_api.auth.dependencies import verify_token
@@ -157,14 +157,11 @@ def record_project_decisions(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
-async def process_trust(
-    request: Request, project_id: UUID, trust: ITrust, db: Session, idp: IdentityProvider
-) -> dict[str, Any]:
+async def process_trust(project_id: UUID, trust: ITrust, db: Session, idp: IdentityProvider) -> dict[str, Any]:
     """
     Process a single trust by starting the imaging project creation.
 
     Args:
-        request (Request): The FastAPI request object.
         project_id (UUID): The ID of the project.
         trust (ITrust): The trust to process (one element of the list returned by
             ``record_project_decisions``).
@@ -178,7 +175,7 @@ async def process_trust(
     try:
         # Start creating an imaging project for this trust. Not through the route's per-trust authority
         # check: the trusts include any approved by an earlier call, at which this caller may hold none.
-        await queue_imaging_creation(request=request, project_id=project_id, trust=trust, db=db, idp=idp)
+        await queue_imaging_creation(project_id=project_id, trust=trust, db=db, idp=idp)
 
         return {"trust": trust.name, "success": True, "message": "Imaging started successfully"}
 
@@ -217,7 +214,6 @@ def freeze_trust_cohort(project_id: UUID, trust: ITrust, db: Session) -> dict[st
 async def approve_project(
     project_id: UUID,
     body: ApproveProjectBodyPayload,
-    request: Request,
     db: Session = Depends(get_session),
     user_id: UUID = Depends(verify_token),
     idp: IdentityProvider = Depends(get_identity_provider),
@@ -232,7 +228,6 @@ async def approve_project(
     Args:
         project_id (UUID): The ID of the project to approve.
         body (ApproveProjectBodyPayload): The trust IDs that approve the project and those that decline it.
-        request (Request): The FastAPI request object.
         db (Session): The database session.
         user_id (UUID): The ID of the current user.
         idp (IdentityProvider): The identity provider, handed to the per-trust imaging fan-out.
@@ -285,7 +280,7 @@ async def approve_project(
         if has_imaging:
             logger.info(f"Processing {len(trusts)} trusts for project {project_id}")
             # Execute trust processing in parallel
-            trust_tasks = [process_trust(request, project_id, trust, db, idp) for trust in trusts]
+            trust_tasks = [process_trust(project_id, trust, db, idp) for trust in trusts]
             start_image_results = await asyncio.gather(*trust_tasks)
             message = "Project approval workflow completed"
         else:

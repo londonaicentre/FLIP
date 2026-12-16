@@ -20,7 +20,7 @@ script writes that shape straight from the PI-CAI download, so the simulator exe
 series selection and mask pairing as the platform:
 
     data/prostate/images/<accession>/scans/<n>-<Description>/{input,label,zonal}_<accession>_<mod>.nii.gz
-    data/prostate/dataframe.csv        one row per SERIES (three per study), the columns query.sql projects
+    data/prostate/dataframe.csv        one row per study, the columns query.sql projects but person_id
 
 The image is written by SimpleITK from the ``.mha``, not through dcm2niix: the two store voxels in
 different row orders, which the tutorial's loader reconciles by affine either way
@@ -39,17 +39,16 @@ from pathlib import Path
 
 import pandas as pd
 import SimpleITK as sitk
-from convert_mha_to_dicom import MODALITY_DESCRIPTIONS, MODALITY_UID_COMPONENT, UID_PREFIX
+from convert_mha_to_dicom import MODALITY_DESCRIPTIONS, MODALITY_UID_COMPONENT
 from omop_convert_prostate import max_pirads
-from pydicom.uid import generate_uid
 from tqdm import tqdm
 
 MODALITIES = ("t2w", "adc", "hbv")
 DEFAULT_DATA_DIR = Path("data/prostate")
-# query.sql's projection, so the simulator's dataframe has the platform's columns.
+# query.sql's projection but person_id, so the simulator's dataframe has the platform's columns. The
+# simulator partitions by person_id when a cohort has one, which would undo its per-accession split.
 DATAFRAME_COLUMNS = [
     "accession_id",
-    "image_series_uid",
     "Image date",
     "Modality",
     "Anatomy",
@@ -71,11 +70,6 @@ _NO_CLINICAL: dict[str, object] = {
 def scan_dirname(modality: str) -> str:
     """``1-T2_Weighted``: XNAT's ``<scan id>-<series description>`` folder, spaces underscored."""
     return f"{MODALITY_UID_COMPONENT[modality]}-{MODALITY_DESCRIPTIONS[modality].replace(' ', '_')}"
-
-
-def series_uid(patient_id: str, study_id: str, modality: str) -> str:
-    """The SeriesInstanceUID the DICOM set carries — the same deterministic derivation as the writer's."""
-    return generate_uid(prefix=UID_PREFIX, entropy_srcs=[patient_id, study_id, MODALITY_UID_COMPONENT[modality]])
 
 
 def select_cases(images_dir: Path, labels_dir: Path, zonal_dir: Path, num_cases: int | None = None) -> list[str]:
@@ -185,27 +179,24 @@ def prepare(data_dir: Path, out_dir: Path, cases: list[str], site_tree: Path | N
     rows: list[dict[str, object]] = []
     for accession in tqdm(cases, desc="cases"):
         images = write_case(accession, images_dir, labels_dir, zonal_dir, out_dir / "images")
-        patient_id, study_id = accession.split("_", 1)
         clinical_row = clinical.loc[accession] if accession in clinical.index else _NO_CLINICAL
-        for modality in MODALITIES:
-            rows.append(
-                {
-                    "accession_id": accession,
-                    "image_series_uid": series_uid(patient_id, study_id, modality),
-                    "Image date": clinical_row["Image date"],
-                    "Modality": MODALITY_CONCEPT_NAME,
-                    "Anatomy": ANATOMY_CONCEPT_NAME,
-                    "ISUP grade group": clinical_row["ISUP grade group"],
-                    "Clinically significant cancer": clinical_row["Clinically significant cancer"],
-                    "PI-RADS": clinical_row["PI-RADS"],
-                }
-            )
+        rows.append(
+            {
+                "accession_id": accession,
+                "Image date": clinical_row["Image date"],
+                "Modality": MODALITY_CONCEPT_NAME,
+                "Anatomy": ANATOMY_CONCEPT_NAME,
+                "ISUP grade group": clinical_row["ISUP grade group"],
+                "Clinically significant cancer": clinical_row["Clinically significant cancer"],
+                "PI-RADS": clinical_row["PI-RADS"],
+            }
+        )
         if site_tree is not None:
             center = str(centers.get(accession, "UNKNOWN")).strip() if centers is not None else "UNKNOWN"
             _link_site_tree(site_tree, center, accession, images, labels_dir, zonal_dir)
 
     pd.DataFrame(rows, columns=DATAFRAME_COLUMNS).to_csv(out_dir / "dataframe.csv", index=False)
-    print(f"✅ {len(cases)} case(s), {len(rows)} series → {out_dir}/images and {out_dir}/dataframe.csv", flush=True)
+    print(f"✅ {len(cases)} case(s) → {out_dir}/images and {out_dir}/dataframe.csv", flush=True)
     if site_tree is not None:
         print(f"✅ planner site tree → {site_tree}/<CENTER>", flush=True)
     return rows

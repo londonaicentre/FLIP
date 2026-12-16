@@ -50,10 +50,7 @@ def load_query() -> str:
     """
     client_cfg = Path(__file__).parent.parent / "config" / "config_fed_client.json"
     if client_cfg.exists():
-        try:
-            return json.loads(client_cfg.read_text()).get("query", "")
-        except Exception:
-            return ""
+        return json.loads(client_cfg.read_text()).get("query", "")
     return ""
 
 
@@ -126,7 +123,7 @@ def build_datalist(fetcher: StudyFetcher, dataframe: pd.DataFrame) -> list[dict[
 
 
 def split_datalist(datalist: list, val_split: float) -> tuple:
-    """Deterministic train/validation split — no shuffling, matching the legacy trainer."""
+    """Deterministic train/validation split — no shuffling."""
     cut = int((1 - val_split) * len(datalist))
     train_items, val_items = datalist[:cut], datalist[cut:]
     logger.info("Split → train=%d, val=%d", len(train_items), len(val_items))
@@ -213,7 +210,7 @@ def main() -> None:
     model = get_model().to(device)
     loss_fn = DiceCELoss(to_onehot_y=True, softmax=True, squared_pred=False, batch=True, lambda_ce=0.2, lambda_dice=0.8)
     # The optimizer is created once and persists across the whole flare.is_running() loop (never
-    # reset per global round), matching the legacy executor's optimizer lifecycle.
+    # reset per global round).
     optimizer = torch.optim.Adam(model.parameters(), lr=config["LEARNING_RATE"])
 
     post_pred = AsDiscrete(argmax=True, to_onehot=2)
@@ -292,8 +289,8 @@ def main() -> None:
 
                 # Per-epoch points: the "@epoch" tag suffix names the x-axis (the FLIP analytics
                 # bridge parses "<label>[@<x_label>]" — see FLIP#148) and the cumulative epoch is
-                # the coordinate. Non-validation epochs re-send the previous validation values,
-                # matching the legacy trainer.
+                # the coordinate. Non-validation epochs re-send the previous validation values, so
+                # every epoch has a validation point.
                 cumulative_epoch = global_round * config["LOCAL_ROUNDS"] + epoch + 1
                 writer.add_scalar("TRAIN_LOSS@epoch", float(train_loss), global_step=cumulative_epoch)
                 writer.add_scalar("VAL_LOSS@epoch", float(last_val_loss), global_step=cumulative_epoch)
@@ -327,8 +324,7 @@ def main() -> None:
             )
             logger.info("Model evaluation — loss: %.4f, dice: %.4f", test_loss, test_dice)
             writer.add_scalar("TEST_DICE", test_dice, global_step=0)
-            # val_acc lands in the cross-validation results.json via ValidationJsonGenerator,
-            # matching the legacy validator's reply payload.
+            # val_acc lands in the cross-validation results.json via ValidationJsonGenerator.
             flare.send(flare.FLModel(metrics={"val_acc": test_dice}))
 
         else:

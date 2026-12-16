@@ -16,6 +16,8 @@
 // ("successfully creates a new project when name and description is provided").
 
 describe("docs: create project", () => {
+    const memberEmail = "jane.smith@example.com";
+
     it("creates a new project", () => {
         cy.login();
         // Start from an empty project list (as create_project.spec.ts does):
@@ -31,6 +33,14 @@ describe("docs: create project", () => {
         cy.intercept("GET", "/projects/6fcbdd40-3675-45c9-899e-1a005e5245ba", {
             fixture: "project/getProjectWithQuery"
         });
+        cy.intercept({ method: "GET", pathname: "/users/lookup", query: { email: memberEmail } }, {
+            statusCode: 200,
+            body: {
+                id: "0f1b6a2e-0001-4919-8000-000000000004",
+                email: memberEmail,
+                isDisabled: false
+            }
+        }).as("lookupUser");
 
         cy.visit("/projects");
         cy.demoPause();
@@ -42,6 +52,12 @@ describe("docs: create project", () => {
         cy.demoPause();
 
         cy.getBySel("project-description").demoType("Federated training of a stroke detection model.");
+        cy.demoPause();
+
+        cy.getBySel("add-user-project-input").demoType(memberEmail);
+        cy.getBySel("add-user-project-btn").demoClick();
+        cy.wait("@lookupUser");
+        cy.getBySel("added-user-0").scrollIntoView().contains(memberEmail).should("be.visible");
         cy.demoPause();
 
         cy.getBySel("create-project-btn").demoClick();

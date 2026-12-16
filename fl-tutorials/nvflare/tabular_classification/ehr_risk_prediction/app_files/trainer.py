@@ -63,10 +63,7 @@ def load_query() -> str:
     """
     client_cfg = Path(__file__).parent.parent / "config" / "config_fed_client.json"
     if client_cfg.exists():
-        try:
-            return json.loads(client_cfg.read_text()).get("query", "")
-        except Exception:
-            return ""
+        return json.loads(client_cfg.read_text()).get("query", "")
     return ""
 
 
@@ -331,7 +328,9 @@ def main() -> None:
             _publish(writer, "TEST_LOSS", test_metrics["loss"], 0)
             _publish(writer, "TEST-AUROC", test_metrics["auroc"], 0)
             _publish(writer, "TEST-ACCURACY", test_metrics["accuracy"], 0)
-            flare.send(flare.FLModel(metrics={"loss": test_metrics["loss"]}))
+            # Every test metric goes back, so cross_val_results.json holds the AUROC and accuracy as well
+            # as the loss. A NaN (a split with one class) is left out rather than reported as a number.
+            flare.send(flare.FLModel(metrics={k: v for k, v in test_metrics.items() if not np.isnan(v)}))
 
         elif flare.is_submit_model():
             params = {k: v.detach().cpu().numpy() for k, v in model.state_dict().items()}

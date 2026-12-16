@@ -165,6 +165,9 @@ export default defineConfig(({ mode, command }) => {
             globals: true,
             environment: "happy-dom",
             setupFiles: ["./test/setup.ts"],
+            // The hub sends naive UTC timestamps. In UTC, which CI runs in, reading one as local time gives the
+            // right answer, so the specs run in London time, where a summer timestamp shows that mistake.
+            env: { TZ: "Europe/London" },
             // A file's first test also pays for transforming the component it mounts; on a loaded host
             // (the release gates run beside a full stack) that alone can pass vitest's 5 s default.
             testTimeout: 20000,

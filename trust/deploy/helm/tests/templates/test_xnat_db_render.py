@@ -1,0 +1,68 @@
+# Copyright (c) 2026 Guy's and St Thomas' NHS Foundation Trust & King's College London
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#     http://www.apache.org/licenses/LICENSE-2.0
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""xnat-db's Postgres settings and xnat-web's time zone, rendered (FLIP#1880).
+
+xnat-db carries Compose's max_connections and shared_buffers (FLIP#662). Skipped without helm.
+"""
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+CHART_DIR = Path(__file__).resolve().parents[2]
+
+pytestmark = pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
+
+
+def _render(template: str, *sets: str) -> list[dict]:
+    args = ["helm", "template", "trust-release", str(CHART_DIR), "--set", "flClient.kitHostPath=/opt/flip/fl-kit"]
+    for item in sets:
+        args += ["--set", item]
+    rendered = subprocess.run(
+        [*args, "--show-only", template], capture_output=True, text=True, check=True, timeout=120
+    ).stdout
+    return [doc for doc in yaml.safe_load_all(rendered) if doc]
+
+
+def _container(docs: list[dict], kind: str) -> dict:
+    (workload,) = [d for d in docs if d["kind"] == kind]
+    (container,) = workload["spec"]["template"]["spec"]["containers"]
+    return container
+
+
+@pytest.mark.parametrize(
+    ("sets", "expected"),
+    [
+        ((), ["postgres", "-c", "max_connections=300", "-c", "shared_buffers=512MB"]),
+        (
+            ("xnat.db.maxConnections=500", "xnat.db.sharedBuffers=1GB"),
+            ["postgres", "-c", "max_connections=500", "-c", "shared_buffers=1GB"],
+        ),
+    ],
+)
+def test_xnat_db_runs_with_compose_postgres_settings(sets: tuple[str, ...], expected: list[str]):
+    postgres = _container(_render("templates/xnat-db.yaml", *sets), "StatefulSet")
+
+    # args, not command: the image's guard entrypoint must still run.
+    assert "command" not in postgres
+    assert postgres["args"] == expected
+
+
+def test_xnat_web_runs_in_uk_local_time():
+    """DQR reads pacs.availability with LocalTime.now(), the JVM's zone (FLIP#1880)."""
+    docs = _render("templates/xnat-web.yaml")
+    (configmap,) = [d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"].endswith("-xnat-web")]
+
+    assert configmap["data"]["TZ"] == "Europe/London"

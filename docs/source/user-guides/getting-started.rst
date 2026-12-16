@@ -17,7 +17,8 @@ Your first FLIP project
 
 This page takes a new researcher from no account to a trained model, one step at a time. Each step is short and links
 to the full instructions. The X-ray classification tutorial is used as the example app, because it ships for both FL
-frameworks and needs no data enrichment.
+frameworks and needs no data enrichment. If your model learns from health records alone, with no images, follow
+:doc:`../working-with-flip-apps/health-records-quickstart` alongside this page.
 
 .. contents:: Steps
    :local:
@@ -41,7 +42,8 @@ Step 2 — Create a project
 *************************
 
 On the Projects page, click **Create project** and give it a name and description. Add the colleagues who will work
-with you.
+with you now: members cannot be changed once the project is staged. Only you, as its owner, run the cohort query and
+stage the project; your colleagues add and train models.
 
 Decide now whether the project **includes imaging data**: you cannot change it later. The X-ray tutorial uses images,
 so leave it on, and turn **Convert DICOMs to NIfTI** off, because the tutorial app reads DICOM only.
@@ -58,8 +60,9 @@ The cohort query is the SQL that picks your patients and data at each Trust, fro
 and click **Create Cohort Query**, enter your SQL and click **Run on all trusts**. Each Trust runs it on its own
 data and reports back.
 
-- Every query must select ``person_id`` or ``accession_id``, which each Trust counts patients by.
-- An imaging project's query must select ``accession_id``, which FLIP uses to fetch each study's images.
+- Every query must select ``person_id``, which each Trust counts patients by.
+- An imaging project's query must also select ``accession_id``, which FLIP uses to fetch each study's images, and
+  return one row per study. Any other query may return one row per patient, or several for a patient's visits.
 - Select your labels as columns where they exist in OMOP. The X-ray tutorial's ``query.sql`` selects its labels this
   way, so it needs no enrichment step.
 
@@ -71,7 +74,9 @@ data and reports back.
 Step 4 — Stage the project for approval
 ***************************************
 
-Choose the Trusts you want to take part, then click **Stage Project**. Staging locks the project details and query.
+Once a Trust has returned a cohort, click **Next: stage project** on the cohort query page; you do not have to wait
+for every Trust. Choose the Trusts you want to take part, then click **Stage Project**. Staging locks the project
+details and query.
 
 Each Trust approves or declines in its own time, and the project is approved as soon as one Trust approves it. For an
 imaging project, each approving Trust then imports the cohort's images into its XNAT; follow the progress under
@@ -135,9 +140,9 @@ is checked before it can be used.
 Step 7 — Start training
 ***********************
 
-On the model page, switch on **Dataset enriched**, choose the participating Trusts and click **Initiate Training**.
-You must confirm enrichment even when your data needed none. FLIP queues the model until a training net is free, then
-trains it at every selected Trust.
+On the model page, switch on **Dataset enriched** (**Data ready** in a project without imaging), choose the
+participating Trusts and click **Initiate Training**. You must confirm enrichment even when your data needed none. FLIP
+queues the model until a training net is free, then trains it at every selected Trust.
 
 .. seealso::
 

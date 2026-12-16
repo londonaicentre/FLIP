@@ -32,7 +32,7 @@ endif
 NUM_ROUNDS ?= 3
 N_CLIENTS ?= 2
 
-.PHONY: run export sim clean help
+.PHONY: run export sim clean prediction-figure help
 
 # --- Tutorial-harness entrypoint ---
 # The shared harness (fl-tutorials/nvflare/Makefile) auto-discovers any dir with a .env.app
@@ -66,6 +66,15 @@ sim: ## Run the job in the FLARE simulator (needs a GPU and the tutorial's datas
 
 clean: ## Remove ./fl_job
 	rm -rf ./fl_job
+
+# The README figure, its script and the scans it shows live once, in the Flower twin's docs/. This
+# target hands off to the Flower tutorial's, which names the scans; it makes WEIGHTS and DATA_ROOT
+# absolute first, as the Flower target reads them from its own folder.
+prediction-figure: ## Redraw the Flower tutorial's docs/radiographs_and_predictions.png from a run's weights (WEIGHTS=<best_FL_global_model.pt>)
+	@[ -n "$(WEIGHTS)" ] || { echo "❌ Set WEIGHTS=<the best_FL_global_model.pt of a run>"; exit 2; }
+	$(MAKE) -C ../../../flower/image_classification/xray_classification prediction-figure \
+		WEIGHTS="$(abspath $(WEIGHTS))" \
+		$(if $(DATA_ROOT),DATA_ROOT="$(abspath $(DATA_ROOT))")
 
 help: ## List this tutorial's targets
 	@grep -hE '^[a-zA-Z0-9_-]+:.*## ' $(firstword $(MAKEFILE_LIST)) | awk 'BEGIN {FS = ":.*## "}; {printf "  make %-24s %s\n", $$1, $$2}'

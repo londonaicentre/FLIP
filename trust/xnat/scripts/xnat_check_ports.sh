@@ -18,6 +18,7 @@
 #   KIT, KIT_FILE    the trust and its kit file, for the messages (the ports come from the kit)
 #   XNAT_PORT        the DICOM receiver's port (the kit's, else 8104)
 #   XNAT_WEB_PORT    the web UI's port (the kit's, else XNAT_PORT)
+#   XNAT_LOOPBACK_PORT xnat-web's plain-HTTP port on the host's loopback (the kit's, else XNAT_WEB_PORT + 10000)
 #   XNAT_STACK       this trust's XNAT Compose project (the name its swarm stack had before FLIP#2356)
 #   REAL_PACS        non-empty when the kit names a real PACS: its receiver is then published on the host
 #                    and the port must be free on the node
@@ -32,6 +33,16 @@ if ! echo "$XNAT_PORT" | grep -qE '^[0-9]+$'; then
 fi
 if ! echo "$XNAT_WEB_PORT" | grep -qE '^[0-9]+$'; then
 	echo "ERROR: XNAT_WEB_PORT must be numeric for KIT=$KIT, got '$XNAT_WEB_PORT'"
+	exit 1
+fi
+# xnat-web's plain-HTTP port on the host's loopback, for the Container Service's jobs (FLIP#2524).
+if ! echo "$XNAT_LOOPBACK_PORT" | grep -qE '^[0-9]+$' || [ "$XNAT_LOOPBACK_PORT" -gt 65535 ]; then
+	echo "ERROR: xnat-web's loopback port for KIT=$KIT is '$XNAT_LOOPBACK_PORT': XNAT_WEB_PORT + 10000 unless the kit"
+	echo "       ($KIT_FILE) sets XNAT_LOOPBACK_PORT. Set XNAT_LOOPBACK_PORT to a free port up to 65535."
+	exit 1
+fi
+if [ "$XNAT_LOOPBACK_PORT" = "$XNAT_PORT" ] || [ "$XNAT_LOOPBACK_PORT" = "$XNAT_WEB_PORT" ]; then
+	echo "ERROR: XNAT_LOOPBACK_PORT ($XNAT_LOOPBACK_PORT) must differ from XNAT_PORT and XNAT_WEB_PORT in $KIT_FILE."
 	exit 1
 fi
 if [ "$XNAT_PORT" = "$XNAT_WEB_PORT" ]; then

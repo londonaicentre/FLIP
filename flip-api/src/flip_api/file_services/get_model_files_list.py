@@ -69,8 +69,6 @@ def get_model_files_list(
                     "type": file.type,
                     "status": file.status,
                     "modelId": str(model_id),
-                    "created": file.created.isoformat() if hasattr(file, "created") and file.created else None,
-                    "modified": file.modified.isoformat() if hasattr(file, "modified") and file.modified else None,
                     "bandit_findings": file.bandit_findings,
                 }
             )

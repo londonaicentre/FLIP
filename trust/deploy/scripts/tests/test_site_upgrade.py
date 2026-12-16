@@ -275,7 +275,7 @@ class SiteImages(unittest.TestCase):
             "orthanc:v0.6.1",
             "xnat-web:v0.6.1",
             "xnat-db:v0.6.1",
-            "xnat-nginx:v0.6.1",
+            "web-proxy:v0.6.1",
             "omop-db:v0.6.1",
             "flare-fl-client:v0.6.1",
         }
@@ -304,7 +304,7 @@ class SiteImages(unittest.TestCase):
     def test_a_separately_pinned_image_is_checked_at_its_pin(self):
         kit = {"OMOP_DB_TAG": "latest", "ORTHANC_TAG": "sha-2bf07b9", "XNAT_TAG": "v0.6.0"}
         names = {ref.rsplit("/", 1)[1] for ref in su.site_images(kit, "v0.6.1")}
-        pinned = {"omop-db:latest", "orthanc:sha-2bf07b9", "xnat-web:v0.6.0", "xnat-db:v0.6.0", "xnat-nginx:v0.6.0"}
+        pinned = {"omop-db:latest", "orthanc:sha-2bf07b9", "xnat-web:v0.6.0", "xnat-db:v0.6.0", "web-proxy:v0.6.0"}
         assert pinned <= names
         assert not any(name in {"omop-db:v0.6.1", "orthanc:v0.6.1", "xnat-web:v0.6.1"} for name in names)
         assert "trust-api:v0.6.1" in names
@@ -319,7 +319,7 @@ class SiteImages(unittest.TestCase):
     def test_a_sha_move_keeps_all_three_xnat_images_at_the_shared_pin(self):
         for pin in ("v0.6.0", "stag", "prod"):
             names = {ref.rsplit("/", 1)[1] for ref in su.site_images({"XNAT_TAG": pin}, "sha-1234567")}
-            assert {f"xnat-{image}:{pin}" for image in ("web", "db", "nginx")} <= names
+            assert {f"{image}:{pin}" for image in ("xnat-web", "xnat-db", "web-proxy")} <= names
             assert "trust-api:sha-1234567" in names
 
     def test_manifest_probe_reads_absence_only_from_the_registrys_answer(self):
@@ -392,6 +392,30 @@ class CheckoutTags(unittest.TestCase):
             assert su.release_for_sha("sha-1111111", self.repo) is None  # the hub runs another commit
             assert su.release_for_sha("v0.7.0", self.repo) is None
         assert su.release_for_sha("sha-23cf331", self.repo / "unpacked") is None
+
+    def test_release_of_build_finds_the_release_on_any_fetched_commit(self):
+        """The Azure VM node resolves before it moves: the hub's commit is not HEAD, only fetched."""
+        commit = "23cf33134b8e2f0"  # pragma: allowlist secret
+
+        def git(args, **_kw):
+            if args[3:6] == ["rev-parse", "--verify", "--quiet"]:
+                assert args[6] == "23cf331^{commit}", args
+                return mock.Mock(returncode=0, stdout=f"{commit}\n", stderr="")
+            assert args[3:] == ["tag", "--points-at", commit], args
+            return mock.Mock(returncode=0, stdout="v0.7.0-rc.1\nv0.7.0\nflip-utils-v0.5.0\n", stderr="")
+
+        with mock.patch.object(su.subprocess, "run", side_effect=git):
+            assert su.release_of_build("sha-23cf331", self.repo) == "v0.7.0"
+        with mock.patch.object(su.subprocess, "run", side_effect=AssertionError("a release tag needs no lookup")):
+            assert su.release_of_build("v0.7.0", self.repo) is None
+
+    def test_release_of_build_is_none_for_an_unknown_or_untagged_commit(self):
+        unknown = mock.Mock(returncode=1, stdout="", stderr="")  # rev-parse --quiet: no such (or an ambiguous) commit
+        with mock.patch.object(su.subprocess, "run", return_value=unknown):
+            assert su.release_of_build("sha-1111111", self.repo) is None
+        rc_only = [mock.Mock(returncode=0, stdout="abc\n", stderr=""), mock.Mock(returncode=0, stdout="v0.8.0-rc.1\n")]
+        with mock.patch.object(su.subprocess, "run", side_effect=rc_only):
+            assert su.release_of_build("sha-abcdef1", self.repo) is None
 
     def test_describe_names_only_platform_releases(self):
         """The repo carries component tags (flip-utils-v0.5.0) and one-offs; an unmatched describe
@@ -819,6 +843,70 @@ class PlanNewerRelease(_PlanHarness):
             kit = _write_kit(Path(tmp), tag="v0.10.0", fl_tag="v0.10.0")
             code, out = self._run(kit, "--tag", "v0.9.0", "--yes")
             assert code == su.EXIT_DOWNGRADE, out
+
+
+class Resolve(unittest.TestCase):
+    """`resolve` prints only the release for the Azure VM node to check out before it upgrades (FLIP#2503)."""
+
+    def _run(self, kit: Path, *argv: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.object(sys, "stdout", out),
+            mock.patch.object(sys, "stderr", err),
+            mock.patch.object(sys, "argv", ["site_upgrade.py", "resolve", "--kit-file", str(kit), *argv]),
+        ):
+            try:
+                su.main()
+            except SystemExit as e:
+                return int(e.code or 0), out.getvalue(), err.getvalue()
+        return 0, out.getvalue(), err.getvalue()
+
+    def test_prints_the_release_the_hub_runs_and_nothing_else(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            kit = _write_kit(Path(tmp), tag="v0.18.0", fl_tag="v0.18.0")
+            with mock.patch.object(su, "fetch_hub_version", return_value="v0.19.0") as hub:
+                code, out, err = self._run(kit)
+            assert (code, out) == (0, "v0.19.0\n"), err
+            hub.assert_called_once_with("https://hub.example/api")
+            assert "DOCKER_TAG=v0.18.0" in kit.read_text(), "resolve never pins"
+
+    def test_a_hub_on_the_sha_build_of_a_release_names_the_release(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            kit = _write_kit(Path(tmp))
+            with (
+                mock.patch.object(su, "fetch_hub_version", return_value="sha-23cf331"),
+                mock.patch.object(su, "release_of_build", return_value="v0.7.0") as mapped,
+            ):
+                code, out, err = self._run(kit)
+            assert (code, out) == (0, "v0.7.0\n"), err
+            mapped.assert_called_once_with("sha-23cf331")
+
+    def test_names_nothing_when_the_hub_runs_no_stable_release(self):
+        cases = {"an untagged sha- build": "sha-1111111", "a release candidate": "v0.8.0-rc.1"}
+        for name, version in cases.items():
+            with (
+                self.subTest(case=name),
+                tempfile.TemporaryDirectory() as tmp,
+                mock.patch.object(su, "fetch_hub_version", return_value=version),
+                mock.patch.object(su, "release_of_build", return_value=None),
+            ):
+                code, out, err = self._run(_write_kit(Path(tmp)))
+                assert (code, out) == (su.EXIT_NEEDS_TAG, ""), err
+                assert f"runs {version}" in err
+                assert "TAG=vX.Y.Z" in err
+
+    def test_names_nothing_when_the_hub_cannot_be_asked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            kit = _write_kit(Path(tmp))
+            unreachable = urllib.error.URLError("no route")
+            with mock.patch.object(su, "fetch_hub_version", side_effect=unreachable):
+                code, out, err = self._run(kit)
+            assert (code, out) == (su.EXIT_NEEDS_TAG, ""), err
+            assert "TAG=vX.Y.Z" in err
+            kit.write_text(kit.read_text().replace("CENTRAL_HUB_API_URL=https://hub.example/api\n", ""))
+            code, out, err = self._run(kit)
+            assert (code, out) == (su.EXIT_NEEDS_TAG, ""), err
+            assert "No CENTRAL_HUB_API_URL" in err
 
 
 if __name__ == "__main__":

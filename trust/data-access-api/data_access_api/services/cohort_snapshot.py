@@ -13,17 +13,17 @@
 """Durable, project-keyed store for the approved-cohort MEMBERSHIP (FLIP#857).
 
 At project approval the trust runs its cohort query once and records who is in it: the query of
-record plus the ``person_id`` and/or ``accession_id`` values it returned. The row-level routes then
-re-run that stored query (never the caller's SQL) and keep only rows whose ids are in the frozen
-set, so an approved cohort's membership can SHRINK — a patient removed from OMOP (an opt-out, a
-correction) drops out and their data is no longer reachable — but can never GROW with the live
-database. What is frozen is who is in the cohort, not their records: an approved patient's rows are
-read live, so a record added to OMOP after approval (a new measurement, visit or condition) is served.
+record plus the ``person_id`` and/or ``accession_id`` values it returned. From then on only that stored
+query runs, never the caller's SQL, and only rows whose ids are in the frozen set are served, so an
+approved cohort's membership can SHRINK — a patient removed from OMOP (an opt-out, a correction) drops
+out when the rows are next read — but can never GROW with the live database. What is frozen is who is
+in the cohort, not their records: a record added to OMOP for an approved patient after approval (a new
+measurement, visit or condition) is served from that read on.
 That matches the national data opt-out, which is per patient and so acts on membership.
 
-What is stored is identifiers and the SQL text, never clinical values: the artefact is a small,
-human-readable JSON file an operator can inspect, diff and audit, and the attribute data stays in
-OMOP where the trust's existing governance applies to it. Deliberately a file store: data-access-api
+What the membership stores is identifiers and the SQL text, never clinical values: a small,
+human-readable JSON file an operator can inspect, diff and audit. The rows themselves are saved beside it,
+for a limited time, by ``cohort_rows.py`` (FLIP#2594). Deliberately a file store: data-access-api
 keeps zero write access to any database, and researcher SQL (pinned to the ``omop`` schema by
 ``validate_query``) cannot reach a filesystem at all.
 
@@ -113,7 +113,7 @@ class Snapshot:
     record cannot be mutated in memory.
     """
 
-    # The raw SQL of record, re-run (through validate_query) on every row-level fetch.
+    # The raw SQL of record, run again (through validate_query) when the saved rows are due.
     query: str
     query_hash: str
     # The frozen member ids, as strings. None when the cohort does not project that column; empty
@@ -190,6 +190,22 @@ def _canonical_project_id(project_id: str) -> str | None:
         return str(uuid.UUID(str(project_id)))
     except (ValueError, AttributeError, TypeError):
         return None
+
+
+def record_dir(project_id: str) -> Path | None:
+    """The directory of the project's record, which may not exist; None with no store or no UUID."""
+    canonical = _canonical_project_id(project_id)
+    return _store_dir() / canonical if snapshot_enabled() and canonical is not None else None
+
+
+def record_dirs() -> list[Path]:
+    """The directory of every record in the store, leaving out writes and deletions in progress."""
+    if not snapshot_enabled():
+        return []
+    try:
+        return [path for path in _store_dir().iterdir() if _canonical_project_id(path.name) == path.name]
+    except FileNotFoundError:
+        return []
 
 
 def ensure_store() -> None:

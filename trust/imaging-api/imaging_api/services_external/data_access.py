@@ -28,6 +28,7 @@ class AccessionIdsRequest(BaseModel):
 
     encrypted_project_id: str = Field(..., description="The unique identifier for the project")
     query: str = Field(..., description="The raw SQL query to execute")
+    fresh: bool = Field(default=False, description="Have OMOP asked now, rather than the saved list read")
 
 
 # C-FIND matching characters that turn one accession number into a pattern: `*` and `?` are the
@@ -40,7 +41,7 @@ def _is_single_study_accession(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip()) and not (_MULTI_STUDY_CHARACTERS & set(value))
 
 
-async def get_accession_ids(encrypted_project_id: str, query: str) -> list[str]:
+async def get_accession_ids(encrypted_project_id: str, query: str, fresh: bool = False) -> list[str]:
     """
     Calls the data-access-api ``/cohort/accession-ids`` endpoint and returns the
     list of accession IDs for the cohort.
@@ -51,6 +52,7 @@ async def get_accession_ids(encrypted_project_id: str, query: str) -> list[str]:
     Args:
         encrypted_project_id (str): The encrypted project ID.
         query (str): The SQL query to execute.
+        fresh (bool): Whether data-access-api asks OMOP now rather than reading its saved list (FLIP#2594).
 
     A cohort query may return several rows per study — one ``image_occurrence`` per series, say — and
     an accession is one study, imported once: the ids are de-duplicated here, first occurrence wins,
@@ -67,7 +69,7 @@ async def get_accession_ids(encrypted_project_id: str, query: str) -> list[str]:
         RuntimeError: If the HTTP call to the Data Access API fails for any other reason
             (network error or other non-2xx response).
     """
-    request = AccessionIdsRequest(encrypted_project_id=encrypted_project_id, query=query)
+    request = AccessionIdsRequest(encrypted_project_id=encrypted_project_id, query=query, fresh=fresh)
 
     logger.debug(f"get_accession_ids: Sending request to Data Access API with {encrypted_project_id=}")
 

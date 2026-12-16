@@ -53,7 +53,7 @@ def _assert_no_duplicate_task_chains(config: dict) -> None:
 
 @pytest.fixture
 def mock_get_settings():
-    with patch("fl_api.utils.prepare_config.get_settings") as mock_settings:
+    with patch("fl_api.utils.job_resources.get_settings") as mock_settings:
         yield mock_settings
 
 
@@ -749,7 +749,7 @@ class TestConfigureMeta:
         assert mock_write_config.call_args.args[0]["resource_spec"] == {}
 
     def test_configure_meta_no_longer_carries_the_model_id(self, mock_write_config):
-        """The model id moved to the app's config.json (configure_flip_model_id), as Flower keeps it in config.toml."""
+        """The model id is in the app's config.json (configure_flip_model_id), as Flower keeps it in config.toml."""
         configure_meta(MOCK_JOB_APP_DIR, MOCK_APP_NAME, MOCK_APP_CLIENTS, JobMeta(), JobResources(num_gpus=0))
 
         assert "custom_props" not in mock_write_config.call_args.args[0]

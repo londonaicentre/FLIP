@@ -1090,6 +1090,10 @@ class Preflight(unittest.TestCase):
         assert names <= inputs.keys(), names - inputs.keys()
         assert preflight.dataset_of(next(iter(inputs["xray_classification"]))) == "xrays_mini_300"
 
+    def test_an_output_folder_under_data_is_not_a_required_input(self):
+        paths = preflight.tutorial_inputs()["totalsegmentator_inference"]
+        assert "masks" not in {p.name for p in paths}
+
     def test_the_access_controlled_datasets_come_from_the_simulator_script(self):
         assert preflight.access_controlled() == {"ad_biomarkers"}
 

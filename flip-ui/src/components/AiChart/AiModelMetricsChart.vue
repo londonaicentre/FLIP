@@ -32,7 +32,7 @@ import { DataZoomComponent,
     TooltipComponent } from "echarts/components";
 import * as echarts from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
-import { computed, ComputedRef, onMounted, ref, watch } from "vue";
+import { computed, ComputedRef, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import { CHART_SERIES_COLORS, chartChrome, chartToolbox, seriesStyle } from "@/components/AiChart/chartTheme";
 import { IModelMetricData } from "@/services/model-service";
@@ -265,6 +265,11 @@ onMounted(() => {
             });
         }
     }, { immediate: true });
+});
+
+// An echarts instance holds its canvas, listeners and animation loop until it is disposed.
+onBeforeUnmount(() => {
+    if (containerRef.value) echarts.getInstanceByDom(containerRef.value)?.dispose();
 });
 
 </script>

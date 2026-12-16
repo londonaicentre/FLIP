@@ -368,6 +368,135 @@ class CleanAsks(unittest.TestCase):
                 assert calls[-1] == "CALLED docker system prune -f", calls
 
 
+# The data directories the scratch kit names, by kit key, plus the two the hub keeps.
+TRUST_DATA_KEYS = ("OMOP_DATA_DIR", "ORTHANC_STORAGE_DIR", "XNAT_DATA_DIR", "BASE_IMAGES_DOWNLOAD_DIR")
+
+
+class ResetDeletesTheStacksData(unittest.TestCase):
+    """`make reset` stops the dev stack and deletes what it stored, hub and trusts, with no sudo (FLIP#2493)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.dirs = {key: self.tmp / key.lower() for key in (*TRUST_DATA_KEYS, "SNAPSHOTS", "STORE", "JOBS")}
+        for path in self.dirs.values():
+            path.mkdir()
+            (path / "data").write_text("x")
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "docker").write_text('#!/bin/sh\ncase "$1" in ps) ;; *) echo "CALLED docker $*";; esac\n')
+        (bin_dir / "uv").write_text("#!/bin/sh\n")  # generate-keycloak-secrets, which `down` runs too
+        for stub in bin_dir.iterdir():
+            stub.chmod(0o755)
+        self.path = f"{bin_dir}:{os.environ['PATH']}"
+
+    def kit(self, **overrides: str) -> str:
+        kit = DRY_RUN_KIT
+        for key in TRUST_DATA_KEYS:
+            kit = re.sub(rf"^{key}=.*$", f"{key}={overrides.get(key, self.dirs[key])}", kit, count=1, flags=re.M)
+        return kit + f"COHORT_SNAPSHOT_STORAGE_DIR={self.dirs['SNAPSHOTS']}\n"
+
+    def reset(self, *extra: str, answer: str = "", hub: str = "", kit: str | None = None) -> tuple[int, str, list[str]]:
+        result = run_target(
+            "reset",
+            f"OBJECT_STORE_DIR={self.dirs['STORE']}",
+            f"FL_JOBS_DIR={self.dirs['JOBS']}",
+            *extra,
+            subdir=".",
+            hub=hub,
+            kit=kit or self.kit(),
+            stdin=answer,
+            env={"PATH": self.path},
+        )
+        calls = [line for line in result.stdout.splitlines() if line.startswith("CALLED ")]
+        return result.returncode, result.stdout + result.stderr, calls
+
+    def left(self) -> list[str]:
+        return sorted(key for key, path in self.dirs.items() if path.exists())
+
+    def test_anything_but_yes_deletes_nothing(self):
+        for answer in ("", "no\n", "Y\n"):
+            with self.subTest(answer=answer):
+                code, out, calls = self.reset(answer=answer)
+                assert code != 0, out
+                assert "Nothing removed." in out, out
+                assert calls == [], calls
+                assert self.left() == sorted(self.dirs), out
+
+    def test_yes_stops_every_project_with_its_volumes_and_deletes_the_data(self):
+        code, out, calls = self.reset("YES=1")
+        assert code == 0, out
+        assert self.left() == [], out
+        downs = [call for call in calls if " down " in call or call.endswith(" down")]
+        assert all("--volumes" in call for call in downs), downs
+        trust, xnat, hub = downs  # the trust, its XNAT, then the hub
+        assert " -p trust9 down " in trust, trust
+        assert " -p xnat9 down " in xnat, xnat
+        assert hub.startswith("CALLED docker compose -p deploy "), hub
+
+    def test_a_deployed_hub_is_refused(self):
+        code, out, calls = self.reset("YES=1", hub="stag")
+        assert code != 0, out
+        assert "deployed hub" in out, out
+        assert calls == [], calls
+        assert self.left() == sorted(self.dirs), out
+
+    def test_a_data_dir_holding_the_checkout_is_refused_before_the_hub_is_touched(self):
+        code, out, calls = self.reset("YES=1", kit=self.kit(OMOP_DATA_DIR=".."))
+        assert code != 0, out
+        assert "the checkout is in it" in out, out
+        assert not any(call.startswith("CALLED docker compose -p deploy ") for call in calls), calls
+        assert {"STORE", "JOBS"} <= set(self.left()), out
+
+    def test_data_another_stacks_container_mounts_is_refused(self):
+        # A second FLIP_INSTANCE in this checkout shares the kits' data directories: its reset must not
+        # delete the data the default stack's still-running OMOP database holds.
+        (self.tmp / "bin" / "docker").write_text(
+            "#!/bin/sh\n"
+            'case "$*" in\n'
+            '  "ps -aq") echo c1 ;;  # the guard\'s list of every container\n'
+            "  ps*) ;;\n"
+            f'  inspect*) echo "/trust1-omop-db-1 {self.dirs["OMOP_DATA_DIR"]}/db_data" ;;\n'
+            '  *) echo "CALLED docker $*" ;;\n'
+            "esac\n"
+        )
+        code, out, _ = self.reset("YES=1")
+        assert code != 0, out
+        assert "container /trust1-omop-db-1 mounts it" in out, out
+        assert "OMOP_DATA_DIR" in self.left(), out
+
+
+class UiPathsAreMadeFirst(unittest.TestCase):
+    """The dev UI runs as root on a bind mount, so make creates what it writes there first (FLIP#2493)."""
+
+    def test_the_paths_are_made_before_the_ui_starts(self):
+        for target in ("ui", "up-no-trust"):
+            with self.subTest(target=target):
+                result = run_target(target, "ALLOW_FOREIGN_PROJECT=1", subdir=".", hub="", dry=True)
+                lines = result.stdout.splitlines()
+                mkdir = "mkdir -p flip-ui/node_modules flip-ui/public/js"
+                made = next(i for i, line in enumerate(lines) if mkdir in line)
+                started = next(i for i, line in enumerate(lines) if " up --remove-orphans -d" in line)
+                assert made < started, result.stdout
+                assert ": > flip-ui/public/js/window.js" in lines[made], lines[made]
+
+    def test_the_ui_one_shots_make_them_first(self):
+        # The same root container runs the unit tests (from `make unit_test`), a shell and npm install.
+        for target in ("unit_test", "shell", "npm-install"):
+            with self.subTest(target=target):
+                result = subprocess.run(
+                    ["make", "-n", "-C", str(REPO / "flip-ui"), target], capture_output=True, text=True, timeout=60
+                )
+                lines = result.stdout.splitlines()
+                made = next(i for i, line in enumerate(lines) if "mkdir -p node_modules public/js coverage" in line)
+                ran = next(i for i, line in enumerate(lines) if " run " in line and " flip-ui " in line)
+                assert made < ran, result.stdout
+
+    def test_a_deployed_hub_makes_none(self):
+        result = run_target("up-no-trust", "ALLOW_FOREIGN_PROJECT=1", subdir=".", hub="stag", dry=True)
+        assert "flip-ui/node_modules" not in result.stdout, result.stdout
+
+
 class EveryRootVerbIsInAHelp(unittest.TestCase):
     """A root target is listed by `make help` or `make help-dev` (FLIP#2322); `_`-prefixed ones are internal."""
 
@@ -693,6 +822,30 @@ class MakeKitSelection(unittest.TestCase):
         result = self.make("sync-trust-kits", "HUB=prod")
         assert result.returncode != 0, result.stdout + result.stderr
 
+    def register_dev_kit(self, sudo_rc: int) -> str:
+        """register-trust KIT=NEW on a dev hub, with the hub, its register CLI and sudo stubbed; the kit it leaves."""
+        for name, body in (("curl", "exit 0"), ("docker", "exit 0"), ("sudo", f"exit {sudo_rc}")):
+            stub = self.root / "bin" / name
+            stub.write_text(f"#!/bin/sh\n{body}\n")
+            stub.chmod(0o755)
+        (self.root / "trust/.env.NEW.development.example").write_text("TRUST_NAME=New\nTRUST_CODE=NEW\n")
+        result = self.make("register-trust", "KIT=NEW", "ALLOW_FOREIGN_PROJECT=1")
+        assert result.returncode == 0, result.stdout + result.stderr
+        return (self.root / "trust/.env.NEW.development").read_text()
+
+    def test_a_seeded_dev_kit_runs_the_trust_as_the_operator_without_passwordless_sudo(self):
+        """Every `make up` resets the dev XNAT, which needs root unless the trust runs as the operator (FLIP#2487)."""
+        ids = f"FLIP_UID={os.getuid()}\nFLIP_GID={os.getgid()}\n"
+        for sudo_rc in (1, 0):
+            with self.subTest(sudo_rc=sudo_rc):
+                (self.root / "trust/.env.NEW.development").unlink(missing_ok=True)
+                assert (ids in self.register_dev_kit(sudo_rc)) is (sudo_rc != 0 and os.getuid() != 0)
+
+    def test_an_existing_dev_kit_keeps_its_users(self):
+        """FLIP_UID is a first-install choice: the trust's data dirs already carry the ids the kit gave them."""
+        (self.root / "trust/.env.NEW.development").write_text("TRUST_NAME=New\nTRUST_CODE=NEW\n")
+        assert "FLIP_UID" not in self.register_dev_kit(sudo_rc=1)
+
     def test_the_aws_and_helm_targets_find_an_old_named_kit(self):
         self.write_kits(".env.SITE.lza-prod")
         env_file = self.root / "hub.env"
@@ -980,6 +1133,7 @@ OWNER_GUARDED_TARGETS = {
     "down",
     "clean",
     "clean-object-store",
+    "reset",
     "restart-fl",
     "restart-no-trust",
     "ui",
@@ -1099,6 +1253,10 @@ def compose_targets(makefile: str) -> set[str]:
     return targets
 
 
+#: The fragments the root Makefile includes, which a scratch copy of it needs beside it.
+HUB_FRAGMENTS = ("deploy/env_mode.mk", "deploy/fl_backend.mk", "deploy/instance.mk", "deploy/portable.mk")
+
+
 class HubProjectOwnerGuard(unittest.TestCase):
     """Targets that drive the hub compose project refuse one another checkout created (FLIP#1227)."""
 
@@ -1107,7 +1265,7 @@ class HubProjectOwnerGuard(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         base = Path(tmp.name).resolve()
         self.root = base / "checkout"
-        for rel in ("Makefile", "deploy/env_mode.mk", "deploy/fl_backend.mk", "deploy/instance.mk"):
+        for rel in ("Makefile", *HUB_FRAGMENTS):
             target = self.root / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(REPO / rel, target)
@@ -1374,7 +1532,7 @@ class FlipApiEnvFile(unittest.TestCase):
         assert self.env_file("prod", env={"MAIN_ENV_FILE": ".env.b.development"}) == ".env.b.development"
 
 
-HUB_MAKEFILES = ("Makefile", "deploy/env_mode.mk", "deploy/fl_backend.mk", "deploy/instance.mk")
+HUB_MAKEFILES = ("Makefile", *HUB_FRAGMENTS)
 
 
 # What `make up` mints into the env file and must hand compose fresh, not as exported at parse time.
@@ -1519,6 +1677,155 @@ class FirstUpFlApiKey(unittest.TestCase):
         assert re.search(r"^FL_API_KEY=$", example, re.M), "the example's key must be empty"
         for name in ("FLOWER_SUPEREXEC_SECRET", "FLOWER_SUPERVISOR_KEY"):
             assert re.search(rf"^{name}=$", example, re.M), f"the example's {name} must be empty"
+
+
+DEV_KEYS = ("POSTGRES_PASSWORD", "AES_KEY_BASE64", "ADMIN_USER_PASSWORD")
+
+
+class FirstRun(unittest.TestCase):
+    """A first `make up` makes the env file it needs, and a placeholder left in one stops it (FLIP#2492).
+
+    Real generators behind a stub `uv`, a stub `docker` recording what compose was handed.
+    """
+
+    def up(self, env_text: str | None, *extra: str, main_env_file: str = ".env.development"):
+        """`make up-no-trust` in a scratch checkout: the result, compose's env (None if it never ran), the file."""
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            root = base / "checkout"
+            for rel in (*HUB_MAKEFILES, "flip-api/Makefile", ".env.development.example"):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(REPO / rel, root / rel)
+            env_file = root / main_env_file
+            if env_text is not None:
+                env_file.write_text(env_text)
+            bin_dir = base / "bin"
+            bin_dir.mkdir()
+            seen = base / "compose-env.json"
+            (bin_dir / "uv").write_text(  # `uv run python -m <module> <args>` -> the real module
+                f"#!{sys.executable}\nimport runpy, sys\n"
+                f"sys.path.insert(0, {str(REPO / 'flip-api' / 'src')!r})\n"
+                "sys.argv = sys.argv[sys.argv.index('-m') + 1:]\n"
+                "runpy.run_module(sys.argv[0], run_name='__main__')\n"
+            )
+            (bin_dir / "docker").write_text(
+                f"#!{sys.executable}\nimport json, os, sys\n"
+                "if 'compose' in sys.argv and 'up' in sys.argv:\n"
+                f"    json.dump({{k: os.environ.get(k) for k in {DEV_KEYS!r}}}, open({str(seen)!r}, 'w'))\n"
+            )
+            for stub in bin_dir.iterdir():
+                stub.chmod(0o755)
+            excluded = {"MAKEFLAGS", "PROD", "HUB", "FLIP_INSTANCE", "FORCE", "ENV_FILE", *GENERATED, *DEV_KEYS}
+            env = {key: value for key, value in os.environ.items() if key not in excluded}
+            env["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
+            skipped = ("create-networks", "_ensure-fl-jobs-dir", "_ensure-object-store-dir", "_check-fl-provisioned")
+            result = subprocess.run(
+                ["make", "--no-print-directory", "-C", str(root), "up-no-trust", f"MAIN_ENV_FILE={main_env_file}"]
+                + list(extra)
+                + [f"--old-file={name}" for name in skipped],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            compose = json.loads(seen.read_text()) if seen.exists() else None
+            text = env_file.read_text() if env_file.exists() else None
+            return result, compose, text
+
+    @staticmethod
+    def last_values(text: str) -> dict[str, str]:
+        return dict(line.split("=", 1) for line in text.splitlines() if "=" in line and not line.startswith("#"))
+
+    def test_first_up_makes_the_env_file_and_starts_on_it(self):
+        result, compose, text = self.up(None)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "First run: creating .env.development" in result.stdout
+        values = self.last_values(text)
+        for name in DEV_KEYS:
+            with self.subTest(name=name):
+                assert values[name]
+                assert not values[name].startswith("<"), values[name]
+                # make started again on the new file, so compose got the generated values, not placeholders.
+                assert compose[name] == values[name]
+
+    def test_a_second_instances_file_is_never_made(self):
+        result, compose, text = self.up(None, main_env_file=".env.b.development")
+        assert text is None
+        assert compose is None
+
+    def test_a_placeholder_stops_up_naming_the_key(self):
+        result, compose, _ = self.up("FL_API_KEY=k\nAES_KEY_BASE64=<key>\nPOSTGRES_PASSWORD=<pw>\nOTHER=fine\n")
+        assert result.returncode != 0
+        assert "placeholder for: AES_KEY_BASE64 POSTGRES_PASSWORD" in result.stdout, result.stdout
+        assert "make generate-dev-secrets" in result.stdout
+        assert compose is None
+
+    def test_an_indented_quoted_or_commented_placeholder_stops_up(self):
+        text = 'FL_API_KEY=k\n  AES_KEY_BASE64=<key>\nPOSTGRES_PASSWORD="<pw>"\nADMIN_USER_PASSWORD=<pw> # set me\n'
+        result, compose, _ = self.up(text)
+        assert result.returncode != 0
+        assert "placeholder for: ADMIN_USER_PASSWORD AES_KEY_BASE64 POSTGRES_PASSWORD" in result.stdout, result.stdout
+        assert compose is None
+
+    def test_a_value_after_the_placeholder_is_the_one_checked(self):
+        # As CI writes it: the copied example's placeholder, then the real value appended.
+        result, compose, _ = self.up("FL_API_KEY=k\nAES_KEY_BASE64=<key>\nAES_KEY_BASE64=real\n")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert compose is not None
+
+    def test_an_existing_env_file_is_left_as_it_is(self):
+        result, _, text = self.up("FL_API_KEY=k\nPOSTGRES_PASSWORD=mine\n")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert self.last_values(text)["POSTGRES_PASSWORD"] == "mine"  # pragma: allowlist secret
+        assert "AES_KEY_BASE64" not in text
+
+
+class FirstRunProvisionsFl(unittest.TestCase):
+    """In development the FL check provisions a missing net before checking (FLIP#2492)."""
+
+    def check(self, provision_missing: str):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "scripts").mkdir()
+            shutil.copy(REPO / "scripts/check-fl-provisioned.sh", root / "scripts")
+            workspace = root / "ws"
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            calls = root / "make-calls"
+            # A stub `make` that records the call and writes the marker the check looks for.
+            (bin_dir / "make").write_text(
+                f"#!{sys.executable}\nimport pathlib, sys\n"
+                f"open({str(calls)!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+                "n = [a for a in sys.argv if a.startswith('NET_NUMBER=')][0].split('=')[1]\n"
+                f"p = pathlib.Path({str(workspace)!r}) / f'net-{{n}}' / 'certificates' / 'ca.crt'\n"
+                "p.parent.mkdir(parents=True, exist_ok=True); p.write_text('')\n"
+            )
+            (bin_dir / "make").chmod(0o755)
+            (workspace / "net-1" / "certificates").mkdir(parents=True)
+            (workspace / "net-1" / "certificates" / "ca.crt").write_text("")
+            env = {
+                **os.environ,
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "FL_BACKEND": "flower",
+                "NET_ENDPOINTS": '{"net-1": "a", "net-2": "b"}',
+                "FL_PROVISIONED_DIR": str(workspace),
+                "FL_PROVISION_MISSING": provision_missing,
+            }
+            result = subprocess.run(
+                ["bash", "scripts/check-fl-provisioned.sh"], cwd=root, env=env, capture_output=True, text=True
+            )
+            return result, calls.read_text() if calls.exists() else ""
+
+    def test_development_provisions_only_the_missing_net(self):
+        result, calls = self.check("1")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert calls.splitlines() == ["--no-print-directory -C fl-services/flower provision NET_NUMBER=2"]
+
+    def test_elsewhere_a_missing_net_still_fails(self):
+        result, calls = self.check("")
+        assert result.returncode != 0
+        assert "net(s): net-2" in result.stderr
+        assert calls == ""
 
 
 if __name__ == "__main__":

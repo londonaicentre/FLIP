@@ -63,7 +63,10 @@ def test_no_quota_without_a_cap_or_without_xnat(unset):
 RENDERS = {
     "default": _sets(KIT_PATH),
     "flower": _sets(KIT_PATH, "flBackend=flower"),
-    "aks small node": ["-f", str(CHART_DIR / "values-aks.yaml"), "-f", str(CHART_DIR / "values-small-node.yaml")],
+    "aks small node": [
+        *("-f", str(CHART_DIR / "values-aks.yaml"), "-f", str(CHART_DIR / "values-small-node.yaml")),
+        *_sets("omopDb.external.host=omop.site.internal"),
+    ],
     "vocab load and gpu": _sets(
         KIT_PATH,
         "omopDb.vocabLoad.enabled=true",

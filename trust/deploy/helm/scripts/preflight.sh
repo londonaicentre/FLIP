@@ -275,7 +275,8 @@ fi
 SECRETS_HINT=(
     "Generate it before deploying (never hand-write it — it is gitignored):"
     "  python3 ${CHART_DIR}/scripts/generate_values.py \\"
-    "    --env-file ${KIT_FILE:-${REPO_ROOT}/trust/.env.<KIT>.${ENV_SUFFIX}} --output-dir ${CHART_DIR}"
+    "    --env-file ${KIT_FILE:-${REPO_ROOT}/trust/.env.<KIT>.${ENV_SUFFIX}} \\"
+    "    --output-dir ${REPO_ROOT}/build --secrets-file ${CHART_DIR}/values-secrets.yaml"
     "Then hand-fill any slot it reports unfilled"
 )
 if [ -f "${CHART_DIR}/values-secrets.yaml" ]; then

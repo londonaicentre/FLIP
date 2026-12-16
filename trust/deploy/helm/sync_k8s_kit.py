@@ -68,7 +68,6 @@ import importlib.util
 import json
 import os
 import re
-import stat
 import subprocess
 import sys
 import tempfile
@@ -110,18 +109,11 @@ def _is_placeholder(value: str) -> bool:
 
 
 def read_env_vars(env_path: Path) -> dict[str, str]:
-    """Read key=value pairs from an env file, stripping surrounding quotes."""
-    pairs: dict[str, str] = {}
+    """The kit file as every Python reader reads it (``trust_kit_lib.read_kit``); empty when there is none."""
     if not env_path.exists():
-        return pairs
-    with open(env_path) as f:
-        for line in f:
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#") or "=" not in stripped:
-                continue
-            key, _, value = stripped.partition("=")
-            pairs[key.strip()] = value.strip().strip('"').strip("'")
-    return pairs
+        return {}
+    kit: dict[str, str] = _kit_lib().read_kit(env_path)
+    return kit
 
 
 #: The kubectl invocation every call below starts from. `--kube-context` appends
@@ -329,9 +321,10 @@ def _generate_values() -> ModuleType:
 
 @functools.cache
 def _kit_lib() -> ModuleType:
-    """``trust/deploy/scripts/trust_kit_lib.py`` (stdlib only), loaded by path: its ``trust_data_seed`` is the one
-    Python reader of the kit's TRUST_DATA_SEED, shared with the onboarding checklist and the node self-test."""
-    path = REPO_ROOT / "trust" / "deploy" / "scripts" / "trust_kit_lib.py"
+    """``trust/deploy/scripts/trust_kit_lib.py`` (stdlib only), loaded by path: its ``read_kit`` and
+    ``trust_data_seed`` are the one Python reader of a kit file and of its TRUST_DATA_SEED. Located from this
+    file, as ``_generate_values`` is, so every kit read finds it even with ``REPO_ROOT`` pointed at another tree."""
+    path = Path(__file__).resolve().parents[1] / "scripts" / "trust_kit_lib.py"
     spec = importlib.util.spec_from_file_location("_flip_trust_kit_lib", path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"cannot load the kit library from {path}")
@@ -563,12 +556,12 @@ def _write_atomically(path: Path, text: str) -> None:
     deploy would roll out pods with no trust credentials.
 
     The temp file is created in the same directory (``os.replace`` is only atomic within a
-    filesystem) with mode 0600, carries over the original's mode, and is fsynced before the
-    rename so the rename cannot land ahead of the data. The parent directory is fsynced
-    after the rename too, so the rename itself survives a power loss rather than leaving the
-    old file behind while the operator has been told the realign is done.
+    filesystem) with mode 0600, so the file ends 0600 whatever mode it had before: it holds
+    the trust's credentials, like the 0600 file ``generate_values.py`` writes. It is
+    fsynced before the rename so the rename cannot land ahead of the data. The parent
+    directory is fsynced after the rename too, so the rename itself survives a power loss
+    rather than leaving the old file behind while the operator has been told the realign is done.
     """
-    mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o600
     fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
     tmp = Path(tmp_name)
     try:
@@ -577,7 +570,6 @@ def _write_atomically(path: Path, text: str) -> None:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        os.chmod(tmp, mode)
         os.replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)
@@ -620,7 +612,7 @@ def align_values_secrets(path: Path, entries: dict[str, str]) -> list[str]:
     Keeping the generated values file in step with what we just patched means helm's apply
     is a no-op on those fields, so SSA raises nothing, the kit stays the single source of
     truth, and no redeploy can revert a key. Only the slots the kit owns are touched; every
-    other slot, comment and the file's 0600 mode are preserved.
+    other slot and comment is preserved, and the file is left 0600.
 
     Args:
         path: Path to ``values-secrets.yaml``. A missing file is not an error — the chart
@@ -689,9 +681,71 @@ def align_values_secrets(path: Path, entries: dict[str, str]) -> list[str]:
     _verify_realigned(path, text, entries)
 
     if aligned:
-        # Replace in one step, preserving the file's 0600 mode; never widen it.
+        # Replace in one step, as a 0600 file.
         _write_atomically(path, text)
     return aligned
+
+
+# Kit line -> key under dataAccessApi.omop.snowflake, for a trust whose OMOP is in Snowflake. The credential
+# is not here: it travels as a Secret of its own (`make snowflake-key-secret` or `snowflake-pat-secret`).
+SNOWFLAKE_OMOP_VALUES = (
+    ("SNOWFLAKE_ACCOUNT", "account"),
+    ("SNOWFLAKE_WAREHOUSE", "warehouse"),
+    ("SNOWFLAKE_DATABASE", "database"),
+    ("SNOWFLAKE_ROLE", "role"),
+    ("SNOWFLAKE_USER", "user"),
+)
+
+
+def omop_values(kit: dict[str, str]) -> list[str]:
+    """The ``omop:`` lines of the override's dataAccessApi block: empty for a trust on the local omop-db.
+
+    Raises:
+        ValueError: ``OMOP_BACKEND`` is neither ``postgres`` nor ``snowflake``, or it is ``snowflake`` and a
+            line the service needs is unset or still a placeholder, or it names two credentials.
+    """
+    backend = kit.get("OMOP_BACKEND", "").strip() or "postgres"
+    if backend == "postgres":
+        return []
+    if backend != "snowflake":
+        raise ValueError(f"OMOP_BACKEND must be postgres or snowflake, not {backend!r}")
+    missing = [key for key, _ in SNOWFLAKE_OMOP_VALUES if _is_placeholder(kit.get(key, ""))]
+    has_key = not _is_placeholder(kit.get("SNOWFLAKE_PRIVATE_KEY_FILE", ""))
+    has_pat = not _is_placeholder(kit.get("SNOWFLAKE_PAT_FILE", ""))
+    if has_key and has_pat:
+        raise ValueError("set SNOWFLAKE_PRIVATE_KEY_FILE or SNOWFLAKE_PAT_FILE, not both")
+    if not (has_key or has_pat):
+        missing.append("SNOWFLAKE_PRIVATE_KEY_FILE or SNOWFLAKE_PAT_FILE")
+    if missing:
+        raise ValueError(f"OMOP_BACKEND=snowflake needs {', '.join(missing)}")
+    lines = ["  omop:", "    backend: snowflake", "    snowflake:"]
+    lines += [f"      {value_key}: {yaml_quote(kit[key].strip())}" for key, value_key in SNOWFLAKE_OMOP_VALUES]
+    if has_pat:
+        lines.append("      auth: pat")
+    # Optional: the chart's default, OMOP, stands when the kit leaves it out.
+    schema = kit.get("SNOWFLAKE_SCHEMA", "").strip()
+    if not _is_placeholder(schema):
+        lines.append(f"      schema: {yaml_quote(schema)}")
+    return lines
+
+
+def external_omop_values(kit: dict[str, str]) -> list[str]:
+    """The ``omopDb:`` lines for an OMOP in a PostgreSQL outside the cluster: empty for any other trust.
+
+    Raises:
+        ValueError: The kit names an external PostgreSQL and Snowflake.
+    """
+    host = kit.get("OMOP_EXTERNAL_HOST", "").strip()
+    if _is_placeholder(host):
+        return []
+    if kit.get("OMOP_BACKEND", "").strip() == "snowflake":
+        raise ValueError("set OMOP_BACKEND=snowflake or OMOP_EXTERNAL_HOST, not both")
+    lines = ["  enabled: false", "  external:", f"    host: {yaml_quote(host)}"]
+    for kit_key, value_key in (("OMOP_EXTERNAL_PORT", "port"), ("OMOP_EXTERNAL_SSLMODE", "sslmode")):
+        value = kit.get(kit_key, "").strip()
+        if not _is_placeholder(value):
+            lines.append(f"    {value_key}: {value}")
+    return lines
 
 
 def fl_client_key(internal_key: str) -> str:
@@ -778,7 +832,7 @@ def render_override(
         ]
     # The compose opt-outs (OMOP_DB_TAG / ORTHANC_TAG / XNAT_TAG) hold one image back from
     # the release pin; the chart's `image.pin` values are their Kubernetes twin.
-    for kit_key, values_key in (("OMOP_DB_TAG", "omopDb"), ("ORTHANC_TAG", "orthanc"), ("XNAT_TAG", "xnat")):
+    for kit_key, values_key in (("ORTHANC_TAG", "orthanc"), ("XNAT_TAG", "xnat")):
         pin = kit.get(kit_key, "").strip()
         if pin:
             lines += [f"{values_key}:", "  image:", f"    pin: {pin}", ""]
@@ -830,13 +884,14 @@ def render_override(
     if seed_values:
         lines += ["trustData:", "  seed:", *seed_values, ""]
 
+    # One omopDb block: YAML keeps the last of two, so a second one would drop the first's lines.
+    omop_db = external_omop_values(kit)
+    if omop_db_pin := kit.get("OMOP_DB_TAG", "").strip():
+        omop_db += ["  image:", f"    pin: {omop_db_pin}"]
     if vocab_dir and vocab_load:
-        lines += [
-            "omopDb:",
-            "  vocabLoad:",
-            f"    hostPath: {yaml_quote(vocab_dir)}",
-            "",
-        ]
+        omop_db += ["  vocabLoad:", f"    hostPath: {yaml_quote(vocab_dir)}"]
+    if omop_db:
+        lines += ["omopDb:", *omop_db, ""]
 
     # The chart does not fetch the participant kit — a trust holds no FLIP AWS
     # credentials, and the kit reaches the operator out-of-band (trust/README.md).
@@ -875,9 +930,14 @@ def render_override(
 
     # The trust's own disclosure floor. The chart passed none before, so every chart-deployed
     # trust ran at the default 10 while check-governance validated against the kit's value.
+    # Where OMOP lives travels in the same block: for Snowflake the chart then runs no omop-db.
     threshold = kit.get("COHORT_QUERY_THRESHOLD", "").strip()
-    if threshold:
-        lines += ["", "dataAccessApi:", f"  cohortQueryThreshold: {threshold}"]
+    refresh_days = kit.get("COHORT_REFRESH_DAYS", "").strip()
+    data_access = [f"  cohortQueryThreshold: {threshold}"] if threshold else []
+    data_access += [f"  cohortRefreshDays: {refresh_days}"] if refresh_days else []
+    data_access += omop_values(kit)
+    if data_access:
+        lines += ["", "dataAccessApi:", *data_access]
 
     # FL-server egress (FLIP#593 pt.3): the default-deny egress NetworkPolicy
     # drops the fl-client's outbound connection to the FL server unless its dial port

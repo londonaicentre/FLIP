@@ -12,7 +12,7 @@
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlmodel import Session
 
 from flip_api.auth.auth_utils import has_permissions
@@ -156,7 +156,6 @@ def _rollback_after_role_failure(
     *,
     user_id: UUID,
     user_email: str,
-    request: Request,
     db: Session,
     token_id: UUID,
     idp: IdentityProvider,
@@ -172,7 +171,6 @@ def _rollback_after_role_failure(
     Args:
         user_id (UUID): Cognito sub of the just-registered user.
         user_email (str): Email of the user, for forensic logging.
-        request (Request): FastAPI request, forwarded to ``delete_user``.
         db (Session): Database session.
         token_id (UUID): Authenticated caller's id.
         idp (IdentityProvider): The configured identity provider.
@@ -182,7 +180,7 @@ def _rollback_after_role_failure(
     """
     logger.exception(f"Failed to set user roles for user {user_id}; rolling back")
     try:
-        delete_user(user_id=user_id, request=request, db=db, token_id=token_id, idp=idp)
+        delete_user(user_id=user_id, db=db, token_id=token_id, idp=idp)
     except Exception as rollback_err:
         # For HTTPException, prefer `.detail` (the operator-facing message);
         # for any other exception, str() is the closest equivalent. Catching
@@ -208,7 +206,6 @@ def _rollback_after_role_failure(
 
 @router.post("", response_model=IRegisterUserDto, status_code=status.HTTP_201_CREATED)
 def register_user(
-    request: Request,
     user_data: IRegisterUser,
     db: Session = Depends(get_session),
     token_id: UUID = Depends(verify_token),
@@ -227,7 +224,6 @@ def register_user(
     destroying valid registrations on a transient Cognito blip.
 
     Args:
-        request (Request): The FastAPI request object.
         user_data (IRegisterUser): The user data to register, including email and roles.
         db (Session): The database session.
         token_id (UUID): The ID of the current user making the request.
@@ -268,7 +264,6 @@ def register_user(
             raise _rollback_after_role_failure(
                 user_id=user_id,
                 user_email=user_data.email,
-                request=request,
                 db=db,
                 token_id=token_id,
                 idp=idp,

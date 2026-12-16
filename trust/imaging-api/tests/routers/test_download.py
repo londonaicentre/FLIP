@@ -53,6 +53,21 @@ def test_every_download_route_refuses_an_accession_that_left_the_approved_cohort
     download.assert_not_called()
 
 
+@pytest.mark.parametrize("path", ["/download/images/net1", "/download/images/net1/stream"])
+@pytest.mark.parametrize("assessor_type", ["SCAN", "experiment"])
+def test_an_unknown_assessor_type_is_a_422_before_any_work(client, is_served, path, assessor_type):
+    with (
+        patch("imaging_api.routers.download.decrypt") as decrypt,
+        patch("imaging_api.routers.download.download_and_unzip_images", new_callable=AsyncMock) as download,
+    ):
+        response = client.post(path, params={"assessor_type": assessor_type}, json=_REQUEST_BODY)
+
+    assert response.status_code == 422
+    decrypt.assert_not_called()
+    is_served.assert_not_awaited()
+    download.assert_not_called()
+
+
 def test_download_images_is_refused_while_the_approved_cohort_cannot_be_read(client, is_served):
     is_served.side_effect = RuntimeError("data-access-api is down")
     with (
@@ -333,4 +348,4 @@ def test_project_archive_takes_the_fl_clients_key_and_refuses_the_trust_internal
         http = TestClient(app)
         assert http.get("/download/project/hub-1", headers={header: fl_client_key("k")}).status_code == 200
         assert http.get("/download/project/hub-1", headers={header: "k"}).status_code == 401
-        assert http.get("/projects/", headers={header: fl_client_key("k")}).status_code == 401
+        assert http.delete("/projects/abc", headers={header: fl_client_key("k")}).status_code == 401

@@ -170,7 +170,7 @@ class IPersistCohort(BaseModel):
 
 
 class ICreatedImagingUser(BaseModel):
-    """Represents a user created on XNAT. Used to be called IImageUser in the old repo.
+    """Represents a user created on XNAT.
 
     Carries the AES-encrypted, host-less setup path (an XNAT alias-token link) the new user follows
     to set their own password — never a password. See FLIP-PT-079.
@@ -189,7 +189,7 @@ class IAddedImagingUser(BaseModel):
 
 
 class ICreatedImagingProject(BaseModel):
-    """Represents a project created on XNAT. Used to be called IImageId in the old repo.
+    """Represents a project created on XNAT.
 
     ``created_users`` are the users to invite: accounts the trust created this run, plus existing
     accounts that have never logged in (a lost or expired first invite), which the trust re-invites

@@ -20,7 +20,10 @@ import { useErrorStore } from "@/store/error";
 
 import ProjectPage from "../index.vue";
 
-const mockRoute = { params: { projectId: "p-123" } as Record<string, string> };
+const mockRoute = {
+    params: { projectId: "p-123" } as Record<string, string>,
+    hash: ""
+};
 vi.mock("vue-router", async (importOriginal) => {
     const actual = await importOriginal<typeof import("vue-router")>();
 
@@ -97,8 +100,8 @@ const stubs = {
     ProjectStaging: {
         // Expose the computed stageable set so tests can assert the parent's
         // exclusion logic (errored / never-responded / empty trusts).
-        template: "<div data-test=\"stub-project-staging\" :data-stageable=\"(stageableTrustIds || []).join(',')\" />",
-        props: ["stageableTrustIds", "hasQuery", "projectStaged", "staging"]
+        template: "<div data-test=\"stub-project-staging\" :data-stageable=\"(stageableTrustIds || []).join(',')\" :data-highlighted=\"highlighted\" />",
+        props: ["stageableTrustIds", "hasQuery", "projectStaged", "staging", "highlighted"]
     },
     ProjectStatus: { template: "<div data-test=\"stub-project-status\" />" },
     Transition: { template: "<div><slot /></div>" },
@@ -210,8 +213,8 @@ describe("Project page (/project/[id]/index.vue)", () => {
         expect(grid?.className).toContain("lg:items-stretch");
         expect(grid?.className).not.toContain("items-start");
 
-        // The old absolute-position and sticky hacks are gone — nothing scrolls
-        // past the side cards any more, so nothing needs pinning to the viewport.
+        // No absolute-position or sticky classes: nothing scrolls past the side
+        // cards, so nothing needs pinning to the viewport.
         expect(wrapper.find("[data-test=stub-latest-models]").classes()).not.toContain("lg:absolute");
         expect(modelsCell?.className).not.toContain("lg:self-stretch");
         expect(wrapper.html()).not.toContain("lg:sticky");
@@ -285,6 +288,26 @@ describe("Project page (/project/[id]/index.vue)", () => {
         // t1 only: t2 errored, t3 returned 0/suppressed, t4 never responded (#519).
         const staging = wrapper.find("[data-test=stub-project-staging]");
         expect(staging.attributes("data-stageable")).toBe("t1");
+    });
+
+    test("highlights the staging card when opened from the cohort query page's next-step link", async () => {
+        mockRoute.hash = "#project-staging";
+        try {
+            const wrapper = mountProjectPage();
+            await flushPromises();
+
+            expect(wrapper.find("[data-test=stub-project-staging]").attributes("data-highlighted")).toBe("true");
+        }
+        finally {
+            mockRoute.hash = "";
+        }
+    });
+
+    test("does not highlight the staging card on an ordinary visit", async () => {
+        const wrapper = mountProjectPage();
+        await flushPromises();
+
+        expect(wrapper.find("[data-test=stub-project-staging]").attributes("data-highlighted")).toBe("false");
     });
 
     test("still stages after a staging attempt with no trusts (#1926)", async () => {
@@ -559,8 +582,8 @@ describe("Project page (/project/[id]/index.vue)", () => {
     });
 
     test("user-count pill counts the owner once when the hub lists them in users", () => {
-        // GET /projects/{id} includes the owner in `users` (FLIP#2066): an owner-only
-        // project read "2 Users" while the old count added 1 on top.
+        // GET /projects/{id} includes the owner in `users` (FLIP#2066), so adding 1 on top
+        // would make an owner-only project read "2 Users".
         const ownerOnly = baseProject();
         ownerOnly.users = [{
             id: "owner-1",
@@ -715,7 +738,7 @@ describe("Project page (/project/[id]/index.vue)", () => {
         expect(workspace.classes()).not.toContain(
             "lg:grid-cols-[minmax(17rem,0.75fr)_minmax(22rem,1.5fr)_minmax(17rem,0.75fr)]"
         );
-        // The lifecycle no longer spans the grid — it sits above it, outside the workspace entirely.
+        // The lifecycle does not span the grid: it sits above it, outside the workspace entirely.
         expect(wrapper.find("[data-test=stub-lifecycle]").element.closest("[data-test=project-workspace]")).toBeNull();
         // The cell still stretches to the fill-height row: no sibling card defines the height here,
         // but the grid itself does, so the list scrolls internally rather than being pinned.

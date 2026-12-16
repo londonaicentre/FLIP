@@ -16,19 +16,14 @@ from functools import lru_cache
 from pathlib import Path
 
 from fastapi import APIRouter
-from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from data_access_api.config import get_settings
+from data_access_api.db.backend import get_backend
 from data_access_api.db.database import get_engine
 from data_access_api.utils.logger import logger
 
 router = APIRouter(prefix="/health", tags=["Health"])
-
-# Cheapest possible "can I reach OMOP and am I allowed to read it?" test. Not a table read:
-# on a billed Snowflake warehouse every probe is metered compute, and the imaging status poll
-# already re-runs the cohort query roughly every 10 s while a project page is open.
-_LIVENESS_PROBE = text("SELECT 1")
 
 # The service is a uv "virtual" project (never installed as a distribution), so the
 # only version source shared by the repo checkout and the container image is the
@@ -79,15 +74,21 @@ async def omop_health() -> dict[str, str]:
     name, never anything about the data or the credentials.
 
     Returns:
-        dict[str, str]: ``{"status": "ok" | "down", "backend": <backend name>}``.
+        dict[str, str]: ``{"status": "ok" | "down", "backend": <backend name>}``. A PostgreSQL database that
+        answers but holds no OMOP schema is down too, with ``"reason": "no-omop-schema"``.
     """
     backend = get_settings().OMOP_BACKEND
     try:
+        # Each backend checks the session as the pool hands it out. On Snowflake nothing more is sent:
+        # trust-api asks every 30 s, which could keep a billed warehouse from suspending.
         with get_engine().connect() as connection:
-            connection.execute(_LIVENESS_PROBE)
+            prepared = get_backend().has_omop_tables(connection)
     except SQLAlchemyError as exc:
-        # Category only on the wire: the driver's text can name hosts, roles and pool
-        # internals, and this endpoint is unauthenticated.
-        logger.error(f"OMOP liveness probe failed on the {backend} backend: {exc}")
+        # The class alone, here and on the wire: the driver's text can name hosts, roles and pool
+        # internals, or quote row values, and this endpoint is unauthenticated.
+        logger.error(f"OMOP liveness probe failed on the {backend} backend ({type(exc).__name__})")
         return {"status": "down", "backend": backend}
+    if not prepared:
+        logger.error("The OMOP database answers but holds no OMOP schema: it has not been prepared (prepare-omop)")
+        return {"status": "down", "backend": backend, "reason": "no-omop-schema"}
     return {"status": "ok", "backend": backend}

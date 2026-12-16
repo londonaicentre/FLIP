@@ -17,7 +17,7 @@ One set of Ansible roles prepares any host for the trust Compose stack. A play p
 them and states only what differs:
 
 - [`../onprem.yml`](../onprem.yml): a site-owned host.
-- [`../aws-ec2-host.yml`](../aws-ec2-host.yml): an EC2 node, imported by [`../aws-ec2.yml`](../aws-ec2.yml). It adds AWS-only steps: AWS CLI, CloudWatch, the S3 kit source and the OMOP vocabulary.
+- [`../aws-ec2-host.yml`](../aws-ec2-host.yml): an EC2 node, imported by [`../aws-ec2.yml`](../aws-ec2.yml). It adds AWS-only steps: AWS CLI, CloudWatch and the S3 kit source.
 - [`../azure.yml`](../azure.yml): the Azure VM.
 
 | Role | Does | Varies by host type through |
@@ -27,17 +27,16 @@ them and states only what differs:
 | `flip_trust_dirs` | `/opt/flip`, the images trees and their per-net slices (backend-aware ownership), the XNAT bind mounts (uid 1001), the approved-cohort membership stores (uid 1000, FLIP#857), optional Loki/Grafana host dirs | `flip_app_dirs`, `flip_images_base_dirs` (on-prem: one tree; EC2: one per FL kit slot), `flip_cohort_snapshot_dirs` (slots 1 and 2; EC2 adds its registered slot), `fl_backend`, `flip_observability_volume_dirs` |
 | `flip_fl_kit` | `fl_kit_dir`, then by `fl_kit_source`: `s3` syncs this host's slot out of the hub's bucket (the FLIP#965 guards — wipe first, assert the result), `precreate` lays down the tree for a hand-extracted tarball, `local` copies the slot's kit from a directory on the controller (`fl_kit_local_src`), `none` does nothing more | `fl_kit_source`, `trust_num`, `flip_aicentre_bucket`, `fl_kit_date`, `fl_kit_local_src` |
 | `flip_observability_config` | copies `trust/observability/**` into the dir the prod compose mounts (`/opt/flip/config/observability`) | `observability_dest_dir` |
-| `flip_omop_vocab` | streams the licensed core vocabulary into the seeded cluster; bundle from the hub's S3 bucket via an instance role, so EC2-only | `vocab_s3_bucket`, `omop_postgres_*`, `omop_db_tag` |
 
 Three more roles serve only `aws-ec2-host.yml`: `flip_aws_cli` (AWS CLI v2), `flip_cloudwatch_agent`
 (the CloudWatch agent) and `flip_gpu_host` (holds the NVIDIA driver through the apt upgrade, then wires
 the container runtime into Docker on a GPU host).
 
-The `flip_trust_seed` role seeds the OMOP and Orthanc stores. Since FLIP#1187 they start empty and are seeded
-from the canonical dataset by the one procedure in `trust/seed_trust.sh`: on-prem at `make -C trust up-trust`
-(`ensure-seeded`), on an EC2 node by `flip_trust_seed` in `aws-ec2-host.yml` (it runs the procedure in
-throwaway containers against the stopped stack; guards `../tests/test_trust_seed_*.py`
-assert over the role's tasks). Tags on the EC2 play are `flkit`, `data`, `seed`, `omop`, `omop-vocab`
+The `flip_trust_seed` role seeds an EC2 node's Orthanc. Since FLIP#1187 a trust's stores start empty and are
+seeded from the canonical dataset by the one procedure in `trust/seed_trust.sh`: on-prem at `make -C trust up-trust`
+(`ensure-seeded`), on an EC2 node by this role in `aws-ec2-host.yml`, against a throwaway Orthanc while the stack
+is stopped (guards `../tests/test_trust_seed_*.py` assert over the role's tasks). An EC2 node runs no OMOP
+database: `prepare-omop` seeds the site's own. Tags on the EC2 play are `flkit` and `seed`
 — play-level tags reach every task a role brings in, and the two image-dir tasks inside
 `flip_trust_dirs` carry `flkit` themselves so a re-stage lays them down again.
 

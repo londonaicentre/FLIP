@@ -55,7 +55,7 @@ Detail lives with the code it describes. This file keeps what is true across the
 | ------- | ----------- |
 | Backend APIs | Python 3.13, FastAPI, SQLAlchemy/SQLModel, Pydantic |
 | Frontend | Vue 3, TypeScript, Vite, TailwindCSS, Pinia |
-| Database | PostgreSQL (psycopg2 + SQLModel sync sessions; RDS Proxy + IAM auth in prod) |
+| Database | PostgreSQL (psycopg2 + SQLModel sync sessions; RDS with IAM auth in prod) |
 | Package mgmt (Python) | UV (`uv sync`, `uv add`) |
 | Package mgmt (JS) | npm |
 | Testing | pytest (unit + integration), Vitest (frontend unit), Cypress (frontend e2e) |
@@ -75,7 +75,7 @@ Detail lives with the code it describes. This file keeps what is true across the
 make help                  # The everyday commands, by task (also `make -C trust help`, `make -C trust/deploy/helm help`, `make -C fl-tutorials help`)
 make help-dev              # Every other root command, for platform developers
 make -C <service dir> help  # A service Makefile's own targets (flip-api, flip-ui, flip-utils, fl-services/*, trust/*; not trust/xnat or trust/monailabel-demo)
-make up                    # Start all services — pulls images from GHCR; needs no AWS (run `make -C trust prepare-artifacts` first for the trusts' XNAT plugins, and again after a pull that changes `trust/xnat/artifacts.manifest`)
+make up                    # Start all services — pulls images from GHCR; needs no AWS. A first run also creates `.env.development` with its secrets, provisions the FL nets, fetches the trusts' XNAT plugins and turns on Swarm (FLIP#2492)
 make up BUILD=true         # Same, but rebuild repo-built services from local source instead of pulling
 make up-no-trust           # Start central hub only
 make up-trusts             # Start trust services only
@@ -89,8 +89,10 @@ make ui-off                # Stop the UI container (no-op message when HUB is se
 make up-pgadmin            # Start pgadmin only
 make reset-keycloak        # Recreate the dev identity provider from deploy/keycloak/flip-realm.json (after editing it)
 make generate-flower-hub-secrets  # Mint FLOWER_SUPEREXEC_SECRET + FLOWER_SUPERVISOR_KEY into the env file (run by `make up`; FORCE=1 rotates)
+make generate-dev-secrets  # Fill the dev env file's POSTGRES_PASSWORD, AES_KEY_BASE64 and ADMIN_USER_PASSWORD placeholders (run by a first `make up`; never replaces a set value)
 make clean                 # Remove the stack and its built images, then prune the whole host (asks first; YES=1 skips)
 make clean-object-store    # Empty the dev object store (stop RustFS, remove ./object-store/)
+make reset                 # Stop the dev stack and delete its data, hub and trusts, keeping the env file and kits; no sudo (asks first; YES=1 skips)
 make recreate-networks     # Remove + recreate all networks (every one a bridge, the trust networks included)
 make central-hub           # Start flip-api + database (no UI)
 make print-docker-tag      # Print the resolved DOCKER_TAG value
@@ -175,6 +177,7 @@ After changes, evaluate if docs need updating:
 | Trust node Terraform (`trust/deploy/terraform/**/*.tf`) | That tree's architecture script: [`trust/deploy/AGENTS.md`](trust/deploy/AGENTS.md#after-changing-trust-node-terraform) |
 | New Make targets | The `AGENTS.md` nearest the Makefile. This file only for a command used across the repo |
 | User-facing workflow changes | `docs/source/user-guides.rst` |
+| A diagram or figure (docs or a README) | A FLIP-themed SVG from `docs/scripts/figures.py`, never Mermaid: [`docs/AGENTS.md`](docs/AGENTS.md#figures) |
 | FL framework features | `docs/source/components/component-fl-nets.rst` |
 | Trust service changes | `trust/README.md`, relevant `trust/*/README.md`, `docs/source/components/component-trust-apis.rst` |
 | Auth/role changes | `docs/source/sys-admin/admin-user-roles.rst` |
@@ -244,7 +247,8 @@ warning for humans; keep the two in step.
 
 ## Environment Setup
 
-1. `cp .env.development.example .env.development`
+1. Nothing for the env file: the first `make up` creates `.env.development` from the example with its secrets
+   generated (`make generate-dev-secrets`). Copy it yourself first only to change a setting.
 2. Per service: `cd <service-dir> && uv sync`
 3. UI: `cd flip-ui && npm install`
 4. AWS: `aws configure sso` (only for the optional OMOP vocabulary load, FL kit uploads and the AWS deploy targets — the
@@ -340,6 +344,10 @@ GitHub Actions. Every workflow, the PR path gate, Terraform in CI and the image 
   `COHORT_QUERY_THRESHOLD` distinct subjects:
   [`trust/data-access-api/AGENTS.md`](trust/data-access-api/AGENTS.md#cohort-security-rules).
 - Do not hardcode env values in Dockerfiles or compose files.
+- CI writes to Hugging Face by trusted publishing (an OIDC exchange per run), never a stored `HF_TOKEN`; people use
+  their own fine-grained tokens. FLIP's repos are in the `londonaicentre` organisation, and the `aicentreflip`
+  account is kept only so its old URLs keep redirecting:
+  [`docs/developer/hugging-face.md`](docs/developer/hugging-face.md).
 - A trust node pulls every image from `ghcr.io/londonaicentre`, third-party ones as digest-pinned mirrors, and never
   from `docker.io`: [`trust/deploy/AGENTS.md`](trust/deploy/AGENTS.md#a-trust-node-pulls-from-one-registry-1721).
 - 72-hour supply-chain cooldown on Python/npm package installs — enforced by uv `exclude-newer` (`[tool.uv]` in every

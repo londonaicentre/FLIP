@@ -222,7 +222,7 @@ Three developer utilities drive the **running dev stack** end to end (none run i
   end-to-end demo video: plays the six segments in `tests/demo_segments.py` in one Playwright browser,
   performs the slow waits (cohort responses, imaging import, FL training) off-camera by reusing
   `tests/e2e_smoke.py`'s wait functions, then assembles one mp4. Resumable via `--project-id` /
-  `--from-segment`; `--video-scale` controls capture resolution (default 3 → 3840x2400).
+  `--from-segment`; `--viewport` and `--video-scale` set the page size and capture resolution (default 1512x850 at 2× → 3024x1700).
 - `tests/seed_demo_projects.py` (`make seed_demo_projects`) — seeds a curated catalogue of radiology projects in
   honest lifecycle states through the real API; `--states` phases the pull-heavy approved entries, `--cleanup`
   removes everything it recorded in `tests/seed_demo_projects.json`. Idempotent: a re-run skips catalogue

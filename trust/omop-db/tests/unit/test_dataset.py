@@ -271,6 +271,20 @@ class TestBuildCanonical:
         assert "017355643737" in merged
         assert "000047445493" in merged
 
+    def test_float_values_are_copied_exactly(self, tmp_path):
+        """pandas' default float parser is not exact: it read "2.9999999763973397" back as "2.99999997639734"."""
+        trust_dirs = self._write_trust_dirs(tmp_path)
+        values = {1: ["2.9999999763973397", "3.5999999292060556"], 2: ["3.9407343917483044", "0.1"]}
+        for trust_number, trust_dir in enumerate(trust_dirs, start=1):
+            rows = "\n".join(f"{i},{v}" for i, v in enumerate(values[trust_number], start=trust_number * 10))
+            (trust_dir / "cxr_project" / "measurement.csv").write_text(f"measurement_id,value_as_number\n{rows}\n")
+
+        build_canonical(trust_dirs, tmp_path / "canonical", projects=["cxr_project"])
+
+        merged = (tmp_path / "canonical" / "cxr_project" / "measurement.csv").read_text()
+        for value in values[1] + values[2]:
+            assert f",{value}," in merged
+
     def test_table_missing_from_one_source_rejected(self, tmp_path):
         trust_dirs = self._write_trust_dirs(tmp_path)
         (trust_dirs[1] / "cxr_project" / "person.csv").unlink()
@@ -308,7 +322,7 @@ class TestFetchCanonical:
     def test_url_is_revision_then_unversioned_path(self):
         """The version is the revision the URL resolves at, never a directory in the path."""
         assert canonical_table_url("20260729", "cxr_project", "person") == (
-            "https://huggingface.co/datasets/aicentreflip/trust-data/resolve/20260729/omop-csv/cxr_project/person.csv"
+            "https://huggingface.co/datasets/londonaicentre/trust-data/resolve/20260729/omop-csv/cxr_project/person.csv"
         )
         assert canonical_table_url("main", "spleen_project", "measurement", repo="org/other").startswith(
             "https://huggingface.co/datasets/org/other/resolve/main/omop-csv/spleen_project/"

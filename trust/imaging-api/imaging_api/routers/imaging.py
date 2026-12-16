@@ -14,13 +14,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from imaging_api.routers.schemas import ImportStudyRequest, ImportStudyResponse, PacsStatus, Study
-from imaging_api.services.imaging import (
-    ping_pacs,
-    ping_registered_pacs,
-    query_by_accession_number,
-    queue_image_import_request,
-)
+from imaging_api.routers.schemas import PacsStatus
+from imaging_api.services.imaging import ping_pacs, ping_registered_pacs
 from imaging_api.utils.auth import get_xnat_auth_headers
 from imaging_api.utils.exceptions import NotFoundError
 from imaging_api.utils.internal_auth import authenticate_internal_service
@@ -54,61 +49,6 @@ def ping_pacs_endpoint(headers: XNATAuthHeaders, pacs_id: int | None = None) -> 
     """
     try:
         return ping_registered_pacs(headers) if pacs_id is None else ping_pacs(pacs_id, headers)
-    except NotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.get(
-    "/query_by_accession_number",
-    summary="Query Imaging Provider (PACS) by Accession Number",
-)
-def query_by_accession_number_endpoint(accession_number: str, headers: XNATAuthHeaders) -> list[Study]:
-    """
-    Queries the imaging provider (PACS) to retrieve a list of studies associated with the provided accession number.
-
-    Args:
-        accession_number (str): Accession number for the study.
-        headers (XNATAuthHeaders): XNAT authentication headers.
-
-    Returns:
-        list[Study]: List of studies associated with the provided accession number.
-
-    Raises:
-        HTTPException: If no studies are found for the given accession number or if there is an error during the query.
-    """
-    try:
-        return query_by_accession_number(accession_number, headers)
-    except NotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.post(
-    "/queue_image_import_request",
-    summary="Queue Image Import Request from Imaging Provider (PACS)",
-)
-def queue_image_import_request_endpoint(
-    import_request: ImportStudyRequest, headers: XNATAuthHeaders
-) -> list[ImportStudyResponse]:
-    """
-    Queues a job within the imaging provider (PACS) to import the images from the image store.
-
-    Args:
-        import_request (ImportStudyRequest): Import request containing the project ID and list of studies.
-        headers (XNATAuthHeaders): XNAT authentication headers.
-
-    Returns:
-        list[ImportStudyResponse]: List of import responses for the queued studies.
-
-    Raises:
-        HTTPException: If there is an error during the queuing of the image import request or if the request cannot be
-        processed.
-    """
-    try:
-        return queue_image_import_request(import_request, headers)
     except NotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:

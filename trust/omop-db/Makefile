@@ -18,14 +18,6 @@ include $(KIT_ENV_FILE)
 export $(shell sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' $(KIT_ENV_FILE))
 endif
 
-# Build-pipeline config (gitignored; cp .env.build.example .env.build). Included
-# after the kit example so build values win inside the build pipeline.
-BUILD_ENV_FILE=.env.build
-ifneq ("$(wildcard $(BUILD_ENV_FILE))","")
-include $(BUILD_ENV_FILE)
-export $(shell sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' $(BUILD_ENV_FILE))
-endif
-
 network1 = deploy_trust-network-1
 
 service_name = omop-db
@@ -81,26 +73,30 @@ load-dicom-vocab: fetch-vocab-dicom ## Load the DICOM vocabulary into a running 
 	OMOP_DB_PORT=$(OMOP_DB_PORT) uv run python -m omop_db_tools.load_dicom_vocab \
 		--vocab-dir data/$(VOCAB_DICOM_BUNDLE) $(if $(filter 1,$(FORCE_DICOM_VOCAB)),--force,--skip-if-loaded)
 
-# Load the public Synthea-in-OMOP EHR cohort (person + conditions + visits) into a RUNNING trust
+# Load the Synthea EHR cohort (persons, conditions, visits, observations, measurements, deaths) into a RUNNING trust
 # omop-db — the populate side of the EHR risk-prediction tutorial
 # (fl-tutorials/{nvflare,flower}/tabular_classification/ehr_risk_prediction). The shipped mock OMOP
 # carries no condition rows, so that tutorial's query.sql returns nothing until this runs. Downloads
-# ~5 MB from the AWS Open Data Registry at run time (anonymous HTTPS, cached under data/synthea-ehr/,
-# never committed) and appends a per-trust person_id-modulo slice (ids shifted clear of the imaging
+# ~120 MB from londonaicentre/trust-data at the pinned data version (anonymous HTTPS, cached under
+# data/synthea-ehr/, never committed; every table is checked against the manifest's sha256, which
+# refuses a cache left by an older data version) and appends a per-trust person_id-modulo slice (ids shifted clear of the imaging
 # cohorts' person_id range at insert time). Idempotent: reloads delete by provenance
 # (person_source_value, never by id range — see synthea_ehr.py's clean_reserved_band), so an imaging
 # cohort person is never at risk regardless of where its id falls. Run once per trust, giving that
 # trust's index + published port (same shape as load-omop-vocab):
 #   make load-synthea-ehr TRUST_INDEX=1 OMOP_DB_PORT=5434   # GSTT
 #   make load-synthea-ehr TRUST_INDEX=2 OMOP_DB_PORT=5436   # KCH
-SYNTHEA_EHR_BASE_URL ?= https://synthea-omop.s3.amazonaws.com/synthea1k
+# Unset: the dataset at the pinned version, each file checked against trust/.data_manifest.json.
+# Set: tables at another URL, loaded unchecked.
+SYNTHEA_EHR_BASE_URL ?=
 SYNTHEA_EHR_CACHE_DIR ?= data/synthea-ehr
 TRUST_INDEX ?= 1
 
 load-synthea-ehr: ## Load this trust's share of the Synthea health records: TRUST_INDEX= NUM_TRUSTS=
 	OMOP_DB_PORT=$(OMOP_DB_PORT) uv run python -m omop_db_tools.synthea_ehr \
 		--trust-index $(TRUST_INDEX) --num-trusts $(NUM_TRUSTS) \
-		--base-url $(SYNTHEA_EHR_BASE_URL) --cache-dir $(SYNTHEA_EHR_CACHE_DIR)
+		--revision $(HF_TRUST_DATA_REVISION) $(if $(SYNTHEA_EHR_BASE_URL),--base-url $(SYNTHEA_EHR_BASE_URL)) \
+		--cache-dir $(SYNTHEA_EHR_CACHE_DIR)
 
 # Load a licence holder's converted ADNI biomarker cohort into a RUNNING trust omop-db — the populate
 # side of the biomarker causal-discovery tutorial on a LOCAL dev stack. Downloads nothing: ADNI_COHORT
@@ -251,10 +247,9 @@ unseed-omop-snowflake: check-kit $(if $(CANONICAL_DIR),,fetch-dataset)
 	uv run python -m omop_db_tools.snowflake_seed $(SNOWFLAKE_SEED_ARGS) --remove-only
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Image build + populate pipeline (standalone; see README "Building the image")
+# Image build, vocabularies and the sample dataset
 # ─────────────────────────────────────────────────────────────────────────────
 
-build_compose = docker compose -f compose.yml
 GHCR_IMAGE = ghcr.io/londonaicentre/omop-db
 OMOP_DB_TAG ?= latest
 # S3 bucket holding the vocab bundle zips under vocab/. The default is the AI
@@ -266,13 +261,12 @@ VOCAB_S3_BUCKET ?= flip-lza-stag-aicentre
 # Fetched inputs (all gitignored under data/). The core vocab bundle contains
 # licensed OMOP vocabularies (SNOMED CT, LOINC, Read, ...) and must never be
 # committed; the DICOM bundle and the canonical CSV dataset are public.
-# NOTE when bumping VOCAB_CORE_BUNDLE, update the same bundle name pinned in
-# the Ansible vocab-load role (trust/deploy/ansible/roles/flip_omop_vocab) and the Helm
-# chart Makefile's VOCAB_BUNDLE (download-vocab) — the Dockerfile needs no change (the
-# image is vocab-free).
+# NOTE when bumping VOCAB_CORE_BUNDLE, update the same bundle name in the Helm chart
+# Makefile's VOCAB_BUNDLE (download-vocab) — the Dockerfile needs no change (the image is
+# vocab-free).
 VOCAB_CORE_BUNDLE = vocab_aicentre_core_20240916
 VOCAB_DICOM_BUNDLE = vocab_dicom_paulnagy_20260109
-# The trust dataset is ONE copy at unversioned paths on aicentreflip/trust-data; a data version
+# The trust dataset is ONE copy at unversioned paths on londonaicentre/trust-data; a data version
 # is a git tag there, pinned by trust/.data_version. The tables are fetched at the commit
 # trust/.data_manifest.json names for that tag, the DICOM vocabulary at the tag, and each is checked
 # against the manifest's sha256 before it is used. HF_TRUST_DATA_REVISION overrides it (e.g. main, to build against content
@@ -284,52 +278,16 @@ HF_TRUST_DATA_REVISION ?= $(DATA_VERSION)
 ifneq ($(origin HF_TRUST_DATA_REVISION),file)
 export TRUST_DATA_UNPINNED = 1
 endif
-HF_TRUST_DATA_BASE = https://huggingface.co/datasets/aicentreflip/trust-data/resolve/$(HF_TRUST_DATA_REVISION)
+HF_TRUST_DATA_BASE = https://huggingface.co/datasets/londonaicentre/trust-data/resolve/$(HF_TRUST_DATA_REVISION)
 
-# The shipped build stack is two-trust: compose.yml defines omop-db-trust1/2 and
-# .env.build carries their ports. For NUM_TRUSTS>2, add an omop-db-trust<N>
-# service and an OMOP_DB_PORT_TRUST_<N> — populate-trust-<N> fails fast otherwise.
+# How many trusts the sample dataset is split across (the shipped GSTT/KCH roster).
 NUM_TRUSTS = 2
 # The dataset's own partition column. `modulo` only for a dataset that carries
 # no such column.
 PARTITION = source_trust
-# CORE_VOCAB=0 skips the licensed core-vocabulary load during populate — for
-# when the licensed bundle is not available (constraints must then also be
-# skipped: they reference the vocab tables).
-CORE_VOCAB = 1
-
-check-build-env:
-	@if [ ! -f "$(BUILD_ENV_FILE)" ]; then \
-		echo "❌ $(BUILD_ENV_FILE) not found — run: cp .env.build.example .env.build"; \
-		exit 1; \
-	fi
-
 # The image is vocab-free — building needs no data/ inputs at all.
 build: ## Build the omop-db image (vocab-free; needs no data)
-	$(build_compose) build
-
-# Docker creates a missing bind-mount source itself — as root — so a build stack
-# started before anything else touched volumes/ leaves volumes/ and
-# volumes/Trust_<N>/ root-owned, which the invoking user can then neither reuse nor
-# remove. Create the sources as the invoking user first; postgres
-# still chowns db_data itself to uid 999 at init, only the parents need to be
-# ours. A parent we cannot write to fails loudly here rather than one target
-# later, with the fix spelled out.
-ensure-build-volumes: check-num-trusts
-	@for d in volumes $(addprefix volumes/Trust_,$(shell seq 1 $(NUM_TRUSTS))); do \
-		if [ -e "$$d" ] && [ ! -w "$$d" ]; then \
-			echo "❌ $$d exists but is not writable by $$(id -un) — created by Docker as root?"; \
-			echo "   Fix: docker run --rm -v \"$$(pwd)/volumes:/v\" alpine sh -c 'chown $$(id -u):$$(id -g) /v /v/Trust_*'"; \
-			exit 1; \
-		fi; \
-	done
-	@mkdir -p $(addsuffix /db_data,$(addprefix volumes/Trust_,$(shell seq 1 $(NUM_TRUSTS))))
-
-up-build: check-build-env build ensure-build-volumes ## Start the build stack's databases (.env.build)
-	$(build_compose) up -d omop-db-trust1 omop-db-trust2
-
-down-build: ## Stop the build stack
-	$(build_compose) down --remove-orphans
+	docker build -t $(GHCR_IMAGE):$(OMOP_DB_TAG) .
 
 # Primary source for the core vocab: the org S3 bucket (same bundle the private
 # repo used; see README "The core vocabulary bundle" for its contents). All
@@ -398,55 +356,7 @@ fetch-vocab-dicom: ## Fetch the DICOM vocabulary into data/ (skips if present)
 fetch-dataset: ## Fetch the trust-data tables at HF_TRUST_DATA_REVISION into data/canonical
 	uv run python -m omop_db_tools.dataset fetch --revision $(HF_TRUST_DATA_REVISION) --dest data/canonical --projects $(PROJECTS)
 
-# Every fan-out below is `$(addprefix …,$(shell seq 1 $(NUM_TRUSTS)))`. `$(shell)`
-# is expanded at parse time and make never fails on its exit status, so a
-# NUM_TRUSTS of 0 — or a typo like `two` — yields ZERO prerequisites and the
-# target "succeeds" having done nothing at all. That is indistinguishable from a
-# real run to any wrapper script checking the exit code, and `make populate`
-# would go on to fetch multi-GB bundles and load none of them. Guard first.
-check-num-trusts:
-	@case "$(NUM_TRUSTS)" in \
-		''|*[!0-9]*) \
-			echo "❌ NUM_TRUSTS must be a positive integer (got '$(NUM_TRUSTS)')"; \
-			exit 1 ;; \
-	esac; \
-	if [ "$(NUM_TRUSTS)" -le 0 ]; then \
-		echo "❌ NUM_TRUSTS must be a positive integer (got '$(NUM_TRUSTS)')"; \
-		exit 1; \
-	fi
-
-# Populate every build database with its slice of the canonical dataset, then
-# `make apply-constraints`. Constraints are deliberately NOT part of image init:
-# loading data after applying them fails.
-populate: ## Load every build database with its slice of the dataset, then apply the constraints
-populate: check-num-trusts fetch-vocab-dicom fetch-dataset $(addprefix populate-trust-,$(shell seq 1 $(NUM_TRUSTS)))
-
-populate-trust-%: check-build-env
-	@if [ -z "$(OMOP_DB_PORT_TRUST_$*)" ]; then \
-		echo "❌ OMOP_DB_PORT_TRUST_$* is not set — add it to $(BUILD_ENV_FILE) (and an omop-db-trust$* service to compose.yml)"; \
-		exit 1; \
-	fi
-	./wait-for-postgres.sh $(OMOP_DB_PORT_TRUST_$*)
-	@if [ "$(CORE_VOCAB)" = "1" ]; then \
-		$(MAKE) fetch-vocab-core && \
-		OMOP_DB_PORT=$(OMOP_DB_PORT_TRUST_$*) ./files/load_core_vocab.sh data/$(VOCAB_CORE_BUNDLE); \
-	else \
-		echo "⏭️  CORE_VOCAB=0 — skipping licensed core-vocabulary load (vocab-free)."; \
-	fi
-	OMOP_DB_PORT=$(OMOP_DB_PORT_TRUST_$*) uv run python -m omop_db_tools.load_dicom_vocab \
-		--vocab-dir data/$(VOCAB_DICOM_BUNDLE)
-	OMOP_DB_PORT=$(OMOP_DB_PORT_TRUST_$*) uv run python -m omop_db_tools.import_tables \
-		--trust-index $* --num-trusts $(NUM_TRUSTS) --partition $(PARTITION) --data-dir data/canonical \
-		--clean all
-
-apply-constraints: ## Apply the OMOP foreign-key constraints to every build database
-apply-constraints: check-num-trusts check-build-env $(addprefix apply-constraints-trust-,$(shell seq 1 $(NUM_TRUSTS)))
-
-apply-constraints-trust-%:
-	@echo "🔗 Applying OMOP CDM constraints (trust $*)..."
-	$(build_compose) exec -T omop-db-trust$* psql -v ON_ERROR_STOP=1 -U $(OMOP_POSTGRES_USER) -d $(OMOP_POSTGRES_DB) -f /flip/omop/constraints.sql
-
-# Push the already-built image to GHCR. Do `docker login ghcr.io` first if
+# Push the image `make build` tagged to GHCR. Do `docker login ghcr.io` first if
 # needed. Interactive confirmation: OMOP_DB_TAG defaults to :latest here, which
 # CI otherwise publishes only from main (alongside :prod), so an unqualified
 # push silently repoints the "newest release" pointer at a local build. No
@@ -459,7 +369,7 @@ push: ## Push the built image to GHCR (asks first)
 	docker push $(GHCR_IMAGE):$(OMOP_DB_TAG)
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Lint & tests (the populate tooling has no service container — all local uv)
+# Lint & tests (the loaders have no service container — all local uv)
 # ─────────────────────────────────────────────────────────────────────────────
 
 lint: local_lint ## make local_lint

@@ -166,16 +166,13 @@ def env_of(container: dict) -> dict[str, str]:
 def networking_ingress_cidrs(st: State) -> str:
     """The networking account's ingress CIDRs, as the HCL list the env file carries.
 
-    They are the internal NLB's rule sources (fl_ingress_lza.tf). State applied before
-    FLIP#2168 also lists the VPC's own CIDR there, so that one is dropped (drop the filter once
-    both LZA states have applied it). '' when state lacks the VPC data source or the module's
-    ingress rule, which does not exist while networking_ingress_cidrs is empty.
+    They are the internal NLB's rule sources (fl_ingress_lza.tf). '' when state lacks the
+    module's ingress rule, which does not exist while networking_ingress_cidrs is empty.
     """
-    vpc_cidr = st.attrs("aws_vpc", "lza", mode="data").get("cidr_block")
     rule = st.module_attrs("module.fl_internal_nlb_security_group", "aws_security_group_rule", "ingress")
-    if not vpc_cidr or "cidr_blocks" not in rule:
+    if "cidr_blocks" not in rule:
         return ""
-    return json.dumps([cidr for cidr in rule["cidr_blocks"] or [] if cidr != vpc_cidr])
+    return json.dumps(rule["cidr_blocks"] or [])
 
 
 def first_port(container: dict) -> str:
@@ -324,7 +321,10 @@ def build(env: str, profile: str, region: str, bucket: str, cluster: str) -> tup
         "HUB_DOMAIN": oac_name.removeprefix("flip-ui-") if oac_name.startswith("flip-ui-") else "",
         "NLB_SUBDOMAIN": st.output("FlServerEndpoint"),
         "POSTGRES_DB": api_env.get("POSTGRES_DB", ""),
-        "POSTGRES_USER": api_env.get("POSTGRES_USER", ""),
+        # The RDS master username, which is what Terraform does with this variable. flip-api's
+        # own POSTGRES_USER is its database role (db_app_role.tf), and feeding that back would
+        # plan a replacement of the database.
+        "POSTGRES_USER": st.module_attrs("module.flip_db", "aws_db_instance", "this").get("username", ""),
         "FL_SERVER_PORT": first_port(fl_server),
         "TRUST_API_KEY_HEADER": api_env.get("TRUST_API_KEY_HEADER", ""),
         "FL_BACKEND": api_env.get("FL_BACKEND", ""),

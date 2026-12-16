@@ -35,7 +35,7 @@ import useThemeColorMeta from "@/composables/useThemeColorMeta";
 import DemoBanner from "./demo/DemoBanner.vue";
 import { getHealth } from "./services/health-service";
 import { getSiteDetails } from "./services/site-service";
-import { getTrusts } from "./services/trust-service";
+import { getTrustStatuses, type ITrustResponse } from "./services/trust-service";
 import { useAuthStore } from "./store/auth";
 import { useHealthcheckStore } from "./store/healthcheck";
 import { useSiteDetailsStore } from "./store/siteDetailsStore";
@@ -77,9 +77,15 @@ const { data: health } = useSWRV(
         errorRetryCount: 3
     });
 
-const { data: trusts } = useSWRV(
+// A failed poll keeps the last list, so one error does not empty the trust store. It does not reject: swrv stops
+// polling a key while its last fetch is in error, and the list would then stay stale until a reload.
+const { data: trusts } = useSWRV<ITrustResponse[]>(
     () => (signedIn.value ? "/trust" : null),
-    getTrusts,
+    (): Promise<ITrustResponse[]> => getTrustStatuses().catch((error: unknown) => {
+        console.warn("Could not refresh the trust list; keeping the last one", error);
+
+        return trusts.value ?? [];
+    }),
     {
         refreshInterval: 5_000,
         dedupingInterval: 5_000,

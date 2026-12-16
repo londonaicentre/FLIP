@@ -15,7 +15,7 @@ The Snowflake twin of ``import_tables.py``. Same source, same selection; a diffe
 mechanism, because Snowflake has no row-by-row INSERT path worth
 using:
 
-1. The canonical per-project CSVs are fetched from ``aicentreflip/trust-data`` at the tag in
+1. The canonical per-project CSVs are fetched from ``londonaicentre/trust-data`` at the tag in
    ``trust/.data_version`` (``dataset.fetch_canonical``, driven by the Makefile) exactly as the
    Postgres seed does, and filtered to this trust's partition with ``dataset.split_for_trust``
    -- one selection rule for both backends, so a Snowflake trust and a Postgres trust holding

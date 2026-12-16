@@ -22,7 +22,6 @@ Exports:
     - FlipEvents: Event name constants
     - FlipTasks: Task name constants
     - FlipMetaKey: Metadata key constants
-    - FlipMetricsLabel: Metrics label constants
     - PTConstants: PyTorch-related constants
     - JobType: Enum for FLIP job types
     - MASK_RESOURCE: The scan resource flip.add_mask stores label masks in
@@ -34,7 +33,6 @@ from flip.constants.flip_constants import (
     FlipConstants,
     FlipEvents,
     FlipMetaKey,
-    FlipMetricsLabel,
     FlipProps,
     FlipTasks,
     ModelStatus,
@@ -54,7 +52,6 @@ __all__ = [
     "FlipProps",
     "FlipTasks",
     "FlipMetaKey",
-    "FlipMetricsLabel",
     "PTConstants",
     "JobType",
     "MASK_RESOURCE",

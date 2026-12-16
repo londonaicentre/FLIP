@@ -8,6 +8,13 @@ JSON configs required.
 The training code is adapted from the MONAI spleen example:
 <https://github.com/Project-MONAI/tutorials/blob/main/3d_segmentation/spleen_segmentation_3d.ipynb>
 
+![One CT slice, the same slice with its reference spleen mask, and with the mask the trained model predicts](../../../flower/image_segmentation/3d_spleen_segmentation/docs/ct_reference_and_prediction.png)
+
+*The task: outline the spleen on a CT scan. One slice, its reference mask, and the mask a trained model predicts.
+The picture is from a run of the [Flower version](../../../flower/image_segmentation/3d_spleen_segmentation/README.md#expected-performance)
+of this tutorial, which trains the same network on the same data; its README says how it was made. The figure and
+its script live there, and `make prediction-figure WEIGHTS=<best_FL_global_model.pt>` here redraws it.*
+
 ## At a glance
 
 | Item | Value |
@@ -204,7 +211,7 @@ export XNAT_USER=your-username
 export XNAT_PASS=your-password
 
 make -C fl-tutorials upload-spleen-labels FLIP_PROJECT_ID=<project-uuid> \
-  XNAT_URLS="http://127.0.0.1:8105 http://127.0.0.1:8107" DRY_RUN=1
+  XNAT_URLS="http://127.0.0.1:18105 http://127.0.0.1:18107" DRY_RUN=1
 ```
 
 `DRY_RUN=1` reports what would happen without changing anything — do that first, then drop it to
@@ -212,13 +219,14 @@ upload.
 
 **Enrich every Trust.** Each Trust's XNAT holds only its own studies, so the project is enriched
 only once all of them are; a Trust left without labels fails training at the zero-pairs guard. The
-`XNAT_URLS` list above is the dev roster — GSTT on 8105, KCH on 8107, the XNAT **web** ports; 8104
-and 8106 are the DICOM receivers and will not answer a REST call — and one invocation covers both. Where the Trusts need different logins, set `XNAT_CREDENTIALS_FILES` to one credentials file per
+`XNAT_URLS` list above is the dev roster — GSTT on 18105, KCH on 18107, xnat-web's plain-HTTP ports on
+the host's loopback (each web port + 10000; the web ports 8105 and 8107 are HTTPS); 8104 and 8106 are the
+DICOM receivers and will not answer a REST call — and one invocation covers both. Where the Trusts need different logins, set `XNAT_CREDENTIALS_FILES` to one credentials file per
 Trust (space-separated) instead. With neither, the upload goes to the single server in `XNAT_HOST`. Sending the
 whole mapping to every Trust is safe: an accession exists at exactly one site, and the others report
 it as "no matching scan".
 
-The accession-to-case mapping is fetched at run time from the public `aicentreflip/trust-data` dataset
+The accession-to-case mapping is fetched at run time from the public `londonaicentre/trust-data` dataset
 (the same mock data the Trusts are seeded from), so nothing needs to be checked in. It is cached beside
 the labels directory, so a re-run needs no network. It is read at the data-version tag pinned in
 `trust/.data_version`; set `HF_TRUST_DATA_REVISION=<sha|main>` to read another revision.

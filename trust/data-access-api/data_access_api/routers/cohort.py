@@ -12,6 +12,8 @@
 
 import datetime
 import uuid
+from collections import defaultdict
+from threading import Lock
 from typing import Any
 
 import pandas as pd
@@ -29,6 +31,7 @@ from data_access_api.policy import (
     subject_attributes,
 )
 from data_access_api.routers.schema import (
+    AccessionIdsQuery,
     AccessionIdsResponse,
     CohortQueryInput,
     DataframeQuery,
@@ -45,9 +48,11 @@ from data_access_api.services.cohort import (
     get_records,
     get_statistics,
     keep_imaging_accessions,
+    require_one_row_per_study,
     require_subject_column,
     validate_query,
 )
+from data_access_api.services.cohort_rows import load_imaging, load_rows, save_imaging, save_rows
 from data_access_api.services.cohort_snapshot import (
     Snapshot,
     SnapshotExists,
@@ -60,6 +65,7 @@ from data_access_api.services.cohort_snapshot import (
     save_snapshot,
     snapshot_enabled,
 )
+from data_access_api.services.query_cache import forget_cached_result
 from data_access_api.utils.encryption import PROJECT_ID_CONTEXT, decrypt
 from data_access_api.utils.internal_auth import authenticate_fl_client, authenticate_internal_service
 from data_access_api.utils.logger import logger
@@ -88,8 +94,8 @@ def _evaluate(action: str, project_id: str | None) -> Decision:
     configuration, and on the row-level routes into a row-count oracle.
 
     ``/cohort`` calls ``validate_query`` before this, so the query's shape is judged the same
-    whatever the policy says; deciding first made an invalid query a 400 when permitted and a
-    403 when denied. The two row-level routes ignore the caller's SQL (they run the stored
+    whatever the policy says; deciding first would make an invalid query a 400 when permitted and
+    a 403 when denied. The two row-level routes ignore the caller's SQL (they run the stored
     query of record, FLIP#857) and decide before reading the frozen membership, so a denied
     project's query never runs and a denial answers the same whether or not a membership exists.
     The one difference left is time: a denial answers without the query's round trip. That
@@ -218,10 +224,10 @@ def _log_ignored_client_query(project_id: str, snapshot: Snapshot, client_query:
 def _id_str(value: Any) -> str:
     """One canonical string per id, whatever dtype the column arrived as.
 
-    A nullable integer column comes back as float64 when it holds a NULL, so ``7`` and ``7.0``
-    must compare equal between the approval-time run and a later one. (float64 is exact only up to
-    2**53; an id beyond that which reached pandas as a float has already lost precision and will
-    not match — it drops out, which is the fail-closed direction.)
+    A nullable integer column can come back as float64 when it holds a NULL, so ``7`` and ``7.0``
+    must compare equal between the approval-time run and a later one. ``person_id`` does not: its
+    integers stay exact (``_read_frame`` in ``services/cohort.py``). A float beyond 2**53 has already
+    lost precision and will not match, so it drops out, which is the fail-closed direction.
     """
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
@@ -307,6 +313,59 @@ def _count_subjects_or_zero(df: pd.DataFrame, project_id: str) -> int:
         return 0
 
 
+# One lock per project, so that readers who find its rows due again wait for one query rather than each run it.
+_rows_locks: defaultdict[str, Lock] = defaultdict(Lock)
+
+
+def _approved_rows(project_id: str, snapshot: Snapshot, minimum_cohort_size: int) -> dict[str, list[Any]]:
+    """The approved cohort's rows, saved or fresh, once they clear the disclosure threshold.
+
+    Saved rows are served until they are ``COHORT_REFRESH_DAYS`` old (FLIP#2594). The query of record then
+    runs again, uncached and restricted to the membership, and its rows replace them. A query that fails, or
+    a cohort now below the threshold, replaces nothing and is refused, so the next read runs it again.
+    """
+    with _rows_locks[project_id]:
+        saved = load_rows(project_id)
+        if saved is None:
+            df = _restrict_to_membership(_run_cohort_query(snapshot.query, use_cache=False, what="DataFrame"), snapshot)
+            subject_count = _count_subjects_or_zero(df, project_id)
+            _check_threshold(project_id, subject_count, minimum_cohort_size)
+            return _save_copy(project_id, snapshot, df, subject_count, minimum_cohort_size)
+    _check_threshold(project_id, saved.subject_count, minimum_cohort_size)
+    return saved.columns
+
+
+def _save_copy(
+    project_id: str, snapshot: Snapshot, df: pd.DataFrame, subject_count: int, minimum_cohort_size: int
+) -> dict[str, list[Any]]:
+    """Save a cohort just read from OMOP, its imaging accessions first, and return its rows as they are served."""
+    if snapshot.accession_ids:
+        _imaging_from_omop(project_id, snapshot, minimum_cohort_size)
+    columns = df.to_dict(orient="list")
+    save_rows(project_id, columns, subject_count)
+    return columns
+
+
+def _imaging_from_omop(project_id: str, snapshot: Snapshot, minimum_cohort_size: int) -> tuple[list[str], int]:
+    """The approved accessions that are imaging studies in OMOP now, and the subjects behind them.
+
+    Saved when they clear the threshold. A lookup that fails counts no subject, so the caller refuses it
+    exactly as a small cohort, and the list saved before stands.
+    """
+    try:
+        imaging = keep_imaging_accessions(
+            pd.DataFrame({ACCESSION_ID_COLUMN: list(snapshot.accession_ids or [])}), use_cache=False
+        )
+    except Exception:
+        logger.exception(f"Imaging accession lookup failed for project {project_id}")
+        return [], 0
+    accession_ids = [str(value) for value in imaging[ACCESSION_ID_COLUMN].tolist()]
+    subject_count = _count_subjects_or_zero(imaging, project_id)
+    if subject_count >= minimum_cohort_size:
+        save_imaging(project_id, accession_ids, subject_count)
+    return accession_ids, subject_count
+
+
 @router.post("", response_model=StatisticsResponse)
 def receive_cohort_query(query_input: CohortQueryInput) -> StatisticsResponse:
     """
@@ -319,10 +378,12 @@ def receive_cohort_query(query_input: CohortQueryInput) -> StatisticsResponse:
     Below-threshold results are privacy-suppressed: any count below the threshold —
     including a genuine zero — comes back as a normal ``StatisticsResponse`` with
     ``record_count=0``, empty ``data`` and ``suppressed=True``, *not* an HTTP error.
-    The threshold counts distinct subjects. A query whose SELECT list provably exposes neither
-    ``person_id`` nor ``accession_id`` is refused from its text before it runs, as an invalid query
-    naming the column to add (FLIP#1219); any other cohort whose subjects cannot be established is
-    suppressed like a small one. A true zero and a small below-threshold count are deliberately
+    The threshold counts distinct subjects. A query whose SELECT list provably has no ``person_id``
+    is refused from its text before it runs, as an invalid query naming the column to add
+    (FLIP#1219, FLIP#2582); any other cohort whose subjects cannot be established is suppressed like
+    a small one. A cohort that clears the threshold with more than one row per ``accession_id`` (or,
+    without that column, per ``person_id``) is refused as an invalid query too, so the record count
+    is a study or a patient count (FLIP#2582). A true zero and a small below-threshold count are deliberately
     indistinguishable so the response can't reveal that >=1 patient matched; the ``suppressed``
     flag only tells the hub/UI to show a "below-threshold" chip rather than a bare 0 (issue #519).
 
@@ -334,8 +395,8 @@ def receive_cohort_query(query_input: CohortQueryInput) -> StatisticsResponse:
         when the count is below ``COHORT_QUERY_THRESHOLD``.
 
     Raises:
-        HTTPException: 400 if the query is invalid or its SELECT list exposes no subject column, or
-            if there is an error during the execution of the query.
+        HTTPException: 400 if the query is invalid, its SELECT list has no ``person_id``, it repeats
+            a study or patient across rows, or if there is an error during the execution of the query.
     """
     logger.info("Received cohort query")
 
@@ -394,6 +455,17 @@ def receive_cohort_query(query_input: CohortQueryInput) -> StatisticsResponse:
         logger.error(f"Cohort statistics aggregation failed ({type(e).__name__})")
         raise HTTPException(status_code=500, detail="Statistics aggregation failed.")
 
+    if not results.suppressed:
+        # Only here, past the threshold: a refusal that read the rows of a small cohort would be the
+        # membership oracle suppression exists to close (#519). A suppressed cohort is not judged.
+        require_one_row_per_study(df)
+
+    if results.suppressed:
+        # A suppressed result is not kept, a zero and a small count alike. A cached zero would hide
+        # rows loaded since (a fresh trust's data, the EHR tutorial's Synthea rows) until a restart,
+        # and keeping one of the two would let a repeat's speed tell them apart (#519).
+        forget_cached_result(safe_query)
+
     logger.info("Cohort query returned results")
     return results
 
@@ -408,17 +480,17 @@ def get_dataframe(query_input: DataframeQuery) -> dict[str, list[Any]]:
     records — a model trains on rows. The data stays inside the trust; only model updates
     leave it.
 
-    It runs the query of record stored at approval (FLIP#857) — **the caller-supplied SQL is
-    ignored** (logged when it differs) — against live OMOP, uncached, and keeps only the rows
-    whose ``person_id`` / ``accession_id`` are in the membership frozen at approval. So the
-    membership can shrink (a patient removed from OMOP drops out on the next fetch) but can never
-    grow, and researcher code cannot execute arbitrary SQL under an approved project's id. The
-    records of approved patients are read live, including any added after approval (see
-    ``_restrict_to_membership``). A project with no frozen membership is refused.
+    It serves the rows of the query of record stored at approval (FLIP#857) — **the caller-supplied
+    SQL is ignored** (logged when it differs) — keeping only those whose ``person_id`` /
+    ``accession_id`` are in the membership frozen at approval. The rows are the ones saved at
+    approval, read from OMOP again once they are ``COHORT_REFRESH_DAYS`` old (FLIP#2594, see
+    ``_approved_rows``). So the membership can shrink (a patient removed from OMOP drops out when the
+    rows are next read) but can never grow, and researcher code cannot execute arbitrary SQL under an
+    approved project's id. A project with no frozen membership is refused.
 
     Because it is row-level, the served cohort must clear the disclosure threshold (the
-    governance decision's ``effective_threshold``) in **distinct subjects**, re-counted on every
-    fetch: a cohort that shrinks below the floor stops being served.
+    governance decision's ``effective_threshold``) in **distinct subjects**, checked on every
+    fetch: raising the floor takes effect on the next one.
 
     Note there is deliberately no column allowlist here. ``accession_id`` is
     load-bearing — it is how the returned rows join to the imaging studies
@@ -453,35 +525,33 @@ def get_dataframe(query_input: DataframeQuery) -> dict[str, list[Any]]:
     snapshot = _require_snapshot(project_id)
     _log_ignored_client_query(project_id, snapshot, query_input.query)
 
-    # Uncached: a removal from OMOP must reach training on the next fetch, not after
-    # CACHE_TTL_DAYS.
-    df = _restrict_to_membership(_run_cohort_query(snapshot.query, use_cache=False, what="DataFrame"), snapshot)
-    _check_threshold(project_id, _count_subjects_or_zero(df, project_id), decision.effective_threshold)
-
-    logger.info(f"Serving approved cohort for project {project_id}: {len(df)} rows")
-    return df.to_dict(orient="list")
+    columns = _approved_rows(project_id, snapshot, decision.effective_threshold)
+    logger.info(f"Serving approved cohort for project {project_id}: {len(next(iter(columns.values()), []))} rows")
+    return columns
 
 
 @router.post("/accession-ids", response_model=AccessionIdsResponse)
-def get_accession_ids(query_input: DataframeQuery) -> AccessionIdsResponse:
+def get_accession_ids(query_input: AccessionIdsQuery) -> AccessionIdsResponse:
     """
     Returns the approved cohort's accession IDs that are still imaging studies in OMOP.
 
     This is the minimal-disclosure endpoint used by imaging-api to fetch the accession
     numbers it needs to import studies from PACS — it does not expose row-level patient
     attributes. It never runs the cohort SQL: it takes the accession ids frozen at approval
-    (FLIP#857) and keeps those that still resolve through ``omop.image_occurrence``
-    (``keep_imaging_accessions``), read uncached, so the pointer set cannot grow and a study
-    removed from OMOP drops out on the next call. The imaging status poll (roughly every 10 s while
-    a project page is open) therefore costs two lookups on ``image_occurrence`` rather than a
-    cohort query. Values that never resolved to an
+    (FLIP#857) and keeps those that resolve through ``omop.image_occurrence``
+    (``keep_imaging_accessions``), so the pointer set cannot grow. That lookup is saved with the
+    cohort's rows, and made again with them or once it is ``COHORT_REFRESH_DAYS`` old (FLIP#2594):
+    the imaging status poll, roughly every 10 s while a project page is open, reads no OMOP in
+    between, and a study removed from OMOP drops out within that time, trained on or not. ``fresh``
+    makes the lookup now and saves its answer: imaging-api asks for it before it deletes a study
+    from XNAT. Values that never resolved to an
     imaging study are never released, so nothing can ride out under the ``accession_id`` alias
     past a ``cohort.dataframe`` deny (FLIP#1259).
 
     Accession IDs are still row-level identifiers, and they are the pointer set into the imaging
     data: they decide whose studies get pulled into XNAT, where project members view them. So
     the released set must clear the disclosure threshold in **distinct subjects** (resolved
-    through ``omop.image_occurrence``, uncached, never more than the number of values released),
+    through ``omop.image_occurrence``, never more than the number of values released),
     and the refusal reuses ``/cohort/dataframe``'s fixed text so an empty set and a below-threshold
     one are indistinguishable. The trust applies this itself rather than relying on the hub's
     staging guard — a trust must stay safe regardless of what the hub checked.
@@ -493,7 +563,7 @@ def get_accession_ids(query_input: DataframeQuery) -> AccessionIdsResponse:
     approval. The answer is an empty list either way.
 
     Args:
-        query_input (DataframeQuery): The encrypted project id (and the advisory query).
+        query_input (AccessionIdsQuery): The encrypted project id, the advisory query and ``fresh``.
 
     Returns:
         AccessionIdsResponse: The approved cohort's current imaging accession IDs.
@@ -522,17 +592,12 @@ def get_accession_ids(query_input: DataframeQuery) -> AccessionIdsResponse:
         logger.info(f"Approved cohort for project {project_id} froze no accession ids (tabular project)")
         return AccessionIdsResponse(accession_ids=[])
 
-    # Guarded like the count: a lookup failure must be indistinguishable from a small cohort.
-    try:
-        imaging = keep_imaging_accessions(
-            pd.DataFrame({ACCESSION_ID_COLUMN: list(snapshot.accession_ids)}), use_cache=False
-        )
-    except Exception:
-        logger.exception(f"Imaging accession lookup failed for project {project_id}; refusing as below threshold")
-        imaging = pd.DataFrame({ACCESSION_ID_COLUMN: []})
-    _check_threshold(project_id, _count_subjects_or_zero(imaging, project_id), decision.effective_threshold)
-
-    accession_ids = [str(value) for value in imaging[ACCESSION_ID_COLUMN].tolist()]
+    saved = None if query_input.fresh else load_imaging(project_id)
+    if saved is not None:
+        accession_ids, subject_count = saved.accession_ids, saved.subject_count
+    else:
+        accession_ids, subject_count = _imaging_from_omop(project_id, snapshot, decision.effective_threshold)
+    _check_threshold(project_id, subject_count, decision.effective_threshold)
     logger.info(f"Serving {len(accession_ids)} approved accession ids for project {project_id}")
     return AccessionIdsResponse(accession_ids=accession_ids)
 
@@ -544,10 +609,10 @@ def create_snapshot(query_input: SnapshotCreateRequest) -> SnapshotResponse:
 
     Called by trust-api when the hub approves a project. It defines the cohort everyone then
     trains on, so it takes the trust-internal key, which the fl-client never holds: researcher
-    code cannot reach here. What is stored is the query of record and the ``person_id`` /
-    ``accession_id`` values it returned — no clinical values. From that point the row-level
-    routes run only the stored query, restricted to those ids, so the membership can shrink but
-    never grow; the members' records are read live.
+    code cannot reach here. The record is the query of record and the ``person_id`` /
+    ``accession_id`` values it returned. From that point the row-level routes run only the stored
+    query, restricted to those ids, so the membership can shrink but never grow. The rows this run
+    returned are saved beside it and served until they are ``COHORT_REFRESH_DAYS`` old (FLIP#2594).
 
     Freezing is once per project: when a membership already exists the route returns its facts
     without running the query again. A snapshot the hub re-queues — because its result never
@@ -648,6 +713,7 @@ def create_snapshot(query_input: SnapshotCreateRequest) -> SnapshotResponse:
         logger.exception("Cohort snapshot store write failed")
         raise HTTPException(status_code=500, detail="Snapshot persistence failed.")
 
+    _save_copy(project_id, snapshot, _restrict_to_membership(df, snapshot), subject_count, decision.effective_threshold)
     return _snapshot_response(snapshot)
 
 

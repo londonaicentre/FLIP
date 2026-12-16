@@ -14,10 +14,10 @@
 import { createTestingPinia } from "@pinia/testing";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { nextTick, ref } from "vue";
+import { computed, nextTick, ref } from "vue";
 
-import { makeMockAuthProvider, NO_CAPABILITIES, resetMockAuthProvider } from "@/auth/__tests__/mock-provider";
-import { IUser } from "@/services/user-service";
+import { makeMockAuthProvider, resetMockAuthProvider } from "@/auth/__tests__/mock-provider";
+import { IUser, IUserProject } from "@/services/user-service";
 
 import UsersPage from "../users.vue";
 
@@ -42,12 +42,26 @@ interface IRolesPage {
 const userPage = ref<IUserPage | undefined>(undefined);
 const rolesPage = ref<IRolesPage | undefined>(undefined);
 const trustsPage = ref<{ id: string; name: string; code: string | null }[] | undefined>(undefined);
+const userProjects = ref<IUserProject[] | undefined>(undefined);
 const mutateUsers = vi.fn();
+const mutateProjects = vi.fn();
 
 vi.mock("swrv", () => ({
-    default: (keyFn: () => string) => {
+    default: (keyFn: () => string | undefined) => {
         const key = typeof keyFn === "function" ? keyFn() : keyFn;
-        // The page requests /users…, /roles and /trust. Route by key.
+        // The page requests /users…, /roles, /trust and the selected user's projects. Route by
+        // key; the projects key is empty at setup, when no user is selected yet.
+        if (!key) {
+            // The page keeps each list with the key it was fetched for; pair userProjects with the live key.
+            return {
+                data: computed(() => userProjects.value && {
+                    url: keyFn(),
+                    projects: userProjects.value
+                }),
+                mutate: mutateProjects,
+                error: ref(null)
+            };
+        }
         if (key === "/trust") {
             return {
                 data: trustsPage,
@@ -68,39 +82,6 @@ vi.mock("swrv", () => ({
             mutate: vi.fn(),
             error: ref(null)
         };
-    }
-}));
-
-const mockUpdateUserProfile = vi.fn();
-const mockUpdateUserRoles = vi.fn();
-const mockUpdateUserDisabledState = vi.fn();
-const mockResetUserMfa = vi.fn();
-const mockResetUserPassword = vi.fn();
-const mockDeleteUser = vi.fn();
-
-vi.mock("@/services/user-service", async (importOriginal) => {
-    const actual = await importOriginal<typeof import("@/services/user-service")>();
-
-    return {
-        ...actual,
-        updateUserProfile: (...args: unknown[]) => mockUpdateUserProfile(...args),
-        updateUserRoles: (...args: unknown[]) => mockUpdateUserRoles(...args),
-        updateUserDisabledState: (...args: unknown[]) => mockUpdateUserDisabledState(...args),
-        resetUserMfa: (...args: unknown[]) => mockResetUserMfa(...args),
-        resetUserPassword: (...args: unknown[]) => mockResetUserPassword(...args),
-        deleteUser: (...args: unknown[]) => mockDeleteUser(...args)
-    };
-});
-
-const mockSnackbarSuccess = vi.fn();
-const mockSnackbarError = vi.fn();
-
-vi.mock("@/utils/snackbar", () => ({
-    Snackbar: {
-        success: (...args: unknown[]) => mockSnackbarSuccess(...args),
-        error: (...args: unknown[]) => mockSnackbarError(...args),
-        show: vi.fn(),
-        warning: vi.fn()
     }
 }));
 
@@ -126,13 +107,16 @@ const stubs = {
         emits: ["update:modelValue"],
         template: "<input data-test='user-search' :value='modelValue' @input='$emit(\"update:modelValue\", $event.target.value)' />"
     },
-    AiConfirmModal: {
-        name: "AiConfirmModal",
-        props: ["dialog", "continueAction", "confirmationText", "typingConfirmation"],
-        emits: ["close-modal"],
-        // Surface the confirmation text so tests can distinguish each instance.
-        template: "<div data-test='confirm-modal' :data-dialog='dialog' :data-text='confirmationText'>"
-            + "<slot name='confirmation' /></div>"
+    EditUserDrawer: {
+        name: "EditUserDrawer",
+        props: ["show", "user", "roles", "trusts", "projects"],
+        emits: ["close", "saved", "changed", "deleted"],
+        template: "<div data-test='edit-user-drawer' />"
+    },
+    UserProjects: {
+        name: "UserProjects",
+        props: ["projects", "pageSize", "removable"],
+        template: "<div data-test='user-projects' />"
     },
     RegisterUserModal: {
         name: "RegisterUserModal",
@@ -220,9 +204,6 @@ function mountPage(options: IMountOptions = {}) {
     });
 }
 
-const findConfirmModal = (wrapper: ReturnType<typeof mountPage>, contains: string) =>
-    wrapper.findAll("[data-test='confirm-modal']").find(m => m.attributes("data-text")?.includes(contains));
-
 beforeEach(() => {
     resetMockAuthProvider(cognitoLike);
     authProvider.current = cognitoLike;
@@ -240,15 +221,9 @@ beforeEach(() => {
             code: "DTB"
         }
     ];
+    userProjects.value = undefined;
     mutateUsers.mockReset();
-    mockUpdateUserProfile.mockReset();
-    mockUpdateUserRoles.mockReset();
-    mockUpdateUserDisabledState.mockReset();
-    mockResetUserMfa.mockReset();
-    mockResetUserPassword.mockReset();
-    mockDeleteUser.mockReset();
-    mockSnackbarSuccess.mockReset();
-    mockSnackbarError.mockReset();
+    mutateProjects.mockReset();
     mockRouteChangeViewProjects.mockReset();
 });
 
@@ -288,13 +263,13 @@ describe("admin/users", () => {
         expect(rows.map(r => r.find("[data-test='role-badge']").text())).toEqual(["Admin", "Data Scientist"]);
     });
 
-    it("selecting a user reveals the editor pane", async () => {
+    it("selecting a user shows them, with an Edit User button", async () => {
         const wrapper = mountPage();
         await nextTick();
         // Empty-state placeholder is gone after click.
         await wrapper.findAll("[data-test='user']")[0].trigger("click");
-        expect(wrapper.find("[data-test='selected-user-name-field']").exists()).toBe(true);
         expect(wrapper.find("[data-test='selected-user-email']").text()).toBe("alice@example.com");
+        expect(wrapper.find("[data-test='edit-user-btn']").exists()).toBe(true);
     });
 
     it("filters the user list by search query (case-insensitive substring)", async () => {
@@ -358,200 +333,165 @@ describe("admin/users", () => {
         expect(wrapper.find("[data-test='user-count']").text()).toBe("1–2 of 2");
     });
 
-    it("editing the name flips the dirty flag and unlocks Save User", async () => {
-        const wrapper = mountPage();
-        await nextTick();
-        await wrapper.findAll("[data-test='user']")[0].trigger("click");
+    describe("read-only view", () => {
+        const PROJECTS: IUserProject[] = [
+            {
+                id: "p1",
+                name: "Spleen",
+                status: "APPROVED",
+                isOwner: true,
+                hasTrustImaging: true
+            },
+            {
+                id: "p2",
+                name: "Liver",
+                status: "UNSTAGED",
+                isOwner: false,
+                hasTrustImaging: false
+            }
+        ];
+        const drawer = (wrapper: ReturnType<typeof mountPage>) => wrapper.findComponent({ name: "EditUserDrawer" });
 
-        const saveBtn = wrapper.find("[data-test='save-user-btn']");
-        expect(saveBtn.attributes("disabled")).toBeDefined();
+        it("shows the role and its description, with no field to type in", async () => {
+            const wrapper = mountPage();
+            await nextTick();
+            await wrapper.findAll("[data-test='user']")[0].trigger("click");
 
-        await wrapper.find("[data-test='selected-user-name-field']").trigger("input");
-        await nextTick();
-        expect(saveBtn.attributes("disabled")).toBeUndefined();
-    });
-
-    it("saveUser calls updateUserProfile only when the profile is dirty", async () => {
-        mockUpdateUserProfile.mockResolvedValue({});
-        mockUpdateUserRoles.mockResolvedValue([]);
-        const wrapper = mountPage();
-        await nextTick();
-        await wrapper.findAll("[data-test='user']")[0].trigger("click");
-        await wrapper.find("[data-test='selected-user-name-field']").trigger("input");
-        await wrapper.find("[data-test='save-user-btn']").trigger("click");
-        await flushPromises();
-
-        // The AiButton stub forwards `@click` and the native button bubbles
-        // the same event, so the handler may fire more than once — we just
-        // care that it fires at all and the right service is called.
-        expect(mockUpdateUserProfile).toHaveBeenCalled();
-        expect(mockUpdateUserRoles).not.toHaveBeenCalled();
-        expect(mockSnackbarSuccess).toHaveBeenCalledWith(expect.objectContaining({ title: "User updated" }));
-    });
-
-    it("saveUser revalidates the users list so the left rail reflects the edit", async () => {
-        mockUpdateUserProfile.mockResolvedValue({});
-        const wrapper = mountPage();
-        await nextTick();
-        await wrapper.findAll("[data-test='user']")[0].trigger("click");
-        await wrapper.find("[data-test='selected-user-name-field']").trigger("input");
-        await wrapper.find("[data-test='save-user-btn']").trigger("click");
-        await flushPromises();
-
-        // Without a revalidation the SWRV cache keeps serving the stale
-        // list until the operator manually reloads the page.
-        expect(mutateUsers).toHaveBeenCalled();
-    });
-
-    it("does not revalidate the users list when saveUser rejects", async () => {
-        mockUpdateUserProfile.mockRejectedValue(new Error("nope"));
-        const wrapper = mountPage();
-        await nextTick();
-        await wrapper.findAll("[data-test='user']")[0].trigger("click");
-        await wrapper.find("[data-test='selected-user-name-field']").trigger("input");
-        await wrapper.find("[data-test='save-user-btn']").trigger("click");
-        await flushPromises();
-
-        expect(mutateUsers).not.toHaveBeenCalled();
-    });
-
-    it("editing the organisation marks the profile dirty and saveUser persists the new value", async () => {
-        mockUpdateUserProfile.mockResolvedValue({});
-        const wrapper = mountPage();
-        await nextTick();
-        await wrapper.findAll("[data-test='user']")[0].trigger("click");
-
-        await wrapper.find("[data-test='selected-user-organisation-field']").setValue("New Org");
-        await wrapper.find("[data-test='save-user-btn']").trigger("click");
-        await flushPromises();
-
-        expect(mockUpdateUserProfile).toHaveBeenCalledWith(
-            "u1",
-            expect.objectContaining({ organisation: "New Org" })
-        );
-    });
-
-    it("Reset Password button opens its confirmation dialog", async () => {
-        const wrapper = mountPage();
-        await nextTick();
-        await wrapper.findAll("[data-test='user']")[0].trigger("click");
-
-        const resetModal = () => wrapper.findAllComponents({ name: "AiConfirmModal" })
-            .find(c => c.props("confirmationText")?.includes("reset this user's password"))!;
-        expect(resetModal().props("dialog")).toBe(false);
-
-        await wrapper.find("[data-test='reset-password-btn']").trigger("click");
-        expect(resetModal().props("dialog")).toBe(true);
-    });
-
-    it("selectRole marks the user dirty and saveUser persists the new role", async () => {
-        mockUpdateUserRoles.mockResolvedValue([]);
-        const wrapper = mountPage();
-        await nextTick();
-        await wrapper.findAll("[data-test='user']")[0].trigger("click");
-
-        // Alice starts as Admin — pick the Data Scientist card.
-        const dataRoleCard = wrapper.find("[data-test='select-data-scientist-role'] input[type='radio']");
-        await dataRoleCard.setValue(true);
-        await wrapper.find("[data-test='save-user-btn']").trigger("click");
-        await flushPromises();
-
-        expect(mockUpdateUserRoles).toHaveBeenCalledWith("u1", ["r-data"], null);
-        expect(mockUpdateUserProfile).not.toHaveBeenCalled();
-        expect(mockSnackbarSuccess).toHaveBeenCalledWith({
-            text: "The user has been updated.",
-            title: "User updated"
+            const role = wrapper.find("[data-test='selected-user-role']");
+            expect(role.find("[data-test='role-badge']").text()).toBe("Admin");
+            expect(role.text()).toContain("Admin role");
+            expect(wrapper.find("[data-test='user-detail-pane']").findAll("input, select")).toHaveLength(0);
         });
-        // A saved record is clean again, so Save locks.
-        expect(wrapper.find("[data-test='save-user-btn']").attributes("disabled")).toBeDefined();
-    });
 
-    it("surfaces an error snackbar and keeps the edit unsaved when saveUser rejects", async () => {
-        mockUpdateUserProfile.mockRejectedValue(new Error("boom"));
-        const wrapper = mountPage();
-        await nextTick();
-        await wrapper.findAll("[data-test='user']")[0].trigger("click");
-        await wrapper.find("[data-test='selected-user-name-field']").trigger("input");
-        await wrapper.find("[data-test='save-user-btn']").trigger("click");
-        await flushPromises();
+        it("says so when the user has no role", async () => {
+            const wrapper = mountPage({
+                users: [{
+                    ...USERS[0],
+                    roles: []
+                }]
+            });
+            await nextTick();
+            await wrapper.findAll("[data-test='user']")[0].trigger("click");
 
-        expect(mockSnackbarError).toHaveBeenCalledWith({
-            text: "The user could not be updated, please try again.",
-            title: "Update failed"
+            expect(wrapper.find("[data-test='selected-user-role']").exists()).toBe(false);
+            expect(wrapper.find("[data-test='user-detail-pane']").text()).toContain("This user has no role.");
         });
-        expect(mockSnackbarSuccess).not.toHaveBeenCalled();
-        // The record stays dirty, so the operator can retry.
-        expect(wrapper.find("[data-test='save-user-btn']").attributes("disabled")).toBeUndefined();
-    });
 
-    it("surfaces an error snackbar and keeps the role change unsaved when updateUserRoles rejects", async () => {
-        mockUpdateUserRoles.mockRejectedValue(new Error("API error"));
-        const wrapper = mountPage();
-        await nextTick();
-        await wrapper.findAll("[data-test='user']")[0].trigger("click");
-        await wrapper.find("[data-test='select-data-scientist-role'] input[type='radio']").setValue(true);
-        await wrapper.find("[data-test='save-user-btn']").trigger("click");
-        await flushPromises();
+        it("counts the user's projects and the ones they own, and pages the list six at a time", async () => {
+            userProjects.value = PROJECTS;
+            const wrapper = mountPage();
+            await nextTick();
+            await wrapper.findAll("[data-test='user']")[0].trigger("click");
 
-        expect(mockUpdateUserRoles).toHaveBeenCalledWith("u1", ["r-data"], null);
-        expect(mockSnackbarError).toHaveBeenCalledWith({
-            text: "The user could not be updated, please try again.",
-            title: "Update failed"
+            expect(wrapper.find("[data-test='user-project-count']").text()).toBe("2");
+            expect(wrapper.find("[data-test='user-owned-project-count']").text()).toBe("Owner of 1");
+            const list = wrapper.findComponent({ name: "UserProjects" });
+            expect(list.props("projects")).toEqual(PROJECTS);
+            expect(list.props("pageSize")).toBe(6);
+            expect(list.props("removable")).toBeFalsy();
         });
-        expect(mockSnackbarSuccess).not.toHaveBeenCalled();
-        expect(mutateUsers).not.toHaveBeenCalled();
-        expect(wrapper.find("[data-test='save-user-btn']").attributes("disabled")).toBeUndefined();
-    });
 
-    it("disable button opens the confirm modal; confirming calls updateUserDisabledState and shows success", async () => {
-        mockUpdateUserDisabledState.mockResolvedValue({ disabled: true });
-        const wrapper = mountPage();
-        await nextTick();
-        // Alice (u1) is active, so the Disable button is visible.
-        await wrapper.findAll("[data-test='user']")[0].trigger("click");
-        await wrapper.find("[data-test='disable-user-btn']").trigger("click");
+        it("shows no counts until the projects load, and no owner count for a user in none", async () => {
+            const wrapper = mountPage();
+            await nextTick();
+            await wrapper.findAll("[data-test='user']")[0].trigger("click");
+            expect(wrapper.find("[data-test='user-project-count']").exists()).toBe(false);
 
-        const modal = findConfirmModal(wrapper, "disable")!;
-        expect(modal.attributes("data-dialog")).toBe("true");
+            userProjects.value = [];
+            await nextTick();
+            expect(wrapper.find("[data-test='user-project-count']").text()).toBe("0");
+            expect(wrapper.find("[data-test='user-owned-project-count']").exists()).toBe(false);
+        });
 
-        // The continueAction is bound as a prop on the modal — invoke it directly.
-        const cmp = wrapper.findAllComponents({ name: "AiConfirmModal" })
-            .find(c => c.props("confirmationText") === "Are you sure you want to disable this user?")!;
-        await cmp.props("continueAction")();
-        await flushPromises();
+        it("opens the drawer on Edit User with the user, roles, trusts and projects, and closes it again", async () => {
+            userProjects.value = PROJECTS;
+            const wrapper = mountPage();
+            await nextTick();
+            expect(drawer(wrapper).exists()).toBe(false);
+            await wrapper.findAll("[data-test='user']")[0].trigger("click");
+            expect(drawer(wrapper).props("show")).toBe(false);
 
-        expect(mockUpdateUserDisabledState).toHaveBeenCalledWith("u1", { disabled: true });
-        expect(mockSnackbarSuccess).toHaveBeenCalledWith(expect.objectContaining({ title: "User disabled" }));
-    });
+            await wrapper.find("[data-test='edit-user-btn']").trigger("click");
 
-    it("enable flow targets the disabled user and shows the enabled snackbar", async () => {
-        mockUpdateUserDisabledState.mockResolvedValue({ disabled: false });
-        const wrapper = mountPage();
-        await nextTick();
-        // Bob (u2) is disabled.
-        await wrapper.findAll("[data-test='user']")[1].trigger("click");
-        await wrapper.find("[data-test='enable-user-btn']").trigger("click");
+            expect(drawer(wrapper).props()).toMatchObject({
+                show: true,
+                user: expect.objectContaining({ id: "u1" }),
+                roles: ROLES,
+                trusts: trustsPage.value,
+                projects: PROJECTS
+            });
 
-        const cmp = wrapper.findAllComponents({ name: "AiConfirmModal" })
-            .find(c => c.props("confirmationText") === "Are you sure you want to enable this user?")!;
-        await cmp.props("continueAction")();
-        await flushPromises();
+            await drawer(wrapper).vm.$emit("close");
+            expect(drawer(wrapper).props("show")).toBe(false);
+        });
 
-        expect(mockUpdateUserDisabledState).toHaveBeenCalledWith("u2", { disabled: false });
-        expect(mockSnackbarSuccess).toHaveBeenCalledWith(expect.objectContaining({ title: "User enabled" }));
-    });
+        it("hands the drawer empty lists until roles and trusts load", async () => {
+            trustsPage.value = undefined;
+            const wrapper = mountPage();
+            rolesPage.value = undefined;
+            await nextTick();
+            await wrapper.findAll("[data-test='user']")[0].trigger("click");
 
-    it("surfaces an error snackbar when updateUserDisabledState rejects", async () => {
-        mockUpdateUserDisabledState.mockRejectedValue(new Error("nope"));
-        const wrapper = mountPage();
-        await nextTick();
-        await wrapper.findAll("[data-test='user']")[0].trigger("click");
-        const cmp = wrapper.findAllComponents({ name: "AiConfirmModal" })
-            .find(c => c.props("confirmationText") === "Are you sure you want to disable this user?")!;
-        await cmp.props("continueAction")();
-        await flushPromises();
+            expect(drawer(wrapper).props("roles")).toEqual([]);
+            expect(drawer(wrapper).props("trusts")).toEqual([]);
+        });
 
-        expect(mockSnackbarError).toHaveBeenCalledWith(expect.objectContaining({ title: "User not updated" }));
+        it.each(["saved", "changed"])("reloads the users and the projects when the drawer reports %s", async (event) => {
+            mutateUsers.mockImplementation(() => {
+                userPage.value = {
+                    ...userPage.value!,
+                    data: [
+                        {
+                            ...USERS[0],
+                            name: "Alice Renamed"
+                        },
+                        USERS[1]
+                    ]
+                };
+            });
+            const wrapper = mountPage();
+            await nextTick();
+            await wrapper.findAll("[data-test='user']")[0].trigger("click");
+
+            await drawer(wrapper).vm.$emit(event);
+            await flushPromises();
+
+            expect(mutateUsers).toHaveBeenCalled();
+            expect(mutateProjects).toHaveBeenCalled();
+            expect(wrapper.find("[data-test='selected-user-name']").text()).toBe("Alice Renamed");
+        });
+
+        it("closes the drawer and the view when a reload shows the account is gone", async () => {
+            mutateUsers.mockImplementation(() => {
+                userPage.value = {
+                    ...userPage.value!,
+                    data: [USERS[1]]
+                };
+            });
+            const wrapper = mountPage();
+            await nextTick();
+            await wrapper.findAll("[data-test='user']")[0].trigger("click");
+            await wrapper.find("[data-test='edit-user-btn']").trigger("click");
+
+            await drawer(wrapper).vm.$emit("changed");
+            await flushPromises();
+
+            expect(drawer(wrapper).exists()).toBe(false);
+            expect(wrapper.find("[data-test='edit-user-btn']").exists()).toBe(false);
+        });
+
+        it("clears the selection and reloads the list when the drawer reports the user deleted", async () => {
+            const wrapper = mountPage();
+            await nextTick();
+            await wrapper.findAll("[data-test='user']")[1].trigger("click");
+
+            await drawer(wrapper).vm.$emit("deleted");
+            await flushPromises();
+
+            expect(mutateUsers).toHaveBeenCalled();
+            expect(drawer(wrapper).exists()).toBe(false);
+            expect(wrapper.find("[data-test='user-detail-pane']").text()).toContain("Select a user");
+        });
     });
 
     it("darkens the selected row's organisation so it keeps AA contrast on the purple highlight", async () => {
@@ -562,247 +502,6 @@ describe("admin/users", () => {
         const orgs = wrapper.findAll("[data-test='user-organisation']");
         expect(orgs[1].classes()).toContain("text-gray-600");
         expect(orgs[0].classes()).toContain("text-gray-500");
-    });
-
-    describe("Delete User (FLIP#1996)", () => {
-        const deleteModal = (wrapper: ReturnType<typeof mountPage>) =>
-            wrapper.findAllComponents({ name: "AiConfirmModal" }).find(c => c.props("typingConfirmation") !== undefined)!;
-
-        it("is always shown, but usable only once the user is disabled", async () => {
-            const wrapper = mountPage();
-            await nextTick();
-            await wrapper.findAll("[data-test='user']")[0].trigger("click");
-            const active = wrapper.find("[data-test='delete-user-btn']");
-            expect(active.attributes("disabled")).toBeDefined();
-            expect(active.attributes("data-tooltip")).toBe("Disable the user first");
-
-            await wrapper.findAll("[data-test='user']")[1].trigger("click");
-            const disabled = wrapper.find("[data-test='delete-user-btn']");
-            expect(disabled.attributes("disabled")).toBeUndefined();
-            expect(disabled.attributes("data-tooltip")).toBeUndefined();
-        });
-
-        it("keeps the four Danger Zone actions on one row at lg", async () => {
-            const wrapper = mountPage();
-            await nextTick();
-            await wrapper.findAll("[data-test='user']")[0].trigger("click");
-            expect(wrapper.find("[data-test='danger-zone-actions']").classes()).toContain("lg:grid-cols-4");
-        });
-
-        it("asks for the user's email typed back, then deletes by id and refreshes the list", async () => {
-            mockDeleteUser.mockResolvedValue(undefined);
-            const wrapper = mountPage();
-            await nextTick();
-            await wrapper.findAll("[data-test='user']")[1].trigger("click");
-            await wrapper.find("[data-test='delete-user-btn']").trigger("click");
-
-            const modal = deleteModal(wrapper);
-            expect(modal.props("dialog")).toBe(true);
-            expect(modal.props("typingConfirmation")).toBe("bob@example.com");
-
-            await modal.props("continueAction")();
-            await flushPromises();
-
-            expect(mockDeleteUser).toHaveBeenCalledWith("u2");
-            expect(mutateUsers).toHaveBeenCalled();
-            expect(mockSnackbarSuccess).toHaveBeenCalledWith(expect.objectContaining({ title: "User deleted" }));
-            expect(wrapper.find("[data-test='delete-user-btn']").exists()).toBe(false);
-        });
-
-        it("shows the hub's reason when the delete is refused", async () => {
-            const detail = "The user owns project(s) Spleen; hand these over before deleting them.";
-            mockDeleteUser.mockRejectedValue({
-                response: {
-                    status: 409,
-                    data: { detail }
-                }
-            });
-            const wrapper = mountPage();
-            await nextTick();
-            await wrapper.findAll("[data-test='user']")[1].trigger("click");
-
-            await deleteModal(wrapper).props("continueAction")();
-            await flushPromises();
-
-            expect(mockSnackbarError).toHaveBeenCalledWith({
-                title: "User not deleted",
-                text: detail
-            });
-            expect(mockSnackbarSuccess).not.toHaveBeenCalled();
-        });
-
-        it("refreshes after a failure and closes the card when the account is gone anyway", async () => {
-            // The hub revoked access, then the identity provider timed out after removing the account.
-            mockDeleteUser.mockRejectedValue({
-                response: {
-                    status: 500,
-                    data: { detail: "manual cleanup" }
-                }
-            });
-            mutateUsers.mockImplementation(() => {
-                userPage.value = {
-                    ...userPage.value!,
-                    data: USERS.filter(u => u.id !== "u2")
-                };
-            });
-            const wrapper = mountPage();
-            await nextTick();
-            await wrapper.findAll("[data-test='user']")[1].trigger("click");
-
-            await deleteModal(wrapper).props("continueAction")();
-            await flushPromises();
-
-            expect(mutateUsers).toHaveBeenCalled();
-            expect(wrapper.find("[data-test='delete-user-btn']").exists()).toBe(false);
-        });
-
-        it("names a user without a name as 'no name' in the dialog, and Cancel closes it", async () => {
-            const wrapper = mountPage({
-                users: [{
-                    ...USERS[1],
-                    name: ""
-                }]
-            });
-            await nextTick();
-            await wrapper.findAll("[data-test='user']")[0].trigger("click");
-            await wrapper.find("[data-test='delete-user-btn']").trigger("click");
-
-            const modal = deleteModal(wrapper);
-            expect(modal.text()).toContain("Former user (no name)");
-            expect(modal.text()).toContain("bob@example.com");
-
-            await modal.vm.$emit("close-modal");
-            expect(deleteModal(wrapper).props("dialog")).toBe(false);
-        });
-
-        it("does nothing when no user is selected", async () => {
-            const wrapper = mountPage();
-            await nextTick();
-
-            await deleteModal(wrapper).props("continueAction")();
-            await flushPromises();
-
-            expect(mockDeleteUser).not.toHaveBeenCalled();
-        });
-
-        it("does not echo the detail of an unexpected failure", async () => {
-            mockDeleteUser.mockRejectedValue({
-                response: {
-                    status: 500,
-                    data: { detail: "internal" }
-                }
-            });
-            const wrapper = mountPage();
-            await nextTick();
-            await wrapper.findAll("[data-test='user']")[1].trigger("click");
-
-            await deleteModal(wrapper).props("continueAction")();
-            await flushPromises();
-
-            const text = "There was an error deleting the user, please try again.";
-            expect(mockSnackbarError).toHaveBeenCalledWith(expect.objectContaining({ text }));
-        });
-    });
-
-    it("resetPassword asks flip-api to reset by user id, then reports success", async () => {
-        // Server-side, not the browser's Cognito ForgotPassword: that reports
-        // success and sends nothing to a user who never finished signing in.
-        mockResetUserPassword.mockResolvedValue(undefined);
-        const wrapper = mountPage();
-        await nextTick();
-        await wrapper.findAll("[data-test='user']")[0].trigger("click");
-
-        const cmp = wrapper.findAllComponents({ name: "AiConfirmModal" })
-            .find(c => c.props("confirmationText")?.includes("reset this user's password"))!;
-        await cmp.props("continueAction")();
-        await flushPromises();
-
-        expect(mockResetUserPassword).toHaveBeenCalledWith("u1");
-        expect(cognitoLike.resetPassword).not.toHaveBeenCalled();
-        expect(mockSnackbarSuccess).toHaveBeenCalledWith(expect.objectContaining({ title: "Password reset" }));
-        expect(mockSnackbarError).not.toHaveBeenCalled();
-    });
-
-    it("resetPassword reports a failure as a failure instead of a success", async () => {
-        // The success snackbar waits for the reset to resolve, so a rejected reset never reads as done.
-        mockResetUserPassword.mockRejectedValue(new Error("LimitExceededException"));
-        const wrapper = mountPage();
-        await nextTick();
-        await wrapper.findAll("[data-test='user']")[0].trigger("click");
-
-        const cmp = wrapper.findAllComponents({ name: "AiConfirmModal" })
-            .find(c => c.props("confirmationText")?.includes("reset this user's password"))!;
-        await cmp.props("continueAction")();
-        await flushPromises();
-
-        expect(mockSnackbarSuccess).not.toHaveBeenCalled();
-        expect(mockSnackbarError).toHaveBeenCalledWith(expect.objectContaining({ title: "Password not reset" }));
-    });
-
-    it("Reset Password is enabled with a Cognito-like backend and disabled, with a tooltip, without admin resets", async () => {
-        const enabled = mountPage();
-        await nextTick();
-        await enabled.findAll("[data-test='user']")[0].trigger("click");
-        const enabledBtn = enabled.find("[data-test='reset-password-btn']");
-        expect(enabledBtn.attributes("disabled")).toBeUndefined();
-        expect(enabledBtn.attributes("data-tooltip")).toBeUndefined();
-        enabled.unmount();
-
-        authProvider.current = makeMockAuthProvider({
-            backend: "keycloak",
-            capabilities: NO_CAPABILITIES
-        });
-        const disabled = mountPage();
-        await nextTick();
-        await disabled.findAll("[data-test='user']")[0].trigger("click");
-        const disabledBtn = disabled.find("[data-test='reset-password-btn']");
-        expect(disabledBtn.attributes("disabled")).toBeDefined();
-        expect(disabledBtn.attributes("data-tooltip")).toBe("Not available with this sign-in backend");
-    });
-
-    it("Reset MFA button opens its confirmation dialog and resets nothing until confirmed", async () => {
-        const wrapper = mountPage();
-        await nextTick();
-        expect(wrapper.find("[data-test='reset-mfa-btn']").exists()).toBe(false);
-        await wrapper.findAll("[data-test='user']")[0].trigger("click");
-
-        const mfaModal = () => wrapper.findAllComponents({ name: "AiConfirmModal" })
-            .find(c => c.props("confirmationText")?.includes("Reset this user's MFA"))!;
-        expect(mfaModal().props("dialog")).toBe(false);
-
-        await wrapper.find("[data-test='reset-mfa-btn']").trigger("click");
-        expect(mfaModal().props("dialog")).toBe(true);
-        expect(mockResetUserMfa).not.toHaveBeenCalled();
-    });
-
-    it("resetMfa success shows the success snackbar", async () => {
-        mockResetUserMfa.mockResolvedValue(undefined);
-        const wrapper = mountPage();
-        await nextTick();
-        await wrapper.findAll("[data-test='user']")[0].trigger("click");
-
-        const cmp = wrapper.findAllComponents({ name: "AiConfirmModal" })
-            .find(c => c.props("confirmationText")?.includes("Reset this user's MFA"))!;
-        await cmp.props("continueAction")();
-        await flushPromises();
-
-        expect(mockResetUserMfa).toHaveBeenCalledWith("u1");
-        expect(mockSnackbarSuccess).toHaveBeenCalledWith(expect.objectContaining({ title: "MFA reset" }));
-    });
-
-    it("resetMfa failure surfaces the error snackbar", async () => {
-        mockResetUserMfa.mockRejectedValue(new Error("kaboom"));
-        const wrapper = mountPage();
-        await nextTick();
-        await wrapper.findAll("[data-test='user']")[0].trigger("click");
-
-        const cmp = wrapper.findAllComponents({ name: "AiConfirmModal" })
-            .find(c => c.props("confirmationText")?.includes("Reset this user's MFA"))!;
-        await cmp.props("continueAction")();
-        await flushPromises();
-
-        expect(mockSnackbarError).toHaveBeenCalledWith(expect.objectContaining({ title: "MFA reset failed" }));
-        expect(mockSnackbarSuccess).not.toHaveBeenCalled();
     });
 
     it("register-user button opens RegisterUserModal", async () => {
@@ -834,7 +533,7 @@ describe("admin/users", () => {
 });
 
 describe("shared-squash layout and icon collapse", () => {
-    // On lg+ the rail sits beside the editor at 384px, shrinking down to a
+    // On lg+ the rail sits beside the detail at 384px, shrinking down to a
     // 240px floor when squashed; below lg it goes full-width because only one
     // pane renders at a time (see the mobile drill-in describe).
     it("lets the user-list rail shrink with the viewport down to a fixed floor", async () => {
@@ -852,15 +551,15 @@ describe("shared-squash layout and icon collapse", () => {
         expect(rail.classes()).not.toContain("flex-shrink-0");
     });
 
-    it("keeps the Save User button labelled with a save icon in the desktop header", async () => {
+    it("labels the Edit User button with a pencil icon, collapsing the label below lg", async () => {
         const wrapper = mountPage();
         await nextTick();
         await wrapper.findAll("[data-test='user']")[0].trigger("click");
 
-        const btn = wrapper.find("[data-test='save-user-btn']");
-        expect(btn.attributes("aria-label")).toBe("Save User");
+        const btn = wrapper.find("[data-test='edit-user-btn']");
+        expect(btn.attributes("aria-label")).toBe("Edit User");
         expect(btn.find("svg").exists()).toBe(true);
-        expect(btn.text()).toContain("Save User");
+        expect(btn.find("span.hidden.lg\\:inline").text()).toBe("Edit User");
     });
 
     it("collapses the Register User label below lg with an aria-label", async () => {
@@ -920,43 +619,14 @@ describe("mobile drill-in (below lg)", () => {
         const rail = wrapper.find("[data-test='user-list-rail']");
         expect(rail.classes()).toContain("flex");
         expect(rail.classes()).not.toContain("hidden");
-        // Selection survives back so a resize to desktop still shows the editor.
-        expect(wrapper.find("[data-test='selected-user-name-field']").exists()).toBe(true);
+        // Selection survives back so a resize to desktop still shows the user.
+        expect(wrapper.find("[data-test='selected-user-email']").exists()).toBe(true);
     });
 
-    it("slides the sticky Save bar in only when the record is dirty and saves from it", async () => {
-        mockUpdateUserProfile.mockResolvedValue(undefined);
-        mutateUsers.mockResolvedValue(undefined);
+    it("stacks the status pill on mobile and keeps the desktop one for lg", async () => {
         const wrapper = mountPage();
         await nextTick();
         await wrapper.findAll("[data-test='user']")[0].trigger("click");
-
-        const bar = wrapper.find("[data-test='mobile-save-bar']");
-        expect(bar.classes()).toContain("fixed");
-        expect(bar.classes()).toContain("bottom-0");
-        expect(bar.classes()).toContain("lg:hidden");
-        expect(bar.classes()).toContain("translate-y-[130%]");
-
-        await wrapper.find("[data-test='selected-user-name-field']").setValue("New Name");
-        expect(bar.classes()).toContain("translate-y-0");
-
-        await wrapper.find("[data-test='mobile-save-user-btn']").trigger("click");
-        await flushPromises();
-        expect(mockUpdateUserProfile).toHaveBeenCalledWith("u1", {
-            name: "New Name",
-            organisation: "Org A"
-        });
-        expect(bar.classes()).toContain("translate-y-[130%]");
-    });
-
-    it("keeps the header Save button desktop-only and stacks the status pill on mobile", async () => {
-        const wrapper = mountPage();
-        await nextTick();
-        await wrapper.findAll("[data-test='user']")[0].trigger("click");
-
-        const headerSave = wrapper.find("[data-test='save-user-btn']");
-        expect(headerSave.classes()).toContain("hidden");
-        expect(headerSave.classes()).toContain("lg:block");
 
         const mobilePill = wrapper.find("[data-test='user-status-mobile']");
         expect(mobilePill.exists()).toBe(true);
@@ -966,6 +636,7 @@ describe("mobile drill-in (below lg)", () => {
         expect(desktopPill.classes()).toContain("hidden");
         expect(desktopPill.classes()).toContain("lg:inline-flex");
     });
+
 
     it("gives list rows a touch-friendly height and a mobile drill-in chevron", async () => {
         const wrapper = mountPage();
@@ -1022,58 +693,6 @@ describe("de-carded shell", () => {
             },
             isDisabled: false
         };
-
-        const openFirstUser = async (users: IUser[] = USERS) => {
-            mockUpdateUserRoles.mockResolvedValue([]);
-            const wrapper = mountPage({
-                users,
-                roles: ROLES_WITH_TRUST_ADMIN
-            });
-            await nextTick();
-            await wrapper.findAll("[data-test='user']")[0].trigger("click");
-
-            return wrapper;
-        };
-
-        it("reveals a trust dropdown only once Trust Admin is picked", async () => {
-            const wrapper = await openFirstUser();
-            expect(wrapper.find("[data-test='trust-admin-trust-select']").exists()).toBe(false);
-
-            await wrapper.find("[data-test='select-trust-admin-role'] input[type='radio']").setValue(true);
-
-            const options = wrapper.findAll("[data-test='trust-admin-trust-select'] option:not([disabled])");
-            expect(options.map(o => o.text())).toEqual(["Decision Trust A (DTA)", "Decision Trust B (DTB)"]);
-        });
-
-        it("keeps Save disabled until a trust is chosen, then saves the role with that trust", async () => {
-            const wrapper = await openFirstUser();
-            await wrapper.find("[data-test='select-trust-admin-role'] input[type='radio']").setValue(true);
-            expect(wrapper.find("[data-test='save-user-btn']").attributes("disabled")).toBeDefined();
-
-            await wrapper.find("[data-test='trust-admin-trust-select']").setValue("trust-a");
-            expect(wrapper.find("[data-test='save-user-btn']").attributes("disabled")).toBeUndefined();
-            await wrapper.find("[data-test='save-user-btn']").trigger("click");
-            await flushPromises();
-
-            expect(mockUpdateUserRoles).toHaveBeenCalledWith("u1", ["r-trust-admin"], "trust-a");
-        });
-
-        it("opens an existing Trust Admin with their trust already chosen", async () => {
-            const wrapper = await openFirstUser([TRUST_ADMIN_USER]);
-
-            const select = wrapper.find("[data-test='trust-admin-trust-select']").element as HTMLSelectElement;
-            expect(select.value).toBe("trust-b");
-        });
-
-        it("saves a Trust Admin moved to another role with no trust", async () => {
-            const wrapper = await openFirstUser([TRUST_ADMIN_USER]);
-
-            await wrapper.find("[data-test='select-data-scientist-role'] input[type='radio']").setValue(true);
-            await wrapper.find("[data-test='save-user-btn']").trigger("click");
-            await flushPromises();
-
-            expect(mockUpdateUserRoles).toHaveBeenCalledWith("u3", ["r-data"], null);
-        });
 
         it("badges a Trust Admin in the list with their trust's code", async () => {
             const wrapper = mountPage({

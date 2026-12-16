@@ -156,7 +156,7 @@ def test_probe_failure_does_not_break_the_response(query_input: CohortQueryInput
     from sqlalchemy.exc import SQLAlchemyError
 
     engine = MagicMock()
-    engine.connect.side_effect = SQLAlchemyError("connection pool exhausted")
+    engine.connect.side_effect = SQLAlchemyError("value 'Jane Doe' is out of range")
 
     with (
         patch("data_access_api.services.cohort.get_engine", return_value=engine),
@@ -167,3 +167,5 @@ def test_probe_failure_does_not_break_the_response(query_input: CohortQueryInput
     assert stats.record_count == 0
     assert stats.suppressed is True
     assert not mock_logger.error.called, "an unusable probe proves nothing — do not claim it does"
+    # The class alone: a driver message can quote row values.
+    assert "Jane Doe" not in " ".join(str(call.args) for call in mock_logger.mock_calls)

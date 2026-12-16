@@ -231,6 +231,22 @@ describe("CohortSnapshotSummary", () => {
         expect(swrvKey?.()).toBe("");
     });
 
+    it("counts a frozen cohort in studies, or in records when it has no accessions (FLIP#2582)", () => {
+        mockSwrvData.value = [
+            frozenSnapshot(),
+            frozenSnapshot({
+                trustId: "trust-2",
+                trustName: "Beta Trust",
+                rowCount: 1,
+                hasAccessions: false
+            })
+        ];
+        const counts = mountComponent().findAll("[data-test='cohort-snapshot-count']").map(c => c.text());
+
+        expect(counts[0]).toMatch(new RegExp(`^${(300).toLocaleString()} studies · `));
+        expect(counts[1]).toMatch(/^1 record · /);
+    });
+
     it("shows a dash for a frozen trust whose count and date are not reported", () => {
         mockSwrvData.value = [frozenSnapshot({
             rowCount: null,
@@ -238,7 +254,7 @@ describe("CohortSnapshotSummary", () => {
         })];
         const wrapper = mountComponent();
 
-        expect(wrapper.find("[data-test='cohort-snapshot-count']").text()).toBe("— records · —");
+        expect(wrapper.find("[data-test='cohort-snapshot-count']").text()).toBe("— studies · —");
         expect(wrapper.find("[data-test='cohort-snapshot-drift']").exists()).toBe(false);
     });
 

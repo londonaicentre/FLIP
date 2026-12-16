@@ -297,6 +297,10 @@ export const FL_BACKEND_LABELS: Record<NonNullable<IFLStatus["fl_backend"]>, str
     flower: "Flower"
 };
 
+/** The backend's short name, for a label beside a net or a model: "FLARE" or "Flower". */
+export const flBackendShortLabel = (backend: NonNullable<IFLStatus["fl_backend"]>): string =>
+    backend === "nvflare" ? "FLARE" : "Flower";
+
 /** One fl-client row: the trust's client on one of the hub's nets, or the client alone with no FL status (FLIP#2182). */
 export interface IFLClientRow {
     // The net, e.g. "net-1"; null for the single row shown before the FL status is known.

@@ -31,7 +31,7 @@
                 <span class="font-medium text-gray-900 dark:text-gray-100">{{ snapshot.trustName }}</span>
                 <template v-if="snapshot.status === 'frozen'">
                     <span class="text-gray-500 dark:text-gray-300" data-test="cohort-snapshot-count">
-                        {{ formatCount(snapshot.rowCount) }} records · {{ formatSnapshotDate(snapshot.snapshotAt) }}
+                        {{ formatFrozenCount(snapshot) }} · {{ formatSnapshotDate(snapshot.snapshotAt) }}
                     </span>
                     <span
                         v-if="hasDrifted(snapshot)"
@@ -97,6 +97,8 @@ import { useRoute } from "vue-router";
 import useErrorHandler from "@/composables/useErrorHandler";
 import { apiPath } from "@/services/api-path";
 import { getCohortSnapshots, ICohortSnapshot } from "@/services/project-service";
+import { countWithUnit } from "@/utils/cohort-units";
+import { shortDate } from "@/utils/trust-decisions";
 
 interface ICohortSnapshotSummaryProps {
     canLoad: boolean;
@@ -135,12 +137,13 @@ const hasDrifted = (snapshot: ICohortSnapshot): boolean =>
 
 const formatCount = (value: number | null): string => (value === null ? "—" : value.toLocaleString());
 
-const formatSnapshotDate = (value: string | null): string =>
-    value === null
-        ? "—"
-        : new Date(value).toLocaleDateString(undefined, {
-            day: "numeric",
-            month: "short",
-            year: "numeric"
-        });
+// One frozen row is one study, or one record (a patient, or a visit) for a cohort with no accessions
+// (FLIP#2582).
+const formatFrozenCount = (snapshot: ICohortSnapshot): string => {
+    const unit = snapshot.hasAccessions === false ? "records" : "studies";
+
+    return snapshot.rowCount === null ? `— ${unit}` : countWithUnit(snapshot.rowCount, unit);
+};
+
+const formatSnapshotDate = (value: string | null): string => (value === null ? "—" : shortDate(value));
 </script>

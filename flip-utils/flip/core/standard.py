@@ -543,15 +543,8 @@ class FLIPStandardProd(FLIPBase):
 
             self.logger.info(f"Successfully updated model status to [{new_model_status}]")
             return True
-        except HTTPError as http_err:
-            self.logger.error(
-                f"An http error occurred when updating the model status, see exception below | status code "
-                f"{http_err.response.status_code}"
-            )
-            self.logger.exception(http_err)
-        except Exception as e:
-            self.logger.error("Something went wrong when updating the model status, see exception below")
-            self.logger.exception(e)
+        except Exception:
+            self.logger.exception("Failed to update the model status to [%s]", new_model_status)
         return False
 
     @override
@@ -614,15 +607,8 @@ class FLIPStandardProd(FLIPBase):
             self.logger.warning(
                 "Dropping invalid metric %s from %s for model %s: %s", label, client_name, model_id, validation_err
             )
-        except HTTPError as http_err:
-            self.logger.error(
-                f"An http error occurred when sending metrics, see exception below | status code "
-                f"{getattr(http_err.response, 'status_code', 'unknown')}"
-            )
-            self.logger.exception(http_err)
-        except Exception as e:
-            self.logger.error("Something went wrong when sending metrics, see exception below")
-            self.logger.exception(e)
+        except Exception:
+            self.logger.exception("Failed to send metric %s from %s for model %s", label, client_name, model_id)
 
     @override
     def send_handled_exception(self, formatted_exception: str, client_name: str | None, model_id: str) -> None:
@@ -669,15 +655,8 @@ class FLIPStandardProd(FLIPBase):
             response.raise_for_status()
 
             self.logger.info(f"Successfully sent the exception raised by {client_name}")
-        except HTTPError as http_err:
-            self.logger.error(
-                f"An http error occurred when sending the exception to the Central Hub, "
-                f"see exception below | status code {http_err.response.status_code}"
-            )
-            self.logger.exception(http_err)
-        except Exception as e:
-            self.logger.error("Something went wrong when sending the exception to the Central Hub, see exception below")
-            self.logger.exception(e)
+        except Exception:
+            self.logger.exception("Failed to send the exception raised by %s to the Central Hub", client_name)
 
     @override
     def send_event(
@@ -737,15 +716,8 @@ class FLIPStandardProd(FLIPBase):
             response.raise_for_status()
 
             self.logger.info(f"Successfully sent {event_type} for round {global_round}")
-        except HTTPError as http_err:
-            self.logger.error(
-                f"An http error occurred when sending a round event to the Central Hub, "
-                f"see exception below | status code {http_err.response.status_code}"
-            )
-            self.logger.exception(http_err)
-        except Exception as e:
-            self.logger.error("Something went wrong when sending a round event to the Central Hub, see exception below")
-            self.logger.exception(e)
+        except Exception:
+            self.logger.exception("Failed to send %s (round %s) to the Central Hub", event_type, global_round)
 
     @override
     def upload_results_to_s3(self, results_folder: Path, model_id: str) -> None:
@@ -784,12 +756,7 @@ class FLIPStandardProd(FLIPBase):
     def cleanup(self, path: Path) -> None:
         """Cleans up local files by deleting the specified path."""
         self.logger.info(f"Cleaning up path: {path}")
-        try:
-            shutil.rmtree(path)
-        except Exception as e:
-            self.logger.error(f"Failed to clean up path: {path}, see exception below")
-            self.logger.exception(e)
-            raise Exception(f"Failed to clean up path: {path}") from e
+        shutil.rmtree(path)
 
 
 class FLIPStandardDev(FLIPBase):

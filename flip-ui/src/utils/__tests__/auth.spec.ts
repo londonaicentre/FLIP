@@ -504,7 +504,7 @@ describe("isUserUnconfirmedCheck", () => {
         await expect(isUserUnconfirmedCheck(auth)).resolves.toBe(true);
     });
 
-    it("returns false when the user is fully signed in (confirmedUser)", async () => {
+    it("returns false when the user is fully signed in", async () => {
         const auth = useAuthStore();
         auth.user = { ...USER };
         auth.signInStep = SignInStep.DONE;

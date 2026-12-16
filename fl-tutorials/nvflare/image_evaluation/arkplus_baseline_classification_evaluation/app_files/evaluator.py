@@ -11,8 +11,7 @@
 
 """Client-API evaluator for the Ark+ baseline chest X-ray evaluation tutorial.
 
-This is the FLARE Client-API counterpart of the legacy ``FLIP_EVALUATOR(Executor)``. The server
-(``CrossSiteModelEval`` + ``EvaluationModelLocator``, wired by ``FlipEvalRecipe``) loads the single
+The server (``CrossSiteModelEval`` + ``EvaluationModelLocator``, wired by ``FlipEvalRecipe``) loads the single
 uploaded Ark+ checkpoint and broadcasts it to every client as one ``FLModel``; this script implements the
 canonical ``is_evaluate()`` loop — receive the global model, score it on the local cohort, and send back
 **aggregate-only** per-lesion AUROC. There is no ``Executor``/``Shareable`` plumbing and no multi-model
@@ -21,9 +20,6 @@ canonical ``is_evaluate()`` loop — receive the global model, score it on the l
 Only cohort-level per-lesion AUROC is returned (``{auroc_<lesion>: ...}``). Per-sample
 (row-level) predictions are deliberately never produced or exported: a per-patient list would leak the
 exact evaluation cohort size and be linkable to individual patients.
-
-The numerical pipeline (model, transforms, head inference, label mapping, AUROC) is identical to the
-legacy tutorial's, so the reported metrics match — only the FL transport differs.
 """
 
 from __future__ import annotations
@@ -66,10 +62,7 @@ def load_query() -> str:
     """
     client_cfg = Path(__file__).parent.parent / "config" / "config_fed_client.json"
     if client_cfg.exists():
-        try:
-            return json.loads(client_cfg.read_text()).get("query", "")
-        except Exception:
-            return ""
+        return json.loads(client_cfg.read_text()).get("query", "")
     return ""
 
 
@@ -84,8 +77,8 @@ def resolve_model_config(config: dict) -> tuple[str, dict, list[tuple[int, str]]
     """Resolve the single model's evaluation config and the target lesion order from ``config.json``.
 
     Returns ``(model_name, model_cfg, lesion_items, lesion_dict)`` where ``model_cfg`` carries ``head_id``,
-    ``input_size``, ``amp``, ``source_labels`` and ``mapping`` — built exactly as the legacy evaluator did
-    (including the head-size-vs-label-mapping validation), so downstream inference is identical.
+    ``input_size``, ``amp``, ``source_labels`` and ``mapping``. The head's size is validated against the
+    label mapping, or against the target lesions when there is none, before any inference.
     """
     raw_lesions = config.get("LESIONS", {})
     lesion_items = [(int(k), v) for k, v in raw_lesions.items() if int(k) >= 0]
@@ -136,10 +129,7 @@ def predict(
     model_cfg: dict,
     lesion_items: list[tuple[int, str]],
 ) -> np.ndarray:
-    """Run the model on a batch and return sigmoid probabilities aligned to the target lesion order.
-
-    Mirrors the legacy ``_predict_model`` exactly (same head, AMP autocast, and label mapping).
-    """
+    """Run the model on a batch and return sigmoid probabilities aligned to the target lesion order."""
     head_id = model_cfg["head_id"]
     with torch.no_grad():
         with torch.amp.autocast(device_type="cuda", enabled=model_cfg["amp"]):
@@ -168,8 +158,8 @@ def evaluate(
 ) -> dict:
     """Score the model over the local cohort and return aggregate per-lesion AUROC only.
 
-    Predictions and targets are both column-ordered by sorted lesion id (contiguous 0..N-1), matching the
-    legacy evaluator's indexing, so ``auroc_<lesion>`` values are identical. No per-sample data is kept.
+    Predictions and targets are both column-ordered by sorted lesion id (contiguous 0..N-1), so each
+    ``auroc_<lesion>`` compares matching columns. No per-sample data is kept.
     """
     model.eval()
     all_predictions: list[np.ndarray] = []

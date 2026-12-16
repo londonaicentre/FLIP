@@ -19,5 +19,9 @@ class DatabaseError(Exception):
     """Raised for database interaction issues."""
 
 
+class FLServerDownError(ValueError):
+    """Raised when a net's FL API gives no FL server status: it could not be reached, timed out or answered an error."""
+
+
 class JobAbortedError(Exception):
-    """Raised when a queued FL job was aborted (DELETED) before submission to the fl-server."""
+    """Raised when an FL job being prepared or submitted is no longer IN_PROGRESS: a Stop or the watchdog ended it."""

@@ -103,7 +103,7 @@ log_info "Step 2: Destroying Terraform-managed RDS resources..."
 terraform destroy -auto-approve \
   -target='module.flip_db.module.db_parameter_group.aws_db_parameter_group.this[0]' \
   -target=aws_db_subnet_group.flip_db_subnet_group \
-  2>&1 | grep -v "Warning: Resource targeting is in effect" | grep -v "Warning: Applied changes may be incomplete" | grep -v "Note that the -target option is not suitable for routine use" || true
+  2>&1 | grep -v "Warning: Resource targeting is in effect" | grep -v "Warning: Applied changes may be incomplete" | grep -v "Note that the -target option is not suitable for routine use"
 
 # Step 3: Destroy remaining infrastructure (EC2, security groups, IAM, etc.)
 log_info "Step 3: Destroying remaining infrastructure..."
