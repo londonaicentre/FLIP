@@ -11,8 +11,9 @@
 
 """values-aks.yaml, the overlay for a managed AKS cluster (FLIP#1390), rendered with the chart.
 
-Asserted on `helm template` output: the kit comes from a Secret, Postgres keeps its data below the
-fresh disk's lost+found, and nothing reaches the cloud metadata endpoint. Skipped without helm.
+Asserted on `helm template` output: the kit comes from a Secret, XNAT's Postgres keeps its data below
+the fresh disk's lost+found, and the cluster runs no OMOP database (values-eks.yaml holds to the same).
+Skipped without helm.
 """
 
 import functools
@@ -22,17 +23,20 @@ from pathlib import Path
 
 import pytest
 import yaml
-from test_metadata_egress import _egress_rules, _reaches_imds_on_port_80
 
 CHART_DIR = Path(__file__).resolve().parents[2]
 
 pytestmark = pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
 
 
+# The site's database, as the kit's OMOP_EXTERNAL_HOST sets it.
+OMOP_HOST = ["--set", "omopDb.external.host=omop.site.internal"]
+
+
 @functools.cache
-def _docs() -> tuple[dict, ...]:
-    """The chart rendered with the AKS overlay, once per run; treat it as read-only."""
-    args = ["helm", "template", "trust-release", str(CHART_DIR), "-f", str(CHART_DIR / "values-aks.yaml")]
+def _docs(overlay: str = "values-aks.yaml") -> tuple[dict, ...]:
+    """The chart rendered with a cluster overlay, once per run; treat it as read-only."""
+    args = ["helm", "template", "trust-release", str(CHART_DIR), "-f", str(CHART_DIR / overlay), *OMOP_HOST]
     rendered = subprocess.run(args, capture_output=True, text=True, check=True, timeout=120).stdout
     return tuple(d for d in yaml.safe_load_all(rendered) if d)
 
@@ -45,31 +49,22 @@ def test_aks_overlay_renders_without_a_node_path():
     assert not any("hostPath" in v for n, v in volumes.items() if n.startswith("fl-client-kit"))
 
 
-def test_aks_overlay_puts_postgres_data_below_lost_and_found():
-    """omop-db by PGDATA; xnat-db by mounting the subdirectory, below which its image keeps pg<major>/."""
-    for doc in _docs():
-        if doc["kind"] == "StatefulSet" and doc["metadata"]["name"].endswith(("omop-db", "xnat-db")):
-            container = doc["spec"]["template"]["spec"]["containers"][0]
-            env = {e["name"]: e.get("value") for e in container["env"]}
-            mount = next(m for m in container["volumeMounts"] if m["mountPath"] == "/var/lib/postgresql/data")
-            if doc["metadata"]["name"].endswith("xnat-db"):
-                assert ("PGDATA" not in env, mount.get("subPath")) == (True, "pgdata")
-            else:
-                assert env.get("PGDATA") == "/var/lib/postgresql/data/pgdata", doc["metadata"]["name"]
+def test_aks_overlay_puts_xnats_postgres_data_below_lost_and_found():
+    """By mounting the subdirectory, below which the image keeps pg<major>/."""
+    (xnat_db,) = [d for d in _docs() if d["kind"] == "StatefulSet" and d["metadata"]["name"].endswith("xnat-db")]
+    container = xnat_db["spec"]["template"]["spec"]["containers"][0]
+    mount = next(m for m in container["volumeMounts"] if m["mountPath"] == "/var/lib/postgresql/data")
+    assert mount.get("subPath") == "pgdata"
 
 
-def test_aks_overlay_keeps_the_vocab_load_out_even_when_the_kit_names_a_staged_vocabulary(tmp_path):
-    """sync-kit writes the kit's OMOP_VOCAB_DIR into the per-trust override; the overlay, applied after
-    it, must still keep the vocab load out (a managed node pool keeps nothing staged on a node), and
-    the metadata endpoint stays closed."""
-    override = tmp_path / "k8s-trust-X.yaml"
-    override.write_text("omopDb:\n  vocabLoad:\n    hostPath: /opt/flip/omop-vocab\n")
-    args = ["helm", "template", "trust-release", str(CHART_DIR), "-f", str(override)]
-    args += ["-f", str(CHART_DIR / "values-aks.yaml")]
-    rendered = subprocess.run(args, capture_output=True, text=True, check=True, timeout=120).stdout
-    assert not _reaches_imds_on_port_80(_egress_rules(rendered))
-    jobs = [d["metadata"]["name"] for d in yaml.safe_load_all(rendered) if d and d["kind"] == "Job"]
-    assert not any(name.endswith("omop-vocab-load") for name in jobs), jobs
+@pytest.mark.parametrize("overlay", ["values-aks.yaml", "values-eks.yaml"])
+def test_a_managed_cluster_runs_no_omop_database(overlay):
+    """FLIP#2604: the overlay reads the site's own, and a kit that names none stops the deploy."""
+    assert not [d for d in _docs(overlay) if d["kind"] == "StatefulSet" and d["metadata"]["name"].endswith("omop-db")]
+    args = ["helm", "template", "trust-release", str(CHART_DIR), "-f", str(CHART_DIR / overlay)]
+    unnamed = subprocess.run(args, capture_output=True, text=True, timeout=120)
+    assert unnamed.returncode != 0
+    assert "set OMOP_EXTERNAL_HOST in the kit file" in unnamed.stderr
 
 
 def test_make_deploy_layers_the_platform_values_last_and_in_order():
@@ -108,6 +103,7 @@ def test_small_node_overlay_fits_the_trust_on_one_four_vcpu_node():
     args = ["helm", "template", "trust-release", str(CHART_DIR)]
     for f in ("values-aks.yaml", "values-small-node.yaml"):
         args += ["-f", str(CHART_DIR / f)]
+    args += OMOP_HOST
     rendered = subprocess.run(args, capture_output=True, text=True, check=True, timeout=120).stdout
     cpu = mem = 0
     for doc in yaml.safe_load_all(rendered):

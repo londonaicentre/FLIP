@@ -32,7 +32,7 @@ def test_the_make_target_forwards_the_variable():
 
 
 def test_the_play_var_does_not_shadow_its_own_extra_var():
-    """As with force_dicom_vocab: `x: "{{ x | default(...) }}"` recurses, so the two names differ."""
+    """`x: "{{ x | default(...) }}"` recurses unless an extra-var of that name is always passed, so the names differ."""
     text = (SEED_ROLE / "defaults/main.yml").read_text()
     assert 'seed_reseed_enabled: "{{ seed_reseed | default(false) }}"' in text
 

@@ -1292,13 +1292,14 @@ omop-db-roles: wait-omop-db
 	@echo "🔐 Re-applying the read-only role's grants in omop-db ($(KIT))..."
 	@docker exec "$(call trust_container,omop-db)" /docker-entrypoint-initdb.d/50_create_readonly_users.sh
 
-# An OMOP in a PostgreSQL database this node does not run (OMOP_EXTERNAL_HOST, FLIP#2604) takes two steps.
-# Step 1, prepare-omop: in the empty database the kit names, create the OMOP schema and the read-only login,
-# then load the sample data (not with TRUST_DATA_SEED=false). It signs in as the database's admin, whose name and
+# A trust whose OMOP is in a PostgreSQL the site runs (OMOP_EXTERNAL_HOST, FLIP#2604) connects to a database that is
+# already there. A test trust has none, so prepare-omop sets one up before the bring-up: in the empty database the
+# kit names, it creates the OMOP schema and the read-only login, then loads the sample data. It is refused with
+# TRUST_DATA_SEED=false, the mark of a trust with its own data. It signs in as the database's admin, whose name and
 # password are in a file of their own and never in the kit: OMOP_ADMIN_ENV_FILE holds OMOP_POSTGRES_USER=<admin>
 # and OMOP_POSTGRES_PASSWORD=<password>, unquoted. Run it where the database answers: on the node, or with
 # DOCKER_CONTEXT set to it, since nothing is mounted from this checkout. Safe to repeat; RESEED=true loads the
-# sample data again, after a trust/.data_version bump. Step 2 is the normal bring-up.
+# sample data again, after a trust/.data_version bump.
 #   make -C trust prepare-omop KIT=<CODE> HUB=<env> OMOP_ADMIN_ENV_FILE=/root/omop-admin.env
 OMOP_SSLMODE = $(or $(strip $(subst ",,$(subst ',,$(OMOP_EXTERNAL_SSLMODE)))),verify-full)
 OMOP_DB_IMAGE = ghcr.io/londonaicentre/omop-db:$(or $(OMOP_DB_TAG),$(DOCKER_TAG))
@@ -1313,19 +1314,17 @@ prepare-omop:
 	$(require_kit_file)
 	$(require_trust_data_seed)
 	@[ -n "$(EXTERNAL_OMOP)" ] || { echo "❌ $(KIT_FILE_LABEL) sets no OMOP_EXTERNAL_HOST: this trust runs its own omop-db, which prepares itself."; exit 1; }
+	@[ "$(TRUST_DATA_SEED_EFFECTIVE)" = true ] || { echo "❌ $(KIT_FILE_LABEL) has TRUST_DATA_SEED=false: prepare-omop sets up a test database, and this trust connects to its own."; exit 1; }
 	@[ -f "$(OMOP_ADMIN_ENV_FILE)" ] || { echo "❌ OMOP_ADMIN_ENV_FILE=<file with OMOP_POSTGRES_USER= and OMOP_POSTGRES_PASSWORD= of the database's admin> is required."; exit 1; }
 	@trap 'docker volume rm -f $(OMOP_PREPARE_VOLUME) >/dev/null' EXIT; set -e; \
 	docker run $(OMOP_PREPARE_OPTIONS) -e DATA_ACCESS_POSTGRES_PASSWORD $(OMOP_DB_IMAGE) /flip/omop/prepare_database.sh; \
-	if [ "$(TRUST_DATA_SEED_EFFECTIVE)" = false ]; then \
-	  echo "⏭️  Sample data is off for $(KIT) (TRUST_DATA_SEED=false): no rows loaded."; exit 0; \
-	fi; \
 	COPYFILE_DISABLE=1 tar -cf - seed_trust.sh .data_manifest.json omop-db/pyproject.toml omop-db/README.md omop-db/src \
 	  | docker run --rm -i -v $(OMOP_PREPARE_VOLUME):/work $(OMOP_DB_IMAGE) tar -xf - --no-same-owner -C /work; \
 	docker run $(OMOP_PREPARE_OPTIONS) $(if $(filter verify-%,$(OMOP_SSLMODE)),-e PGSSLROOTCERT=/work/ca-bundle.pem) -e TOOLS_SPEC="omop-db-tools @ /work/omop-db" -e SEEDER=none \
 	  -e TRUST_DATA_MANIFEST=/work/.data_manifest.json -e TRUST_DATA_VERSION=$(shell tr -d ' \n\r\t' < .data_version) \
-	  -e PROJECTS="$(PROJECTS)" -e SOURCE_TRUST=$(SOURCE_TRUST) -e NUM_TRUSTS=$(NUM_TRUSTS) -e RESEED=$(or $(RESEED),false) \
+	  -e PROJECTS="$(PROJECTS)" -e SOURCE_TRUST=$(SOURCE_TRUST) -e NUM_TRUSTS=$(NUM_TRUSTS) -e RESEED=$(or $(RESEED),false) -e FORCE_DICOM_VOCAB=$(FORCE_DICOM_VOCAB) \
 	  $(SEED_IMAGE) bash /work/seed_trust.sh
-	@echo "✅ OMOP for $(KIT) is ready. Next, start the trust; remove $(OMOP_ADMIN_ENV_FILE) if nothing else needs it."
+	@echo "✅ The test OMOP for $(KIT) is ready. Next, start the trust; remove $(OMOP_ADMIN_ENV_FILE) if nothing else needs it."
 
 # Whether data-access-api can read that database, with the driver's own message when it cannot. Run by the bring-up
 # verbs, so a database nobody prepared stops them with its name rather than answering every cohort query with an error.

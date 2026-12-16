@@ -10,10 +10,10 @@
 # limitations under the License.
 
 {{- /*
-Step 1 of a trust whose OMOP is a PostgreSQL database outside the release (omopDb.external, FLIP#2604): create
-the OMOP schema and the read-only login in the empty database, then load the sample rows (not with
-trustData.seed.enabled or .omop off). Never part of a release: `make prepare-omop` renders this Job alone, before
-the first deploy, and puts the database admin's login in the Secret named below for as long as it runs.
+A test trust's OMOP database (omopDb.external, FLIP#2604): create the OMOP schema and the read-only login in an empty
+PostgreSQL database outside the release, then load the sample rows. Never part of a release: `make prepare-omop`
+renders this Job alone, before the first deploy, and puts the database admin's login in the Secret named below for
+as long as it runs.
 */}}
 {{- define "flip-trust.externalOmopEnv" -}}
 - name: OMOP_DB_HOST
@@ -29,7 +29,9 @@ the first deploy, and puts the database admin's login in the Secret named below 
 {{- if not (include "flip-trust.omopExternal" .) }}
 {{- fail "omopDb.external.prepare needs omopDb.enabled=false and omopDb.external.host" }}
 {{- end }}
-{{- $seed := and .Values.trustData.seed.enabled .Values.trustData.seed.omop }}
+{{- if not (and .Values.trustData.seed.enabled .Values.trustData.seed.omop) }}
+{{- fail "omopDb.external.prepare sets up a test database: a trust with trustData.seed off (TRUST_DATA_SEED=false in its kit) connects to its own" }}
+{{- end }}
 ---
 apiVersion: batch/v1
 kind: Job
@@ -53,7 +55,7 @@ spec:
       imagePullSecrets:
 {{ include "flip-trust.imagePullSecrets" . | nindent 8 }}
       {{- end }}
-      {{ ternary "initContainers" "containers" $seed }}:
+      initContainers:
         - name: prepare
           image: "{{ .Values.omopDb.image.repository }}:{{ include "flip-trust.imageTag" (dict "pin" .Values.omopDb.image.pin "global" .Values.global.image.tag "own" .Values.omopDb.image.tag) }}"
           imagePullPolicy: {{ .Values.omopDb.image.pullPolicy }}
@@ -68,7 +70,6 @@ spec:
           volumeMounts:
             - name: work
               mountPath: /work
-      {{- if $seed }}
       containers:
         - name: seed
           image: {{ include "flip-trust.seedImage" . | quote }}
@@ -95,7 +96,6 @@ spec:
           volumeMounts:
             - name: work
               mountPath: /work
-      {{- end }}
       volumes:
         - name: work
           emptyDir:

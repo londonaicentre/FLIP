@@ -119,6 +119,14 @@ def test_preparing_needs_an_external_database_and_the_admins_login(tmp_path):
 
 
 @needs_make
+def test_preparing_a_trust_with_its_own_data_is_refused():
+    """prepare-omop sets up a test database: a real trust's is never signed in to as its admin."""
+    result = run_target("prepare-omop", kit=EXTERNAL_KIT + "TRUST_DATA_SEED=false\n")
+    assert result.returncode != 0
+    assert "this trust connects to its own" in result.stdout
+
+
+@needs_make
 def test_preparing_puts_no_password_on_a_command_line():
     recipe = dry_run("prepare-omop", "OMOP_ADMIN_ENV_FILE=/root/omop-admin.env", kit=EXTERNAL_KIT)
     assert "/flip/omop/prepare_database.sh" in recipe

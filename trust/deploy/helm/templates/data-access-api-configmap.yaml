@@ -26,7 +26,7 @@ data:
   {{- else }}
   # An external OMOP is dialled directly, so its own port: the omop-db ExternalName Service is a
   # DNS alias and maps no port.
-  POSTGRES_HOST: {{ .Values.omopDb.external.host | quote }}
+  POSTGRES_HOST: {{ required "omopDb.enabled=false needs the OMOP database's host: set OMOP_EXTERNAL_HOST in the kit file (omopDb.external.host)" .Values.omopDb.external.host | quote }}
   POSTGRES_PORT: {{ .Values.omopDb.external.port | quote }}
   POSTGRES_SSLMODE: {{ .Values.omopDb.external.sslmode | quote }}
   {{- with .Values.omopDb.external.schema }}

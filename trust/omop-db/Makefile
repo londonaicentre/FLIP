@@ -261,10 +261,9 @@ VOCAB_S3_BUCKET ?= flip-lza-stag-aicentre
 # Fetched inputs (all gitignored under data/). The core vocab bundle contains
 # licensed OMOP vocabularies (SNOMED CT, LOINC, Read, ...) and must never be
 # committed; the DICOM bundle and the canonical CSV dataset are public.
-# NOTE when bumping VOCAB_CORE_BUNDLE, update the same bundle name pinned in
-# the Ansible vocab-load role (trust/deploy/ansible/roles/flip_omop_vocab) and the Helm
-# chart Makefile's VOCAB_BUNDLE (download-vocab) — the Dockerfile needs no change (the
-# image is vocab-free).
+# NOTE when bumping VOCAB_CORE_BUNDLE, update the same bundle name in the Helm chart
+# Makefile's VOCAB_BUNDLE (download-vocab) — the Dockerfile needs no change (the image is
+# vocab-free).
 VOCAB_CORE_BUNDLE = vocab_aicentre_core_20240916
 VOCAB_DICOM_BUNDLE = vocab_dicom_paulnagy_20260109
 # The trust dataset is ONE copy at unversioned paths on londonaicentre/trust-data; a data version

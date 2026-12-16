@@ -271,7 +271,7 @@ install_trust_kit() {
     install -m 0600 "${src}/.env.${kit}.${hub}" "${kit_file}"
 }
 
-# Prepare the external OMOP database the kit names (OMOP_EXTERNAL_HOST), before the join. The tarball
+# Test trusts: set up the empty OMOP database the kit names (OMOP_EXTERNAL_HOST), before the join. The tarball
 # carries the database admin's login beside the kit file, in omop-admin.env; it is deleted here.
 run_prepare_omop() {
     local kit="$2" hub="$3" src backend kit_file
@@ -285,6 +285,12 @@ run_join() {
     local kit="$2" hub="$3" src backend kit_file
     install_trust_kit "$@"
     rm -f "${src}/omop-admin.env" # for prepare-omop alone
+    # The node runs no OMOP database: without one of these the stack would start a database container.
+    if ! grep -qE '^OMOP_(EXTERNAL_HOST=.|BACKEND=snowflake)' "${kit_file}"; then
+        echo "ERROR: .env.${kit}.${hub} sets no OMOP_EXTERNAL_HOST: this node reads its OMOP from a PostgreSQL" >&2
+        echo "       the site runs, such as Azure Database for PostgreSQL." >&2
+        exit 1
+    fi
     echo "${kit}" > "${JOINED_MARKER}"
     # The node's own settings go last so they win over the template's (the kit file is make syntax).
     cat >> "${kit_file}" <<NODE
@@ -293,7 +299,6 @@ run_join() {
 NUM_AVAILABLE_GPUS=0
 MEMORY_PER_GPU_IN_GIB=0
 FL_KIT_DIR=${FL_KIT_DIR}
-OMOP_DATA_DIR=${FLIP_DIR}/data/${kit}/omop/db_data
 ORTHANC_STORAGE_DIR=${FLIP_DIR}/data/${kit}/orthanc-storage
 BASE_IMAGES_DOWNLOAD_DIR=${FLIP_DIR}/data/images
 XNAT_DATA_DIR=${FLIP_DIR}/xnat

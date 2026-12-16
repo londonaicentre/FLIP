@@ -24,7 +24,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 KIT = (
     "FL_BACKEND=nvflare\nFL_KIT_SLOT_NUMBER=3\nFL_EDGE_PORT=8003\nDOCKER_TAG=sha-abc1234\n"  # pragma: allowlist secret
-    "OMOP_POSTGRES_PASSWORD=kit-pw\n"  # pragma: allowlist secret
+    "OMOP_EXTERNAL_HOST=flip.abc.eu-west-2.rds.amazonaws.com\n"
 )
 
 
@@ -120,7 +120,7 @@ def test_provision_without_a_kit_bucket_expects_an_out_of_band_kit(kit):
     out = make("provision", kit).stdout
     assert "aws-ec2.yml" in out
     assert "-e fl_kit_source=precreate" in out
-    assert "--skip-tags omop-vocab,seed" in out
+    assert "--skip-tags seed" in out
     assert "-e node_alias=flip-stag-test" in out
     assert "-e trust_num=3" in out
     assert "-e fl_kit_precreate_slot=Trust_3" in out, "the tree is laid down for the kit's own slot"
@@ -159,24 +159,35 @@ def test_stage_kit_needs_a_bucket_or_a_local_dir(kit):
     assert "KIT_SRC=" in result.stdout + result.stderr
 
 
-def test_seed_without_a_kit_bucket_skips_the_vocabulary(kit):
-    assert "--tags data --skip-tags omop-vocab" in make("seed", kit).stdout, "a node applied with no bucket"
-    with_bucket = make("seed", kit, "KIT_BUCKET=hub-kits").stdout
-    assert "--skip-tags omop-vocab" not in with_bucket
-    assert "-e vocab_s3_bucket=hub-kits" in with_bucket
+def test_seed_fills_orthanc_and_never_omop(kit):
+    """The node runs no OMOP database: prepare-omop fills the site's (FLIP#2604)."""
+    out = make("seed", kit).stdout
+    assert "--tags seed" in out
+    assert "-e omop" not in out
 
 
-def test_a_trust_with_its_own_data_gets_the_vocabulary_and_no_sample_data(tmp_path):
-    """TRUST_DATA_SEED=false (FLIP#1687): neither seed nor deploy loads the sample data into the trust's stores."""
+def test_a_trust_with_its_own_data_gets_no_sample_data(tmp_path):
+    """TRUST_DATA_SEED=false (FLIP#1687): neither seed nor deploy loads the sample data into the trust's PACS."""
     own = tmp_path / ".env.TEST.stag"
     own.write_text(KIT + "TRUST_DATA_SEED=false  # our own OMOP and PACS\n")
-    with_bucket = make("seed", own, "KIT_BUCKET=hub-kits").stdout
-    assert "--tags data --skip-tags seed" in with_bucket, with_bucket
-    assert "-e vocab_s3_bucket=hub-kits" in with_bucket
-    for out in (make("seed", own).stdout, make("deploy", own).stdout):
+    for target in ("seed", "deploy"):
+        out = make(target, own, "KIT_BUCKET=hub-kits").stdout
         assert "ansible-playbook" not in out, out
         assert "nothing to load" in out, out
-    assert "--skip-tags seed" in make("deploy", own, "KIT_BUCKET=hub-kits").stdout
+
+
+@pytest.mark.parametrize("target", ["deploy", "upgrade"])
+def test_a_node_is_not_started_without_the_sites_omop(tmp_path, target):
+    """Without one the stack would start a database container (FLIP#2604). Snowflake is the site's too."""
+    env, calls = stub_tools(tmp_path)
+    kit = kit_with(tmp_path, "OMOP_EXTERNAL_HOST=\n")
+    result = make(target, kit, dry=False, env=env)
+    assert result.returncode != 0
+    assert "sets no OMOP_EXTERNAL_HOST" in result.stdout, result.stdout
+    assert not calls.exists(), f"{target} reached {calls.read_text()}"
+    snowflake = kit_with(tmp_path, "OMOP_EXTERNAL_HOST=\nOMOP_BACKEND=snowflake\nFL_KIT_DIR=/opt/flip/fl-kit\n")
+    make(target, snowflake, dry=False, env=env)
+    assert calls.exists(), "the guard passed and the target went on"
 
 
 def test_a_mistyped_sample_data_setting_stops_seed_and_deploy_before_they_start(tmp_path):
@@ -202,7 +213,6 @@ def test_deploy_refuses_relative_host_paths(tmp_path):
 
 
 NODE_DIRS = (
-    "OMOP_DATA_DIR=/opt/flip/omop/db_data\n"
     "ORTHANC_STORAGE_DIR=/opt/flip/orthanc/orthanc-storage\n"  # pragma: allowlist secret
     "BASE_IMAGES_DOWNLOAD_DIR=/opt/flip/data/trust-3\n"  # pragma: allowlist secret
     "FL_KIT_DIR=/opt/flip/fl-kit\n"
@@ -212,7 +222,6 @@ NODE_DIRS = (
 @pytest.mark.parametrize(
     "line",
     [
-        "OMOP_DATA_DIR=/data/flip/omop/db_data",
         "ORTHANC_STORAGE_DIR=/data/flip/orthanc",  # pragma: allowlist secret
         "BASE_IMAGES_DOWNLOAD_DIR=/opt/flip/data/trust-1",  # pragma: allowlist secret
     ],
@@ -230,14 +239,14 @@ def test_deploy_refuses_a_path_the_node_is_not_provisioned_with(tmp_path, line):
 
 
 OWN_DATA = (
-    "TRUST_DATA_SEED=false\nOMOP_DATA_DIR=/data/flip/omop/db_data\n"  # pragma: allowlist secret
+    "TRUST_DATA_SEED=false\n"
     "ORTHANC_STORAGE_DIR=/data/flip/orthanc\n"  # pragma: allowlist secret
     "BASE_IMAGES_DOWNLOAD_DIR=/data/flip/images\nFL_KIT_DIR=/data/flip/fl-kit\n"  # pragma: allowlist secret
 )
 
 
 def test_upgrade_leaves_a_live_nodes_own_paths_alone(tmp_path):
-    """upgrade prepares, stages and seeds nothing: pointing a live kit at /opt/flip would start omop-db empty."""
+    """upgrade prepares, stages and seeds nothing: pointing a live kit at /opt/flip would start Orthanc empty."""
     env, calls = stub_tools(tmp_path)
     result = make("upgrade", kit_with(tmp_path, OWN_DATA), dry=False, env=env)
     assert "host paths" not in result.stdout + result.stderr, result.stdout
@@ -245,20 +254,13 @@ def test_upgrade_leaves_a_live_nodes_own_paths_alone(tmp_path):
     assert not (tmp_path / "terraform.calls").exists(), "upgrade reads no state"
 
 
-def test_deploy_holds_a_data_path_only_where_it_fills_it(tmp_path):
-    """With TRUST_DATA_SEED=false nothing seeds Orthanc, and OMOP gets only a kit bucket's vocabulary."""
-    data = "TRUST_DATA_SEED=false\nFL_KIT_DIR=/opt/flip/fl-kit\nOMOP_DATA_DIR=/data/omop\n"  # pragma: allowlist secret
-    own = kit_with(tmp_path, data + "ORTHANC_STORAGE_DIR=/data/orthanc\n")  # pragma: allowlist secret
+def test_deploy_holds_orthancs_path_only_when_it_fills_it(tmp_path):
+    """With TRUST_DATA_SEED=false nothing seeds Orthanc, so the kit may point it anywhere."""
+    own = kit_with(tmp_path, "TRUST_DATA_SEED=false\nFL_KIT_DIR=/opt/flip/fl-kit\nORTHANC_STORAGE_DIR=/data/orthanc\n")
     env, calls = stub_tools(tmp_path)
-    no_bucket = make("deploy", own, dry=False, env=env)
-    assert "names host paths" not in no_bucket.stdout, no_bucket.stdout
+    result = make("deploy", own, dry=False, env=env)
+    assert "names host paths" not in result.stdout, result.stdout
     assert calls.exists()
-    calls.unlink()
-    with_bucket = make("deploy", own, dry=False, env=env, state_bucket="hub-kits")
-    assert with_bucket.returncode != 0
-    assert "     OMOP_DATA_DIR=/opt/flip/omop/db_data\n" in with_bucket.stdout, "the vocabulary load writes there"
-    assert "ORTHANC_STORAGE_DIR=" not in with_bucket.stdout
-    assert not calls.exists()
 
 
 def test_deploy_refuses_a_kit_without_an_fl_kit_dir(kit, tmp_path):
@@ -291,21 +293,14 @@ def test_the_refused_paths_are_the_ones_the_roles_and_compose_use():
     seed = (trust / "deploy/ansible/roles/flip_trust_seed/defaults/main.yml").read_text()
     compose = (trust / "deploy/compose/compose_trust.prod.yml").read_text()
     plays = (trust / "deploy/ansible/aws-ec2-host.yml").read_text()
-    assert 'omop_dir: "/opt/flip/omop"' in seed
-    assert (
-        "{{ omop_dir }}/db_data:/var/lib/postgresql/data"
-        in (trust / "deploy/ansible/roles/flip_trust_seed/tasks/main.yml").read_text()
-    )
     assert 'orthanc_data_dir: "/opt/flip/orthanc/orthanc-storage"' in seed
     assert "'/opt/flip/data/trust-' ~ trust_num" in plays
     for default in (
-        "${OMOP_DATA_DIR:-/opt/flip/omop/db_data}",
         "${ORTHANC_STORAGE_DIR:-/opt/flip/orthanc/orthanc-storage}",
         "${BASE_IMAGES_DOWNLOAD_DIR:-/opt/flip/data/trust-${FL_KIT_SLOT_NUMBER}}",
     ):
         assert default in compose
     for fixed in (
-        "OMOP_DATA_DIR,/opt/flip/omop/db_data",
         "ORTHANC_STORAGE_DIR,/opt/flip/orthanc/orthanc-storage",  # pragma: allowlist secret
         "BASE_IMAGES_DOWNLOAD_DIR,/opt/flip/data/trust-$(KIT_SLOT)",
     ):
@@ -326,18 +321,15 @@ def test_the_fl_kit_is_staged_where_the_kit_file_says(tmp_path, target):
 
 
 def test_the_host_verbs_take_the_kit_bucket_the_node_was_applied_with(tmp_path):
-    """Given to Terraform at plan, it used to be retyped on every host verb: a forgotten one skipped the
-    vocabulary and switched provision to an empty pre-created kit tree, both with exit 0."""
+    """Given to Terraform at plan, it used to be retyped on every host verb: a forgotten one switched
+    provision to an empty pre-created kit tree, with exit 0."""
     dated = kit_with(tmp_path, "FLARE_KIT_DATE=2026-11-01\nFLOWER_KIT_DATE=2026-10-01\n")
     for target in ("provision", "stage-kit"):
         out = make(target, dated, state_bucket="hub-kits").stdout
         assert "-e flip_aicentre_bucket=hub-kits -e fl_kit_date=2026-11-01" in out, target
         assert "fl_kit_source=precreate" not in out, target
-    seed = make("seed", dated, state_bucket="hub-kits").stdout
-    assert "--skip-tags omop-vocab" not in seed
-    assert "-e vocab_s3_bucket=hub-kits" in seed
     once = ["output -raw node_name", "output -raw kit_bucket_name", "output -raw kit_kms_key_arn"]
-    assert (tmp_path / "terraform.calls").read_text().splitlines() == once * 3, "one read a run"
+    assert (tmp_path / "terraform.calls").read_text().splitlines() == once * 2, "one read a run"
 
 
 def test_a_kit_bucket_on_the_command_line_wins_over_the_state(kit):
@@ -418,11 +410,10 @@ def test_only_plan_and_the_host_verbs_read_the_state(kit, target):
     assert not (kit.parent / "terraform.calls").exists()
 
 
-def test_the_seed_runs_the_images_at_the_kits_pins(kit, tmp_path):
-    """Compose runs omop-db and orthanc at OMOP_DB_TAG / ORTHANC_TAG when the kit pins them, else DOCKER_TAG."""
-    assert "-e omop_db_tag=sha-abc1234 -e orthanc_tag=sha-abc1234" in make("seed", kit).stdout
-    pinned = make("seed", kit_with(tmp_path, "OMOP_DB_TAG=v0.15.0\nORTHANC_TAG=v0.14.0\n")).stdout
-    assert "-e omop_db_tag=v0.15.0 -e orthanc_tag=v0.14.0" in pinned
+def test_the_seed_runs_orthanc_at_the_kits_pin(kit, tmp_path):
+    """Compose runs orthanc at ORTHANC_TAG when the kit pins it, else DOCKER_TAG."""
+    assert "-e orthanc_tag=sha-abc1234" in make("seed", kit).stdout
+    assert "-e orthanc_tag=v0.14.0" in make("seed", kit_with(tmp_path, "ORTHANC_TAG=v0.14.0\n")).stdout
 
 
 def test_deploy_refuses_a_data_root(tmp_path):
@@ -534,30 +525,12 @@ def test_no_target_reads_a_hub_env_file():
 
 
 @pytest.mark.parametrize(("port_line", "port"), [("", "5432"), ("OMOP_EXTERNAL_PORT=5433\n", "5433")])
-def test_plan_opens_the_external_omop_port(tmp_path, port_line, port):
-    kit = kit_with(tmp_path, f"OMOP_EXTERNAL_HOST=flip.abc.eu-west-2.rds.amazonaws.com\n{port_line}")
-    assert f"-var 'omop_db_port={port}'" in make("plan", kit).stdout
+def test_plan_opens_the_omop_databases_port(tmp_path, port_line, port):
+    assert f"-var 'omop_db_port={port}'" in make("plan", kit_with(tmp_path, port_line)).stdout
 
 
-def test_plan_opens_no_database_port_for_a_node_with_its_own_omop(kit):
-    assert "omop_db_port" not in make("plan", kit).stdout
-
-
-@pytest.mark.parametrize("line", ["OMOP_EXTERNAL_HOST=flip.abc.eu-west-2.rds.amazonaws.com", "OMOP_BACKEND=snowflake"])
-def test_a_trust_whose_omop_is_elsewhere_gets_its_pacs_filled_and_no_vocabulary(tmp_path, line):
-    """The play's throwaway omop-db would fill a database the node never runs (FLIP#2604)."""
-    out = make("seed", kit_with(tmp_path, f"{line}\n"), "KIT_BUCKET=hub-kits").stdout
-    assert "-e seed_omop=false" in out
-    assert "--skip-tags omop-vocab" in out
-
-
-def test_a_trust_with_its_own_omop_db_is_seeded_as_before(kit):
-    assert "seed_omop" not in make("seed", kit).stdout
-
-
-def test_prepare_omop_runs_on_the_node_through_its_docker_context(tmp_path):
+def test_prepare_omop_runs_on_the_node_through_its_docker_context(kit):
     """The database admits the node alone; the admin's file stays on this machine."""
-    kit = kit_with(tmp_path, "OMOP_EXTERNAL_HOST=flip.abc.eu-west-2.rds.amazonaws.com\n")
     out = make("prepare-omop", kit, "OMOP_ADMIN_ENV_FILE=/root/omop-admin.env").stdout
     assert "DOCKER_CONTEXT=flip-stag-test" in out
     assert "prepare-omop KIT=TEST" in out

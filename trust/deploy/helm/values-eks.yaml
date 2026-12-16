@@ -16,17 +16,14 @@ flClient:
     source: secret
 
 omopDb:
-  persistence:
-    # A fresh EBS volume has lost+found at its root, which initdb refuses.
-    pgdataSubdir: pgdata
-  vocabLoad:
-    # The load reads a bundle staged onto the node, and a managed node group replaces nodes at
-    # will. Off here; the site loads its own licensed copy by hand (chart README).
-    enabled: false
+  # The cluster runs no OMOP database: the kit's OMOP_EXTERNAL_HOST names the site's own, in Amazon
+  # RDS for PostgreSQL or any PostgreSQL the cluster reaches.
+  enabled: false
 
 xnat:
   db:
     persistence:
+      # A fresh EBS volume has lost+found at its root, which initdb refuses.
       pgdataSubdir: pgdata
   web:
     persistence:

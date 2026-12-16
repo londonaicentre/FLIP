@@ -9,57 +9,45 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-# FLIP#1187: the stores start empty and are seeded, with the trust stack stopped, exactly the
-# way a dev host (`make -C trust ensure-seeded`) and the Kubernetes chart (the trust-seed hook)
-# seed them — the one procedure in trust/seed_trust.sh, run here in uv's image against two
-# throwaway containers on the host's data directories (the same pattern flip_omop_vocab
-# uses): omop-db initialises its schema and roles on the empty volume, Orthanc its index,
-# and the seeder loads this trust's `source_trust` slice of each project through them. The
-# loaders come from THIS checkout (copied over, like the vocabulary loader), so the host runs
-# what the operator deploys. No snapshot, no S3: the data is fetched anonymously from Hugging
-# Face at the pinned tag. Each store is seeded only while it is empty (FLIP#2111), so a re-run on a
-# seeded host loads nothing; after a .data_version bump, `make seed RESEED=1` replaces the listed
-# projects' rows and studies.
+# FLIP#1187: Orthanc starts empty and is seeded, with the trust stack stopped, exactly the way a
+# dev host (`make -C trust ensure-seeded`) and the Kubernetes chart (the trust-seed hook) seed it:
+# the one procedure in trust/seed_trust.sh, run here in uv's image against a throwaway Orthanc on
+# the host's storage directory. It loads this trust's `source_trust` slice of each project. The
+# loader comes from THIS checkout (copied over), so the host runs what the operator deploys. No
+# snapshot, no S3: the data is fetched anonymously from Hugging Face at the pinned tag. Orthanc is
+# seeded only while it is empty (FLIP#2111), so a re-run on a seeded host loads nothing; after a
+# .data_version bump, `make seed RESEED=1` replaces the listed projects' studies. OMOP is not on
+# this host: `make prepare-omop` seeds the site's database (FLIP#2604).
 ---
-# The throwaway omop-db below starts a postmaster on {{ omop_dir }}/db_data, and Postgres will
-# not refuse if the running stack's omop-db already has it open: that postmaster's PID in
-# postmaster.pid is invisible from the new container's PID namespace, so it is taken as stale
-# and crash recovery runs over a live database (#1190 review). The EC2 root's `make deploy` stops
-# the stack before reaching this play; this guard covers its standalone `make seed`.
-# It matches any compose project's omop-db on the host, not just trust<trust_num>'s — the
-# data directory is host-global, so a stack under another project name holds it just the
-# same — and the omop-seed container an aborted run may have left behind.
-- name: check nothing on this host has the OMOP data directory open
+# Two Orthancs on one storage directory corrupt its index. The EC2 root's `make deploy` stops the
+# stack before reaching this play; this guard covers its standalone `make seed`. The directory is
+# host-global, so it matches any compose project's Orthanc, not just trust<trust_num>'s, and the
+# orthanc-seed container an aborted run may have left behind.
+- name: check nothing on this host has the Orthanc storage directory open
   shell: |
-    docker ps -q -f label=com.docker.compose.service=omop-db
-    docker ps -q -f name='^omop-seed$'
-  register: omop_dir_holders
+    docker ps -q -f label=com.docker.compose.service=orthanc
+    docker ps -q -f name='^orthanc-seed$'
+  register: orthanc_dir_holders
   changed_when: false
 
-- name: refuse to seed while the trust's own cluster has the data directory open
+- name: refuse to seed while the trust's own Orthanc has the storage directory open
   assert:
     that:
-      - omop_dir_holders.stdout | trim | length == 0
+      - orthanc_dir_holders.stdout | trim | length == 0
     fail_msg: >-
-      a container on this host has {{ omop_dir }}/db_data open ({{ omop_dir_holders.stdout | trim }}):
+      a container on this host has {{ orthanc_data_dir }} open ({{ orthanc_dir_holders.stdout | trim }}):
       stop the trust stack first — DOCKER_CONTEXT=<node> make -C trust down-trust-ec2
       KIT=<CODE> HUB=<env>, which is what the EC2 root's make deploy runs before seeding — or remove a
-      leftover throwaway with `docker rm -f omop-seed`; seeding over a live database would
-      run crash recovery on it from a second postmaster.
+      leftover throwaway with `docker rm -f orthanc-seed`.
 
 - name: assert the kit credentials are set
   assert:
     that:
-      - (not seed_omop_enabled | bool) or (omop_postgres_password is defined and omop_postgres_password | length > 0)
-      - >-
-        (not seed_omop_enabled | bool) or
-        (data_access_postgres_password is defined and data_access_postgres_password | length > 0)
-      - (not seed_orthanc_enabled | bool) or (orthanc_username is defined and orthanc_username | length > 0)
-      - (not seed_orthanc_enabled | bool) or (orthanc_password is defined and orthanc_password | length > 0)
+      - orthanc_username is defined and orthanc_username | length > 0
+      - orthanc_password is defined and orthanc_password | length > 0
     fail_msg: >-
-      omop_postgres_password, data_access_postgres_password and (with seed_orthanc) orthanc_username /
-      orthanc_password are required — the kit's OMOP_POSTGRES_PASSWORD, DATA_ACCESS_POSTGRES_PASSWORD,
-      ORTHANC_USERNAME and ORTHANC_PASSWORD, passed by the EC2 root's make seed
+      orthanc_username and orthanc_password are required — the kit's ORTHANC_USERNAME and
+      ORTHANC_PASSWORD, passed by the EC2 root's make seed
 
 # The FL kit slot is only the DEFAULT partition, wrapped round the dataset's partition count
 # (defaults/main.yml, FLIP#2234), so only a SOURCE_TRUST the operator named can miss. The loader
@@ -75,18 +63,7 @@
       for a node from trust/deploy/terraform/aws/ec2, or leave it out to take the default for
       this trust's FL slot.
 
-# omop-db's entrypoint takes ownership of its data dir itself (it runs as root with CHOWN);
 # Orthanc runs as uid 999 with no way to chown, so its directories must be 999-owned first.
-- name: create the OMOP data directory
-  file:
-    path: "{{ item }}"
-    state: directory
-    mode: "0755"
-  loop:
-    - "{{ omop_dir }}"
-    - "{{ omop_dir }}/db_data"
-  when: seed_omop_enabled | bool
-
 - name: create the Orthanc storage directory owned by container UID 999
   file:
     path: "{{ item }}"
@@ -105,10 +82,9 @@
     mode: "0755"
   loop:
     - "{{ seed_dir }}"
-    - "{{ seed_dir }}/omop-db"
     - "{{ seed_dir }}/work"
 
-- name: copy the seed procedure and the loaders from the repo checkout
+- name: copy the seed procedure and the loader from the repo checkout
   copy:
     src: "{{ item.src }}"
     dest: "{{ seed_dir }}/{{ item.dest }}"
@@ -120,28 +96,9 @@
         src: "{{ flip_repo_root }}/trust/orthanc/seed_orthanc.py",
         dest: "seed_orthanc.py",
       }
-    - {
-        src: "{{ flip_repo_root }}/trust/omop-db/pyproject.toml",
-        dest: "omop-db/pyproject.toml",
-      }
-    - { src: "{{ flip_repo_root }}/trust/omop-db/README.md", dest: "omop-db/README.md" }
-    - { src: "{{ flip_repo_root }}/trust/omop-db/src/", dest: "omop-db/src/" }
 
-- name: seed, cleaning up the throwaway containers whatever happens
+- name: seed, cleaning up the throwaway container whatever happens
   block:
-    - name: start a throwaway omop-db on the data volume (initialises the schema on an empty one)
-      command: >
-        docker run -d --name omop-seed
-        -v {{ omop_dir }}/db_data:/var/lib/postgresql/data
-        -p 127.0.0.1:{{ seed_omop_port }}:5432
-        -e POSTGRES_USER={{ seed_omop_user }}
-        -e POSTGRES_PASSWORD={{ omop_postgres_password }}
-        -e POSTGRES_DB={{ seed_omop_db }}
-        -e DATA_ACCESS_POSTGRES_PASSWORD={{ data_access_postgres_password }}
-        {{ omop_db_image }}
-      no_log: true
-      when: seed_omop_enabled | bool
-
     - name: start a throwaway Orthanc on the storage directory
       command: >
         docker run -d --name orthanc-seed
@@ -150,19 +107,13 @@
         -e ORTHANC__REGISTERED_USERS={{ {orthanc_username: orthanc_password} | to_json | quote }}
         {{ orthanc_image }}
       no_log: true
-      when: seed_orthanc_enabled | bool
 
-    # FORCE_DICOM_VOCAB=1 (the EC2 root's make seed FORCE_DICOM_VOCAB=1) reloads the DICOM
-    # vocabulary over one that reports itself present: its "already loaded" signal is a
-    # single concept committed before the bulk load, so a run killed in between leaves a
-    # database that skips the load forever. Without it, recovery here means a hand-run
-    # psql against the trust's cluster.
-    - name: run the seed procedure against both (uv image, host network, loaders from this checkout)
+    - name: run the seed procedure against it (uv image, host network, loader from this checkout)
       command: >
         docker run --rm --network host
         -v {{ seed_dir }}:/seed
         -e WORK_DIR=/seed/work
-        -e TOOLS_SPEC="omop-db-tools @ /seed/omop-db"
+        -e TOOLS_SPEC=none
         -e SEEDER=/seed/seed_orthanc.py
         -e TRUST_DATA_MANIFEST=/seed/data_manifest.json
         -e TRUST_DATA_VERSION={{ hf_trust_data_revision }}
@@ -171,18 +122,12 @@
         -e SOURCE_TRUST={{ seed_source_trust }}
         -e FL_SLOT={{ seed_fl_slot }}
         -e NUM_TRUSTS={{ seed_num_trusts }}
-        -e SEED_OMOP={{ 'true' if seed_omop_enabled | bool else 'false' }}
-        -e SEED_ORTHANC={{ 'true' if seed_orthanc_enabled | bool else 'false' }}
-        -e FORCE_DICOM_VOCAB={{ '1' if seed_force_dicom_vocab | bool else '' }}
+        -e SEED_OMOP=false
+        -e SEED_ORTHANC=true
         -e RESEED={{ 'true' if seed_reseed_enabled | bool else 'false' }}
-        -e OMOP_DB_HOST=127.0.0.1
-        -e OMOP_DB_PORT={{ seed_omop_port }}
-        -e OMOP_POSTGRES_USER={{ seed_omop_user }}
-        -e OMOP_POSTGRES_PASSWORD={{ omop_postgres_password | default('') }}
-        -e OMOP_POSTGRES_DB={{ seed_omop_db }}
         -e ORTHANC_URL=http://127.0.0.1:{{ seed_orthanc_port }}
-        -e ORTHANC_USERNAME={{ orthanc_username | default('') }}
-        -e ORTHANC_PASSWORD={{ orthanc_password | default('') }}
+        -e ORTHANC_USERNAME={{ orthanc_username }}
+        -e ORTHANC_PASSWORD={{ orthanc_password }}
         {{ uv_image }} bash /seed/seed_trust.sh
       no_log: true
       register: seed_run
@@ -202,14 +147,13 @@
       fail:
         msg: "seed_trust.sh failed on the Trust EC2 — see the output above (rc {{ seed_run.rc | default('?') }})"
   always:
-    - name: stop the throwaway containers
-      command: docker rm -f {{ item }}
-      loop: [omop-seed, orthanc-seed]
+    - name: stop the throwaway container
+      command: docker rm -f orthanc-seed
       register: seed_rm
       changed_when: false
       failed_when: seed_rm.rc != 0 and 'No such container' not in (seed_rm.stderr | default(''))
 
-    - name: drop the fetched tables and DICOM sets (the seeded stores keep the data)
+    - name: drop the fetched DICOM sets (Orthanc keeps the data)
       file:
         path: "{{ seed_dir }}/work"
         state: absent

@@ -308,11 +308,11 @@ def test_the_prepare_job_is_rendered_only_when_asked_for():
         assert "OMOP_POSTGRES_PASSWORD" not in {entry["name"] for entry in container["env"]}
 
 
-def test_a_trust_with_its_own_data_gets_the_schema_and_no_sample_rows():
-    (job,) = _component(_docs(*PREPARE, "trustData.seed.enabled=false"), "omop-prepare")
-    pod = job["spec"]["template"]["spec"]
-    assert "initContainers" not in pod
-    assert [container["name"] for container in pod["containers"]] == ["prepare"]
+def test_preparing_a_trust_with_its_own_data_is_refused():
+    """TRUST_DATA_SEED=false: it connects to a database that is already there."""
+    result = _helm(*PREPARE, "trustData.seed.enabled=false")
+    assert result.returncode != 0
+    assert "omopDb.external.prepare sets up a test database" in result.stderr
 
 
 def test_preparing_a_trust_that_runs_its_own_omop_db_is_refused():

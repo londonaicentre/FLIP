@@ -369,13 +369,36 @@ in those views.
 OMOP in a managed PostgreSQL
 ============================
 
-A Trust can keep its OMOP in its cloud's own PostgreSQL service in place of the database container on the node:
-Azure Database for PostgreSQL, Amazon RDS, or any PostgreSQL server the node can reach. The setting and the two
-steps are the same on every kind of node. FLIP does not create the database server: it is the site's, and it
-outlives the node.
+A Trust connects to the OMOP database it already has when that database is in a PostgreSQL the Trust runs: Azure
+Database for PostgreSQL, Amazon RDS or any server its node can reach. FLIP reads it through a read-only login, and never
+creates, upgrades or backs up the server.
+
+A node in a cloud (:doc:`Azure VM </deploy-flip/deploy-flip-node-azure>`, :doc:`AKS </deploy-flip/deploy-flip-node-azure-aks>`,
+:doc:`EC2 </deploy-flip/deploy-flip-node-aws-ec2>`, :doc:`EKS </deploy-flip/deploy-flip-node-aws-eks>`) always reads its
+OMOP this way, or from the Trust's Snowflake: it runs no OMOP database, and a kit that names none is refused. On an
+on-premises host or a Kubernetes cluster of the Trust's own it is a choice.
+
+Connecting a Trust to its database
+----------------------------------
+
+The Trust's database administrator does this once, on a database that holds the OMOP CDM 5.4 tables in a schema named
+``omop``:
+
+#. Let the node, and nothing else of FLIP's, reach the server on its port.
+#. Create the read-only login. The script below, run as the database's admin from a FLIP checkout, creates
+   ``data_analyst_reader`` with ``SELECT`` on the ``omop`` schema and nothing else:
+
+   .. code-block:: shell
+
+      psql "host=<server> dbname=<database> user=<admin> sslmode=require" -v ON_ERROR_STOP=1 \
+        -v data_analyst_password='<password>' -f trust/omop-db/files/create_readonly_users.sql
+
+#. Set these lines in the Trust's kit file. With a kit from the hub admin, ask them to add the lines before they package
+   the tarball. With one downloaded from the UI, install it first and add them to ``trust/.env.<CODE>.<env>``: installing
+   the same kit again keeps them.
 
 .. list-table::
-   :widths: 34 20 46
+   :widths: 36 18 46
    :header-rows: 1
 
    * - Kit line
@@ -390,24 +413,41 @@ outlives the node.
    * - ``OMOP_EXTERNAL_SSLMODE``
      - ``verify-full``
      - The connection is encrypted, and the server's certificate and name are checked against the public certificate
-       authorities and Amazon RDS's. Any libpq ``sslmode`` is accepted, for a server of the site's own.
+       authorities and Amazon RDS's. Any libpq ``sslmode`` is accepted, for a server of the Trust's own.
+   * - ``OMOP_POSTGRES_DB``
+     - ``trustomopdb``
+     - The database on that server.
+   * - ``DATA_ACCESS_POSTGRES_PASSWORD``
+     - generated
+     - The read-only login's password. It is the only database login the node holds.
+   * - ``TRUST_DATA_SEED``
+     - ``true``
+     - ``false`` for a Trust with its own data, so that FLIP's sample studies are not loaded into its PACS either.
 
-``OMOP_POSTGRES_DB`` names the database on that server (``trustomopdb`` unless the kit changes it), and
-``DATA_ACCESS_POSTGRES_PASSWORD`` is the password the read-only login is given. Leave ``OMOP_BACKEND`` unset: a kit
-with both ``OMOP_BACKEND=snowflake`` and ``OMOP_EXTERNAL_HOST`` is refused.
+Leave ``OMOP_BACKEND`` unset: a kit with both ``OMOP_BACKEND=snowflake`` and ``OMOP_EXTERNAL_HOST`` is refused.
 
-**Before the two steps**, the site:
+Then start the Trust as on any node of its kind (``join``, ``deploy`` or ``up-onprem-trust``). The start ends by reading the
+database as a cohort query would: when it is unreachable, its certificate is refused or it holds no ``omop`` schema, the
+start fails and prints the reason. Run the same check at any time with ``make -C trust check-omop KIT=<CODE> HUB=<env>``, or
+with the ``check-omop`` target of ``trust/deploy/helm`` on Kubernetes.
 
-#. creates the server and an empty database named as ``OMOP_POSTGRES_DB``. FLIP uses no extension; PostgreSQL 17 is the
-   version the node's own database runs;
-#. lets the node, and nothing else of the Trust's, reach it on its port. The page of each kind of node has the commands;
-#. adds ``OMOP_EXTERNAL_HOST`` to the kit file. With a kit from the hub admin, ask them to add it before they package the
-   tarball. With one downloaded from the UI, install it first and add the line to ``trust/.env.<CODE>.<env>``: installing
-   the same kit again keeps it.
+The Trust API keeps asking the Data Access API's ``/health/omop``, which opens a session with the read-only login, so the
+hub shows OMOP down when the database stops answering.
 
-**Step 1, once: prepare the database.** ``prepare-omop`` signs in as the database's admin. It creates the ``omop``
-schema and the read-only login, then loads the DICOM vocabulary and FLIP's sample patients. The admin's login goes in a
-file of its own, and never in the kit:
+.. _omop-test-database:
+
+Setting up a test database
+--------------------------
+
+A test Trust has no OMOP of its own, so one is made for it first, in two steps that are separate from starting the Trust:
+
+#. Create a small server and an empty database named as ``OMOP_POSTGRES_DB``. FLIP uses no extension; PostgreSQL 17 is the
+   version its own OMOP image runs. The page of each kind of node has the commands, with the smallest size the cloud sells.
+#. Put the server's name in the kit as ``OMOP_EXTERNAL_HOST`` and run ``prepare-omop``. It signs in as the database's admin,
+   creates the ``omop`` schema and the read-only login, then loads the DICOM vocabulary and FLIP's sample patients.
+
+The Trust then connects to that database as it would to a real one. The admin's login goes in a file of its own, and never
+in the kit:
 
 .. code-block:: shell
 
@@ -420,7 +460,7 @@ file of its own, and never in the kit:
    :header-rows: 1
 
    * - Node
-     - Step 1
+     - ``prepare-omop``
    * - On-premises host
      - ``make -C trust prepare-omop KIT=<CODE> HUB=<env> OMOP_ADMIN_ENV_FILE=<file>``, on the host
    * - AWS EC2
@@ -432,27 +472,14 @@ file of its own, and never in the kit:
 
 It runs on the node, or in the cluster, so the database never has to admit an operator's machine. It can be repeated: a
 database that already holds the OMOP tables keeps them and their rows, and only the read-only login, its password and
-its grants are applied again. ``RESEED=true`` loads the sample patients again.
+its grants are applied again. ``RESEED=true`` loads the sample patients again. It is refused for a Trust with
+``TRUST_DATA_SEED=false``, which connects to its own data.
 
-.. important::
+The licensed vocabulary is not loaded, and cohort queries that name concepts through ``omop.concept`` need it. The x-ray
+tutorial ships a ``query_novocab.sql`` that does not. To load your own copy (:ref:`onprem-core-vocabulary`), run
+``trust/omop-db/files/load_core_vocab.sh`` with the admin's login on a machine that reaches the database.
 
-   For a database that holds real patient data, set ``TRUST_DATA_SEED=false`` in the kit before this step. It then loads
-   no rows: on an OMOP database of the site's own it only creates the read-only login.
-
-The licensed vocabulary is not loaded, and cohort queries that name concepts through ``omop.concept`` need it
-(:ref:`onprem-core-vocabulary`). The x-ray tutorial ships a ``query_novocab.sql`` that does not.
-
-**Step 2: start the Trust** as on any node of its kind (``join``, ``deploy`` or ``up-onprem-trust``). It starts no OMOP
-database, and the only database login it holds is the read-only one. The start ends by reading the database as a cohort
-query would. If step 1 was skipped, the database is unreachable or its certificate is refused, the start fails and prints
-the reason. Run the same check at any time with ``make -C trust check-omop KIT=<CODE> HUB=<env>``, or with the
-``check-omop`` target of ``trust/deploy/helm`` on Kubernetes.
-
-**Health.** The Trust API asks the Data Access API's ``/health/omop``, which opens a session with the read-only login, so
-the hub shows OMOP down when the database is unreachable or holds no ``omop`` schema.
-
-**Backups, upgrades and scaling** are the managed service's and the site's own. Removing the node leaves the database, and
-its bill, in place: a test database is deleted separately.
+Removing the node leaves the database, and its bill, in place: delete a test database when the test is over.
 
 Configuring a Snowflake Trust
 =============================

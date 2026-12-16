@@ -169,12 +169,12 @@ run "egress_allows_the_fl_endpoint_ports_given" {
     error_message = "Each FL endpoint port gets its own egress rule."
   }
   assert {
-    condition     = length(aws_vpc_security_group_egress_rule.node) == 6
+    condition     = length(aws_vpc_security_group_egress_rule.node) == 7
     error_message = "Egress is HTTPS, HTTP, DNS (udp+tcp) and the FL ports, nothing else."
   }
 }
 
-run "egress_reaches_an_external_omop_inside_the_vpc_only" {
+run "egress_reaches_the_omop_database_inside_the_vpc_only" {
   command = plan
 
   variables {
@@ -251,9 +251,8 @@ run "kit_bucket_grants_read_on_this_slots_kit_only" {
       "arn:aws:s3:::hub-kits/fl-flare-participant-kits/*/net-*/services/Trust_2/*",
       "arn:aws:s3:::hub-kits/fl-flower-participant-kits/*/net-*/certificates/ca.crt",
       "arn:aws:s3:::hub-kits/fl-flower-participant-kits/*/net-*/keys/supernode_credentials_2",
-      "arn:aws:s3:::hub-kits/vocab/*",
     ])
-    error_message = "GetObject covers this slot's kit and the vocabulary, never another trust's kit or the server's."
+    error_message = "GetObject covers this slot's kit, never another trust's kit or the server's."
   }
 }
 

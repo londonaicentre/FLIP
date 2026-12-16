@@ -547,7 +547,8 @@ omopDb:
 ```
 
 data-access-api connects to that host by its own name, so its certificate can be checked, and a NetworkPolicy opens the
-port to data-access-api alone. Fill the database before the first deploy, from a Job in the cluster:
+port to data-access-api alone. `values-aks.yaml` and `values-eks.yaml` turn omop-db off, so a kit for either must name a
+host. A test trust's empty database is filled before the first deploy, from a Job in the cluster:
 
 ```bash
 make prepare-omop KIT=<CODE> HUB=<env> KUBE_CONTEXT=<ctx> OMOP_ADMIN_ENV_FILE=<file>   # RESEED=true loads the rows again

@@ -435,11 +435,11 @@ with ``flClient.kit.source=secret``:
      PLATFORM_VALUES=values-aks.yaml KUBE_CONTEXT=<kube-context>
 
 - ``values-aks.yaml`` carries what belongs to a managed cluster rather than to the trust: the kit from the Secret,
-  Postgres data below the fresh disk's ``lost+found``, and the vocabulary load off. ``PLATFORM_VALUES`` layers it
-  after the per-trust override. Better, put ``K8S_PLATFORM_VALUES=values-aks.yaml`` in the kit file: every
+  XNAT's Postgres data below the fresh disk's ``lost+found``, and no OMOP database in the cluster.
+  ``PLATFORM_VALUES`` layers it after the per-trust override. Better, put ``K8S_PLATFORM_VALUES=values-aks.yaml`` in the kit file: every
   ``deploy``, ``deploy-trust-k8s`` and ``upgrade-trust-k8s`` with that ``KIT`` then applies it. A run without it
-  moves PGDATA back to the volume root (both databases crash-loop) and looks for the kit on the node (the FL client
-  stays ``Pending``).
+  moves XNAT's PGDATA back to the volume root (its database crash-loops), starts an empty OMOP database
+  and looks for the kit on the node (the FL client stays ``Pending``).
 - On EKS the overlay is ``values-eks.yaml`` (the same settings, for the EBS CSI default class, plus XNAT's archive
   on the ``ReadWriteMany`` ``xnat-efs`` class). The
   :doc:`EKS root <deploy-flip-node-aws-eks>` creates the cluster and runs both steps for you with
@@ -778,10 +778,11 @@ HUB=<env>``, then re-run Step 4. The chart README's "Trust governance policy" se
 OMOP in a managed PostgreSQL
 ============================
 
-A site whose OMOP is in Azure Database for PostgreSQL, Amazon RDS or a PostgreSQL server of its own sets
-``OMOP_EXTERNAL_HOST`` in the kit file. Before the first deploy, ``make -C trust/deploy/helm prepare-omop`` fills that
-database from a Job in the cluster; the deploys after it run no OMOP database and open the database's port to the Data
-Access API alone. Both steps are in :ref:`omop-managed-postgres`.
+A site whose OMOP is already in Azure Database for PostgreSQL, Amazon RDS or a PostgreSQL server of its own sets
+``OMOP_EXTERNAL_HOST`` in the kit file. The release then runs no OMOP database and opens that one's port to the Data
+Access API alone (:ref:`omop-managed-postgres`). It is the only way on AKS and EKS. For a test trust,
+``make -C trust/deploy/helm prepare-omop`` first fills an empty database from a Job in the cluster
+(:ref:`omop-test-database`).
 
 OMOP in your own Snowflake account
 ==================================

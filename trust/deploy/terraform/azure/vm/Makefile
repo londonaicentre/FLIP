@@ -130,7 +130,7 @@ selftest-kit: ## Pack a self-test FL kit here and put it in the kit drop (FL_BAC
 	$(MAKE) kit-upload TARBALL=build/selftest-$(FL_BACKEND).tar.gz NAME=selftest-$(FL_BACKEND).tar.gz
 	@rm -f build/selftest-$(FL_BACKEND).tar.gz
 
-prepare-omop: ## Prepare the external OMOP database the kit names, before join (NAME=<blob> KIT=<code> HUB=stag)
+prepare-omop: ## Test trusts: set up the empty database the kit names, before join (NAME=<blob> KIT=<code> HUB=stag)
 	$(require_subscription)
 	@$(call check_arg,NAME,$(NAME),$(BLOB_PATTERN))
 	@$(call check_arg,KIT,$(KIT),$(KIT_PATTERN))

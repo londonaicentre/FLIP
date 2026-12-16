@@ -84,16 +84,9 @@ def test_galaxy_roles_are_gitignored_in_the_shared_roles_dir() -> None:
 
 
 @pytest.mark.parametrize(
-    ("extra_vars", "orthanc_tag"),
-    [
-        ({"omop_db_tag": "sha-abc1234", "orthanc_tag": "v0.15.0"}, "v0.15.0"),
-        ({"omop_db_tag": "sha-abc1234"}, "sha-abc1234"),
-        ({"omop_db_tag": "sha-abc1234", "orthanc_tag": ""}, "sha-abc1234"),
-        ({}, "stag"),
-    ],
+    ("extra_vars", "orthanc_tag"), [({"orthanc_tag": "v0.15.0"}, "v0.15.0"), ({"orthanc_tag": ""}, "stag")]
 )
-def test_the_seed_runs_orthanc_at_its_own_tag(extra_vars: dict, orthanc_tag: str) -> None:
-    """A kit pins OMOP_DB_TAG and ORTHANC_TAG apart, as Compose reads them; the seed must not merge them."""
+def test_the_seed_runs_orthanc_at_the_tag_it_is_given(extra_vars: dict, orthanc_tag: str) -> None:
     defaults = yaml.safe_load((ANSIBLE_DIR / "roles/flip_trust_seed/defaults/main.yml").read_text())
     rendered = Template(defaults["orthanc_image"], undefined=StrictUndefined).render(**extra_vars)
     assert rendered == f"ghcr.io/londonaicentre/orthanc:{orthanc_tag}"

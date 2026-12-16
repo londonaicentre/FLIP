@@ -24,8 +24,8 @@ Sphinx build (``docs/source/conf.py``) renders the pictures for the AWS EC2 node
 The node reads nothing from a hub: it is one EC2 instance in the site's own account, with no public IP and no
 inbound security-group rule. Every arrow to the hub, GHCR and Hugging Face starts on the node. Dashed nodes and
 edges are optional: the network module's own VPC (only without ``subnet_id``), the SSM interface endpoints
-(``ssm_endpoints``), the stop/start schedule (``schedule_enabled``), the S3 kit read (``kit_bucket_name``) and an OMOP
-in the site's own RDS database (the kit's ``OMOP_EXTERNAL_HOST``), which no Terraform here creates.
+(``ssm_endpoints``), the stop/start schedule (``schedule_enabled``), and the S3 kit read (``kit_bucket_name``).
+The OMOP database is the site's own RDS (the kit's ``OMOP_EXTERNAL_HOST``), which no Terraform here creates.
 
 Graphviz is not installed on the dev hosts; without ``dot`` this module refuses to render. Run it in docker::
 
@@ -95,7 +95,6 @@ TERRAFORM_ADDRESSES: dict[str, tuple[str, ...]] = {
     "imaging-api": (),
     "data-access-api": (),
     "fl-client-net-1": (),
-    "omop-db": (),
     "Managed PostgreSQL": (),
     "orthanc": (),
     "xnat-web": (),
@@ -218,11 +217,9 @@ def _externals(drawn: _Drawn) -> tuple[Node, Node, Node]:
 
 
 def _managed_postgres(drawn: _Drawn) -> Node:
-    """An OMOP in the site's own RDS database, which replaces omop-db when the kit sets OMOP_EXTERNAL_HOST."""
-    with _cluster("The site's OMOP database, in place of omop-db\n(optional: OMOP_EXTERNAL_HOST)", optional=True):
-        return drawn.node(
-            "Managed PostgreSQL", RDSPostgresqlInstance, caption="Amazon RDS\nfor PostgreSQL", style="dashed"
-        )
+    """The site's own OMOP database, which the kit names as OMOP_EXTERNAL_HOST and no Terraform here creates."""
+    with _cluster("The site's OMOP database\n(its own: OMOP_EXTERNAL_HOST)"):
+        return drawn.node("Managed PostgreSQL", RDSPostgresqlInstance, caption="Amazon RDS\nfor PostgreSQL")
 
 
 def _draw_network(drawn: _Drawn) -> None:
@@ -266,7 +263,7 @@ def _draw_network(drawn: _Drawn) -> None:
             )
 
     with _cluster("Kit owner's account\n(optional: kit_bucket_name)", optional=True):
-        kit_bucket = drawn.node("Kit bucket", S3, caption="Kit bucket\nthis slot's FL kit · vocab/", style="dashed")
+        kit_bucket = drawn.node("Kit bucket", S3, caption="Kit bucket\nthis slot's FL kit", style="dashed")
         kms = drawn.node("KMS", KMS, caption="KMS key\n(optional: kit_kms_key_arn)", style="dashed")
 
     hub, ghcr, hf = _externals(drawn)
@@ -288,8 +285,8 @@ def _draw_network(drawn: _Drawn) -> None:
     host >> Edge(label="SSM agent :443\n(outbound)") >> ssm
     host >> Edge(style="dashed") >> endpoints >> Edge(style="dashed") >> ssm
     host >> Edge(label="syslog,\ndocker logs") >> logs
-    host >> Edge(style="dashed", label="cohort SQL :5432\n(TLS, inside the VPC)") >> database
-    host >> Edge(style="dashed", label="kit staging,\nvocab load") >> kit_bucket
+    host >> Edge(label="cohort SQL :5432\n(TLS, inside the VPC)") >> database
+    host >> Edge(style="dashed", label="kit staging") >> kit_bucket
     kms - Edge(style="dotted", label="decrypt via S3") - kit_bucket
     scheduler >> Edge(style="dashed", label="Start/StopInstances", constraint="false") >> host
 
@@ -303,7 +300,6 @@ def _draw_host(drawn: _Drawn) -> None:
             fl_client = drawn.node("fl-client-net-1", Server, caption="fl-client-net-1\n(NVFLARE or Flower)")
             imaging_api = drawn.node("imaging-api", Server)
             data_access = drawn.node("data-access-api", Server)
-            omop = drawn.node("omop-db", PostgreSQL, caption="omop-db\n(OMOP CDM)")
             orthanc = drawn.node("orthanc", Server, caption="orthanc\n(mock PACS)")
         with _cluster("XNAT (Docker Compose)"):
             xnat_web = drawn.node("xnat-web", Server, caption="xnat-web\n(+ nginx)")
@@ -320,8 +316,7 @@ def _draw_host(drawn: _Drawn) -> None:
     trust_api >> Edge(label="cohort tasks") >> data_access
     fl_client >> Edge(label="cohort data") >> data_access
     fl_client >> Edge(label="images") >> imaging_api
-    data_access >> Edge(label="SQL") >> omop
-    data_access >> Edge(style="dashed", label="or SQL :5432 (TLS)") >> database
+    data_access >> Edge(label="SQL :5432 (TLS)") >> database
     imaging_api >> Edge(label="REST") >> xnat_web
     xnat_web >> Edge(label="DQR: C-MOVE / C-STORE", dir="both") >> orthanc
     xnat_web >> xnat_db
@@ -330,7 +325,7 @@ def _draw_host(drawn: _Drawn) -> None:
     trust_api >> Edge(label="HTTPS :443 poll tasks, heartbeat\nTRUST_API_KEY") >> hub
     fl_client >> Edge(label="FL TLS\n:443 or :8002 prod / :8003 stag") >> hub
     host >> Edge(label="image pulls :443") >> ghcr
-    host >> Edge(label="seed omop-db + orthanc :443") >> hf
+    host >> Edge(label="seed data :443") >> hf
 
 
 _PAINTERS: dict[str, Callable[[_Drawn], None]] = {"ec2-network": _draw_network, "ec2-host": _draw_host}

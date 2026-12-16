@@ -199,7 +199,7 @@ the EC2. Docker creates that directory empty and Orthanc starts with no studies.
 
 #. Set host paths (``/opt/flip/...``) for ``ORTHANC_STORAGE_DIR`` and the other host-local entries in the kit file.
    Check the other containers' mounts the same way.
-#. Redeploy the trust, which stops the stack, seeds OMOP and Orthanc on the host and starts it again. This is a
+#. Redeploy the trust, which stops the stack, seeds Orthanc on the host and starts it again. This is a
    first-install command: it wipes the XNAT archive (see the warning at the top of this page), and on a node whose
    XNAT holds data it needs ``RESET_XNAT=1`` to do so.
 

@@ -26,8 +26,8 @@ Architecture
 
 The diagram is drawn from the node's Terraform code, so it shows what ``make apply`` builds.
 Dashed boxes exist only in some configurations: the node's own NAT gateway (no ``SUBNET_ID``),
-the budget alert, the daily shutdown, and a managed OMOP database, which the site creates
-(:ref:`azure-vm-omop-postgres`).
+the budget alert and the daily shutdown. The OMOP database is the site's own: the node connects to
+it, and no Terraform here creates it (:ref:`azure-vm-omop-postgres`).
 
 .. figure:: ../assets/generated/trust-node-azure-vm.png
    :align: center
@@ -38,8 +38,8 @@ the budget alert, the daily shutdown, and a managed OMOP database, which the sit
          own public IP exists only on a standalone node; an optional daily shutdown schedule stops the VM. The kit
          drop is a private blob container the VM reads with its managed identity. The operator reaches the VM
          only through Azure Run Command; every arrow to the Central Hub, GHCR, Hugging Face and GitHub leaves the
-         node. Optionally, the Data Access API reads the site's OMOP from Azure Database for PostgreSQL over TLS
-         on port 5432, in place of the OMOP database on the node.
+         node. The Data Access API reads the site's OMOP from Azure Database for PostgreSQL over TLS
+         on port 5432: the node runs no OMOP database.
 
    The VM node, its kit drop and the bootstrap layer.
 
@@ -227,10 +227,11 @@ on-prem trust, from the root of a FLIP checkout:
 
 .. important::
 
-   ``join`` starts the trust, and a trust loads FLIP's synthetic patients into its OMOP database and PACS at first
-   start unless its kit says ``TRUST_DATA_SEED=false``. For a node that will hold real patient data, the hub admin
-   adds that line to the kit file before packaging the tarball. The UI download route below packs the kit as it
-   comes, so use the hub admin's route for such a node.
+   ``join`` needs the trust's OMOP database, named in the kit as ``OMOP_EXTERNAL_HOST``: the node runs none, and a kit
+   without the line is refused. A test trust sets one up first (:ref:`azure-vm-omop-postgres`). For a trust with its own
+   data the kit also says ``TRUST_DATA_SEED=false``, or FLIP's sample studies are loaded into its PACS at first start. The
+   hub admin adds both lines before packaging the tarball. With the UI download route below, install the kit and add them
+   before ``kit-upload-ui``.
 
 The hub admin hands the tarball to the node operator. From ``trust/deploy/terraform/azure/vm``, the
 operator uploads it to the kit drop and installs it with ``join``:
@@ -266,8 +267,15 @@ team must have added the node's egress address first (see :ref:`deploy-flip-node
 OMOP in Azure Database for PostgreSQL
 **************************************
 
-The node can read the site's OMOP from an Azure Database for PostgreSQL flexible server and run no OMOP database itself.
-:ref:`omop-managed-postgres` explains the kit line and the two steps; on this node they are as follows.
+The node runs no OMOP database. It connects to the one the site already has, in Azure Database for PostgreSQL or any
+PostgreSQL it reaches: :ref:`omop-managed-postgres` has the kit lines and the read-only login, and ``join`` refuses a kit
+that names no database. A production site gives the server private access in its own VNet, and passes the node a subnet
+that reaches it (``SUBNET_ID``).
+
+Setting up a test database
+==========================
+
+A test trust has no OMOP of its own, so create one after ``apply`` and fill it before ``join`` (:ref:`omop-test-database`).
 
 Create the server and its database, in a resource group of their own, so that ``destroy`` never touches them. On the
 node's own network, ``apply`` prints its outbound IP, and the server's firewall admits that address alone:
@@ -279,8 +287,7 @@ node's own network, ``apply`` prints its outbound IP, and the server's firewall 
      --admin-user omopadmin --admin-password '<password>' --public-access <outbound IP>
    az postgres flexible-server db create --subscription "$SUB" -g <resource group> -s <server name> -d trustomopdb
 
-A production site gives the server private access in its own VNet instead, and passes the node a subnet that reaches it
-(``SUBNET_ID``). The server's name is ``<server name>.postgres.database.azure.com``: it goes in the kit file as
+The server's name is ``<server name>.postgres.database.azure.com``: it goes in the kit file as
 ``OMOP_EXTERNAL_HOST``.
 
 The admin's login travels in the kit tarball as ``omop-admin.env``. ``kit-upload-ui`` adds it when given
@@ -297,7 +304,7 @@ The admin's login travels in the kit tarball as ``omop-admin.env``. ``kit-upload
    tar -rf flip-trust-kit-<slot>-<date>.tar omop-admin.env && gzip flip-trust-kit-<slot>-<date>.tar
    make kit-upload AZ_SUBSCRIPTION="$SUB" TARBALL=flip-trust-kit-<slot>-<date>.tar.gz
 
-   # step 1, then step 2
+   # set the database up, then join
    make prepare-omop AZ_SUBSCRIPTION="$SUB" NAME=<uploaded tarball> KIT=<CODE> HUB=<env>
    make logs         AZ_SUBSCRIPTION="$SUB" UNIT=flip-prepare-omop-<CODE>
    make join         AZ_SUBSCRIPTION="$SUB" NAME=<uploaded tarball> KIT=<CODE> HUB=<env>

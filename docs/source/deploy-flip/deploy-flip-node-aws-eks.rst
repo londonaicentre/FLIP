@@ -24,7 +24,8 @@ Architecture
 ************
 
 The diagrams are drawn from the Terraform itself, so they show exactly what it creates. Dashed boxes exist
-only when the root creates its own network, or when the site keeps its OMOP in Amazon RDS (:ref:`eks-omop-rds`).
+only when the root creates its own network. The OMOP database in Amazon RDS is the site's own: the cluster connects to
+it, and no Terraform here creates it (:ref:`eks-omop-rds`).
 
 .. figure:: ../assets/generated/trust-node-aws-eks-network.png
    :align: center
@@ -36,7 +37,7 @@ only when the root creates its own network, or when the site keeps its OMOP in A
          internet gateway exists only in the created network. Amazon EKS runs the control plane, on standard
          support only, with a public API endpoint that admits the operator's address only. Regional services:
          the cluster, node, EBS CSI and EFS CSI roles, and CloudWatch Logs for the control plane's api, audit and
-         authenticator logs. An optional Amazon RDS for PostgreSQL in the VPC holds the site's OMOP, reached over
+         authenticator logs. The site's Amazon RDS for PostgreSQL in the VPC holds its OMOP, reached over
          TLS on port 5432. Every arrow to the Central Hub, GHCR and Hugging Face leaves the nodes.
 
    The cluster in its network, the AWS services it uses, and its outbound paths.
@@ -46,12 +47,12 @@ only when the root creates its own network, or when the site keeps its OMOP in A
    :alt: On the managed node group: the EKS add-ons in kube-system (the VPC CNI with NetworkPolicy
          enforcement on, kube-proxy, CoreDNS, the Pod Identity agent, and the EBS and EFS CSI drivers, each with
          its own role through Pod Identity, provisioning the gp3 volumes and XNAT's archive on EFS), and the flip-trust chart in namespace
-         flip-trust: trust-api, the FL client, imaging-api, data-access-api, the OMOP database, Orthanc, XNAT
+         flip-trust: trust-api, the FL client, imaging-api, data-access-api, Orthanc, XNAT
          (xnat-web and its database), the observability stack, the seed job, the FL kit Secret, the
          ReadWriteOnce volume claims and the NetworkPolicies. trust-api polls the hub over HTTPS, the FL client
          connects to the hub's FL endpoint over TLS, the nodes pull images from GHCR and the seed
-         job fetches the seed data from Hugging Face. Optionally, data-access-api reads OMOP from Amazon RDS for
-         PostgreSQL in place of the OMOP database in the cluster.
+         job fetches the seed data from Hugging Face. data-access-api reads OMOP from the site's Amazon
+         RDS for PostgreSQL: the cluster runs no OMOP database.
 
    The ``flip-trust`` chart on the cluster, and what each part connects out to.
 
@@ -162,9 +163,11 @@ Join the hub
 
 .. important::
 
-   ``join`` deploys straight away, and the chart loads FLIP's synthetic patients into the OMOP database unless the kit
-   says ``TRUST_DATA_SEED=false``. For a trust that will hold real patient data, ask the hub admin to add that line to
-   the kit file before packaging the tarball: a kit downloaded from the UI is deployed as it comes.
+   ``join`` deploys straight away, so the kit must already name the trust's OMOP database as ``OMOP_EXTERNAL_HOST``: the
+   cluster runs none, and a kit without the line is refused. A test trust sets one up first (:ref:`eks-omop-rds`). For a
+   trust with its own data, the kit also says ``TRUST_DATA_SEED=false``, or a mock PACS is filled with sample studies. Ask
+   the hub admin to add both lines before packaging the tarball, or install a kit downloaded from the UI and add them
+   before ``join``.
 
 .. code-block:: bash
 
@@ -187,10 +190,6 @@ place of ``TARBALL=``: ``join`` asks for its passphrase, and nothing is unpacked
 The first install takes up to half an hour, most of it XNAT's first start.
 ``MOCK_PACS=1`` seeds the published mock studies into the chart's Orthanc, which a test node needs for an
 imaging pull and for the self-test.
-
-The chart loads no OMOP core vocabulary: it is licensed, and the hub's copy sits in a bucket the site's
-account cannot read. Load your own as :ref:`onprem-core-vocabulary` describes; until then, test with a
-cohort query that does not name concepts through ``omop.concept``.
 
 ``selftest`` writes its report under ``build/selftest/`` and needs no hub. The trust has joined when the
 hub's *Trusts* page shows it online, or when its heartbeat is answered:
@@ -215,8 +214,15 @@ the kit file records still apply.
 OMOP in Amazon RDS
 ******************
 
-The cluster can read the site's OMOP from Amazon RDS for PostgreSQL and run no OMOP database itself.
-:ref:`omop-managed-postgres` explains the kit line and the two steps; on this cluster they are as follows.
+The cluster runs no OMOP database. It connects to the one the site already has, in Amazon RDS for PostgreSQL or any
+PostgreSQL the VPC reaches: :ref:`omop-managed-postgres` has the kit lines and the read-only login. The database's own
+security group must admit the cluster's (``clusterSecurityGroupId`` below).
+
+Setting up a test database
+==========================
+
+A test trust has no OMOP of its own, so create one after ``credentials`` and fill it before ``join``
+(:ref:`omop-test-database`).
 
 Create the database in the cluster's two private subnets, reachable from its nodes alone:
 

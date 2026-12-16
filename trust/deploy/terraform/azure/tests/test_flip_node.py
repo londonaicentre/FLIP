@@ -384,7 +384,8 @@ def test_run_selftest_stops_when_no_kit_was_delivered(tmp_path):
 
 
 def _join_kit(tmp_path: Path, backend: str, extra: dict[str, str] | None = None) -> Path:
-    members = {".env.AZ1.stag": f"TRUST_CODE=AZ1\nFL_BACKEND={backend}\nFL_KIT_SLOT=Trust_3\nFL_KIT_SLOT_NUMBER=3\n"}
+    kit = f"TRUST_CODE=AZ1\nFL_BACKEND={backend}\nFL_KIT_SLOT=Trust_3\nFL_KIT_SLOT_NUMBER=3\n"
+    members = {".env.AZ1.stag": kit + "OMOP_EXTERNAL_HOST=flip.postgres.database.azure.com\n"}
     if backend == "nvflare":
         members["fl-kit/net-1/services/Trust_3/startup/fed_client.json"] = "{}"
     else:
@@ -467,6 +468,22 @@ def test_join_refuses_a_kit_without_its_kit_file(tmp_path):
     assert not log.exists() or "up-onprem-trust" not in log.read_text()
 
 
+def test_join_refuses_a_kit_that_names_no_omop_database(tmp_path):
+    """The stack would otherwise start a database container (FLIP#2604). Snowflake is the site's too."""
+    kit = "TRUST_CODE=AZ1\nFL_BACKEND=nvflare\nFL_KIT_SLOT=Trust_3\nFL_KIT_SLOT_NUMBER=3\n"
+    env, log, result = _join(tmp_path, "nvflare", extra={".env.AZ1.stag": kit})
+    assert result.returncode != 0
+    assert "sets no OMOP_EXTERNAL_HOST" in result.stderr
+    assert "up-onprem-trust" not in (log.read_text() if log.exists() else "")
+    assert not (Path(env["FLIP_DIR"]) / ".joined").exists(), "the self-test may still run"
+
+
+def test_join_takes_a_kit_whose_omop_is_in_snowflake(tmp_path):
+    kit = "FL_BACKEND=nvflare\nFL_KIT_SLOT=Trust_3\nFL_KIT_SLOT_NUMBER=3\nOMOP_BACKEND=snowflake\n"
+    _, _, result = _join(tmp_path, "nvflare", extra={".env.AZ1.stag": kit})
+    assert result.returncode == 0, result.stderr
+
+
 def test_join_rejects_unsafe_arguments(tmp_path):
     env, _ = _setup(tmp_path, disk_present=True, has_fs=True)
     assert _run(env, "join", "kit.tar.gz", "AZ1;rm", "stag").returncode == 2
@@ -479,7 +496,7 @@ def test_join_starts_a_detached_unit(tmp_path):
     assert "systemd-run --unit=flip-join-AZ1" in log.read_text()
 
 
-# ── prepare-omop: fill the external OMOP database before the join (FLIP#2604) ────────────────
+# ── prepare-omop: set up a test trust's OMOP database before the join (FLIP#2604) ────────────────
 
 
 def test_prepare_omop_uses_the_admins_login_once_and_deletes_it(tmp_path):

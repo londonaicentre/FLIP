@@ -10,14 +10,13 @@
 # limitations under the License.
 #
 ---
-omop_dir: "/opt/flip/omop"
 orthanc_base_dir: "/opt/flip/orthanc"
 orthanc_data_dir: "/opt/flip/orthanc/orthanc-storage"
 seed_dir: "/opt/flip/seed"
 seed_trust_num: "{{ trust_num | default('1') }}"
 # Optional extra-vars get DISTINCT internal names (like hf_trust_data_repo above): a play
 # var that references itself (`x: "{{ x | default(...) }}"`) is fine only while an
-# extra-var of the same name shadows it, and these four are passed by the EC2 root's
+# extra-var of the same name shadows it, and these are passed by the EC2 root's
 # `make seed` only when the operator sets them — unset, the first use would recurse
 # ("Recursive loop detected in template").
 seed_num_trusts: "{{ num_trusts | default('2') }}"
@@ -27,22 +26,13 @@ seed_source_trust: "{{ source_trust | default(([seed_trust_num | int, 1] | max -
 # The slot, for seed_trust.sh's shared-partition line; empty when the operator named the partition.
 seed_fl_slot: "{{ '' if source_trust is defined else seed_trust_num }}"
 seed_project_list: "{{ seed_projects | default('cxr_project', true) }}"
-seed_orthanc_enabled: "{{ seed_orthanc | default(true) }}"
-# False when the trust's OMOP is not on this host (an external PostgreSQL, or Snowflake).
-seed_omop_enabled: "{{ seed_omop | default(true) }}"
-# Recovery only — see the seed task below.
-seed_force_dicom_vocab: "{{ force_dicom_vocab | default(false) }}"
 seed_reseed_enabled: "{{ seed_reseed | default(false) }}"
 hf_trust_data_repo: "{{ trust_data_hf_repo | default('londonaicentre/trust-data') }}"
 hf_trust_data_revision: "{{ trust_data_hf_revision | default(trust_data_version) }}"
-omop_db_image: "ghcr.io/londonaicentre/omop-db:{{ omop_db_tag | default('stag', true) }}"
-orthanc_image: "ghcr.io/londonaicentre/orthanc:{{ orthanc_tag | default(omop_db_tag, true) | default('stag', true) }}"
+orthanc_image: "ghcr.io/londonaicentre/orthanc:{{ orthanc_tag | default('stag', true) }}"
 # uv's image, pinned by digest — the same one the Helm chart's trust-seed hook runs in.
 uv_image: "ghcr.io/londonaicentre/mirror/astral-sh/uv:python3.13-bookworm-slim@sha256:531f855bda2c73cd6ef67d56b733b357cea384185b3022bd09f05e002cd144ca"
-seed_omop_port: "15499"
 seed_orthanc_port: "15442"
-seed_omop_user: "{{ omop_postgres_user | default('postgres', true) }}"
-seed_omop_db: "{{ omop_postgres_db | default('trustomopdb', true) }}"
 
-# The checkout the loaders are copied from (roles/flip_trust_seed -> repo root).
+# The checkout the loader is copied from (roles/flip_trust_seed -> repo root).
 flip_repo_root: "{{ role_path }}/../../../../.."

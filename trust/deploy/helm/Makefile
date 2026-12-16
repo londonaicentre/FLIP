@@ -875,14 +875,15 @@ RESEED_OVERRIDES = $(or $(OVERRIDES_FILE),$(CHART_DIR)/k8s-trust-$(KIT).yaml)
 _reseed-job:
 	$(call run_chart_job,trust-seed,trustData.seed.reseed=true,Trust re-seed,Seeding is off for this release (trustData.seed) — nothing to re-seed.)
 
-# An OMOP in a PostgreSQL database outside the cluster (the kit's OMOP_EXTERNAL_HOST, FLIP#2604) takes two steps.
-# This is step 1, before the first deploy: a Job in the cluster, which the database admits, creates the OMOP schema
-# and the read-only login and loads the sample rows (templates/omop-prepare-job.yaml). OMOP_ADMIN_ENV_FILE holds the
+# A trust whose OMOP is in a PostgreSQL the site runs (the kit's OMOP_EXTERNAL_HOST, FLIP#2604) connects to a database
+# that is already there. A test trust has none, so this sets one up before the first deploy: a Job in the cluster,
+# which the database admits, creates the OMOP schema and the read-only login in the empty database and loads the
+# sample rows (templates/omop-prepare-job.yaml). Refused with TRUST_DATA_SEED=false. OMOP_ADMIN_ENV_FILE holds the
 # database admin's login, OMOP_POSTGRES_USER=<admin> and OMOP_POSTGRES_PASSWORD=<password>, unquoted; it is in a
 # Secret for as long as the Job runs and in no kit, values file or release. Safe to repeat; RESEED=true loads the
-# sample rows again. Step 2 is the normal deploy.
+# sample rows again.
 OMOP_PREPARE_SECRET = $(RELEASE_NAME)-flip-trust-omop-prepare
-prepare-omop: sync-kit-override ## Prepare the external OMOP database the kit names, before the first deploy (OMOP_ADMIN_ENV_FILE=<its admin login>)
+prepare-omop: sync-kit-override ## Test trusts: set up the empty database the kit names, before the first deploy (OMOP_ADMIN_ENV_FILE=<its admin login>)
 	@[ -n "$(KIT_OMOP_EXTERNAL)" ] || { echo "❌ $(KIT_FILE) sets no OMOP_EXTERNAL_HOST: this trust runs its own omop-db, which prepares itself."; exit 1; }
 	@[ -f "$(OMOP_ADMIN_ENV_FILE)" ] || { echo "❌ OMOP_ADMIN_ENV_FILE=<file with OMOP_POSTGRES_USER= and OMOP_POSTGRES_PASSWORD= of the database's admin> is required."; exit 1; }
 	$(ENSURE_NAMESPACE)
@@ -896,7 +897,7 @@ _prepare-omop-job:
 	$(call run_chart_job,omop-prepare,omopDb.external.prepare=true$(if $(filter true,$(RESEED)), --set trustData.seed.reseed=true),OMOP preparation,nothing rendered.)
 
 # Whether data-access-api can read that database, with the driver's own message when it cannot. deploy-release ends
-# with it, so a database nobody prepared fails the deploy rather than every cohort query.
+# with it, so a database it cannot read fails the deploy rather than every cohort query.
 check-omop: ## Check that data-access-api can read this trust's OMOP
 	@$(KUBECTL) -n $(NAMESPACE) exec deploy/$(RELEASE_NAME)-flip-trust-data-access-api -- python -m data_access_api.scripts.check_omop
 

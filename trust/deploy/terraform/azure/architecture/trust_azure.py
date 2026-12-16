@@ -23,8 +23,8 @@ for the Azure node page. Two pictures, never deployed together: the VM node and 
 ``flip-trust`` Helm chart. Both read nothing from a hub and admit nothing inbound; every arrow to the hub, GHCR and
 Hugging Face starts on the node. Dashed nodes and clusters exist only in some configurations: the network module's
 own VNet + NAT gateway (only without ``existing_subnet_id``), the budget (``create_budget``), the daily shutdown
-(``auto_shutdown_enabled``), the kit drop (``kit_drop_enabled``, on by default) and an OMOP in the site's own Azure
-Database for PostgreSQL (the kit's ``OMOP_EXTERNAL_HOST``), which no Terraform here creates.
+(``auto_shutdown_enabled``), the kit drop (``kit_drop_enabled``, on by default). The OMOP database is the site's own
+Azure Database for PostgreSQL (the kit's ``OMOP_EXTERNAL_HOST``), which no Terraform here creates.
 
 Graphviz is not installed on the dev hosts; without ``dot`` this module refuses to render. Run it in docker::
 
@@ -242,15 +242,12 @@ def _externals(drawn: _Drawn) -> tuple[Node, Node, Node]:
 
 
 def _managed_postgres(drawn: _Drawn, services: Node) -> None:
-    """An OMOP in the site's own Azure database, which replaces omop-db when the kit sets OMOP_EXTERNAL_HOST."""
-    with _cluster("The site's OMOP database, in place of omop-db\n(optional: OMOP_EXTERNAL_HOST)", optional=True):
+    """The site's own OMOP database, which the kit names as OMOP_EXTERNAL_HOST and no Terraform here creates."""
+    with _cluster("The site's OMOP database\n(its own: OMOP_EXTERNAL_HOST)"):
         database = drawn.node(
-            "Managed PostgreSQL",
-            DatabaseForPostgresqlServers,
-            caption="Azure Database\nfor PostgreSQL",
-            style="dashed",
+            "Managed PostgreSQL", DatabaseForPostgresqlServers, caption="Azure Database\nfor PostgreSQL"
         )
-    services >> Edge(style="dashed", label="cohort SQL :5432\n(TLS, data-access-api)") >> database
+    services >> Edge(label="cohort SQL :5432\n(TLS, data-access-api)") >> database
 
 
 def _draw_vm(drawn: _Drawn) -> None:
@@ -278,7 +275,7 @@ def _draw_vm(drawn: _Drawn) -> None:
                     services = drawn.node(
                         "Other trust services",
                         Server,
-                        caption="imaging-api\ndata-access-api\nomop-db · orthanc\nXNAT (swarm)\nloki · alloy · grafana",
+                        caption="imaging-api\ndata-access-api\northanc · XNAT\nloki · alloy · grafana",
                     )
             nat, pip = _network(drawn)
             shutdown = drawn.node(
@@ -341,7 +338,7 @@ def _draw_aks(drawn: _Drawn) -> None:
                         services = drawn.node(
                             "Other trust services",
                             Pod,
-                            caption="imaging-api\ndata-access-api\nomop-db · orthanc\nXNAT\nloki · alloy · grafana",
+                            caption="imaging-api\ndata-access-api\northanc · XNAT\nloki · alloy · grafana",
                         )
                     identity = drawn.node(
                         "Cluster identity",

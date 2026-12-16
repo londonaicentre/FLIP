@@ -433,8 +433,7 @@ the admin manages them.
        (:ref:`onprem-forward-proxy`).
      - Inspecting proxy
    * - ``OMOP_EXTERNAL_HOST``
-     - The PostgreSQL server holding your OMOP, where the node should not run one. Fill it with ``prepare-omop``
-       before the first start (:ref:`omop-managed-postgres`).
+     - The PostgreSQL server that already holds your OMOP: the node then runs none (:ref:`omop-managed-postgres`).
      - OMOP in another PostgreSQL
    * - ``OMOP_BACKEND``
      - ``snowflake`` where your OMOP is in your own Snowflake account: cohort queries then run there and the node
