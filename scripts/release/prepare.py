@@ -22,9 +22,10 @@ Applies docs/developer/releasing.md mechanically, after two checks that refuse t
 
 Then it sets the root version and every service's version to ``TAG`` (docs/developer/releasing.md, Versioning); bumps
 flip-utils only if ``flip-utils/**`` changed (tests and Markdown do not count), strictly above its last
-``flip-utils-v*`` tag; runs ``make lock``; and empties the *Release checks*
-section. It prints the open Dependabot alert count. It commits, pushes and opens nothing: the agent reviews
-the diff, curates the notes and opens the draft ``Release v<X.Y.Z>`` PR.
+``flip-utils-v*`` tag; runs ``make lock``; pins the docs GIFs the release ships in ``docs/docs-gifs-release.json``
+(``docs/scripts/freeze_docs_gifs.py``: the newest recording on the dataset that this commit contains); and
+empties the *Release checks* section. It prints the open Dependabot alert count. It commits, pushes and opens
+nothing: the agent reviews the diff, curates the notes and opens the draft ``Release v<X.Y.Z>`` PR.
 """
 
 from __future__ import annotations
@@ -208,7 +209,11 @@ def main(argv: list[str] | None = None) -> int:
         apply(versions)
         TEMPLATE.write_text(record.replace_section(TEMPLATE.read_text(), record.render({})))
         subprocess.run(["make", "lock"], cwd=REPO, check=True)
-        print("✅ bumped, locked and Release checks emptied; review `git diff`, curate the notes, open the draft PR")
+        subprocess.run(["uv", "run", "docs/scripts/freeze_docs_gifs.py"], cwd=REPO, check=True)
+        print(
+            "✅ bumped, locked, docs GIFs pinned and Release checks emptied; review `git diff`, curate the notes, "
+            "open the draft PR"
+        )
     except (ReleaseError, subprocess.CalledProcessError) as e:
         print(f"❌ {e}", file=sys.stderr)
         return 1

@@ -744,6 +744,20 @@ class MainCheck(unittest.TestCase):
         body = shlex.split(main_check.create_command("v0.13.0", [], "20261125"))[-1]
         assert "- [ ] The trust-data pin moves to `20261125`" in body
 
+    def test_the_docs_gifs_pin_must_name_this_release(self):
+        """A release build reads the pin only when it names its own version (#2629), so a stale one is refused."""
+        pin = json.dumps({"version": "0.13.0", "dataset_commit": "hf", "source_commit": "src"})
+        assert main_check.docs_gifs_problem("v0.13.0", pin) is None
+        assert "pins the docs GIFs of 0.12.0, not v0.13.0" in main_check.docs_gifs_problem(
+            "v0.13.0", pin.replace("0.13.0", "0.12.0")
+        )
+        assert "is missing" in main_check.docs_gifs_problem("v0.13.0", None)
+
+    def test_develop_without_a_pin_reads_as_none(self):
+        missing = subprocess.CalledProcessError(128, ["git", "show"])
+        with mock.patch.object(main_check, "git", side_effect=missing):
+            assert main_check.develop_docs_gifs_pin() is None
+
     def test_the_pin_counts_as_moved_only_when_develop_changes_it(self):
         def fake_git(*args, **kwargs):
             if args[0] == "diff":
