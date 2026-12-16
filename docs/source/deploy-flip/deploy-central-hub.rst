@@ -41,9 +41,6 @@ network, the guardrails and a shared edge, and workload accounts are denied VPC-
 it is given instead of building one, and ingress arrives through the estate's own edge over a Transit Gateway, so you
 must coordinate with whoever runs the estate. See :doc:`deploy-central-hub-aws-lza`.
 
-The self-contained single-account mode, in which FLIP built its own VPC and in-account edge, was removed in
-``v0.14.0``. To move a hub off it, see :ref:`deploy-central-hub-migrating`.
-
 .. toctree::
    :maxdepth: 1
    :hidden:
@@ -751,45 +748,3 @@ Task payloads between the hub and its trusts are encrypted with AES-256-GCM, und
    A mismatched key fails closed: the trust reports every task as ``Invalid payload: failed authentication``, and
    the trust's imaging and data-access services answer the FL client with a 400. A 500 from either is a different
    fault (the key could not be loaded, for example), not a mismatch.
-
-.. _deploy-central-hub-migrating:
-
-*************************************************
-Migrating from a single-account deployment
-*************************************************
-
-Up to release ``v0.13.2`` the hub could also run self-contained, in one AWS account that built its own VPC, internet
-gateway, NAT, CloudFront and WAF, and a public FL load balancer. On the Landing Zone Accelerator the FLIP stack is the
-same, but the platform team owns the edge and the network, and the hub's workload account has no internet route.
-
-.. figure:: ../assets/deploy/central-hub-self-contained-vs-lza.svg
-   :align: center
-   :width: 100%
-   :alt: Left, a standalone AWS account holding its own CloudFront and WAF, a public FL NLB, and a VPC with an
-         internet gateway and NAT around the FLIP hub, FL server, RDS, S3 and VPC endpoints. Right, on the Landing
-         Zone Accelerator: a networking account owned by the platform team with CloudFront and WAF, an edge NLB,
-         a Network Firewall and a Transit Gateway, and a workload account with no internet gateway or NAT holding
-         the FLIP hub, FL server, ECR pull-through cache, isolated RDS, S3 with KMS and Session Manager access.
-
-   Before, one account owned its own edge and outbound route. After, the platform team owns and inspects the edge,
-   and the hub account has no internet route.
-
-There is no in-place migration. The Terraform no longer describes the single-account network, so a plan against an
-old state would destroy it. Move the hub instead:
-
-1. **Archive the old hub's files.** Move the old hub env file and every kit file for it out of the checkout. Do not
-   rename them in place: the old staging names (``.env.stag``, ``trust/.env.<CODE>.stag``) are already the new ones,
-   and ``make`` prompts you to rename the old production names. Either way, the retired hub's AES key and URLs would
-   end up in the new hub's files.
-2. **Stand up the new hub** in an LZA workload account, with a fresh ``.env.prod`` or ``.env.stag``. Agree the
-   network, the edge and the hub's public URL and domain with the platform team first: see
-   :ref:`deploy-central-hub-aws-lza-account`.
-3. **Decide what to keep.** :ref:`admin-backup-and-restore` lists what the hub holds; FLIP has no tool that copies it
-   to another account. Unrestored, the new hub starts with no projects, models or audit records. Its Cognito pool is
-   new either way, so invite every user again and re-grant their roles.
-4. **Re-onboard each trust** against the new hub from Step 1 of :ref:`onboarding-a-trust`. The hub URL, AES key and
-   FL kit all change. On a trust host that is already running, install the new kit and FL kit and upgrade the trust;
-   do not use the first-install commands, which reset XNAT.
-5. **Destroy the old account's stack** once no trust points at it, from a checkout of a release that still has that mode
-   (``v0.13.2`` or earlier) with its ``PROD=`` setting and the old account's AWS profile. ``make destroy`` keeps
-   the Cognito pool, the ``FLIP_API`` secret and the S3 buckets: delete them by hand, or close the account.
