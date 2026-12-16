@@ -14,7 +14,6 @@
 
 
 
-const researcherRoleId = "da2d1b85-6bdd-4089-b2fa-3594cc233327";
 const adminRoleId = "8ce0351a-33cc-432b-8d6e-161122c712dd";
 
 describe("Manage Users as Researcher", () => {
@@ -36,12 +35,47 @@ describe("Manage Users as Administrator", () => {
             .as("getUsers");
         cy.intercept("GET", "/roles", { fixture: "user/getRoles" })
             .as("getRoles");
+        cy.intercept("GET", "/users/*/projects", { fixture: "user/getUserProjects" })
+            .as("getUserProjects");
         cy.visit("/admin/users");
+    });
+
+    it("Should show a user read-only until Edit User is clicked", () => {
+        cy.getBySel("user").contains("Researcher User").click();
+        cy.getBySel("selected-user-role").should("contain", "Researcher");
+        cy.getBySel("user-detail-pane").find("input").should("not.exist");
+        cy.getBySel("edit-user-drawer").should("not.exist");
+
+        cy.getBySel("edit-user-btn").click();
+        cy.getBySel("selected-user-name-field").should("have.value", "Researcher User");
+        cy.getBySel("save-user-btn").should("be.disabled");
+    });
+
+    it("Should list the user's projects with a count", () => {
+        cy.getBySel("user").contains("Researcher User").click();
+        cy.wait("@getUserProjects");
+        cy.getBySel("user-project-count").should("have.text", "3");
+        cy.getBySel("user-owned-project-count").should("contain", "Owner of 1");
+        cy.getBySel("user-project").should("have.length", 3).first().should("contain", "Brain tumour segmentation");
+    });
+
+    it("Should allow you to remove a user from a project they do not own", () => {
+        cy.getBySel("user").contains("Researcher User").click();
+        cy.getBySel("edit-user-btn").click();
+        cy.intercept("DELETE", "/users/*/projects/*", { statusCode: 204 }).as("removeFromProject");
+        // The owned project has no Remove button, so the first one is on the second row.
+        cy.getBySel("remove-from-project-btn").should("have.length", 2).first().click();
+        cy.getBySel("trust-imaging-warning").should("be.visible");
+        cy.getBySel("confirm-modal-btn").click();
+        cy.wait("@removeFromProject").its("request.url").should("match", /\/projects\/6a0f2c1e-3b7d-4e58-9c41-0d2e5f7a8b11$/);
+        cy.contains("Removed from project").should("be.visible");
     });
 
     it("Should allow you to change a user's role", () => {
         cy.getBySel("user").contains("Researcher User").click();
-        cy.getBySel("select-admin-role").find("input").check();
+        cy.getBySel("edit-user-btn").click();
+        cy.getBySel("role-select-btn").should("contain", "Researcher").click();
+        cy.getBySel("role-option-admin").click();
         cy.intercept("POST", "/users/**/roles", { statusCode: 200 }).as("postRoles");
         cy.getBySel("save-user-btn").click();
         cy.wait("@postRoles").its("request.body").should("deep.equal", {
@@ -52,26 +86,24 @@ describe("Manage Users as Administrator", () => {
 
     it("Should save one selected role for users with existing multiple roles", () => {
         cy.getBySel("user").contains("Multiple Role User").click();
+        cy.getBySel("edit-user-btn").click();
         cy.intercept("POST", "/users/**/roles", { statusCode: 200 }).as("postRoles");
-        // The new single-role UI shows roles[0] (Researcher) as preselected, so
-        // checking the same radio is a no-op (selectRole short-circuits when the
-        // role hasn't changed) and the form stays clean — leaving save-user-btn
-        // disabled (gated on isDirty). Flip to Admin first so the
-        // change registers, then back to Researcher so we still verify the
-        // single-role POST body.
-        cy.getBySel("select-admin-role").find("input").check();
-        cy.getBySel("select-researcher-role").find("input").check();
+        // The dropdown opens on roles[0] (Researcher); picking another role saves that one alone.
+        cy.getBySel("role-select-btn").should("contain", "Researcher").click();
+        cy.getBySel("role-option-admin").click();
         cy.getBySel("save-user-btn").click();
         cy.wait("@postRoles").its("request.body").should("deep.equal", {
-            roles: [researcherRoleId],
+            roles: [adminRoleId],
             trustId: null
         });
     });
 
-    it("Should show roles as a single selected radio choice", () => {
+    it("Should mark the user's role as the selected option", () => {
         cy.getBySel("user").contains("Researcher User").click();
-        cy.getBySel("select-researcher-role").find("input").should("be.checked");
-        cy.getBySel("select-admin-role").find("input").should("not.be.checked");
+        cy.getBySel("edit-user-btn").click();
+        cy.getBySel("role-select-btn").click();
+        cy.getBySel("role-option-researcher").should("have.attr", "aria-selected", "true");
+        cy.getBySel("role-option-admin").should("have.attr", "aria-selected", "false");
     });
 
     it("Should allow you to register a user", () => {
@@ -141,6 +173,7 @@ describe("Manage Users as Administrator", () => {
 
     it("Should allow you to disable access for a user", () => {
         cy.getBySel("user").contains("Researcher User").click();
+        cy.getBySel("edit-user-btn").click();
         cy.intercept("PUT", "/users/**", { statusCode: 200 }).as("disableUser");
         cy.getBySel("disable-user-btn").click();
         cy.getBySel("confirm-modal-btn").click();
@@ -151,6 +184,7 @@ describe("Manage Users as Administrator", () => {
 
     it("Should allow you to enable access for a disabled user", () => {
         cy.getBySel("user").contains("Disabled User").click();
+        cy.getBySel("edit-user-btn").click();
         cy.intercept("PUT", "/users/**", { statusCode: 200 }).as("enableUser");
         cy.getBySel("enable-user-btn").click();
         cy.getBySel("confirm-modal-btn").click();
@@ -161,6 +195,7 @@ describe("Manage Users as Administrator", () => {
 
     it("allows reset of a user's password", () => {
         cy.getBySel("user").contains("Researcher User").click();
+        cy.getBySel("edit-user-btn").click();
         cy.intercept("POST", "/users/*/password/reset", { statusCode: 200 }).as("passwordReset");
         cy.getBySel("reset-password-btn").click();
         cy.getBySel("confirm-modal-btn").click();

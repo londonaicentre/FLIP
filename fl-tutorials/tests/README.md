@@ -102,9 +102,11 @@ above.
 
 `tests/datasets/pytest.ini` is a second inifile, deliberately: it anchors this subtree's rootdir
 at `tests/datasets/`, which is what keeps `tests/conftest.py` out of these runs. That conftest
-imports monai and pydicom at module scope to build the tutorial-app fixtures, and pytest loads
-every conftest between rootdir and the collected tests — so without the second inifile, a dataset
-project that does not declare monai fails during *collection*, before running a single test.
+imports pydicom at module scope to build the tutorial-app fixtures, and pytest loads every conftest
+between rootdir and the collected tests — so without the second inifile, a dataset project that
+does not declare pydicom fails during *collection*, before running a single test. Neither it nor
+`tutorial_apps.py` imports monai or torch at module scope (`test_tutorial_apps_imports.py`): a test
+in this suite that builds no model or transform runs without them.
 
 ## Why the DICOM orientation checks exist
 

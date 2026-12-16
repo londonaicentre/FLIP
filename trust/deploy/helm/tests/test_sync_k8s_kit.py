@@ -406,6 +406,16 @@ def test_render_override_passes_the_kits_disclosure_floor_to_the_chart():
     assert "\ndataAccessApi:\n  cohortQueryThreshold: 15\n" in out
 
 
+def test_render_override_passes_the_kits_cohort_refresh_interval_to_the_chart():
+    kit = {**_FL_KIT, "COHORT_QUERY_THRESHOLD": "15", "COHORT_REFRESH_DAYS": "5"}
+
+    both = sync_k8s_kit.render_override(kit, "Trust_K8s", "eu-west-2")
+    alone = sync_k8s_kit.render_override({**kit, "COHORT_QUERY_THRESHOLD": ""}, "Trust_K8s", "eu-west-2")
+
+    assert "\ndataAccessApi:\n  cohortQueryThreshold: 15\n  cohortRefreshDays: 5\n" in both
+    assert "\ndataAccessApi:\n  cohortRefreshDays: 5\n" in alone
+
+
 def test_the_fl_client_checksum_tracks_its_section_only(tmp_path):
     """An [access]-only edit must not roll the fl-client (it interrupts a running job); an edit
     to its own section must."""
@@ -697,3 +707,75 @@ def test_render_override_kit_host_path_is_under_the_data_root():
     kit = _FL_KIT | {"FL_KIT_DIR": "/opt/flip/fl-kit", "FLIP_DATA_ROOT": "/data/flip/ABC-prod"}
     out = sync_k8s_kit.render_override(kit, "Trust_K8s", "eu-west-2")
     assert "\nflClient:\n  kitHostPath: /data/flip/ABC-prod/fl-kit\n" in out
+
+
+_SNOWFLAKE_KIT = {
+    **_FL_KIT,
+    "OMOP_BACKEND": "snowflake",
+    "SNOWFLAKE_ACCOUNT": "ORG-ACCT.privatelink",
+    "SNOWFLAKE_WAREHOUSE": "FLIP_WH",
+    "SNOWFLAKE_DATABASE": "FLIP_DB",
+    "SNOWFLAKE_ROLE": "FLIP_OMOP_READER",
+    "SNOWFLAKE_USER": "FLIP_DATA_ACCESS_USER",
+    "SNOWFLAKE_PRIVATE_KEY_FILE": "/etc/flip/snowflake.p8",
+}
+
+
+@pytest.mark.parametrize("backend", [None, "", "postgres"])
+def test_render_override_leaves_a_postgres_trust_on_the_chart_default(backend):
+    kit = _FL_KIT if backend is None else {**_FL_KIT, "OMOP_BACKEND": backend}
+    assert "omop:" not in sync_k8s_kit.render_override(kit, "Trust_K8s", "eu-west-2")
+
+
+def test_render_override_carries_a_snowflake_omop_and_never_its_key():
+    """FLIP#2355: the account settings travel in the override; the key only in its Secret."""
+    out = sync_k8s_kit.render_override({**_SNOWFLAKE_KIT, "COHORT_QUERY_THRESHOLD": "25"}, "Trust_K8s", "eu-west-2")
+    assert yaml.safe_load(out)["dataAccessApi"] == {
+        "cohortQueryThreshold": 25,
+        "omop": {
+            "backend": "snowflake",
+            "snowflake": {
+                "account": "ORG-ACCT.privatelink",
+                "warehouse": "FLIP_WH",
+                "database": "FLIP_DB",
+                "role": "FLIP_OMOP_READER",
+                "user": "FLIP_DATA_ACCESS_USER",
+            },
+        },
+    }
+    assert "snowflake.p8" not in out
+
+
+def test_render_override_passes_on_a_schema_the_kit_names():
+    out = sync_k8s_kit.render_override({**_SNOWFLAKE_KIT, "SNOWFLAKE_SCHEMA": "CDM"}, "Trust_K8s", "eu-west-2")
+    assert yaml.safe_load(out)["dataAccessApi"]["omop"]["snowflake"]["schema"] == "CDM"
+
+
+@pytest.mark.parametrize("missing", ["SNOWFLAKE_ACCOUNT", "SNOWFLAKE_USER", "SNOWFLAKE_PRIVATE_KEY_FILE"])
+def test_render_override_refuses_a_snowflake_kit_with_a_line_unset(missing):
+    kit = {key: value for key, value in _SNOWFLAKE_KIT.items() if key != missing}
+    with pytest.raises(ValueError, match=f"OMOP_BACKEND=snowflake needs {missing}"):
+        sync_k8s_kit.render_override(kit, "Trust_K8s", "eu-west-2")
+
+
+def test_render_override_says_a_token_signs_in_and_never_carries_its_path():
+    """FLIP#2599: a kit with an access token in place of the key."""
+    kit = {key: value for key, value in _SNOWFLAKE_KIT.items() if key != "SNOWFLAKE_PRIVATE_KEY_FILE"}
+    out = sync_k8s_kit.render_override({**kit, "SNOWFLAKE_PAT_FILE": "/etc/flip/pat"}, "Trust_K8s", "eu-west-2")
+    assert yaml.safe_load(out)["dataAccessApi"]["omop"]["snowflake"]["auth"] == "pat"
+    assert "/etc/flip/pat" not in out
+
+
+def test_render_override_refuses_a_key_and_a_token_together():
+    with pytest.raises(ValueError, match="not both"):
+        sync_k8s_kit.render_override({**_SNOWFLAKE_KIT, "SNOWFLAKE_PAT_FILE": "/etc/flip/pat"}, "T", "eu-west-2")
+
+
+def test_render_override_refuses_a_placeholder_account():
+    with pytest.raises(ValueError, match="needs SNOWFLAKE_ACCOUNT"):
+        sync_k8s_kit.render_override({**_SNOWFLAKE_KIT, "SNOWFLAKE_ACCOUNT": "<account locator>"}, "T", "eu-west-2")
+
+
+def test_render_override_refuses_a_backend_it_does_not_know():
+    with pytest.raises(ValueError, match="OMOP_BACKEND must be postgres or snowflake"):
+        sync_k8s_kit.render_override({**_FL_KIT, "OMOP_BACKEND": "oracle"}, "Trust_K8s", "eu-west-2")

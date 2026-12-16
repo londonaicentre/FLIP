@@ -9,4 +9,4 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-"""Build and populate tooling for the FLIP trust OMOP database image."""
+"""Vocabulary and sample-data loaders for the FLIP trust OMOP database."""

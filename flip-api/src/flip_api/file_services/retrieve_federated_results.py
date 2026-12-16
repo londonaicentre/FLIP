@@ -66,6 +66,7 @@ def retrieve_federated_results(
             .join(Projects, col(Model.project_id) == col(Projects.id))
             .where(
                 Model.id == model_id,
+                col(Model.deleted).is_(False),  # a deleted model's results stay in S3, but are not served
                 col(Projects.deleted).is_(False),
             )
         ).first()

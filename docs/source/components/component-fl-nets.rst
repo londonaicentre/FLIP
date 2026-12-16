@@ -154,6 +154,10 @@ reported, and the net moves on to the next queued job. A job still in preparatio
 
 An FL API the hub cannot reach fails nothing: the net shows as offline on the Connection Status page instead.
 
+If the FL server does not confirm an abort, the run may still be going, so its net stays ``BUSY`` and takes no other
+job. The watchdog asks for the abort again at each check, and frees the net once the FL server lists the job as ended
+or no longer has it.
+
 Scheduler settings
 ------------------
 
@@ -253,5 +257,6 @@ switch the hub into **deployment mode**:
   switched off;
 - running jobs finish and free their nets.
 
-``GET /api/fl/quiesce`` reports the mode and whether any net is still ``BUSY``. When no net is busy, it is safe to
-redeploy. The admin workflow is in :ref:`deployment-mode`.
+``GET /api/fl/quiesce`` reports the mode and whether any run still has to finish (``fl_quiesced``). When none has, it
+is safe to redeploy. A net that is ``BUSY`` only with a stopped job whose abort failed (``stopping``) does not count: the
+redeploy ends that run. The admin workflow is in :ref:`deployment-mode`.

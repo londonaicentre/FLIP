@@ -131,8 +131,8 @@ ACCESSION_ID_COLUMN = "accession_id"
 # counted, so the trust refuses it as an invalid query and never approves it.
 SUBJECT_ID_COLUMN = "person_id"
 MISSING_SUBJECT_COLUMN_DETAIL = (
-    "The cohort query must return a person_id column, or an accession_id column for an imaging "
-    "cohort, so each trust can count the patients it covers. Add one to the SELECT list."
+    "The cohort query must return a person_id column, so each trust can count the patients it "
+    "covers. Add it to the SELECT list (beside accession_id for an imaging cohort)."
 )
 MISSING_ACCESSION_ID_DETAIL = (
     "This project includes imaging, so its cohort query must return an accession_id column. "
@@ -182,12 +182,12 @@ def _projection_lacks(statement: sqlglot.expressions.Expression, columns: frozen
 
 
 def projection_lacks_subject_column(statement: sqlglot.expressions.Expression) -> bool:
-    """Whether the statement's outermost SELECT list is fully explicit and names neither subject column.
+    """Whether the statement's outermost SELECT list is fully explicit and names no ``person_id``.
 
-    Fast-feedback companion to :func:`validate_query` for *every* project (FLIP#1219): the trust counts
-    a cohort's distinct subjects from ``person_id`` or ``accession_id`` and refuses, as an invalid
-    query, one whose explicit SELECT list has neither. Catching it here answers before the fan-out.
-    What this cannot prove passes through, exactly as in :func:`projection_lacks_accession_id`.
+    Fast-feedback companion to :func:`validate_query` for *every* project (FLIP#1219, FLIP#2582): every
+    cohort returns ``person_id``, and the trust refuses, as an invalid query, one whose explicit SELECT
+    list lacks it. Catching it here answers before the fan-out. What this cannot prove passes
+    through, exactly as in :func:`projection_lacks_accession_id`.
 
     Args:
         statement (sqlglot.expressions.Expression): The parsed statement :func:`validate_query` returned.
@@ -195,7 +195,7 @@ def projection_lacks_subject_column(statement: sqlglot.expressions.Expression) -
     Returns:
         bool: True only when the outermost SELECT list is explicit and provably has neither column.
     """
-    return _projection_lacks(statement, frozenset({SUBJECT_ID_COLUMN, ACCESSION_ID_COLUMN}))
+    return _projection_lacks(statement, frozenset({SUBJECT_ID_COLUMN}))
 
 
 def projection_lacks_accession_id(statement: sqlglot.expressions.Expression) -> bool:
@@ -298,7 +298,7 @@ def submit_cohort_query(
         # selects it by name). Fast feedback only — see projection_lacks_accession_id.
         if project.has_imaging and projection_lacks_accession_id(parsed_query):
             raise HTTPException(status_code=400, detail=MISSING_ACCESSION_ID_DETAIL)
-        # Every project needs a subject column, or no trust can count its cohort (FLIP#1219).
+        # Every project returns person_id, which the trusts count and chart (FLIP#1219, FLIP#2582).
         if projection_lacks_subject_column(parsed_query):
             raise HTTPException(status_code=400, detail=MISSING_SUBJECT_COLUMN_DETAIL)
 

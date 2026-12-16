@@ -339,8 +339,10 @@ def test_submit_accepts_a_query_without_accession_id_when_the_project_has_no_ima
         ("SELECT gender_concept_id, year_of_birth AS yob FROM omop.person", True),
         ('SELECT person_id AS "PERSON_ID" FROM omop.person', True),
         ("SELECT year_of_birth FROM omop.person UNION SELECT person_id FROM omop.person", True),
+        # accession_id alone no longer counts: every cohort returns person_id (FLIP#2582).
+        ("SELECT accession_id FROM omop.image_occurrence", True),
         ("SELECT person_id FROM omop.person", False),
-        ("SELECT accession_id FROM omop.image_occurrence", False),
+        ("SELECT person_id, accession_id FROM omop.image_occurrence", False),
         ("SELECT PERSON_ID, year_of_birth FROM omop.person", False),
         ("SELECT person_source_value AS person_id FROM omop.person", False),
         # Unknowable here, so the trust decides: a star, or a name Postgres chooses itself.
@@ -434,7 +436,11 @@ def test_post_cohort_takes_the_uis_body_and_answers_with_the_query_id(mock_encry
     try:
         response = TestClient(app).post(
             "/api/cohort",
-            json={"query": "SELECT accession_id FROM omop.image_occurrence", "name": "Q", "projectId": str(project_id)},
+            json={
+                "query": "SELECT person_id, accession_id FROM omop.image_occurrence",
+                "name": "Q",
+                "projectId": str(project_id),
+            },
         )
     finally:
         app.dependency_overrides = {}

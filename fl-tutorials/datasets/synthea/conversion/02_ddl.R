@@ -8,20 +8,10 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-#
 
-# Config for the standalone image build + populate pipeline (compose.yml).
-# Copy to .env.build (gitignored) and adjust. These are LOCAL BUILD credentials
-# for the throwaway build databases — the runtime trust stack takes its values
-# from the per-trust kit files (trust/.env.<CODE>.<env>) instead.
-OMOP_POSTGRES_USER=postgres
-OMOP_POSTGRES_PASSWORD=omop
-OMOP_POSTGRES_DB=trustomopdb
-DATA_ACCESS_POSTGRES_PASSWORD=change_me_analyst_secure_password
-OMOP_DB_PORT_TRUST_1=5434
-OMOP_DB_PORT_TRUST_2=5436
-
-# Only needed for the optional pgadmin profile.
-PGADMIN_EMAIL=admin@example.com
-PGADMIN_PASSWORD=admin
-PG_ADMIN_PORT=5050
+library(ETLSyntheaBuilder)
+cd <- DatabaseConnector::createConnectionDetails(dbms = "postgresql", server = paste0(Sys.getenv("PGHOST"), "/synthea"),
+  user = "postgres", password = Sys.getenv("PGPW"), port = 5432, pathToDriver = "/drivers")
+ETLSyntheaBuilder::CreateCDMTables(connectionDetails = cd, cdmSchema = "cdm", cdmVersion = "5.4")
+ETLSyntheaBuilder::CreateSyntheaTables(connectionDetails = cd, syntheaSchema = "native", syntheaVersion = "3.3.0")
+cat("DDL OK\n")

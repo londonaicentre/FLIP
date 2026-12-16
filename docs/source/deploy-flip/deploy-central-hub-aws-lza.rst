@@ -95,9 +95,9 @@ port 22 is never open.
 Flower hub ``fl-serverapp-net-1``, run as Fargate tasks with no public IPs, discovered by name through a Cloud Map
 private DNS namespace (``flip.local``).
 
-**State lives in managed services.** ``flip-api`` reaches PostgreSQL through **RDS Proxy** with a short-lived IAM
-token minted per connection: the application holds no database password, and rotating the master secret is not an
-outage. The database sits in the accelerator's isolated **data subnets**, which have only local routes. The FL tasks
+**State lives in managed services.** ``flip-api`` logs in to PostgreSQL with a short-lived IAM token minted per
+connection, as its own database role: the application holds no database password, does not run as the master user,
+and rotating the master secret is not an outage. The database sits in the accelerator's isolated **data subnets**, which have only local routes. The FL tasks
 share **EFS** access points for their workspaces, certificates and job directories; the provisioning task copies each
 net's participant kits there from the kits bucket. The **S3** buckets separate the model-file staging and scanned
 prefixes, FL results, bundled apps and participant kits, all encrypted with the hub's KMS key. **Cognito** is the user

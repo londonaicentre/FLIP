@@ -10,6 +10,7 @@
 # limitations under the License.
 #
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -17,10 +18,12 @@ from fastapi import FastAPI
 from log_config import LoggingMiddleware
 
 from data_access_api.config import get_policy, get_settings
+from data_access_api.db.backend import get_backend
 from data_access_api.policy import describe_policy
 from data_access_api.routers.cohort import fl_client_router as cohort_fl_client_router
 from data_access_api.routers.cohort import router as cohort_router
 from data_access_api.routers.health import router as health_router
+from data_access_api.services.cohort_rows import run_row_expiry
 from data_access_api.services.cohort_snapshot import ensure_store
 
 # Importing the logger configures structured logging.
@@ -33,6 +36,10 @@ from data_access_api.utils.logger import logger
 # reload-governance would report an image that ignores the document.
 logger.warning(describe_policy(get_policy(), floor=get_settings().COHORT_QUERY_THRESHOLD))
 
+# Read and validate the OMOP backend's settings now, so a kit missing one stops the service at
+# start-up, naming the setting, rather than failing the first cohort query.
+get_backend()
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -41,7 +48,9 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     # store must not take the service down; the row-level routes then refuse projects
     # whose artefact cannot be read (fail-closed) while statistics keep serving.
     ensure_store()
+    expiry = asyncio.create_task(run_row_expiry())
     yield
+    expiry.cancel()
 
 
 # Disable Swagger / OpenAPI / ReDoc in production. Data-access-api executes SQL

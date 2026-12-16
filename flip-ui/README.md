@@ -136,7 +136,7 @@ copy to keep in sync.
 | `AUTH_BACKEND` | Identity provider the hub runs: `cognito` (default when unset — stag/prod) or `keycloak` (the dev stack). Must match flip-api's `AUTH_BACKEND`. |
 | `AWS_COGNITO_USER_POOL_ID` | Cognito User Pool ID (required when `AUTH_BACKEND=cognito`) |
 | `AWS_COGNITO_APP_CLIENT_ID` | Cognito App Client ID (required when `AUTH_BACKEND=cognito`) |
-| `KEYCLOAK_PUBLIC_URL` | Base URL of Keycloak as the **browser** reaches it, e.g. `http://localhost:8081` (required when `AUTH_BACKEND=keycloak`; emitted as `window.KEYCLOAK_URL`) |
+| `KEYCLOAK_PUBLIC_URL` | Base URL of Keycloak as the **browser** reaches it, e.g. `http://localhost:8180`, the dev stack's `KEYCLOAK_PORT` (required when `AUTH_BACKEND=keycloak`; emitted as `window.KEYCLOAK_URL`) |
 | `KEYCLOAK_REALM` | Keycloak realm (required when `AUTH_BACKEND=keycloak`) |
 | `KEYCLOAK_CLIENT_ID` | Keycloak public client the UI signs in with (required when `AUTH_BACKEND=keycloak`) |
 | `CENTRAL_HUB_API_URL` | Full base URL of the flip-api backend, including `/api` (required) |
@@ -307,12 +307,12 @@ make e2e_test               # full suite, end-to-end (boots Vite, runs cypress i
 # Or, if you already have npm run test:start running in another shell:
 docker run --rm --network host \
     -v "$PWD":/e2e -w /e2e --entrypoint cypress \
-    cypress/included:15.21.2 \
+    cypress/included:16.5.1 \
     run --browser electron \
     --spec 'test/cypress/integration/group-3/**/*.spec.ts'
 ```
 
-The image (`cypress/included:15.21.2`) is ~3 GB on first pull and cached
+The image (`cypress/included:16.5.1`) is ~3 GB on first pull and cached
 afterwards. Pin the tag to whatever `cypress` version is in `package.json` so
 the binary in the image matches the project config.
 

@@ -108,7 +108,7 @@ use are the same on every round.
 
 ### On the platform
 
-The cohort is `prostate_project`, published on `aicentreflip/trust-data` and seeded into the dev
+The cohort is `prostate_project`, published on `londonaicentre/trust-data` and seeded into the dev
 trusts with `make -C trust seed-trusts PROJECTS=prostate_project` (one PI-CAI centre per trust:
 ZGT → trust 1, PCNN → trust 2). The masks are **not** in OMOP — a segmentation has nowhere to live in a
 cohort query — so they reach the project as **data enrichment**: after the image pull,
@@ -124,7 +124,7 @@ Standalone enrichment, outside the smoke (both dev trusts; `DRY_RUN=1` to check 
 
 ```bash
 make -C fl-tutorials upload-prostate-labels FLIP_PROJECT_ID=<uuid> \
-  XNAT_URLS="http://127.0.0.1:8105 http://127.0.0.1:8107" DRY_RUN=1
+  XNAT_URLS="http://127.0.0.1:18105 http://127.0.0.1:18107" DRY_RUN=1
 ```
 
 Or upload `app/` by hand in the UI (`query.sql` is the cohort), run the enrichment, confirm it, and
@@ -133,10 +133,11 @@ train. `app/config.toml` carries the platform's round budget. The UI steps are i
 
 ## Data on the platform
 
-`query.sql` selects every PI-CAI MRI series in OMOP — **one row per series, three per study**, all
-sharing an `accession_id` — together with the marksheet's ISUP grade group, clinically significant
-cancer flag and highest lesion PI-RADS, so a cohort can be narrowed on them. The app pulls each study
-**once** and then has to pick the T2W series out of the three files it gets back. `select_series` in
+`query.sql` selects every PI-CAI MRI study in OMOP — **one row per study**, with its `person_id` and
+`accession_id` — together with the marksheet's ISUP grade group, clinically significant cancer flag
+and highest lesion PI-RADS, so a cohort can be narrowed on them. OMOP holds three `image_occurrence`
+rows per study, one per series, and the query keeps one of them. The pull brings all three series
+of a study, so the app has to pick the T2W series out of the three files it gets back. `select_series` in
 `app/data_loading.py` tries, in order:
 
 1. the scan folder: XNAT exports `…/scans/<scan id>-<description>/resources/NIFTI/files/`, and the

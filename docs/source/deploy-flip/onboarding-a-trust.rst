@@ -344,7 +344,7 @@ allow that redistribution.
 
    It skips itself when the vocabulary is already there. It needs ``uv`` and access to PyPI, and downloads the bundle
    from Hugging Face; on a host that cannot reach Hugging Face, fetch ``vocab_dicom_paulnagy_20260109.zip`` from the
-   ``aicentreflip/trust-data`` dataset elsewhere and copy it in first:
+   ``londonaicentre/trust-data`` dataset elsewhere and copy it in first:
 
    .. code-block:: shell
 
@@ -476,8 +476,9 @@ data; ``FORCE_SEED=1`` runs it anyway. On Kubernetes, over the port-forward abov
      OMOP_DB_HOST=127.0.0.1 OMOP_DB_PORT=5999 OMOP_POSTGRES_USER=<OMOP_POSTGRES_USER> \
      OMOP_POSTGRES_PASSWORD='<OMOP_POSTGRES_PASSWORD>' OMOP_POSTGRES_DB=<OMOP_POSTGRES_DB>
 
-It loads ``person``, ``condition_occurrence`` and ``visit_occurrence``, needs ``uv`` and access to PyPI and to
-``synthea-omop.s3.amazonaws.com``, and is safe to run again. Restart data-access-api afterwards.
+It loads ``person``, ``condition_occurrence``, ``visit_occurrence``, ``observation``, ``measurement`` and
+``death`` (about 120 MB to download, and a minute or two to load), needs ``uv`` and access to PyPI and to
+``huggingface.co``, and is safe to run again. Restart data-access-api afterwards.
 
 The trust is now onboarded. The sections below are for later.
 
@@ -572,7 +573,8 @@ Later — issue new keys
 *Who: the trust's Trust Admin or a FLIP admin, then the trust operator*
 
 Do this when a trust's keys may have been exposed, or when its kit or the passphrase of its first download is lost.
-The trust keeps its id, code and FL slot.
+The trust keeps its id, code and FL slot. The FL kit of that slot is not renewed: if it may have been exposed as well,
+tell the FLIP admin (:ref:`deploy-central-hub-rotate-trust-keys`).
 
 .. warning::
 

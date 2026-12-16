@@ -141,8 +141,8 @@ class FLIP_BASE:
 
         Args:
             modality: Which of the study's three scans (`t2w`, `adc`, `hbv`) to train on. query.sql
-                returns one row per series under one shared `accession_id`, so each study is pulled
-                once and `select_series` picks the requested scan out of the pulled files.
+                returns one row per study, the pull brings all three series of it, and `select_series`
+                picks the requested scan out of the pulled files.
             val_split: Validation fraction (0-1).
             test_split: Test fraction (0-1).
             is_test: Return only the test split when True; otherwise return `(train, val)`.
@@ -163,7 +163,7 @@ class FLIP_BASE:
         skipped: dict[str, list[str]] = {"not_found": self.fetcher.skipped, "no_image": [], "no_labels": []}
         first_skip: Exception | None = None
         accession_ids = self.dataframe["accession_id"].unique()
-        # One row per modality per study (see query.sql); pull each study's files once.
+        # One row per study (see query.sql); .unique() still pulls a study once if a query repeats it.
         for accession_id in accession_ids:
             accession_folder = self.fetcher.fetch(accession_id)
             if accession_folder is None:

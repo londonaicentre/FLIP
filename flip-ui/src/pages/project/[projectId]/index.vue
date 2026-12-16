@@ -133,6 +133,7 @@
                                     :stageable-trust-ids="stageableTrustIds"
                                     :project-staged="isProjectStaged()"
                                     :staging="stagingProject"
+                                    :highlighted="highlightStaging"
                                     @staged="stageProject"
                                 />
                             </div>
@@ -215,6 +216,7 @@ import { approveProject,
 import { useAuthStore, UserPermissions } from "@/store/auth";
 import { useErrorStore } from "@/store/error";
 import { useProjectStore } from "@/store/project";
+import { PROJECT_STAGING_ANCHOR, stageableTrustIds as getStageableTrustIds } from "@/utils/cohort/query";
 import { Snackbar } from "@/utils/snackbar";
 
 const route = useRoute();
@@ -291,18 +293,12 @@ const projectApproved = computed(() => {
     return project?.value?.status === "APPROVED";
 });
 
-// Stageable = trusts that responded with a usable cohort. Excludes
-// late-joiners (not dispatched), never-responded (dispatched but no
-// QueryResult), errored (responded with an error blob), and empty
-// (responded with 0 records — genuine zero or privacy-suppressed, #519).
-// Mirrors the server-side guards in stage_project.py.
-const stageableTrustIds = computed<string[] | undefined>(() => {
-    const q = project?.value?.query;
-    if (!q) return undefined;
-    const excluded = new Set([...(q.erroredTrustIds ?? []), ...(q.emptyTrustIds ?? [])]);
+// Stageable = trusts that responded with a usable cohort; the rules are in stageableTrustIds.
+const stageableTrustIds = computed<string[] | undefined>(() => getStageableTrustIds(project?.value?.query));
 
-    return (q.respondedTrustIds ?? []).filter((id) => !excluded.has(id));
-});
+// The cohort query page's "Next: stage project" link lands here with #project-staging: the staging
+// card scrolls into view and is outlined, so the researcher sees where the next step is.
+const highlightStaging = computed(() => route.hash === `#${PROJECT_STAGING_ANCHOR}`);
 
 const isOwnerOrHasAccess = () => {
     if (!canCreateProjects.value) return false;

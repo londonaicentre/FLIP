@@ -87,7 +87,8 @@ variable "lza_web_demo_distribution_arn" {
 # so it creates the variables, but the now-unread secrets of the same name linger
 # until an admin deletes them.
 variable "POSTGRES_USER" {
-  type = string
+  description = "The RDS master username. flip-api connects as its own role, not this one (db_app_role.tf)."
+  type        = string
 }
 
 variable "POSTGRES_DB" {

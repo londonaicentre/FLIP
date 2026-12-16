@@ -68,9 +68,12 @@ What gets deployed
    * - ``orthanc``
      - DICOM PACS (mocked)
      - Yes
-   * - ``xnat.web``, ``xnat.db``, ``xnat.nginx``
-     - XNAT, its database and its reverse proxy
-     - Yes (web, db)
+   * - ``xnat.web``, ``xnat.db``
+     - XNAT and its database
+     - Yes
+   * - ``webProxy``
+     - The HTTPS proxy in front of the web UIs: XNAT, Orthanc and MONAI Label
+     - Yes (the generated CA)
    * - ``observability.loki``, ``.alloy``, ``.grafana``
      - Log storage, log collection (a DaemonSet) and dashboards
      - Yes (Loki, Grafana)
@@ -771,14 +774,45 @@ overlay win for the keys they set. Do not pass settings with
 ``ACCESS_POLICY_FILE`` at it in the kit file, validate it with ``make -C trust check-governance KIT=<CODE>
 HUB=<env>``, then re-run Step 4. The chart README's "Trust governance policy" section has the details.
 
+OMOP in your own Snowflake account
+==================================
+
+A site whose OMOP is in Snowflake sets ``OMOP_BACKEND=snowflake`` and the ``SNOWFLAKE_*`` lines in the kit file.
+The next ``deploy-trust-k8s`` or ``upgrade-trust-k8s`` then installs the service user's private key as a Secret,
+points the Data Access API at the account and runs no OMOP database in the cluster. What your Snowflake
+administrator provides first, and what changes on the node, is in :ref:`omop-snowflake-node`.
+
 Connect a real PACS
 ===================
 
 By default XNAT retrieves from the chart's mocked Orthanc over the cluster network. For the trust's own PACS, set
 ``pacs.host``, ``pacs.aeTitle`` and ``pacs.qrPort``, expose the DICOM receiver with ``xnat.web.dicomService.type``
 (``NodePort`` with ``xnat.web.dicomNodePort``, or ``LoadBalancer``), and open both directions in
-``networkPolicies``. The chart refuses to render a real PACS without both the egress and the ingress rule, and keeps
-the XNAT web console on ``ClusterIP``; reach it with ``kubectl port-forward``.
+``networkPolicies``. The chart refuses to render a real PACS without both the egress and the ingress rule.
+
+Give clinicians the web UIs
+===========================
+
+Browsers reach XNAT, Orthanc's UI and MONAI Label only through ``web-proxy``, over HTTPS. Its listeners have no
+address outside the cluster by default, and the apps' own Services must stay ``ClusterIP``. An operator reaches a UI
+with ``kubectl port-forward svc/web-proxy-xnat 18443:443``. To give clinicians a UI, expose its listener on a fixed
+node port with the ranges they browse from, and name the address they type, so the certificate covers it:
+
+.. code-block:: yaml
+
+   webProxy:
+     tls:
+       hostnames: ["<node name or address>"]
+     listeners:
+       xnat:
+         service: {type: NodePort, nodePort: 30443}
+         allowedCIDRs: ["<clinicians' range>"]
+
+Unless ``webProxy.tls.existingSecret`` names the site's certificate, the proxy makes one under a CA of its own, to
+install on the clinicians' machines. The chart README, "Opening the trust web UIs", has the command that prints it.
+
+The trust's own firewall must also let those ranges reach the node on that port: request the rule with the
+others in :ref:`deploy-trust-node-internal-rules`.
 
 .. seealso::
 

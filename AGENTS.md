@@ -55,7 +55,7 @@ Detail lives with the code it describes. This file keeps what is true across the
 | ------- | ----------- |
 | Backend APIs | Python 3.13, FastAPI, SQLAlchemy/SQLModel, Pydantic |
 | Frontend | Vue 3, TypeScript, Vite, TailwindCSS, Pinia |
-| Database | PostgreSQL (psycopg2 + SQLModel sync sessions; RDS Proxy + IAM auth in prod) |
+| Database | PostgreSQL (psycopg2 + SQLModel sync sessions; RDS with IAM auth in prod) |
 | Package mgmt (Python) | UV (`uv sync`, `uv add`) |
 | Package mgmt (JS) | npm |
 | Testing | pytest (unit + integration), Vitest (frontend unit), Cypress (frontend e2e) |
@@ -344,6 +344,10 @@ GitHub Actions. Every workflow, the PR path gate, Terraform in CI and the image 
   `COHORT_QUERY_THRESHOLD` distinct subjects:
   [`trust/data-access-api/AGENTS.md`](trust/data-access-api/AGENTS.md#cohort-security-rules).
 - Do not hardcode env values in Dockerfiles or compose files.
+- CI writes to Hugging Face by trusted publishing (an OIDC exchange per run), never a stored `HF_TOKEN`; people use
+  their own fine-grained tokens. FLIP's repos are in the `londonaicentre` organisation, and the `aicentreflip`
+  account is kept only so its old URLs keep redirecting:
+  [`docs/developer/hugging-face.md`](docs/developer/hugging-face.md).
 - A trust node pulls every image from `ghcr.io/londonaicentre`, third-party ones as digest-pinned mirrors, and never
   from `docker.io`: [`trust/deploy/AGENTS.md`](trust/deploy/AGENTS.md#a-trust-node-pulls-from-one-registry-1721).
 - 72-hour supply-chain cooldown on Python/npm package installs — enforced by uv `exclude-newer` (`[tool.uv]` in every

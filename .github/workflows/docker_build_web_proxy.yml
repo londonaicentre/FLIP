@@ -10,7 +10,7 @@
 # limitations under the License.
 #
 
-name: Build and Push Docker Image for XNAT Nginx
+name: Build and Push Docker Image for the trust web proxy
 
 on:
   workflow_dispatch:
@@ -54,7 +54,7 @@ jobs:
         working-directory: ./trust/xnat/nginx
     env:
       REGISTRY: ghcr.io
-      IMAGE_NAME: londonaicentre/xnat-nginx
+      IMAGE_NAME: londonaicentre/web-proxy
       BUILD_ARGS: |
         --build-arg NGINX_VERSION=1.30.8-alpine-perl
     steps:

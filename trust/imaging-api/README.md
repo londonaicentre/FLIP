@@ -145,8 +145,8 @@ elsewhere, and such a client streams them.
 ### Imaging
 
 Interfaces with XNAT's DICOM Query-Retrieve (DQR) plugin. Full DQR API docs available at
-`http://127.0.0.1:<XNAT_WEB_PORT>/xapi/swagger-ui.html#/dicom-query-retrieve-api` — `XNAT_WEB_PORT`
-is the per-trust host port for XNAT's web UI in the kit file (`trust/.env.<CODE>.<env>`), e.g. `8105`
+`https://127.0.0.1:<XNAT_WEB_PORT>/xapi/swagger-ui.html#/dicom-query-retrieve-api` — `XNAT_WEB_PORT`
+is the per-trust host port for XNAT's HTTPS web UI in the kit file (`trust/.env.<CODE>.<env>`), e.g. `8105`
 for the GSTT dev trust and `8107` for KCH. Not `XNAT_PORT`, which since FLIP#993 is the DICOM SCP
 receiver port (`8104`/`8106`) and serves no HTTP.
 
@@ -329,18 +329,20 @@ Update a hub user's XNAT profile (`PUT /users`). Creating a project creates its 
 
 #### Imaging follows the approved cohort
 
-A patient who leaves a project's approved cohort (the national data opt-out, a removal from OMOP) stops being served
-by data-access-api at once (FLIP#857). Their imaging follows (FLIP#1860), from the same list: the accessions
-data-access-api serves for the project now (`/cohort/accession-ids`).
+A patient who has left a project's approved cohort (the national data opt-out, a removal from OMOP) stops being served
+by data-access-api within `COHORT_REFRESH_DAYS` (10), when it next looks in OMOP, trained on or not (FLIP#2594).
+Their imaging follows (FLIP#1860), from the same list: the accessions data-access-api serves for the project
+(`/cohort/accession-ids`). The times below run from then.
 
 | What | When | How |
 | --- | --- | --- |
 | Downloads | Within a minute | The route answers `404` for an accession that is not on the list. The list is read at most once a minute per project. |
-| The cached copy | Within `COHORT_RECONCILE_MINUTES` (15) | `<net_id>/<central_hub_project_id>/<accession_id>/` is removed in every net's folder. |
+| The cached copy | Within `COHORT_RECONCILE_MINUTES` (1440, a day) | `<net_id>/<central_hub_project_id>/<accession_id>/` is removed in every net's folder. |
 | XNAT | After `COHORT_REMOVAL_GRACE_HOURS` (24) off the list | The session is deleted from the project's archive and prearchive with its files, then the subject when none of their studies is left. The log names the project and the accession when it is first seen off the list, and again at each removal. |
 
-- **Why XNAT waits.** A cached copy is downloaded again on demand, but only a new pull from the PACS refills XNAT,
-  and the list is short for a while whenever a trust reloads its OMOP tables. An accession that is back on the list
+- **Why XNAT waits, and asks.** A cached copy is downloaded again on demand, but only a new pull from the PACS refills
+  XNAT, and a list made while a trust reloads its OMOP tables is short. So when the wait ends data-access-api is asked
+  for a list checked in OMOP then, and only an accession off that one too is removed. An accession that is back on the list
   before the wait ends is kept, and the wait starts again if it leaves again. The count is held in memory, so a
   restart of imaging-api starts it again: a removal can come late, never early.
 - **When nothing is removed.** While data-access-api cannot answer, or refuses the whole list (`403`): a refusal does
@@ -368,7 +370,7 @@ Key environment variables. Most come from the trust kit file — template at [`.
 | `DATA_ACCESS_API_URL` | Internal URL of the data-access-api (default `http://data-access-api:8000`) |
 | `DCM2NIIX_IMAGE` | Container Service image used for automatic DICOM→NIfTI conversion. The default is `ghcr.io/londonaicentre/xnat-dcm2niix:<version>` at the tag `ARG DCM2NIIX_VERSION` in `trust/xnat/dcm2niix/Dockerfile` names — the one source of truth, which `trust/xnat/dcm2niix/check_image_pin_sync.sh` (pre-commit + CI, FLIP#980) checks `imaging_api/config.py` against. The per-project event subscription looks the XNAT command up by this **exact** image string, so it must match what `trust/xnat/xnat/config/dcm2niix_command.json` registers — pinned by version tag, never `latest` |
 | `BASE_IMAGES_DOWNLOAD_DIR` | **Required.** Root of the downloaded-images tree as seen **inside the container** — the composes and the Helm chart inject the literal `/app/data/images`. The kit file's same-named `BASE_IMAGES_DOWNLOAD_DIR` is a different value: the *host* directory the composes bind-mount onto that path (the same host-vs-container dual meaning the trust-api README notes for the kit's `OMOP_DB_PORT`). imaging-api mounts the whole tree; each fl-client mounts only its own `net-N` slice |
-| `COHORT_RECONCILE_MINUTES` | How often imaging-api brings each project's cached studies and XNAT sessions to its approved cohort (default `15`; see "Imaging follows the approved cohort"). `0` turns the removal off; a download of an accession that left the cohort is refused either way |
+| `COHORT_RECONCILE_MINUTES` | How often imaging-api brings each project's cached studies and XNAT sessions to its approved cohort (default `1440`, once a day; see "Imaging follows the approved cohort"). `0` turns the removal off; a download of an accession that left the cohort is refused either way |
 | `COHORT_REMOVAL_GRACE_HOURS` | How long an accession must have been off a project's approved cohort before its XNAT session is deleted (default `24`). The cached copy does not wait |
 | `CONVERTER_BACKEND` | Which machinery converts DICOM to NIfTI: `container-service` (default, Compose and Kubernetes) or `snowflake` (SPCS, where Container Service cannot run). See "Converting on Snowflake" above. A setting rather than an auto-detection, because "am I on SPCS?" has no reliable answer and a wrong guess silently picks a converter that cannot run |
 | `SNOWFLAKE_HOST`, `SNOWFLAKE_ACCOUNT` | Injected into every SPCS container by the platform; not set by the spec, which is why both default to empty. Read only when `CONVERTER_BACKEND=snowflake` |

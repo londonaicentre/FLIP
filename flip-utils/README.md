@@ -117,7 +117,8 @@ flip/
 │   │                  # log level and GPUs, and sets the server port in `startup/fed_client.json`
 │   └── metrics.py     # Metrics collection and reporting
 └── flower/       # Flower helpers (mix of server-side and client-side modules)
-    ├── identity.py   # Client-side: partition-id + SUPERNODE_NAME site-identity fallback
+    ├── identity.py   # Client-side: partition-id + SUPERNODE_NAME site identity; dev-cohort partitions and
+    │                 # cohort_splits, the train/val/test split by patient made before any study is fetched
     ├── metrics.py    # Server-side: handle_client_metrics / handle_client_exception (hub only)
     ├── model_state.py # Both sides: exchange_arrays / load_exchange_arrays (float state only; integer buffers stay local)
     ├── privacy.py    # Client-side: flip_local_dp_mod (Flower's LocalDpMod, configured from run_config)
@@ -134,10 +135,10 @@ per-client metrics and crashed-reply exceptions — extracted from Flower reply 
 `aggregate_evaluate` — to the Central Hub, and fl-client containers must never import those and are never given a job's
 hub credential. Two modules are legitimately client-side and imported by fl-client Flower apps
 (not every app — some pull only one, and the `fl-apps/flower/` templates pull neither):
-`flip.flower.identity` (partition-id / `SUPERNODE_NAME` site-identity resolver) and `flip.flower.privacy`
-(`flip_local_dp_mod`, the local-DP mod attached to each client). `flip.flower.model_state` is used on both sides:
-the ServerApp and each ClientApp send and load the model's floating-point state with it. For the FLARE equivalents
-of the hub-side helpers, see `flip.nvflare.metrics`.
+`flip.flower.identity` (partition-id / `SUPERNODE_NAME` site-identity resolver and cohort splits) and
+`flip.flower.privacy` (`flip_local_dp_mod`, the local-DP mod attached to each client). `flip.flower.model_state` is
+used on both sides: the ServerApp and each ClientApp send and load the model's floating-point state with it. For the
+FLARE equivalents of the hub-side helpers, see `flip.nvflare.metrics`.
 
 `FlipFedAvg` also owns opt-in **best-global-model selection**: constructed with `best_model_metric` (and
 `best_model_metric_minimize` for loss-like metrics), it scores each round's freshly aggregated model on the

@@ -14,6 +14,7 @@
 
 
 
+import { ProjectStatus } from "@/services/project-service";
 import { IRole } from "@/services/role-service";
 import { Snackbar } from "@/utils/snackbar";
 
@@ -41,6 +42,16 @@ export interface IUser {
     // Set for a Trust Admin, whose one role is shown with this trust.
     trustAdminOf?: ITrustAdminOf | null;
     isDisabled: boolean;
+}
+
+/** A project a user owns or is a member of, as `GET /users/{id}/projects` returns it. */
+export interface IUserProject {
+    id: string;
+    name: string;
+    status: ProjectStatus;
+    isOwner: boolean;
+    // Approved with imaging: the trusts hold an XNAT project that leaving the hub project does not touch.
+    hasTrustImaging: boolean;
 }
 
 export interface IRegisterUserDto {
@@ -185,6 +196,17 @@ export async function lookupProjectUser(email: string): Promise<IProjectUserLook
     const response = await _http.get<IProjectUserLookup>(apiPath`/users/lookup?email=${email}`);
 
     return response.data;
+}
+
+export async function getUserProjects(url: string): Promise<IUserProject[]> {
+    const response = await _http.get<IUserProject[]>(url);
+
+    return response.data;
+}
+
+// Works at any project status; the hub refuses (409) to remove a project's owner.
+export async function removeUserFromProject(userId: string, projectId: string): Promise<void> {
+    await _http.delete(apiPath`/users/${userId}/projects/${projectId}`);
 }
 
 export async function resetUserMfa(userId: string): Promise<void> {

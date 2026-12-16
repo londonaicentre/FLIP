@@ -55,6 +55,7 @@ observation_value AS (
         fo.image_occurrence_id
 )
 SELECT
+    io.person_id,
     io.accession_id,
     io.image_occurrence_date AS "Image date",
     modality_concept.concept_name AS "Modality",
@@ -73,7 +74,7 @@ LIMIT 300
 """
 
 SPLEEN_QUERY = """\
-SELECT *
+SELECT person_id, accession_id
 FROM omop.image_occurrence
 WHERE modality_concept_id = 4300757
 LIMIT 50

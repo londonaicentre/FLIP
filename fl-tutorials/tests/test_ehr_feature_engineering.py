@@ -192,10 +192,26 @@ def test_default_model_width_and_configs_agree_across_backends():
     flower_config = json.loads((FLOWER_APP / "config.json").read_text())
     assert nvflare_config["FEATURES"] == flower_config["FEATURES"]
     assert nvflare_config["LABEL_COLUMN"] == flower_config["LABEL_COLUMN"]
+    assert nvflare_config["MODEL"] == flower_config["MODEL"]
 
     default_model = models.get_model()
     first_linear = next(layer for layer in default_model if isinstance(layer, torch.nn.Linear))
     assert first_linear.in_features == len(nvflare_config["FEATURES"])
+
+
+@pytest.mark.parametrize(("name", "n_parameters"), [("logistic", 12), ("mlp", 11 * 32 + 32 + 32 + 1)])
+def test_model_key_selects_the_architecture(name: str, n_parameters: int):
+    """config.json's MODEL names the model; logistic regression is the MLP without its hidden layer."""
+    model = models.get_model(11, name)
+    assert sum(parameter.numel() for parameter in model.parameters()) == n_parameters
+    assert model(torch.randn(4, 11)).shape == (4, 1)
+
+
+def test_shipped_model_key_is_one_the_factory_builds():
+    config = json.loads((NVFLARE_APP_FILES / "config.json").read_text())
+    assert config["MODEL"] in models.MODELS
+    with pytest.raises(ValueError, match="MODEL must be one of"):
+        models.get_model(11, "xgboost")
 
 
 def test_to_tensors_shapes_labels_for_bce(cohort: pd.DataFrame):

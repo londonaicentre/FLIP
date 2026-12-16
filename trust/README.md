@@ -44,7 +44,7 @@ Orthanc, Imaging API, Data Access API and Trust API can be started using the Mak
 make up
 ```
 
-DICOMs can be uploaded to Orthanc at <http://localhost:8042> — log in with `ORTHANC_USERNAME`/`ORTHANC_PASSWORD` from the trust kit file (`trust/.env.<CODE>.<env>`).
+DICOMs can be uploaded to Orthanc's UI at <https://localhost:8042> (`PACS_UI_PORT`, served by `web-proxy` under the trust's web certificate, FLIP#2549) — log in with `ORTHANC_USERNAME`/`ORTHANC_PASSWORD` from the trust kit file (`trust/.env.<CODE>.<env>`). Orthanc's own plain HTTP is on the host's loopback only, at `PACS_LOOPBACK_PORT` (`PACS_UI_PORT` + 10000 unless set), for scripts on the host.
 
 The Trust API polls the Central Hub for tasks. In development, it connects to the hub over HTTP on the internal Docker network.
 
@@ -232,7 +232,7 @@ The plaintext keys aren't recoverable — only the hash is on disk. If you didn'
 
 All mock trust data — the canonical OMOP tables and the per-project DICOM sets — comes from one
 public Hugging Face dataset,
-[`aicentreflip/trust-data`](https://huggingface.co/datasets/aicentreflip/trust-data), which
+[`londonaicentre/trust-data`](https://huggingface.co/datasets/londonaicentre/trust-data), which
 holds **exactly one copy of every artefact at an unversioned path**, one pair per project:
 
 ```
@@ -420,12 +420,12 @@ The trust's kit file carries the rest of the settings:
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `MONAI_LABEL` | `false` | Master switch. Requires `NUM_AVAILABLE_GPUS>0`. |
-| `MONAI_LABEL_PORT` | `8030` | Host port the server listens on. |
+| `MONAI_LABEL_PORT` | `8030` | The server's port, and web-proxy's HTTPS listener for it on the host (FLIP#2549). |
 | `MONAI_LABEL_MODELS` | `deepedit` | Comma-separated radiology models. `all` loads nine, each downloading its own weights. |
 | `MONAI_LABEL_PROJECTS` | *(empty)* | XNAT projects the server may read. Empty means **every** project on this trust. |
-| `MONAI_LABEL_PUBLIC_URL` | Dev: `http://localhost:$MONAI_LABEL_PORT`; required in production | See below — this one matters. |
+| `MONAI_LABEL_PUBLIC_URL` | Dev: `https://localhost:$MONAI_LABEL_PORT`; required in production | See below — this one matters. |
 | `MONAI_LABEL_SHM_SIZE` | `8gb` | Shared memory for dataloader workers. |
-| `MONAI_LABEL_BIND_HOST` | `127.0.0.1` | Host interface `MONAI_LABEL_PORT` is published on. Loopback by default — see below. |
+| `MONAI_LABEL_BIND_HOST` | `127.0.0.1` | Host interface web-proxy publishes `MONAI_LABEL_PORT` on. Loopback by default — see below. |
 | `MONAI_LABEL_AUTH_ENABLE` | `false` | MONAI Label's own auth. Upstream default; enabling it needs an OAuth realm FLIP does not run. |
 
 **`MONAI_LABEL_PUBLIC_URL` is the setting people get wrong.** XNAT stores this URL and hands it
@@ -435,24 +435,24 @@ will not work. Production Compose refuses an empty value. The development defaul
 when the browser runs on the trust host itself. Two
 further consequences on a real trust:
 
-- If XNAT is served over **HTTPS**, the browser blocks a plain-`http://` MONAI Label URL as
-  mixed content. Terminate TLS in front of MONAI Label, or serve it through the XNAT nginx so
-  it is same-origin.
+- XNAT and its viewer are served over **HTTPS**, so the browser blocks a plain-`http://` MONAI
+  Label URL as mixed content. MONAI Label publishes no port of its own: `web-proxy` serves it over
+  HTTPS on `MONAI_LABEL_PORT`, under the same certificate as XNAT, so the URL is
+  `https://<host as clinicians type it>:<MONAI_LABEL_PORT>`.
 - The MONAI Label API is **unauthenticated** and holds this trust's XNAT service-account
   credentials. Anyone who can reach the port can enumerate every study the server can see,
   download identifiable DICOM, and write labels back to XNAT as an admin. `MONAI_LABEL_AUTH_ENABLE`
   is upstream's own switch, but turning it on requires an OAuth realm FLIP does not run — so
   the containment is the network, not the app.
 
-  Because of that, **`MONAI_LABEL_BIND_HOST` defaults to `127.0.0.1`**: out of the box the port
-  is published on loopback only, and the trust host gains no listener reachable from the
+  Because of that, **`MONAI_LABEL_BIND_HOST` defaults to `127.0.0.1`**: out of the box web-proxy
+  publishes the port on loopback only, and the trust host gains no listener reachable from the
   network (the trust deployment model is otherwise strictly outbound). That default is deliberately *not* browser-usable
-  from another machine. To give clinicians access, pick one:
-
-  1. **Serve it through the XNAT nginx** (recommended) — same-origin with XNAT, so it also
-     resolves the mixed-content problem above, and it inherits XNAT's TLS.
-  2. **Set `MONAI_LABEL_BIND_HOST`** to an interface you have explicitly firewalled to the
-     clinical network, and set `MONAI_LABEL_PUBLIC_URL` to match.
+  from another machine. To give clinicians access, set `MONAI_LABEL_BIND_HOST` to an interface you
+  have explicitly firewalled to the clinical network, `MONAI_LABEL_PUBLIC_URL` to match, and add that
+  address to `WEB_TLS_HOSTNAMES` so the certificate names it. On
+  Kubernetes, expose `webProxy.listeners.monailabel` with its `allowedCIDRs` (the chart README,
+  "Opening the trust web UIs").
 
 **Each user must switch the panel on themselves**, once per browser: in the viewer, *Options →
 Preferences → Experimental*, tick **MONAILabel Tools**. A **MONAI Label** entry then appears in

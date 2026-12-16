@@ -132,7 +132,7 @@ def test_a_row_that_is_not_one_clear_destination_is_refused() -> None:
 
 
 def test_asking_for_hosts_that_are_not_there_says_so() -> None:
-    for name in ("no-such-endpoint", "hub-api", "aks-platform"):
+    for name in ("no-such-endpoint", "hub-api", "aks-platform", "snowflake-omop"):
         try:
             trust_endpoints.endpoint(name)
             _assert(False, f"{name}: raises")

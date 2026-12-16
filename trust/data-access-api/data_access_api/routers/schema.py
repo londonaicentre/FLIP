@@ -60,12 +60,26 @@ class DataframeQuery(BaseModel):
     )
 
 
+class AccessionIdsQuery(DataframeQuery):
+    """Input for ``POST /cohort/accession-ids``."""
+
+    fresh: bool = Field(
+        default=False,
+        description="Ask OMOP which approved accessions are imaging studies now, rather than read the saved list",
+    )
+
+
 class StatisticsResponse(BaseModel):
     """Represents the response for a statistics query."""
 
     query_id: str
     trust_id: str
     record_count: int
+    # Distinct patients behind ``record_count`` (FLIP#2582): the two differ for an imaging cohort
+    # (one row per study) and a tabular cohort with one row per visit. Set only for a cohort that
+    # cleared the threshold, whose age and sex charts already sum to it; 0 when suppressed, so a
+    # suppressed or policy-denied response is unchanged in shape.
+    subject_count: int = 0
     created: str
     data: list[dict[str, Any]]
     # True when the count was privacy-suppressed for being below ``COHORT_QUERY_THRESHOLD``.

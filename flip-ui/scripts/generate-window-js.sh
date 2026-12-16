@@ -84,7 +84,7 @@ else
   if [ -n "${missing}" ]; then
     echo "generate-window-js: ERROR — AUTH_BACKEND=keycloak but required env var(s) not set:${missing}" >&2
     echo "  KEYCLOAK_PUBLIC_URL is the base URL of Keycloak as the BROWSER reaches it" >&2
-    echo "  (e.g. http://localhost:8081), not the compose-internal one. See .env.development.example." >&2
+    echo "  (e.g. http://localhost:8180), not the compose-internal one. See .env.development.example." >&2
     exit 1
   fi
   RAW_USER_POOL_ID=""

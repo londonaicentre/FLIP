@@ -405,6 +405,9 @@ class FLKitSlot(SQLModel, table=True):
     the ``FL_KIT_SLOT_NAMES`` env var in dev) and added to, never deleted, from the same source
     at every registration. ``POST /admin/trusts`` claims the next ``assigned_to_trust_id IS NULL``
     row the source still names, in the same transaction as the trust insert.
+
+    A slot whose trust is deleted is retired (``retired_at``) and never claimed again: its kit was
+    issued once and the deleted trust may still hold a copy (FLIP#2550).
     """
 
     __tablename__ = "fl_kit_slot"
@@ -412,6 +415,7 @@ class FLKitSlot(SQLModel, table=True):
     slot_number: int = Field()
     assigned_to_trust_id: UUID | None = Field(default=None, foreign_key="trust.id", index=True)
     assigned_at: datetime | None = Field(default=None)
+    retired_at: datetime | None = Field(default=None)
 
 
 class TrustTask(SQLModel, table=True):

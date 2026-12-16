@@ -37,7 +37,7 @@
     },
     "arkplus_finetuned": {
       "path": "arkplus_singlehead",
-      "checkpoint": "arkplus_finetuned_weights.pt",
+      "checkpoint": "arkplus_finetuned_weights.safetensors",
       "arkplus_config": {
         "MODEL_NAME": "swin_large_384",
         "INPUT_SIZE": 768,

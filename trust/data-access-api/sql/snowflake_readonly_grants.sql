@@ -35,7 +35,7 @@
 -- Object names follow the FLIP Snowflake naming contract (epic #1589):
 --   role       FLIP_<CODE>_OMOP_READER
 --   database   FLIP_TRUST_<CODE>
---   schema     OMOP
+--   schema     OMOP, unless the kit's SNOWFLAKE_SCHEMA names another
 --   warehouse  FLIP_<CODE>_WH
 -- Replace <CODE> with the trust code from the FLIP kit (KIT=<CODE>), upper-cased, e.g. GSTT.
 -- SET statements below do that in one place.
@@ -52,10 +52,11 @@
 -- =====================================================================================
 
 SET trust_code = 'GSTT';  -- <<< EDIT: the trust code from the FLIP kit, upper-cased
+SET schema_name = 'OMOP';  -- <<< EDIT if the OMOP views are in another schema; the kit's SNOWFLAKE_SCHEMA
 
 SET reader_role = 'FLIP_' || $trust_code || '_OMOP_READER';
 SET omop_database = 'FLIP_TRUST_' || $trust_code;
-SET omop_schema = $omop_database || '.OMOP';
+SET omop_schema = $omop_database || '.' || $schema_name;
 SET omop_warehouse = 'FLIP_' || $trust_code || '_WH';
 
 -- The number of seconds a single cohort query may run. Mirrors the Postgres role's
@@ -139,6 +140,22 @@ GRANT SELECT ON FUTURE VIEWS IN SCHEMA IDENTIFIER($omop_schema) TO ROLE IDENTIFI
 --   COMMENT = 'FLIP data-access-api, key-pair auth, read-only OMOP';
 -- GRANT ROLE FLIP_GSTT_OMOP_READER TO USER FLIP_GSTT_DATA_ACCESS_USER;
 --
+-- A site that issues no key pairs leaves RSA_PUBLIC_KEY out and gives the user a programmatic access
+-- token for this role instead, which needs the network policy below: see "Signing in with a programmatic
+-- access token" in docs/source/components/component-omop-database.rst.
+--
+-- Admit the user from the trust node's outbound address only, so a stolen key is no use
+-- anywhere else. A policy on a user takes precedence over the account's.
+--
+-- USE ROLE SECURITYADMIN;
+-- CREATE NETWORK POLICY IF NOT EXISTS FLIP_GSTT_DATA_ACCESS_POLICY
+--   ALLOWED_IP_LIST = ('203.0.113.10/32')   -- the node's outbound address
+--   COMMENT = 'FLIP data-access-api: the trust node only';
+-- ALTER USER FLIP_GSTT_DATA_ACCESS_USER SET NETWORK_POLICY = FLIP_GSTT_DATA_ACCESS_POLICY;
+--
+-- Making the key pair, keeping it and rotating it (RSA_PUBLIC_KEY_2):
+-- docs/source/components/component-omop-database.rst, "Making and keeping the key".
+--
 -- Then in the trust kit file (trust/.env.<CODE>.<env>), Trust-local credentials section:
 --   OMOP_BACKEND=snowflake
 --   SNOWFLAKE_ACCOUNT=<account locator>
@@ -146,8 +163,8 @@ GRANT SELECT ON FUTURE VIEWS IN SCHEMA IDENTIFIER($omop_schema) TO ROLE IDENTIFI
 --   SNOWFLAKE_ROLE=FLIP_GSTT_OMOP_READER
 --   SNOWFLAKE_WAREHOUSE=FLIP_GSTT_WH
 --   SNOWFLAKE_DATABASE=FLIP_TRUST_GSTT
---   SNOWFLAKE_SCHEMA=OMOP
---   SNOWFLAKE_PRIVATE_KEY_FILE=/run/secrets/snowflake_key.pem
+--   SNOWFLAKE_SCHEMA=OMOP                                   -- optional, OMOP by default
+--   SNOWFLAKE_PRIVATE_KEY_FILE=/etc/flip/snowflake_key.p8   -- the key's path on the host, not in the container
 
 -- ── 6. Verify ────────────────────────────────────────────────────────────────────────
 -- SHOW GRANTS TO ROLE FLIP_GSTT_OMOP_READER;

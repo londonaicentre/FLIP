@@ -371,10 +371,24 @@ the admin manages them.
    * - ``XNAT_PORT`` and ``XNAT_WEB_PORT``
      - XNAT's DICOM receiver port and its web UI port. The web UI is published on the host, and so is the
        receiver when ``PACS_HOST`` names a real PACS, so they **must differ** (shipped defaults: 8104 and 8105).
+       The web UI is HTTPS.
      - Yes
+   * - ``WEB_TLS_CERT_FILE`` and ``WEB_TLS_KEY_FILE``
+     - The web UIs' certificate (the full chain, leaf first) and its private key, as paths on the host,
+       from your trust's certificate authority. Without them the node makes a self-signed certificate under a
+       CA of its own on first start, and browsers warn until that CA is installed on clinicians' machines: it
+       is ``xnat-data/tls/ca.crt`` under the XNAT data directory. Set ``WEB_TLS_HOSTNAMES`` to the host's name
+       or address as clinicians type it (comma-separated), so the self-signed certificate covers it.
+     - Recommended
+   * - ``PACS_UI_PORT`` and ``PACS_UI_BIND_HOST``
+     - Orthanc's web UI, over HTTPS under the same certificate as XNAT's. Published on the host's loopback unless
+       ``PACS_UI_BIND_HOST`` names the interface clinicians browse from. Orthanc's own plain HTTP stays on the
+       loopback, on ``PACS_LOOPBACK_PORT`` (``PACS_UI_PORT`` + 10000 unless set). Clinicians' access also needs a
+       rule in the trust's firewall (:ref:`deploy-trust-node-internal-rules`).
+     - No
    * - Other host ports, e.g. ``OMOP_DB_PORT``, ``TRUST_API_PORT``, ``GRAFANA_PORT``
      - The stack publishes these on the host's loopback interface only (``TRUST_BIND_ADDRESS``, default
-       ``127.0.0.1``), so reach Grafana, Orthanc or the database over an SSH tunnel. Change any that clash
+       ``127.0.0.1``), so reach Grafana or the database over an SSH tunnel. Change any that clash
        with something already there.
      - If needed
    * - ``TRUST_NETWORK_SUBNET``
@@ -418,6 +432,10 @@ the admin manages them.
      - The host's CA bundle, where a proxy re-signs HTTPS with your organisation's own CA
        (:ref:`onprem-forward-proxy`).
      - Inspecting proxy
+   * - ``OMOP_BACKEND``
+     - ``snowflake`` where your OMOP is in your own Snowflake account: cohort queries then run there and the node
+       runs no OMOP database. It needs the ``SNOWFLAKE_*`` lines beside it (:ref:`omop-snowflake-node`).
+     - OMOP in Snowflake
    * - ``FL_LOG_LEVEL``
      - Log level of the FL client itself (FLARE only); ``INFO`` when unset.
      - Optional

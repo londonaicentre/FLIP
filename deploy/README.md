@@ -38,7 +38,7 @@ whose images it builds**, so most of them are elsewhere.
 | Run/change the **Central Hub** container stack | `deploy/compose/compose.*.yml` (run with `--project-directory deploy`, as the Makefiles do: their relative paths are from `deploy/`) |
 | Run/change the **trust** container stack | [`trust/deploy/`](../trust/deploy/README.md) |
 | Run/change **XNAT** (a Compose project per trust) | `trust/xnat/docker-compose-stack*.yml` |
-| Build/populate the mock **OMOP** database | `trust/omop-db/compose.yml` |
+| Build the **OMOP** database image or load its sample data | [`trust/omop-db/`](../trust/omop-db/README.md) |
 | Run the **FL** services standalone | `fl-services/<backend>/compose*.yml` |
 | Provision **AWS** (the hub: ECS, RDS, the SSM bastion; a trust node is `trust/deploy/terraform/aws/`) | [`deploy/aws/`](aws/README.md) |
 | Provision an **Azure** trust (VM or AKS) | [`trust/deploy/terraform/azure/`](../trust/deploy/terraform/azure/README.md) |
@@ -211,7 +211,7 @@ Each Dockerfile explicitly drops root privileges by running the application as a
 | flip-ui | `root` | Intentionally runs as root in dev (Vite dev server with bind-mounted source); not present in production where the UI ships as static files served by CloudFront. |
 | orthanc | `orthanc` (UID 999) | Set via `USER orthanc` in the orthanc Dockerfile; the user pre-exists in the `orthancteam/orthanc` base image |
 | xnat-web | `xnat` | Created in the XNAT Dockerfile (UID 1001) |
-| xnat-nginx | `nginx` | Pre-existing in the base image (`nginx`) |
+| web-proxy | `FLIP_UID` (default 1001) on Compose, `nginx` on Helm | Compose runs it as the uid that owns the XNAT tree, so it reads and writes the TLS key in `xnat-data/tls/` (FLIP#2524); the Helm chart keeps the image's `nginx` user, with `fsGroup: 101` so it can write the generated CA on its PVC (FLIP#2549) |
 | xnat-db | `postgres` | Pre-existing in the base image (`postgres`) |
 | xnat-socket-proxy | `root` | Upstream `tecnativa/docker-socket-proxy` image — HAProxy connects to the root-owned Docker socket as its owner. Runs under `cap_drop: ALL` with no capabilities added back. |
 | xnat-dcm2niix | `1001:1001` (numeric; no named user in the image) | `USER 1001:1001` in the dcm2niix Dockerfile — xnat-web's uid, so the NIfTIs it writes onto the Container Service's build mount carry the one owner everything else under `xnat-data` has (XNAT reads them back off that mount), and a service the Container Service can hand arbitrary host mounts does not run as root. Not a compose service: a one-shot container the Container Service launches per scan and then reaps, so it sits outside the `cap_drop` regime below, which the compose files impose. |
@@ -246,7 +246,7 @@ runs `trust/Makefile`'s `ensure_data_dirs`, which chowns it to UID 999 first.
 caller is not root, so a developer needs no `sudo` to seed the mock storage directory in dev.
 
 Unlike Orthanc's storage directory, XNAT's dev tree is not chowned through a container. `xnat-reset` creates
-`trust/xnat/xnat-data-trust<N>/` owned by the kit's `FLIP_UID`, or by UID 1001 for a kit without one. A development kit
+`trust/data/<CODE>/xnat/` owned by the kit's `FLIP_UID`, or by UID 1001 for a kit without one. A development kit
 made by `make register-trusts` gets your ids when you have no passwordless `sudo`, so the tree is yours. A kit without
 them leaves it to UID 1001 — unprivileged when the invoking developer is themselves UID 1001 with its GID (the GitHub
 runner is too), under `sudo` otherwise — and on a host whose developer is not UID 1001 that tree is readable but not
@@ -276,7 +276,7 @@ The `fl-client-net-*` services a real trust runs (`trust/deploy/compose/compose_
 | fl-serverapp-net-* (Flower — production and development) | *(none)* | Runs non-root, one run per container; it mounts the CA certificate alone and reaches the SuperLink only through `fl-runtime-proxy-net-*` (#2162). |
 | flip-db, omop-db, xnat-db | `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETUID`, `SETGID` | The official postgres entrypoint runs as root and `gosu`-drops to the `postgres` user (`SETUID`/`SETGID`). On every start it re-runs `chmod 00700 $PGDATA` and a `chown` sweep over the persisted data dir, which on subsequent boots is already owned by `postgres` with mode `0700` — `chmod` on a dir owned by another uid needs `FOWNER` and traversing it needs `DAC_OVERRIDE`. Without them the container exits 1 on a persisted volume (see commit history, FLIP#485). |
 | orthanc | `CHOWN` | Runs non-root (UID 999) from PID 1 (the root-image `DAC_OVERRIDE`/`FOWNER` grant is gone, FLIP#863). The storage bind mount is made 999-writable at the provisioning layer rather than fixed up with in-container caps; `CHOWN` is kept as the shared baseline. |
-| xnat-nginx | `CHOWN`, `NET_BIND_SERVICE` | `NET_BIND_SERVICE` lets the non-root `nginx` user bind port 80 (Docker sets `net.ipv4.ip_unprivileged_port_start=0`, but capabilities are still checked). |
+| web-proxy | *(none)* | Listens on 8443–8445, unprivileged ports, one per HTTPS web UI (FLIP#2524, #2549), and writes only under `/tmp` and its certificate folder (`/etc/nginx/tls`), which its own uid owns, so nothing needs adding back on top of `cap_drop: ALL`. |
 | xnat-socket-proxy | *(none)* | HAProxy runs as root, which owns the mounted Docker socket, so it connects with an empty capability set — nothing needs adding back on top of `cap_drop: ALL`. See [Docker Socket Isolation](#docker-socket-isolation-xnat-container-service). |
 | flip-ui (development only) | `CHOWN`, `DAC_OVERRIDE`, `SETUID`, `SETGID`, `NET_BIND_SERVICE` | Vite dev server with bind-mounted source; not present in production where the UI ships as static files served by CloudFront. |
 
@@ -356,7 +356,7 @@ to the raw socket.
 Nearly every container declares `security_opt: [no-new-privileges:true]` to prevent privilege escalation
 via `setuid` binaries or `LD_PRELOAD` injection. The containers without `cap_drop`
 (the dev-only pgadmin, and the not-yet-hardened `fl-client-1`/`fl-client-2` of the standalone `fl-services/nvflare/compose.dev.yml` harness) also omit `no-new-privileges`.
-The four XNAT services (`xnat-web`, `xnat-db`, `xnat-nginx`, `xnat-socket-proxy`) set it too: XNAT runs as a
+The four XNAT services (`xnat-web`, `xnat-db`, `web-proxy`, `xnat-socket-proxy`) set it too: XNAT runs as a
 Compose project (see `trust/xnat/Makefile`), which applies `security_opt` like any other service (FLIP#2356).
 
 ### Verification

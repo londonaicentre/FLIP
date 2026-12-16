@@ -232,6 +232,7 @@ compose with baked images and no bind-mounts.
 | CI on forks, skipped suites, secret scanning, Checkov, TFLint, the Snowflake and Azure checks | [`docs/developer/ci-checks.md`](docs/developer/ci-checks.md) |
 | Style checks, unit and integration tests, test placement in detail | [`docs/developer/testing.md`](docs/developer/testing.md) |
 | Cutting a release, hotfixes, release candidates | [`docs/developer/releasing.md`](docs/developer/releasing.md) |
+| FLIP's Hugging Face organisation, roles, personal tokens, trusted publishing from CI | [`docs/developer/hugging-face.md`](docs/developer/hugging-face.md) |
 | Building the documentation, figures (FLIP-themed SVGs, never Mermaid), documentation GIFs | [`docs/README.md`](docs/README.md) |
 
 ## The contribution process

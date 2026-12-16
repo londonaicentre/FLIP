@@ -19,6 +19,7 @@ describe("docs: assign a Trust Admin", () => {
         cy.intercept("GET", "/users/**/permissions", { fixture: "user/getPermissions" });
         cy.intercept("GET", "/users?pageNumber=1&pageSize=20", { fixture: "user/getUsers" });
         cy.intercept("GET", "/roles", { fixture: "user/getRolesWithTrustAdmin" });
+        cy.intercept("GET", "/users/*/projects", { fixture: "user/getUserProjects" });
         cy.intercept("POST", "/users/**/roles", { statusCode: 200 }).as("postRoles");
 
         cy.visit("/admin/users");
@@ -27,10 +28,15 @@ describe("docs: assign a Trust Admin", () => {
         cy.getBySel("user").contains("Researcher User").demoClick();
         cy.demoPause();
 
-        cy.getBySel("select-trust-admin-role").demoClick();
+        cy.getBySel("edit-user-btn").demoClick();
         cy.demoPause();
 
-        // The "Administers" dropdown inside the card: the trust this Trust Admin decides for.
+        cy.getBySel("role-select-btn").demoClick();
+        cy.demoPause();
+        cy.getBySel("role-option-trust-admin").demoClick();
+        cy.demoPause();
+
+        // The "administers" dropdown beside the role: the trust this Trust Admin decides for.
         cy.getBySel("trust-admin-trust-select").select("UCLH");
         cy.demoPause();
 
@@ -53,6 +59,10 @@ describe("docs: assign a Trust Admin", () => {
         });
 
         cy.getBySel("save-user-btn").demoClick();
+        // The confirmation puts the user's organisation and email beside the trust.
+        cy.getBySel("trust-admin-confirmation").should("contain", "UCLH");
+        cy.demoPause();
+        cy.getBySel("confirm-modal-btn").demoClick();
         cy.wait("@postRoles").its("request.body.trustId").should("eq", "53ca8126-5551-41a8-bd0a-587956c859d5");
         cy.contains("The user has been updated").should("be.visible");
         cy.demoPause(1200);

@@ -15,6 +15,7 @@
 import importlib
 import logging
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -151,8 +152,8 @@ def test_build_engine_prod_omits_password_and_attaches_hook():
     assert engine.pool._recycle == database._POOL_RECYCLE_SECONDS
 
 
-def test_build_engine_prod_requires_tls():
-    """Prod passes sslmode=require to the driver — IAM auth mandates TLS."""
+def test_build_engine_prod_verifies_the_server_certificate():
+    """Prod verifies the server's certificate and hostname against the RDS CA bundle in the image."""
     real_create_engine = database.create_engine
     captured: dict[str, object] = {}
 
@@ -166,7 +167,10 @@ def test_build_engine_prod_requires_tls():
     ):
         database._build_engine()
 
-    assert captured["connect_args"] == {"sslmode": "require"}
+    assert captured["connect_args"] == {"sslmode": "verify-full", "sslrootcert": database._RDS_CA_BUNDLE}
+    # The image has to carry the bundle at that path.
+    dockerfile = Path(__file__).resolve().parents[3] / "Dockerfile"
+    assert f"global-bundle.pem {database._RDS_CA_BUNDLE}\n" in dockerfile.read_text()
 
 
 def test_do_connect_listener_injects_iam_token():

@@ -275,7 +275,7 @@ FLIP_IMAGE_VALUES = (
     "orthanc.image.tag",
     "xnat.web.image.tag",
     "xnat.db.image.tag",
-    "xnat.nginx.image.tag",
+    "webProxy.image.tag",
     "monailabel.image.tag",
 )
 
@@ -307,9 +307,9 @@ IMAGE_PINS = (
     ("orthanc.image.pin", ".Values.orthanc.image.tag", ("orthanc.yaml",)),
     ("xnat.image.pin", ".Values.xnat.web.image.tag", ("xnat-web.yaml", "xnat-init-job.yaml")),
     ("xnat.image.pin", ".Values.xnat.db.image.tag", ("xnat-db.yaml",)),
-    ("xnat.image.pin", ".Values.xnat.nginx.image.tag", ("xnat-nginx.yaml",)),
-    # _helpers.tpl: the fl-client image and trust-api's FL_CLIENT_IMAGE_TAG (flip-trust.trustApiConfigData).
-    ("flClient.image.pin", ".Values.flClient.image.tag", ("_helpers.tpl",)),
+    ("xnat.image.pin", ".Values.webProxy.image.tag", ("web-proxy.yaml",)),
+    # _helpers.tpl renders the fl-client image; trust-api's FL_CLIENT_IMAGE_TAG must name the same tag.
+    ("flClient.image.pin", ".Values.flClient.image.tag", ("_helpers.tpl", "trust-api-configmap.yaml")),
 )
 
 

@@ -23,6 +23,7 @@ from nvflare.app_common.abstract.model_locator import ModelLocator
 from nvflare.app_opt.pt import PTModelPersistenceFormatManager
 
 from flip.constants import FlipConstants, FlipMetaKey, PTConstants
+from flip.export.checkpoint import load_checkpoint
 from flip.nvflare.runtime import get_flip_model_id
 
 
@@ -100,7 +101,7 @@ class EvaluationModelLocator(ModelLocator):
 
     The checkpoints are loaded server-side only — from the app's ``custom/`` directory when bundled
     (simulator / legacy bundling), else from the FL API's de-bundled staging volume at
-    ``<SERVER_CHECKPOINT_ROOT>/<model_id>/`` (production). Clients never read the ``.pt`` files —
+    ``<SERVER_CHECKPOINT_ROOT>/<model_id>/`` (production). Clients never read the checkpoint files —
     they receive the weights over the ``validate`` task. ``model_id`` is resolved lazily by
     ``get_flip_model_id`` (recipe-built job types carry no component args).
     """
@@ -174,7 +175,8 @@ class EvaluationModelLocator(ModelLocator):
             checkpoint_path = self._resolve_checkpoint_path(fl_ctx, app_dir, name, model_info["checkpoint"])
             if checkpoint_path is None:
                 continue
-            self.models[name] = torch.load(checkpoint_path, weights_only=True, map_location=device)
+            # A .safetensors checkpoint, or a PyTorch one loaded weights-only.
+            self.models[name] = load_checkpoint(checkpoint_path, device=device)
 
     def get_model_names(self, fl_ctx: FLContext) -> list[str]:
         if self.models is None:
