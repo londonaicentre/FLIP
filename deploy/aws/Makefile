@@ -624,10 +624,7 @@ delete-trust: ## Hard-delete a trust on the hub (frees the name, retires its FL 
 	@[ -n "$(NAME)" ] || (echo "❌ NAME=<trust-name> is required"; exit 1)
 	@NAME="$(NAME)" bash scripts/delete-trust.sh
 
-# The hub's edge admits FL connections only from the addresses in the hub's prefix list, which the
-# platform's Terraform (aicentre-lza-iac) creates in the Network account, beside the edge. These
-# three edit its entries through a role that only the hub's FLIPAdminAccess can assume: no pull
-# request and no apply, and a change takes effect in seconds (FLIP#2538).
+# The addresses the hub's FL endpoint admits: scripts/fl_trust_addresses.py says how (FLIP#2538).
 #   CIDR=<address or range>  the address the site's FL traffic leaves from (a bare address is a /32)
 #   SITE=<label>             the trust code, or one label for a site whose trusts share an address
 _FL_TRUST_ADDRESSES := $(_AWS_ENV) uv run --no-project python scripts/fl_trust_addresses.py

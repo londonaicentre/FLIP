@@ -10,10 +10,6 @@
 # limitations under the License.
 """``make admit-trust-address``, ``trust-addresses`` and ``remove-trust-address`` (FLIP#2538).
 
-The hub's edge admits FL connections only from the entries of the hub's prefix list in the Network
-account. AWS Config reports a range that would open the endpoint only once it is in the list, so the
-targets are where one is refused.
-
 The tests run the real targets with ``aws`` stubbed on PATH (no credentials, no network). The stub
 keeps a prefix list in a JSON file and, as EC2 does, refuses a change made against a stale version.
 It answers for the list only to the role's session, in the list's region.
@@ -55,18 +51,18 @@ elif command == "assume-role":
     keys["SecretAccessKey"] = "stub"  # pragma: allowlist secret
     print(json.dumps({"Credentials": keys}))
 elif command == "describe-managed-prefix-lists":
-    print(json.dumps({"PrefixLists": state["lists"]}))
+    print(json.dumps({"PrefixLists": [state["list"]]}))
 elif command == "get-managed-prefix-list-entries":
     print(json.dumps({"Entries": state["entries"]}))
 elif command == "modify-managed-prefix-list":
-    if args[args.index("--current-version") + 1] != str(state["lists"][0]["Version"]):
+    if args[args.index("--current-version") + 1] != str(state["list"]["Version"]):
         sys.exit("PrefixListVersionMismatch")
     if "--add-entries" in args:
         state["entries"] += json.loads(args[args.index("--add-entries") + 1])
     if "--remove-entries" in args:
         gone = {entry["Cidr"] for entry in json.loads(args[args.index("--remove-entries") + 1])}
         state["entries"] = [entry for entry in state["entries"] if entry["Cidr"] not in gone]
-    state["lists"][0]["Version"] += 1
+    state["list"]["Version"] += 1
     with open(path, "w") as handle:
         json.dump(state, handle)
     print("{}")
@@ -94,25 +90,21 @@ class Hub:
     ) -> None:
         self.tmp_path = tmp_path
         self.state = tmp_path / "prefix-list.json"
-        self.runs = 0
         one = {"PrefixListId": "pl-0probe", "MaxEntries": max_entries, "Version": 4, "State": "modify-complete"}
         self.state.write_text(
             json.dumps(
                 {
                     "handoff": handoff,
                     "may_assume": may_assume,
-                    "lists": [one],
+                    "list": one,
                     "entries": [{"Cidr": cidr, "Description": site} for cidr, site in entries.items()],
                 }
             )
         )
 
     def make(self, target: str, **variables: str) -> StubRun:
-        self.runs += 1
-        scratch = self.tmp_path / f"run-{self.runs}"
-        scratch.mkdir()
         return run_make_with_stubs(
-            scratch, target, {"aws": STUB_AWS}, {"PREFIX_LIST_STATE": str(self.state)}, **variables
+            self.tmp_path, target, {"aws": STUB_AWS}, {"PREFIX_LIST_STATE": str(self.state)}, **variables
         )
 
     @property
@@ -129,38 +121,66 @@ def _modified(run: StubRun) -> bool:
     return any("modify-managed-prefix-list" in call for call in run.calls)
 
 
-def test_an_address_is_admitted_under_its_site_against_the_lists_current_version(hub: Hub) -> None:
+def test_an_address_is_admitted_as_the_hubs_editor_role_under_the_callers_name(hub: Hub) -> None:
     run = hub.make("admit-trust-address", CIDR="1.1.1.1/32", SITE="BDMS")
 
     assert run.returncode == 0, run.output
     assert hub.entries == {"9.9.9.9/32": "KCL", "1.1.1.1/32": "BDMS"}
-    assert any("--current-version 4" in call for call in run.calls), run.calls
     assert "admitted 1.1.1.1/32 for BDMS (2 of 20)" in run.output
+    assert any("--current-version 4" in call for call in run.calls), run.calls
+    assume = next(call for call in run.calls if "assume-role" in call)
+    assert f"--role-arn {HANDOFF['role_arn']}" in assume
+    assert "--role-session-name admin.name" in assume
 
 
-def test_a_bare_address_is_admitted_as_a_single_address(hub: Hub) -> None:
+@pytest.mark.parametrize(
+    ("cidr", "entry"),
+    [
+        pytest.param("1.1.1.1", "1.1.1.1/32", id="a bare address is a /32"),
+        pytest.param("1.1.1.0/24", "1.1.1.0/24", id="a provider's published range"),
+    ],
+)
+def test_a_bare_address_or_a_published_range_is_admitted(hub: Hub, cidr: str, entry: str) -> None:
+    run = hub.make("admit-trust-address", CIDR=cidr, SITE="Snowflake-euw2-a")
+
+    assert run.returncode == 0, run.output
+    assert hub.entries[entry] == "Snowflake-euw2-a"
+
+
+def test_the_version_a_change_is_made_against_is_read_before_the_entries(hub: Hub) -> None:
     run = hub.make("admit-trust-address", CIDR="1.1.1.1", SITE="BDMS")
 
-    assert run.returncode == 0, run.output
-    assert hub.entries["1.1.1.1/32"] == "BDMS"
+    ec2 = [call.split()[1] for call in run.calls if call.startswith("ec2 ")]
+    assert ec2 == [
+        "describe-managed-prefix-lists",
+        "get-managed-prefix-list-entries",
+        "modify-managed-prefix-list",
+        "describe-managed-prefix-lists",
+    ]
 
 
-def test_a_providers_published_range_is_admitted(hub: Hub) -> None:
-    run = hub.make("admit-trust-address", CIDR="1.1.1.0/24", SITE="Snowflake-euw2-a")
-
-    assert run.returncode == 0, run.output
-    assert hub.entries["1.1.1.0/24"] == "Snowflake-euw2-a"
-
-
+# One address per range that aicentre-lza-iac's modules/flip_fl_trust_list/entries.guard reports, so
+# that the command never admits what the platform's control then alerts on.
 @pytest.mark.parametrize(
     ("cidr", "reason"),
     [
         ("0.0.0.0/0", "wider than /24"),
         ("1.1.0.0/16", "wider than /24"),
         ("10.20.30.40", "not a public address"),
-        ("192.168.1.0/24", "not a public address"),
-        ("100.64.0.1", "not a public address"),
+        ("0.1.2.3", "not a public address"),
         ("127.0.0.1", "not a public address"),
+        ("224.0.0.0/24", "not a public address"),
+        ("239.1.1.1", "not a public address"),
+        ("240.0.0.1", "not a public address"),
+        ("100.64.0.1", "not a public address"),
+        ("169.254.1.1", "not a public address"),
+        ("172.16.0.1", "not a public address"),
+        ("192.0.0.1", "not a public address"),
+        ("192.0.2.1", "not a public address"),
+        ("192.168.1.0/24", "not a public address"),
+        ("198.18.0.1", "not a public address"),
+        ("198.51.100.1", "not a public address"),
+        ("203.0.113.1", "not a public address"),
         ("2606:4700::1111", "IPv6"),
         ("1.1.1.1/24", "not an address or a CIDR"),
         ("kcl.example", "not an address or a CIDR"),
@@ -238,15 +258,6 @@ def test_the_listing_names_each_address_its_site_and_how_full_the_list_is(tmp_pa
     assert [line.split() for line in lines[:2]] == [["9.9.9.9/32", "KCL"], ["1.1.1.0/24", "Snowflake-euw2-a"]]
     assert lines[2] == "2 of 20 entries (pl-0probe)"
     assert not _modified(run)
-
-
-def test_the_list_is_edited_as_the_hubs_editor_role_under_the_callers_name(hub: Hub) -> None:
-    run = hub.make("admit-trust-address", CIDR="1.1.1.1", SITE="BDMS")
-
-    assert run.returncode == 0, run.output
-    assume = next(call for call in run.calls if "assume-role" in call)
-    assert f"--role-arn {HANDOFF['role_arn']}" in assume
-    assert "--role-session-name admin.name" in assume
 
 
 def test_a_caller_who_may_not_assume_the_role_is_told_who_can(tmp_path: Path) -> None:

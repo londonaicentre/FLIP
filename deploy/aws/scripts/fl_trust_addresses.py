@@ -48,43 +48,28 @@ class Refused(Exception):
     """The request cannot be carried out; the message says why."""
 
 
-def parse_cidr(text: str) -> ipaddress.IPv4Network:
-    """The address or range to admit, as a network.
-
-    Args:
-        text (str): An IPv4 address (admitted as a /32) or a CIDR.
-
-    Returns:
-        ipaddress.IPv4Network: The network to enter in the list.
-
-    Raises:
-        Refused: Not IPv4, host bits set, wider than /24, or not a public address.
-    """
+def parse_network(text: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network:
+    """An address or CIDR as a network: a bare address is a /32."""
     try:
-        network = ipaddress.ip_network(text.strip())
+        return ipaddress.ip_network(text.strip())
     except ValueError as error:
         raise Refused(f"'{text}' is not an address or a CIDR: {error}") from None
+
+
+def parse_cidr(text: str) -> ipaddress.IPv4Network:
+    """The address or range to admit, refused unless it is public IPv4 and no wider than /24."""
+    network = parse_network(text)
     if not isinstance(network, ipaddress.IPv4Network):
         raise Refused(f"{network} is IPv6: the FL endpoint listens on IPv4 only")
     if network.prefixlen < WIDEST_PREFIX:
         raise Refused(f"{network} is wider than /{WIDEST_PREFIX}: admit the site's own egress address or addresses")
-    if not network.is_global:
+    if not network.is_global or network.is_multicast:
         raise Refused(f"{network} is not a public address: send the address the site's traffic leaves from")
     return network
 
 
 def parse_site(text: str) -> str:
-    """The label stored beside an address: the trust code, or the site several trusts leave from.
-
-    Args:
-        text (str): The label as typed.
-
-    Returns:
-        str: The label.
-
-    Raises:
-        Refused: Empty, too long, or with characters other than letters, digits, `.`, `_` and `-`.
-    """
+    """The label stored beside an address: the trust code, or the site several trusts leave from."""
     if not SITE.fullmatch(text):
         raise Refused(
             f"SITE='{text}' must be 1 to 63 letters, digits, '.', '_' or '-', and start with a letter or digit"
@@ -93,18 +78,7 @@ def parse_site(text: str) -> str:
 
 
 def aws(*args: str, env: dict[str, str] | None = None) -> dict:
-    """Run `aws <args>` and return its JSON.
-
-    Args:
-        *args (str): The service, the subcommand and its arguments.
-        env (dict[str, str] | None): The process environment; the caller's own when None.
-
-    Returns:
-        dict: The parsed response.
-
-    Raises:
-        Refused: The CLI is missing or the call failed; the message carries the CLI's own error.
-    """
+    """Run `aws <args>`, in `env` or the caller's own environment, and return its JSON."""
     try:
         proc = subprocess.run(["aws", *args, "--output", "json"], capture_output=True, text=True, env=env)
     except FileNotFoundError:
@@ -118,17 +92,7 @@ def editor_environment(role_arn: str, region: str) -> dict[str, str]:
     """The environment that runs the AWS CLI as the role that edits the hub's list.
 
     The session carries the caller's own session name, so the Network account's CloudTrail says who
-    made each change.
-
-    Args:
-        role_arn (str): The role to assume, with the hub profile's credentials.
-        region (str): The list's region, which the role's session does not take from the profile.
-
-    Returns:
-        dict[str, str]: The caller's environment, with the role's credentials in place of the profile.
-
-    Raises:
-        Refused: The caller may not assume the role.
+    made each change. It does not take the region from the hub's profile, so `region` sets it.
     """
     caller = aws("sts", "get-caller-identity")["Arn"].rsplit("/", 1)[-1]
     try:
@@ -146,14 +110,9 @@ def editor_environment(role_arn: str, region: str) -> dict[str, str]:
 
 
 class TrustList:
-    """The hub's prefix list in the Network account, reached through the role that edits it."""
+    """The hub's prefix list in the Network account, read and edited as the role that may edit it."""
 
     def __init__(self) -> None:
-        """Find the list and assume its role, with the hub profile.
-
-        Raises:
-            Refused: The hub account does not say where its list is, or the role cannot be assumed.
-        """
         try:
             parameter = aws("ssm", "get-parameter", "--name", HANDOFF_PARAMETER)["Parameter"]["Value"]
         except Refused as refusal:
@@ -168,38 +127,27 @@ class TrustList:
         arn = handoff["prefix_list_arn"]
         self.id = arn.rsplit("/", 1)[-1]
         self._env = editor_environment(handoff["role_arn"], region=arn.split(":")[3])
+        # Read before the entries, so that a change made after either read is a version mismatch.
+        self._found = self._describe()
+        self.size = self._found["MaxEntries"]
+        found = aws("ec2", "get-managed-prefix-list-entries", "--prefix-list-id", self.id, env=self._env)
+        self.entries = {entry["Cidr"]: entry.get("Description", "") for entry in found.get("Entries", [])}
 
-    def _ec2(self, *args: str) -> dict:
-        return aws("ec2", *args, "--prefix-list-id", self.id, env=self._env)
-
-    def describe(self) -> dict:
-        """The list's version, state and size, as `describe-managed-prefix-lists` returns them."""
+    def _describe(self) -> dict:
         return aws("ec2", "describe-managed-prefix-lists", "--prefix-list-ids", self.id, env=self._env)["PrefixLists"][
             0
         ]
 
-    def entries(self) -> dict[str, str]:
-        """The label of each address in the list, by CIDR."""
-        found = self._ec2("get-managed-prefix-list-entries")
-        return {entry["Cidr"]: entry.get("Description", "") for entry in found.get("Entries", [])}
-
     def modify(self, change: str, entry: dict) -> None:
-        """Add or remove one entry and wait until the list has taken it.
-
-        Args:
-            change (str): `--add-entries` or `--remove-entries`.
-            entry (dict): The entry, in the API's shape.
-
-        Raises:
-            Refused: The list is mid-change, the call failed, or the change did not complete.
-        """
-        now = self.describe()
-        if not now["State"].endswith("-complete"):
-            raise Refused(f"the list is {now['State']}: wait a few seconds and run this again")
-        self._ec2("modify-managed-prefix-list", "--current-version", str(now["Version"]), change, json.dumps([entry]))
+        """Make one `--add-entries` or `--remove-entries` change and wait until the list has taken it."""
+        if not self._found["State"].endswith("-complete"):
+            raise Refused(f"the list is {self._found['State']}: wait a few seconds and run this again")
+        version = str(self._found["Version"])
+        command = ("ec2", "modify-managed-prefix-list", "--prefix-list-id", self.id, "--current-version", version)
+        aws(*command, change, json.dumps([entry]), env=self._env)
         deadline = time.monotonic() + MODIFY_TIMEOUT_SECONDS
         while time.monotonic() < deadline:
-            now = self.describe()
+            now = self._describe()
             if now["State"] == "modify-complete":
                 return
             if now["State"] == "modify-failed":
@@ -209,71 +157,39 @@ class TrustList:
 
 
 def admit(cidr: str, site: str) -> str:
-    """Admit an address at the hub's FL endpoint.
-
-    Args:
-        cidr (str): The address or range the site's traffic leaves from.
-        site (str): The trust code, or a label for a site several trusts share.
-
-    Returns:
-        str: What was done, for the operator.
-
-    Raises:
-        Refused: The address or label is refused, the address is listed under another label,
-            or the list is full.
-    """
+    """Admit an address at the hub's FL endpoint, and say what was done."""
     network, label = str(parse_cidr(cidr)), parse_site(site)
     trust_list = TrustList()
-    entries = trust_list.entries()
+    entries = trust_list.entries
     if network in entries:
         if entries[network] == label:
             return f"{network} is already admitted for {label}"
         raise Refused(f"{network} is already admitted for {entries[network]}: remove it first to relabel it")
-    size = trust_list.describe()["MaxEntries"]
-    if len(entries) >= size:
+    if len(entries) >= trust_list.size:
         raise Refused(
-            f"the list is full ({len(entries)} of {size}): remove an address that is no longer "
+            f"the list is full ({len(entries)} of {trust_list.size}): remove an address that is no longer "
             "used, or raise max_entries for this hub in aicentre-lza-iac (ingress_flip_fl.tf)"
         )
     trust_list.modify("--add-entries", {"Cidr": network, "Description": label})
-    return f"admitted {network} for {label} ({len(entries) + 1} of {size})"
+    return f"admitted {network} for {label} ({len(entries) + 1} of {trust_list.size})"
 
 
 def remove(cidr: str) -> str:
-    """Stop admitting an address at the hub's FL endpoint.
-
-    Args:
-        cidr (str): The address or range, as listed.
-
-    Returns:
-        str: What was done, for the operator.
-
-    Raises:
-        Refused: The address is not in the list.
-    """
-    try:
-        network = str(ipaddress.ip_network(cidr.strip()))
-    except ValueError as error:
-        raise Refused(f"'{cidr}' is not an address or a CIDR: {error}") from None
+    """Stop admitting an address, one `admit` would refuse included, and say what was done."""
+    network = str(parse_network(cidr))
     trust_list = TrustList()
-    entries = trust_list.entries()
-    if network not in entries:
+    if network not in trust_list.entries:
         raise Refused(f"{network} is not in the list")
     trust_list.modify("--remove-entries", {"Cidr": network})
-    return f"removed {network} ({entries[network]}): its FL connections are refused from now on"
+    return f"removed {network} ({trust_list.entries[network]}): its FL connections are refused from now on"
 
 
 def listing() -> str:
-    """The addresses the hub's FL endpoint admits.
-
-    Returns:
-        str: One line per address, with its label, and how full the list is.
-    """
+    """The admitted addresses, one per line with its label, and how full the list is."""
     trust_list = TrustList()
-    entries = trust_list.entries()
-    lines = [f"{cidr:<20} {label}" for cidr, label in sorted(entries.items(), key=lambda item: (item[1], item[0]))]
-    lines.append(f"{len(entries)} of {trust_list.describe()['MaxEntries']} entries ({trust_list.id})")
-    return "\n".join(lines)
+    entries = sorted(trust_list.entries.items(), key=lambda item: (item[1], item[0]))
+    lines = [f"{cidr:<20} {label}" for cidr, label in entries]
+    return "\n".join([*lines, f"{len(entries)} of {trust_list.size} entries ({trust_list.id})"])
 
 
 def main(argv: list[str] | None = None) -> int:

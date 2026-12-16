@@ -69,7 +69,7 @@ make bastion-shell                            # Shell on the SSM bastion (Sessio
 make provision-local-trust                     # Provision an on-prem trust host (run ON the host)
 make package-onprem-trust-kit KIT=<CODE> [KIT_FILE=<path>]  # Tarball a filled-in kit (trust/.env.<CODE>.<hub>, or the one at KIT_FILE) + the FL kit slice of its FL_KIT_SLOT for an on-prem operator
 make delete-trust NAME=<name>                 # Hard-delete a trust on the hub (retires its FL kit slot)
-make admit-trust-address CIDR=<address> SITE=<CODE> HUB=<stag|prod>  # Admit a trust's egress address at the FL endpoint: an entry in the hub's prefix list in the platform's Network account, edited through a role only the hub's FLIPAdminAccess can assume. The platform's Terraform (aicentre-lza-iac) creates both and points at them from the hub account's `/flip/networking/fl_trust_list` parameter. No PR, no apply (FLIP#2538). Refuses a non-public address or a range wider than /24; AWS Config only reports one after it is in
+make admit-trust-address CIDR=<address> SITE=<CODE> HUB=<stag|prod>  # Admit a trust's public egress address, or a range no wider than /24, at the FL endpoint: no PR, no apply (FLIP#2538; `scripts/fl_trust_addresses.py` says how)
 make trust-addresses HUB=<stag|prod>         # List the admitted addresses and how full the list is
 make remove-trust-address CIDR=<address> HUB=<stag|prod>  # Withdraw one
 make add-fl-kits N=<n> HUB=<stag|prod>       # Mint N more claimable FL kit slots (both backends; the hub reads complete kits or SuperNode key pairs from S3, so no Terraform; Flower copies the new public keys to EFS with `aws ecs run-task`, then redeploys fl-api, whose start-up reset registers them with the SuperLink — see README)
