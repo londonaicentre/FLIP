@@ -13,61 +13,57 @@
 """Unit tests for the OMOP backend seam (FLIP#13).
 
 No live Snowflake account exists and CI must not gain one, so the Snowflake path is
-exercised with mocks: the URL and connect arguments the service would hand the driver, the
-auth mode it picks, how it recognises the driver's diagnostics, and how it folds result
+exercised with mocks: the settings each backend reads from the kit, the connect arguments
+it hands the driver, how it recognises the driver's diagnostics, and how it folds result
 column names back to lower case. The dialect/validation half of the seam is pure sqlglot and
 is covered in ``tests/services/test_cohort_dialects.py``.
 """
 
+from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
 import sqlglot
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
-from sqlalchemy import event
-from sqlalchemy.exc import DisconnectionError
+from pydantic import ValidationError
+from sqlalchemy import create_engine, event, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import DisconnectionError, SQLAlchemyError
 from sqlalchemy.pool import QueuePool
 from sqlglot import exp
 
-from data_access_api.config import Settings
 from data_access_api.db import backend as backend_module
 from data_access_api.db.backend import (
     PostgresOmopBackend,
     SnowflakeOmopBackend,
     get_backend,
     reset_backend,
-    snowflake_connect_args,
 )
 
-SNOWFLAKE_ENV = {
-    "OMOP_BACKEND": "snowflake",
-    "SNOWFLAKE_ACCOUNT": "ab12345",
-    "SNOWFLAKE_WAREHOUSE": "FLIP_GSTT_WH",
-    "SNOWFLAKE_DATABASE": "FLIP_TRUST_GSTT",
-    "SNOWFLAKE_ROLE": "FLIP_GSTT_OMOP_READER",
+SNOWFLAKE = {
+    "account": "ab12345",
+    "warehouse": "FLIP_GSTT_WH",
+    "database": "FLIP_TRUST_GSTT",
+    "role": "FLIP_GSTT_OMOP_READER",
 }
 
 
-def snowflake_settings(**overrides) -> Settings:
-    """A fully configured Snowflake Settings instance.
+def make_snowflake(**overrides) -> SnowflakeOmopBackend:
+    """A fully configured Snowflake backend, as a Snowflake trust's kit lines would build it.
 
     Args:
-        **overrides: Settings fields to override.
+        **overrides: Fields to override.
 
     Returns:
-        Settings: The settings a Snowflake trust's kit file would produce.
+        SnowflakeOmopBackend: The backend.
     """
-    return Settings(**{**SNOWFLAKE_ENV, **overrides})
+    return SnowflakeOmopBackend(**{**SNOWFLAKE, **overrides})
 
 
 @pytest.fixture
-def snowflake_backend(tmp_path):
-    """The Snowflake backend bound to Snowflake settings, with no token file present."""
-    settings = snowflake_settings(SNOWFLAKE_TOKEN_FILE=str(tmp_path / "absent-token"))
-    with patch.object(backend_module, "get_settings", return_value=settings):
-        yield SnowflakeOmopBackend(), settings
+def snowflake_backend():
+    """The Snowflake backend, signing in with the SPCS token (no key file)."""
+    return make_snowflake()
 
 
 # ── Which backend the configuration selects ──────────────────────────────────────────
@@ -84,63 +80,152 @@ def test_the_backend_is_resolved_once():
     assert get_backend() is get_backend()
 
 
-def test_snowflake_is_selected_by_configuration_alone():
+def test_snowflake_is_selected_by_configuration_alone(monkeypatch):
     """No code change and no per-trust image: the kit file is the whole switch."""
+    for field, value in SNOWFLAKE.items():
+        monkeypatch.setenv(f"SNOWFLAKE_{field.upper()}", value)
     reset_backend()
     try:
-        with patch.object(backend_module, "get_settings", return_value=snowflake_settings()):
-            assert isinstance(get_backend(), SnowflakeOmopBackend)
+        with patch.object(backend_module, "get_settings", return_value=MagicMock(OMOP_BACKEND="snowflake")):
+            backend = get_backend()
     finally:
         reset_backend()
+
+    assert isinstance(backend, SnowflakeOmopBackend)
+    assert backend.database == "FLIP_TRUST_GSTT"
 
 
 # ── Connection ───────────────────────────────────────────────────────────────────────
 
 
-def test_the_snowflake_url_names_account_database_schema_warehouse_and_role():
-    url = snowflake_settings().SNOWFLAKE_DATABASE_URL
+def test_the_postgres_backend_reads_postgres_prefixed_settings(monkeypatch):
+    """The container's names: Compose and Helm map the kit's lines onto them."""
+    monkeypatch.setenv("POSTGRES_HOST", "omop.example.internal")
+    monkeypatch.setenv("POSTGRES_PORT", "6543")
+    monkeypatch.setenv("POSTGRES_DB", "trustomopdb")
+    monkeypatch.setenv("POSTGRES_USER", "data_analyst_reader")
+    monkeypatch.setenv("POSTGRES_PASSWORD", "pw")  # pragma: allowlist secret
+    monkeypatch.setenv("POSTGRES_SCHEMA", "cdm")
 
-    assert url.drivername == "snowflake"
-    assert url.host == "ab12345"
-    assert url.database == "FLIP_TRUST_GSTT/OMOP"
-    assert url.query["warehouse"] == "FLIP_GSTT_WH"
-    assert url.query["role"] == "FLIP_GSTT_OMOP_READER"
+    backend = PostgresOmopBackend()
+    url = backend.url
 
-
-def test_the_snowflake_url_carries_no_credential():
-    """Credentials are supplied per connection, never in a URL string that could reach a log line."""
-    url = snowflake_settings(SNOWFLAKE_USER="svc").SNOWFLAKE_DATABASE_URL
-
-    assert url.password is None
-    assert "token" not in url.render_as_string(hide_password=False)
-
-
-def test_the_snowflake_schema_defaults_to_omop():
-    assert snowflake_settings().SNOWFLAKE_SCHEMA == "OMOP"
-
-
-@pytest.mark.parametrize("value", ["", None])
-def test_an_empty_snowflake_schema_falls_back_to_omop(value):
-    """A kit entry with no value arrives as an empty string."""
-    assert snowflake_settings(SNOWFLAKE_SCHEMA=value).SNOWFLAKE_SCHEMA == "OMOP"
+    assert (url.host, url.port, url.database, url.username, url.password) == (
+        "omop.example.internal",
+        6543,
+        "trustomopdb",
+        "data_analyst_reader",
+        "pw",
+    )
+    assert backend.schema_name == "cdm"
 
 
-def test_the_snowflake_engine_pre_pings_and_recycles(snowflake_backend):
-    """A warehouse that auto-suspends drops idle sessions, so a pooled connection goes stale."""
-    backend, _ = snowflake_backend
+def test_the_backends_do_not_read_the_hubs_env_file():
+    """The repo-root .env.development is the hub's, and its POSTGRES_* lines are flip-db's."""
+    assert PostgresOmopBackend.model_config.get("env_file") is None
+    assert SnowflakeOmopBackend.model_config.get("env_file") is None
+
+
+@pytest.mark.parametrize(("backend", "default"), [(PostgresOmopBackend, "omop"), (SnowflakeOmopBackend, "OMOP")])
+def test_the_omop_schema_defaults_to_omop(backend, default):
+    assert backend.model_fields["schema_name"].default == default
+
+
+@pytest.mark.parametrize("schema", ["omop.person", "cdm; drop", "two words", '"cdm"', "1cdm", "cdm$x"])
+def test_the_omop_schema_must_be_a_plain_name(schema):
+    """Emitted unquoted, so only a name that needs no quoting is accepted."""
+    with pytest.raises(ValidationError):
+        PostgresOmopBackend(schema_name=schema)
+
+
+def test_the_postgres_url_names_the_psycopg2_driver():
+    """A bare ``postgresql://`` lets SQLAlchemy choose the driver, and 2.1 chooses psycopg3.
+
+    This service ships psycopg2 only, so with the bare scheme the engine fails on
+    ``ModuleNotFoundError: No module named 'psycopg'``.
+    """
+    url = PostgresOmopBackend().url
+
+    assert url.drivername == "postgresql+psycopg2"
+    # create_engine imports the driver's DBAPI, so a mismatched pair fails here too.
+    assert create_engine(url).dialect.driver == "psycopg2"
+
+
+@pytest.mark.parametrize("password", ["p@ss/word:with@specials", "colon:only", "slash/slash"])
+def test_the_postgres_url_escapes_the_operator_password(password):
+    """The password is operator-set and lands in a URL, so the URL-breaking characters are escaped."""
+    url = PostgresOmopBackend(password=password).url.render_as_string(hide_password=False)
+
+    assert make_url(url).password == password
+
+
+def test_the_snowflake_engine_recycles_and_logs_no_sql(snowflake_backend):
+    """The hourly recycle also signs in again, so a revoked key shows within the hour."""
+    engine = snowflake_backend.create_engine()
+
+    assert 0 < engine.pool._recycle <= 3600
+    assert engine.echo is False
+
+
+@contextmanager
+def _snowflake_engine(*sessions: MagicMock):
+    """The Snowflake engine over fake driver connections, handed out in order.
+
+    ``initialize`` is the dialect's first-connect introspection, which needs a real session.
+    """
+    engine = make_snowflake().create_engine()
     with (
-        patch.object(backend_module, "create_engine") as create,
-        patch.object(backend_module, "event") as event,
+        patch.object(engine.dialect, "connect", side_effect=list(sessions)),
+        patch.object(engine.dialect, "initialize"),
     ):
-        backend.create_engine()
+        yield engine
 
-    kwargs = create.call_args.kwargs
-    assert kwargs["pool_pre_ping"] is True
-    assert kwargs["pool_recycle"] > 0
-    assert kwargs["echo"] is False
-    # Evaluated once, so a credential here would outlive a rotated token.
-    assert "connect_args" not in kwargs
-    event.listen.assert_called_once_with(create.return_value, "do_connect", backend_module._snowflake_do_connect)
+
+def _session(valid: bool = True) -> MagicMock:
+    """A fake driver connection whose heartbeat answers ``valid``."""
+    return MagicMock(**{"is_valid.return_value": valid})
+
+
+def test_opening_a_snowflake_connection_sends_no_sql():
+    """The health probe does this every 30 s: a statement each time could keep the billed warehouse running."""
+    session = _session()
+    with _snowflake_engine(session) as engine:
+        engine.connect().close()  # SQLAlchemy's set-up on the first connection does, once per start
+        session.reset_mock()
+        for _ in range(2):
+            engine.connect().close()
+
+    assert session.is_valid.call_count == 2, "each checkout sends the driver's heartbeat"
+    session.cursor.assert_not_called()
+    session.rollback.assert_not_called()
+
+
+def test_a_dead_pooled_snowflake_session_is_replaced():
+    """Snowflake drops idle sessions, so a pooled connection can be stale when it is next needed."""
+    dead, live = _session(), _session()
+    with _snowflake_engine(dead, live) as engine:
+        engine.connect().close()
+        dead.is_valid.return_value = False
+        with engine.connect() as connection:
+            assert connection.connection.dbapi_connection is live
+
+
+def test_a_snowflake_that_answers_no_heartbeat_is_an_error():
+    with _snowflake_engine(*(_session(valid=False) for _ in range(5))) as engine:
+        with pytest.raises(SQLAlchemyError):
+            engine.connect()
+
+
+def test_a_snowflake_query_still_rolls_back():
+    """The pool's own rollback is off; the one SQLAlchemy sends after a query is what ends its transaction."""
+    session = _session()
+    with _snowflake_engine(session) as engine:
+        engine.connect().close()
+        session.reset_mock()
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+
+    session.rollback.assert_called_once()
 
 
 def test_the_postgres_engine_opens_read_only_sessions_and_resets_them():
@@ -151,7 +236,7 @@ def test_the_postgres_engine_opens_read_only_sessions_and_resets_them():
     ):
         PostgresOmopBackend().create_engine()
 
-    assert create.call_args.args[0].startswith("postgresql+psycopg2://")
+    assert create.call_args.args[0].drivername == "postgresql+psycopg2"
     assert create.call_args.kwargs["echo"] is False
     options = create.call_args.kwargs["connect_args"]["options"]
     assert "-c default_transaction_read_only=on" in options
@@ -221,142 +306,153 @@ def test_the_reset_hook_runs_on_a_real_pool_checkout():
     assert statements == ["DISCARD ALL", "DISCARD ALL"]
 
 
-# ── Authentication: the SPCS token, then key-pair, and never a password ──────────────
+# ── Authentication: a key or token file, else the SPCS token, and never a password ────────────
 
 
-def test_the_spcs_token_file_is_used_when_present(tmp_path):
+def test_the_spcs_token_is_used_when_there_is_no_key_file():
     """How an SPCS service authenticates: a mounted token, no credential of its own."""
-    token_file = tmp_path / "token"
-    token_file.write_text("spcs-session-token", encoding="utf-8")
-    settings = snowflake_settings(
-        SNOWFLAKE_TOKEN_FILE=str(token_file),
-        SNOWFLAKE_HOST="ab12345.us-east-1.snowflakecomputing.com",
-    )
-
-    args = snowflake_connect_args(settings)
+    args = make_snowflake(host="ab12345.us-east-1.snowflakecomputing.com").connect_args()
 
     assert args["authenticator"] == "oauth"
-    assert args["token"] == "spcs-session-token"
+    assert args["token_file_path"] == "/snowflake/session/token"
     assert args["host"] == "ab12345.us-east-1.snowflakecomputing.com"
     assert args["account"] == "ab12345"
+    assert "user" not in args
     assert "password" not in args
 
 
-def test_the_token_is_read_at_connect_time_not_cached(tmp_path):
-    """SPCS rotates the token, so a cached copy would expire the service out of its own OMOP."""
-    token_file = tmp_path / "token"
-    token_file.write_text("first", encoding="utf-8")
-    settings = snowflake_settings(SNOWFLAKE_TOKEN_FILE=str(token_file))
+def test_key_pair_auth_is_used_when_a_key_file_is_set(tmp_path):
+    key_file = tmp_path / "key.p8"
+    key_file.write_text("a key")
 
-    assert snowflake_connect_args(settings)["token"] == "first"
-    token_file.write_text("second", encoding="utf-8")
-    assert snowflake_connect_args(settings)["token"] == "second"
+    args = make_snowflake(private_key_file=key_file, user="FLIP_GSTT_DATA_ACCESS_USER").connect_args()
+
+    assert args["user"] == "FLIP_GSTT_DATA_ACCESS_USER"
+    # The connector reads the file itself, on every connect: no key bytes are held here.
+    assert args["private_key_file"] == str(key_file)
+    assert "authenticator" not in args
+    assert "token_file_path" not in args
+    assert "password" not in args
 
 
-def test_every_new_connection_reads_the_token_file_again(tmp_path):
-    """The engine outlives the token: SPCS rotates the file under a running service."""
-    token_file = tmp_path / "token"
-    token_file.write_text("first", encoding="utf-8")
-    settings = snowflake_settings(SNOWFLAKE_TOKEN_FILE=str(token_file))
-    with patch.object(backend_module, "get_settings", return_value=settings):
-        engine = SnowflakeOmopBackend().create_engine()
-        # Stop at the driver: the dialect's own connect is what do_connect feeds, and
-        # initialize is the first-connect introspection, which needs a real session.
-        with (
-            patch.object(engine.dialect, "connect", return_value=MagicMock()) as connect,
-            patch.object(engine.dialect, "initialize"),
-        ):
-            engine.raw_connection().close()
-            token_file.write_text("second", encoding="utf-8")
-            engine.dispose()
-            engine.raw_connection().close()
+def test_a_programmatic_access_token_is_used_when_its_file_is_set(tmp_path):
+    pat_file = tmp_path / "pat"
+    pat_file.write_text("a token")
 
-    assert [call.kwargs["token"] for call in connect.call_args_list] == ["first", "second"]
+    args = make_snowflake(pat_file=pat_file, user="FLIP_GSTT_DATA_ACCESS_USER").connect_args()
+
+    assert args["authenticator"] == "PROGRAMMATIC_ACCESS_TOKEN"
+    assert args["user"] == "FLIP_GSTT_DATA_ACCESS_USER"
+    # The path, not the token: the connector reads the file on every connect, so a renewed one is picked up.
+    assert args["token_file_path"] == str(pat_file)
+    assert "a token" not in args.values()
+    assert "private_key_file" not in args
+    assert "password" not in args
+
+
+def test_a_key_and_a_token_together_are_refused_at_start(tmp_path):
+    credential = tmp_path / "credential"
+    credential.write_text("a credential")
+
+    with pytest.raises(ValidationError, match="not both"):
+        make_snowflake(private_key_file=credential, pat_file=credential, user="svc")
+
+
+@pytest.mark.parametrize(("used", "empty"), [("PRIVATE_KEY", "PAT"), ("PAT", "PRIVATE_KEY")])
+def test_the_credential_the_kit_does_not_use_may_be_empty(monkeypatch, tmp_path, used, empty):
+    """The Compose overlay sets both variables, one of them empty."""
+    credential = tmp_path / "credential"
+    credential.write_text("a credential")
+    monkeypatch.setenv(f"SNOWFLAKE_{used}_FILE", str(credential))
+    monkeypatch.setenv(f"SNOWFLAKE_{empty}_FILE", "")
+
+    backend = make_snowflake(user="svc")
+
+    assert getattr(backend, f"{used.lower()}_file") == credential
+    assert getattr(backend, f"{empty.lower()}_file") is None
+
+
+def test_the_session_is_pinned_to_the_omop_schema(snowflake_backend):
+    """``OMOP`` unless the trust names another schema."""
+    args = snowflake_backend.connect_args()
+
+    assert (args["database"], args["schema"], args["warehouse"], args["role"]) == (
+        "FLIP_TRUST_GSTT",
+        "OMOP",
+        "FLIP_GSTT_WH",
+        "FLIP_GSTT_OMOP_READER",
+    )
+
+
+def test_the_session_uses_the_configured_schema(monkeypatch):
+    monkeypatch.setenv("SNOWFLAKE_SCHEMA", "CDM")
+
+    assert make_snowflake().connect_args()["schema"] == "CDM"
+
+
+def test_every_new_connection_hands_the_connector_the_token_file():
+    """SPCS rotates the token under a running service; the connector reads the file on each connect."""
+    engine = make_snowflake().create_engine()
+    # Stop at the driver: initialize is the first-connect introspection, which needs a real session.
+    with (
+        patch.object(engine.dialect, "connect", return_value=MagicMock()) as connect,
+        patch.object(engine.dialect, "initialize"),
+    ):
+        engine.raw_connection().close()
+        engine.dispose()
+        engine.raw_connection().close()
+
+    assert [call.kwargs["token_file_path"] for call in connect.call_args_list] == ["/snowflake/session/token"] * 2
     assert all(call.kwargs["authenticator"] == "oauth" for call in connect.call_args_list)
 
 
-def test_key_pair_auth_is_used_off_spcs(tmp_path):
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    key_file = tmp_path / "key.pem"
-    key_file.write_bytes(
-        key.private_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PrivateFormat.PKCS8,
-            encryption_algorithm=serialization.NoEncryption(),
-        )
-    )
-    settings = snowflake_settings(
-        SNOWFLAKE_TOKEN_FILE=str(tmp_path / "absent"),
-        SNOWFLAKE_PRIVATE_KEY_FILE=str(key_file),
-        SNOWFLAKE_USER="FLIP_GSTT_DATA_ACCESS_USER",
-    )
-
-    args = snowflake_connect_args(settings)
-
-    assert args["user"] == "FLIP_GSTT_DATA_ACCESS_USER"
-    assert isinstance(args["private_key"], bytes)
-    assert "password" not in args
-    assert "authenticator" not in args
+def test_there_is_no_password_setting():
+    assert not any("password" in field for field in SnowflakeOmopBackend.model_fields)
 
 
-def test_an_encrypted_private_key_is_opened_with_its_passphrase(tmp_path):
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    key_file = tmp_path / "key.pem"
-    key_file.write_bytes(
-        key.private_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PrivateFormat.PKCS8,
-            encryption_algorithm=serialization.BestAvailableEncryption(b"secret"),
-        )
-    )
-    settings = snowflake_settings(
-        SNOWFLAKE_TOKEN_FILE=str(tmp_path / "absent"),
-        SNOWFLAKE_PRIVATE_KEY_FILE=str(key_file),
-        SNOWFLAKE_PRIVATE_KEY_PASSPHRASE="secret",  # pragma: allowlist secret
-        SNOWFLAKE_USER="svc",
-    )
-
-    assert isinstance(snowflake_connect_args(settings)["private_key"], bytes)
+@pytest.mark.parametrize("field", ["private_key_file", "pat_file"])
+def test_a_credential_file_that_does_not_exist_is_refused_at_start(tmp_path, field):
+    with pytest.raises(ValidationError, match=field):
+        make_snowflake(**{field: tmp_path / "absent"}, user="svc")
 
 
-def test_no_credential_at_all_refuses_rather_than_falling_back(tmp_path):
-    """There is deliberately no password fallback to fall back TO."""
-    settings = snowflake_settings(SNOWFLAKE_TOKEN_FILE=str(tmp_path / "absent"))
+@pytest.mark.parametrize("field", ["private_key_file", "pat_file"])
+def test_a_credential_without_a_user_is_refused_at_start(tmp_path, field):
+    """Either one names its user; a half-configured service must not boot."""
+    key_file = tmp_path / "key.p8"
+    key_file.write_text("a key")
 
-    with pytest.raises(RuntimeError, match="Password authentication is deliberately not supported"):
-        snowflake_connect_args(settings)
-
-
-def test_a_key_file_without_a_user_is_refused_at_import():
-    """Key-pair auth names its user; a half-configured service must not boot."""
-    with pytest.raises(ValueError, match="requires SNOWFLAKE_USER"):
-        snowflake_settings(SNOWFLAKE_PRIVATE_KEY_FILE="/tmp/key.pem")
+    with pytest.raises(ValidationError, match="requires SNOWFLAKE_USER"):
+        make_snowflake(**{field: key_file})
 
 
-@pytest.mark.parametrize(
-    "missing",
-    ["SNOWFLAKE_ACCOUNT", "SNOWFLAKE_WAREHOUSE", "SNOWFLAKE_DATABASE", "SNOWFLAKE_ROLE"],
-)
+@pytest.mark.parametrize("missing", ["account", "warehouse", "database", "role"])
 def test_an_incompletely_configured_snowflake_trust_refuses_to_start(missing):
-    with pytest.raises(ValueError, match="OMOP_BACKEND=snowflake requires"):
-        snowflake_settings(**{missing: ""})
+    with pytest.raises(ValidationError, match=missing):
+        make_snowflake(**{missing: ""})
 
 
-@pytest.mark.parametrize(
-    "missing",
-    ["DATA_ACCESS_POSTGRES_USER", "DATA_ACCESS_POSTGRES_PASSWORD", "OMOP_POSTGRES_DB"],
-)
-def test_the_postgres_settings_are_still_required_on_the_postgres_backend(missing):
-    """Making them optional for Snowflake must not stop a Postgres trust failing loudly."""
-    with pytest.raises(ValueError, match="OMOP_BACKEND=postgres requires"):
-        Settings(**{missing: ""})
+def test_an_empty_kit_line_counts_as_missing(monkeypatch):
+    """``SNOWFLAKE_ROLE=`` with no value is the same mistake as leaving the line out."""
+    for field, value in SNOWFLAKE.items():
+        monkeypatch.setenv(f"SNOWFLAKE_{field.upper()}", value)
+    monkeypatch.setenv("SNOWFLAKE_ROLE", "")
+
+    with pytest.raises(ValidationError, match="role"):
+        SnowflakeOmopBackend()
+
+
+@pytest.mark.parametrize("missing", ["db", "user", "password"])
+def test_the_postgres_settings_are_required_on_the_postgres_backend(missing):
+    with pytest.raises(ValidationError, match=missing):
+        PostgresOmopBackend(**{missing: ""})
 
 
 # ── Error classification, not bound to psycopg2 ──────────────────────────────────────
 
 
 def test_snowflake_missing_object_is_a_named_400(snowflake_backend):
-    backend, _ = snowflake_backend
+    backend = snowflake_backend
     error = MagicMock()
     error.errno = 2003
 
@@ -366,7 +462,7 @@ def test_snowflake_missing_object_is_a_named_400(snowflake_backend):
 
 
 def test_snowflake_invalid_identifier_is_a_named_400(snowflake_backend):
-    backend, _ = snowflake_backend
+    backend = snowflake_backend
     error = MagicMock()
     error.errno = 904
 
@@ -380,14 +476,14 @@ def test_snowflake_invalid_identifier_is_a_named_400(snowflake_backend):
 
 def test_snowflake_recognises_the_message_without_an_error_number(snowflake_backend):
     """The connector has not always carried ``errno``; the diagnostic must not depend on it."""
-    backend, _ = snowflake_backend
+    backend = snowflake_backend
 
     assert backend.classify_error(Exception(), "Object 'OMOP.NOPE' does not exist") == ("table", "OMOP.NOPE")
 
 
 def test_an_unrecognised_snowflake_error_stays_a_category(snowflake_backend):
     """Everything else is category-only: driver text can carry row values."""
-    backend, _ = snowflake_backend
+    backend = snowflake_backend
 
     assert backend.classify_error(Exception(), "Warehouse 'FLIP_GSTT_WH' cannot be resumed") is None
 
@@ -435,13 +531,13 @@ def test_postgres_accepts_one_select_over_omop(sql):
         ("DELETE FROM omop.person", "Only SELECT"),
         ("COPY omop.person TO STDOUT", "Only SELECT"),
         ("SELECT person_id FROM", "Could not validate"),
-        ("SELECT rolname FROM pg_roles", "outside the 'omop' schema"),
-        ("SELECT rolname FROM pg_catalog.pg_roles", "outside the 'omop' schema"),
-        ("SELECT person_id FROM otherdb.omop.person", "outside the 'omop' schema"),
-        ("SELECT person_id FROM omop.person WHERE EXISTS (SELECT 1 FROM public.secrets)", "outside the 'omop' schema"),
+        ("SELECT rolname FROM pg_roles", "outside the OMOP schema"),
+        ("SELECT rolname FROM pg_catalog.pg_roles", "outside the OMOP schema"),
+        ("SELECT person_id FROM otherdb.omop.person", "outside the OMOP schema"),
+        ("SELECT person_id FROM omop.person WHERE EXISTS (SELECT 1 FROM public.secrets)", "outside the OMOP schema"),
         ("SELECT person_id FROM omop.person FETCH FIRST (SELECT count(*) FROM pg_roles) ROWS ONLY", "outside"),
         # What PostgreSQL makes of an escape string that swallows the next literal's quote.
-        (r"SELECT e'a\' AS person_id, ' FROM pg_authid --' AS y FROM omop.person", "outside the 'omop' schema"),
+        (r"SELECT e'a\' AS person_id, ' FROM pg_authid --' AS y FROM omop.person", "outside the OMOP schema"),
     ],
 )
 def test_postgres_refuses_text_its_own_parser_reads_as_more(sql, reason):
@@ -450,7 +546,7 @@ def test_postgres_refuses_text_its_own_parser_reads_as_more(sql, reason):
 
 
 def test_snowflake_has_no_grammar_of_its_own_to_ask(snowflake_backend):
-    backend, _ = snowflake_backend
+    backend = snowflake_backend
 
     assert backend.reject_statement("SELECT 1; SELECT 2") is None
 
@@ -460,7 +556,7 @@ def test_snowflake_has_no_grammar_of_its_own_to_ask(snowflake_backend):
 
 def test_snowflake_upper_folded_columns_come_back_lower_cased(snowflake_backend):
     """``routers/cohort.py`` indexes ``df[\"accession_id\"]`` in lower case, outside any try."""
-    backend, _ = snowflake_backend
+    backend = snowflake_backend
     df = pd.DataFrame({"ACCESSION_ID": ["a"], "PERSON_ID": [1]})
 
     assert list(backend.normalise_columns(df).columns) == ["accession_id", "person_id"]
@@ -468,7 +564,7 @@ def test_snowflake_upper_folded_columns_come_back_lower_cased(snowflake_backend)
 
 def test_a_quoted_snowflake_column_keeps_its_case(snowflake_backend):
     """Quoted identifiers survive on Postgres too, so the rule is one rule, not two."""
-    backend, _ = snowflake_backend
+    backend = snowflake_backend
     df = pd.DataFrame({"Image date": ["2026-01-01"], "ACCESSION_ID": ["a"]})
 
     assert list(backend.normalise_columns(df).columns) == ["Image date", "accession_id"]
@@ -478,26 +574,6 @@ def test_postgres_column_names_are_untouched():
     df = pd.DataFrame({"accession_id": ["a"], "Image date": ["x"]})
 
     assert list(PostgresOmopBackend().normalise_columns(df).columns) == ["accession_id", "Image date"]
-
-
-# ── Age in whole years, equal on both backends ───────────────────────────────────────
-
-
-def test_postgres_age_expression_is_the_historical_one():
-    assert PostgresOmopBackend().age_years_sql("p.birth_datetime") == (
-        "DATE_PART('year', AGE(CURRENT_DATE, p.birth_datetime))"
-    )
-
-
-def test_the_snowflake_age_expression_avoids_the_nonexistent_age_function(snowflake_backend):
-    backend, _ = snowflake_backend
-    expression = backend.age_years_sql("p.birth_datetime")
-
-    assert "AGE(" not in expression
-    assert "DATEDIFF('year'" in expression
-    # The CASE is what turns Snowflake's calendar-year difference into COMPLETED years, so the
-    # decade buckets match Postgres exactly rather than approximately.
-    assert "CASE WHEN" in expression
 
 
 # ── The catalog rule ─────────────────────────────────────────────────────────────────
@@ -510,7 +586,7 @@ def test_postgres_rejects_every_catalog():
 
 
 def test_snowflake_allows_only_its_own_database(snowflake_backend):
-    backend, _ = snowflake_backend
+    backend = snowflake_backend
 
     assert backend.allows_catalog(exp.to_identifier("FLIP_TRUST_GSTT")) is True
     assert backend.allows_catalog(exp.to_identifier("flip_trust_gstt")) is True
@@ -519,7 +595,7 @@ def test_snowflake_allows_only_its_own_database(snowflake_backend):
 
 def test_snowflake_compares_a_quoted_name_exactly(snowflake_backend):
     """Unquoted folds to upper case; ``"flip_trust_gstt"`` is a different database."""
-    backend, _ = snowflake_backend
+    backend = snowflake_backend
 
     assert backend.allows_catalog(exp.to_identifier("FLIP_TRUST_GSTT", quoted=True)) is True
     assert backend.allows_catalog(exp.to_identifier("flip_trust_gstt", quoted=True)) is False
@@ -536,14 +612,14 @@ def test_postgres_compares_the_folded_schema_name():
 
 
 def test_snowflake_pins_unqualified_tables_to_its_own_database(snowflake_backend):
-    backend, _ = snowflake_backend
+    backend = snowflake_backend
 
     assert backend.pinned_catalog() == "FLIP_TRUST_GSTT"
 
 
 def test_snowflake_refuses_a_stage_reference(snowflake_backend):
     """``FROM @stage`` reads staged FILES; pinning it would merely qualify it."""
-    backend, _ = snowflake_backend
+    backend = snowflake_backend
     stage = sqlglot.parse_one("SELECT * FROM @my_stage", read="postgres").find(exp.Table)
 
     assert backend.reject_table_reference(stage) == "Stage references are not allowed."

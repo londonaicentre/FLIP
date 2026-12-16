@@ -19,6 +19,7 @@ describe("docs: role assignment", () => {
         cy.intercept("GET", "/users/**/permissions", { fixture: "user/getPermissions" });
         cy.intercept("GET", "/users?pageNumber=1&pageSize=20", { fixture: "user/getUsers" });
         cy.intercept("GET", "/roles", { fixture: "user/getRoles" });
+        cy.intercept("GET", "/users/*/projects", { fixture: "user/getUserProjects" });
         cy.intercept("POST", "/users/**/roles", { statusCode: 200 }).as("postRoles");
 
         cy.visit("/admin/users");
@@ -27,7 +28,12 @@ describe("docs: role assignment", () => {
         cy.getBySel("user").contains("Researcher User").demoClick();
         cy.demoPause();
 
-        cy.getBySel("select-admin-role").demoClick();
+        cy.getBySel("edit-user-btn").demoClick();
+        cy.demoPause();
+
+        cy.getBySel("role-select-btn").demoClick();
+        cy.demoPause();
+        cy.getBySel("role-option-admin").demoClick();
         cy.demoPause();
 
         cy.getBySel("save-user-btn").demoClick();

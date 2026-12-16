@@ -134,12 +134,16 @@ _EMPTY_DRYRUN = $(if $(filter undefined,$(origin DRYRUN)),,$(if $(DRYRUN),,yes))
 _UPLOAD_ASKED = $(or $(filter 0 false no,$(_CLI_DRY_RUN)),$(_EMPTY_DRYRUN))
 _PREVIEW_ASKED = $(or $(filter-out 0 false no,$(_CLI_DRY_RUN)),$(filter --dryrun,$(DRYRUN)))
 S3_DRYRUN = $(if $(_UPLOAD_ASKED),$(if $(_PREVIEW_ASKED),--dryrun),--dryrun)
+# A real upload refuses to delete anything in S3 unless ALLOW_S3_DELETE=1 (FLIP#2565): it is for a net's first upload.
+REFUSE_S3_DELETE = $(REPO_ROOT)/deploy/aws/scripts/refuse-s3-sync-delete.sh
 upload-kits-to-s3: ## Upload net-NET_NUMBER's kits and CA state to S3 (HUB=stag|prod; a dry run until DRY_RUN=0)
 	@[ "$(origin DRYRUN)" = undefined ] || echo "ℹ️  DRYRUN is deprecated: DRY_RUN=0 uploads, DRY_RUN=1 previews."
 	@[ -n "$(AICENTRE_BUCKET_NAME)" ] || { echo "❌ AICENTRE_BUCKET_NAME not set — run with HUB=stag|prod"; exit 1; }
 	@[ -n "$(FLARE_KIT_DATE)" ] || { echo "❌ FLARE_KIT_DATE not set — run with HUB=stag|prod"; exit 1; }
 	@echo "⬆️  Uploading FLARE kits (net-$(NET_NUMBER), $(FL_KIT_WORKSPACE)) → $(FL_KIT_S3), CA state → $(FL_CA_STATE_S3) $(S3_DRYRUN)"
+	$(if $(S3_DRYRUN),,$(REFUSE_S3_DELETE) ./$(FL_KIT_WORKSPACE)/net-$(NET_NUMBER) $(FL_KIT_S3) --exclude "state/*")
 	aws s3 sync ./$(FL_KIT_WORKSPACE)/net-$(NET_NUMBER) $(FL_KIT_S3) --delete --exclude "state/*" $(S3_DRYRUN)
+	$(if $(S3_DRYRUN),,$(REFUSE_S3_DELETE) ./$(FL_KIT_WORKSPACE)/net-$(NET_NUMBER)/state $(FL_CA_STATE_S3))
 	aws s3 sync ./$(FL_KIT_WORKSPACE)/net-$(NET_NUMBER)/state $(FL_CA_STATE_S3) --delete $(S3_DRYRUN)
 
 # Set FLIP's kit defaults (provision/flip_kit_builder.py: the site authorization policy, the foreground

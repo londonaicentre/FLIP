@@ -24,8 +24,10 @@ SEGMENTS_DIR="$(cd "$1" && pwd)"
 OUT="$2"
 FPS=30
 
-if ! command -v ffmpeg >/dev/null 2>&1; then
-    echo "ffmpeg not found on PATH — install it to assemble the demo video" >&2
+# demo_video.py passes the ffmpeg it encoded the segments with; run by hand, the one on PATH.
+FFMPEG="${FFMPEG:-ffmpeg}"
+if ! command -v "$FFMPEG" >/dev/null 2>&1; then
+    echo "ffmpeg not found ($FFMPEG): set FFMPEG, or run this through flip-api's demo_video" >&2
     exit 1
 fi
 
@@ -57,9 +59,9 @@ for ((j = 0; j < ${#segments[@]}; j++)); do
     clip_b="${segments[$next]}"
     pair="$(basename "$clip_a" | cut -c1-2)-$(basename "$clip_b" | cut -c1-2)"
     if [ "$TRANSITIONS" != "none" ] && [[ ",${TRANSITIONS}," == *",${pair},"* ]]; then
-        ffmpeg -hide_banner -loglevel error -y -sseof -0.1 -i "$clip_a" -frames:v 1 "$workdir/t${j}a.png"
-        ffmpeg -hide_banner -loglevel error -y -i "$clip_b" -frames:v 1 "$workdir/t${j}b.png"
-        ffmpeg -hide_banner -loglevel error -y \
+        "$FFMPEG" -hide_banner -loglevel error -y -sseof -0.1 -i "$clip_a" -frames:v 1 "$workdir/t${j}a.png"
+        "$FFMPEG" -hide_banner -loglevel error -y -i "$clip_b" -frames:v 1 "$workdir/t${j}b.png"
+        "$FFMPEG" -hide_banner -loglevel error -y \
             -loop 1 -t "$TRANSITION_SECONDS" -i "$workdir/t${j}a.png" \
             -loop 1 -t "$TRANSITION_SECONDS" -i "$workdir/t${j}b.png" \
             -filter_complex "[0:v][1:v]xfade=transition=hblur:duration=${TRANSITION_SECONDS}:offset=0,fps=${FPS},format=yuv420p" \
@@ -72,6 +74,6 @@ done
 mkdir -p "$(dirname "$OUT")"
 # Re-encode the concat — the generated transition clips make stream-copy
 # concatenation unreliable across encoder parameter differences.
-ffmpeg -hide_banner -loglevel error -y -f concat -safe 0 -i "$concat_list" \
+"$FFMPEG" -hide_banner -loglevel error -y -f concat -safe 0 -i "$concat_list" \
     -c:v libx264 -preset veryfast -crf 18 -threads 8 -pix_fmt yuv420p -an "$OUT"
 echo "assembled ${#segments[@]} segments -> $OUT"

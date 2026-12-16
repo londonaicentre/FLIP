@@ -12,7 +12,6 @@
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import create_engine, make_url
 
 from data_access_api.config import Settings
 
@@ -71,25 +70,15 @@ def test_cohort_query_threshold_rejects_values_below_the_floor(value):
         Settings(COHORT_QUERY_THRESHOLD=value)
 
 
-def test_omop_database_url_names_the_psycopg2_driver():
-    """A bare ``postgresql://`` lets SQLAlchemy choose the driver, and 2.1 chooses psycopg3.
-
-    This service ships psycopg2 only, so with the bare scheme the engine fails on
-    ``ModuleNotFoundError: No module named 'psycopg'``.
-    """
-    url = Settings().OMOP_DATABASE_URL.get_secret_value()
-
-    assert url.startswith("postgresql+psycopg2://")
-    # create_engine imports the driver's DBAPI, so a mismatched pair fails here too.
-    assert create_engine(url).dialect.driver == "psycopg2"
+def test_cohort_refresh_days_falls_back_to_the_default_when_empty():
+    assert Settings(COHORT_REFRESH_DAYS="").COHORT_REFRESH_DAYS == Settings().COHORT_REFRESH_DAYS == 10
 
 
-@pytest.mark.parametrize("password", ["p@ss/word:with@specials", "colon:only", "slash/slash"])
-def test_omop_database_url_escapes_the_operator_password(password):
-    """The password is operator-set and lands in a URL, so the URL-breaking characters are escaped."""
-    url = Settings(DATA_ACCESS_POSTGRES_PASSWORD=password).OMOP_DATABASE_URL.get_secret_value()
-
-    assert make_url(url).password == password
+@pytest.mark.parametrize("value", ["0", "-1", "0.5"])
+def test_cohort_refresh_days_is_at_least_one(value):
+    """A trust can shorten the interval, not turn the saved rows off (FLIP#2594)."""
+    with pytest.raises(ValidationError):
+        Settings(COHORT_REFRESH_DAYS=value)
 
 
 # ── The governance policy is loaded at import (FLIP#1259) ────────────────────────────────

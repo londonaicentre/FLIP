@@ -15,13 +15,25 @@
 Onboard a trust
 ################
 
-This is the runbook for adding a trust to a running FLIP network, on any platform. Steps 1 to 4 are the FLIP
-admin's; steps 5 to 8 are the trust operator's. Only step 5, the install, differs by platform, and it lives on
-the platform's own page.
+This page adds a trust to a running FLIP hub, on any platform. First the trust gets its **kit**: one file with its keys,
+its settings and its federated-learning (FL) credentials. Then the trust installs the node, checks that it reaches the
+hub, and loads its data.
 
-A site can get its kit from the FLIP UI instead: `Download the kit from the FLIP UI`_ replaces steps 1 to 4 on
-every platform, and the site then needs nothing from the hub's AWS account. Steps 1 to 4 are the command-line route,
-for a node the hub team runs itself.
+There are two ways to get the kit. Use one of them, then go on to Step 5:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 34 36
+
+   * - Route
+     - Use it when
+     - Where
+   * - From the FLIP UI
+     - The trust runs its own node. This is the usual route, and the site needs no access to the hub's AWS account.
+     - `Download the kit from the FLIP UI`_
+   * - From the command line
+     - The FLIP team runs the node, or the kit must be changed before the node gets it.
+     - Steps 1 to 4
 
 Before you start, the trust should have worked through :doc:`trust-readiness-checklist`, and you should check the
 requirements on :doc:`deploy-trust-node`.
@@ -30,9 +42,18 @@ requirements on :doc:`deploy-trust-node`.
    :local:
    :depth: 1
 
-*****************************
-Placeholders and environments
-*****************************
+*************************
+Who does what, and names
+*************************
+
+Each step says who does it:
+
+- The **FLIP admin** runs the hub.
+- The **Trust Admin** is the trust's own contact in the FLIP web application, who downloads the kit and approves the
+  trust's projects.
+- The **trust operator** installs and runs the node.
+
+The commands use these placeholders:
 
 .. list-table::
    :header-rows: 1
@@ -106,19 +127,18 @@ Download the kit from the FLIP UI
 
           It decrypts the file on your machine and puts it in the node's kit drop; ``join`` then installs it.
 
-   Each asks for the passphrase and creates ``trust/.env.<CODE>.prod`` with the trust's keys and the hub-shared
-   settings and newly generated trust-local and XNAT passwords. On a Docker Compose host the FL files go under the
-   kit's ``FL_KIT_DIR`` (``/opt/flip/fl-kit`` unless you change it). They need ``openssl`` and ``uv``. A relative
-   ``FILE`` is read from ``trust/`` on a Docker Compose host. Use ``HUB=stag`` for the staging hub, and add
-   ``DELETE=1`` to delete the download once it is installed.
+   Every command needs ``openssl`` and ``uv``, and asks for the passphrase. It creates the **kit file**,
+   ``trust/.env.<CODE>.prod``, with the trust's keys, the settings it shares with the hub, and newly generated
+   passwords for the trust's own services. Give ``FILE`` as an absolute path. Add ``HUB=stag`` in place of
+   ``HUB=prod`` for the staging hub, and ``DELETE=1`` to delete the download once it is installed.
 #. *Trust operator:* decide before the node's first start whether it takes FLIP's sample data (Step 8). A trust
    that will hold its own data adds ``TRUST_DATA_SEED=false`` to ``trust/.env.<CODE>.prod`` now. On AKS, EKS and an
    Azure VM the downloaded kit goes to the node as it is, so for real data use the hub admin's route (Steps 1–4),
    with the line added before the kit is packaged.
-#. *Trust operator:* send the node's public egress IP to the FLIP admin, who must admit it at the FL endpoint
-   (:ref:`deploy-trust-node-network`). Then continue on your platform's page: step 3 of
-   :doc:`deploy-flip-node-on-prem` (``FL_KIT_DIR`` is already set), or :doc:`deploy-flip-node-kubernetes` from the
-   secrets file onwards, skipping its *Stage the FL participant kit* step.
+#. *Trust operator:* send the node's public egress IP to the FLIP admin, who admits it at the FL endpoint
+   (:ref:`one command <deploy-central-hub-admit-trust-address>`). Then continue on your platform's page: step 3 of
+   :doc:`deploy-flip-node-on-prem` (``FL_KIT_DIR`` is already set), or Step 2 of
+   :doc:`deploy-flip-node-kubernetes`, skipping its Step 3.
 
 .. important::
 
@@ -144,7 +164,7 @@ Step 1 — Create the kit
 
    make new-trust TRUST_CODE=<CODE> TRUST_NAME="<trust name>" HUB=prod
 
-This writes ``trust/.env.<CODE>.prod`` with host defaults, placeholder local passwords and
+This writes ``trust/.env.<CODE>.prod`` with host defaults, random local passwords and
 ``<run-make-register-trust>`` placeholders for the values the hub manages.
 
 **************************************
@@ -158,8 +178,7 @@ Step 2 — Register the trust on the hub
    make -C deploy/aws register-trusts KIT=<CODE> HUB=prod
 
 This registers the trust with the hub and writes the trust's **credentials** into its kit file (API key, internal
-service key, FL slot and expected trust id), and mints any XNAT password the kit does not hold yet: the database
-and message-broker passwords, and XNAT's administrator and service account passwords.
+service key, FL slot and expected trust id), and mints the XNAT database and message-broker passwords.
 No hub redeploy is needed. It then fills the **hub-shared settings**, including the encryption key and the hub
 URL, from your local ``.env.prod``, and fails naming any setting missing there.
 
@@ -235,16 +254,22 @@ its kit says ``TRUST_DATA_SEED=false``, and they would then answer cohort querie
 that will hold its own data (Step 8) adds that line to the kit file before following its platform page. On AKS, EKS
 and an Azure VM, ``join`` starts the node straight from the kit, so the line goes in before the kit is packaged.
 
-Then send the host's public egress IP to the FLIP admin, who must admit it at the FL endpoint
-(:ref:`deploy-trust-node-network`): on a Docker Compose host the node does not start until it is admitted. Follow
-your platform's page, and come back here for step 6:
+Then send the host's public egress IP to the FLIP admin, who admits it at the FL endpoint
+(:ref:`one command <deploy-central-hub-admit-trust-address>`): on a Docker Compose host the node does not start
+until it is admitted. Follow your platform's page, and come back here for step 6:
 
-- **Docker Compose host** (on-prem or in a TRE): :doc:`deploy-flip-node-on-prem`
-- **Existing Kubernetes cluster**: :doc:`deploy-flip-node-kubernetes`
-- **AWS EC2**: :doc:`deploy-flip-node-aws-ec2`
-- **Amazon EKS**: :doc:`deploy-flip-node-aws-eks`
-- **Azure VM**: :doc:`deploy-flip-node-azure`
-- **Azure AKS**: :doc:`deploy-flip-node-azure-aks`
+- Kubernetes, which we recommend for production (:ref:`why <onprem-kubernetes-recommended>`):
+
+  - **an existing cluster, or k3s on the trust's server**: :doc:`deploy-flip-node-kubernetes`
+  - **Amazon EKS**: :doc:`deploy-flip-node-aws-eks`
+  - **Azure AKS**: :doc:`deploy-flip-node-azure-aks`
+
+- Docker Compose:
+
+  - **the trust's own Ubuntu host**: :doc:`deploy-flip-node-on-prem`
+  - **inside a TRE**: :doc:`deploy-flip-node-in-tre`
+  - **AWS EC2**: :doc:`deploy-flip-node-aws-ec2`
+  - **Azure VM**: :doc:`deploy-flip-node-azure`
 
 **************************************
 Step 6 — Check the trust is polling
@@ -278,10 +303,9 @@ Step 7 — Load the OMOP core vocabulary
 
 *Who: trust operator, once, after the first start*
 
-The node's OMOP database starts without the OMOP core vocabulary: SNOMED CT, LOINC and the other licensed vocabularies
-that cohort queries resolve concepts through. Each site downloads its own copy under its own licences; the London AI
-Centre for Value-Based Healthcare, which maintains FLIP, cannot pass on its copy, because the licences do not clearly
-allow that redistribution.
+The OMOP core vocabulary is the dictionary that cohort queries use to look clinical concepts up by name: SNOMED CT,
+LOINC and others. It is licensed, so FLIP cannot ship it, and the node's OMOP database starts without it. Each site
+downloads its own copy under its own licences.
 
 .. warning::
 
@@ -358,9 +382,9 @@ Step 8 — Load the trust's data
 
 *Who: trust operator with the trust's data team, after the vocabulary*
 
-A node installed with FLIP's sample data (the default) already answers cohort queries, on synthetic patients. A
-trust that will hold its own data has set ``TRUST_DATA_SEED=false`` in the kit before the first start (Step 5), and
-loads its own OMOP extract here. FLIP does not convert data to OMOP: the trust brings an extract that is already in OMOP.
+A node installed with FLIP's sample data (the default) already answers cohort queries, on synthetic patients. A trust
+that will hold its own data has set ``TRUST_DATA_SEED=false`` in the kit before the first start (Step 5), and loads its
+own OMOP extract here. FLIP does not convert data to OMOP: the trust brings an extract that is already in OMOP.
 
 What the node's database expects
 ================================
@@ -376,8 +400,9 @@ What the node's database expects
 - **Imaging projects** also need ``image_occurrence``, the table that ties a person to a study in the PACS by its
   ``accession_id``. It is the OHDSI medical-imaging extension, and the node creates it with the rest. A project on
   health-record data alone needs none of it.
-- **Every cohort query must return** ``person_id`` **or** ``accession_id``\ **.** The node counts distinct patients before
-  it answers, and gives no answer below the trust's threshold (``COHORT_QUERY_THRESHOLD`` in the kit, 10 unless
+- **Every cohort query must return** ``person_id``\ **.** A query for an imaging project must also return
+  ``accession_id``, with one row for each study. The node counts distinct patients
+  before it answers, and gives no answer below the trust's threshold (``COHORT_QUERY_THRESHOLD`` in the kit, 10 unless
   changed).
 
 Connect to the database
@@ -467,7 +492,7 @@ run across them would count every patient twice. On a Docker Compose host:
 
    make -C trust load-synthea-ehr KIT=<CODE> HUB=prod TRUST_INDEX=<i> NUM_TRUSTS=<n>
 
-It refuses a trust whose kit sets ``TRUST_DATA_SEED=false`` (Step 8), since it would add patients to the trust's own
+It refuses a trust whose kit sets ``TRUST_DATA_SEED=false`` (Step 5), since it would add patients to the trust's own
 data; ``FORCE_SEED=1`` runs it anyway. On Kubernetes, over the port-forward above:
 
 .. code-block:: shell
@@ -491,9 +516,8 @@ Optional — set a site privacy policy (FLARE)
 *Who: trust operator*
 
 As the data holder, you can apply your own privacy filter to everything the FL client sends to the FL server,
-whatever the researcher's app configures. The filter applies to what the researcher's app declares, not to what
-its code does: FLARE job code runs inside the FL client's job process, so reviewing that code remains the control
-for it (FLIP#1572).
+whatever the researcher's app configures. The filter does not replace reviewing the researcher's code: that code runs
+inside the FL client, so it could send data in a way the filter does not see.
 
 #. In your kit file, uncomment ``FL_SITE_PRIVACY_POLICY`` and, optionally, its parameters. An invalid combination
    stops the FL client at startup, by design.
@@ -581,8 +605,8 @@ tell the FLIP admin (:ref:`deploy-central-hub-rotate-trust-keys`).
    The hub refuses the old API key at once. The trust is offline until the new kit is installed and its containers
    are recreated, so agree a time with the site and make sure no FL job is running.
 
-#. In **Trust settings** on My Trust, click **Issue new keys** and type the trust's code to confirm. The browser saves a kit that
-   carries the new keys, and the dialog shows its passphrase once.
+#. In **Trust settings** on My Trust, click **Issue new keys** and type the trust's code to confirm. The browser saves a
+   kit that carries the new keys, and the dialog shows its passphrase once.
 #. *Trust operator:* install and apply it exactly as an update kit above. The trust-internal service key changes
    with the API key, and ``upgrade-onprem-trust`` recreates every container that holds either.
 

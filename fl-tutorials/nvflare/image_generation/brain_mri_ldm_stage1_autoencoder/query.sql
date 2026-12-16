@@ -12,8 +12,10 @@
 -- The brain_mri_project cohort: every MR study of the brain. A multi-series study has one
 -- image_occurrence row per series (four here: FLAIR, T1w, T1Gd, T2w), so the query is DISTINCT
 -- on the study's accession — the platform pulls a study, and all its series, by accession_id.
+-- person_id rides along (one study belongs to one patient, so the grain is still one row per
+-- study): the trust draws the project's age and sex charts only for a cohort that returns it.
 -- 4013636 = Magnetic resonance imaging; 4133034 = Brain structure (SNOMED 12738006).
-SELECT DISTINCT io.accession_id
+SELECT DISTINCT io.person_id, io.accession_id
 FROM omop.image_occurrence io
 WHERE io.modality_concept_id = 4013636
   AND io.anatomic_site_concept_id = 4133034

@@ -349,6 +349,8 @@ def _data_access_api(kit: dict[str, str], names: Names, digests: dict[str, str])
         ),
         "OMOP_BACKEND": "snowflake",
         "SNOWFLAKE_DATABASE": names.database,
+        # Set even though it is the backend's default: SPCS sets SNOWFLAKE_SCHEMA in the container itself,
+        # to the service's own schema, APP, and cohort SQL would then read APP's tables.
         "SNOWFLAKE_SCHEMA": "OMOP",
         "SNOWFLAKE_WAREHOUSE": names.warehouse,
         "SNOWFLAKE_ROLE": names.omop_reader_role,
@@ -356,6 +358,7 @@ def _data_access_api(kit: dict[str, str], names: Names, digests: dict[str, str])
         "SNOWFLAKE_STATEMENT_TIMEOUT_SECONDS": kit.get("SNOWFLAKE_STATEMENT_TIMEOUT_SECONDS", "300"),
         # The trust's own disclosure floor, not a hub setting.
         "COHORT_QUERY_THRESHOLD": kit.get("COHORT_QUERY_THRESHOLD", "10"),
+        "COHORT_REFRESH_DAYS": kit.get("COHORT_REFRESH_DAYS", "10"),
         "COHORT_SNAPSHOT_DIR": "/snapshots",
     }
     volume_mounts = [
@@ -1088,6 +1091,7 @@ def _selftest(kit: dict[str, str], names: Names, digests: dict[str, str]) -> Ren
         # The script imports data-access-api's encryption helper, which loads its settings:
         # the Snowflake backend must be named in full (SPCS injects SNOWFLAKE_ACCOUNT/HOST).
         "OMOP_BACKEND": "snowflake",
+        # Not left to SPCS, which sets the job's own schema, APP: the cohort query goes to OMOP.
         "SNOWFLAKE_SCHEMA": "OMOP",
         "SNOWFLAKE_TOKEN_FILE": "/snowflake/session/token",
     }

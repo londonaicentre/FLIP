@@ -49,7 +49,7 @@ RUN apt-get update \
 # k8s job) can run them with the image's own psql:
 # - load_core_vocab.sh streams a vocabulary bundle into a RUNNING database
 # - constraints.sql is applied AFTER data load (importing after constraints
-#   fails), by the loader or `make apply-constraints`
+#   fails), by `make load-omop-vocab` or the vocab-load Job and play
 COPY ./files/load_core_vocab.sh /flip/omop/load_core_vocab.sh
 RUN chmod +x /flip/omop/load_core_vocab.sh
 COPY ./files/OMOPCDM_postgresql_5.4_constraints.sql /flip/omop/constraints.sql

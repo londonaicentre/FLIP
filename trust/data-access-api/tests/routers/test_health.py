@@ -116,6 +116,7 @@ async def test_omop_health_reports_ok_when_the_backend_answers(client):
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok", "backend": "postgres"}
+    engine.connect.return_value.__enter__.return_value.execute.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -134,10 +135,17 @@ async def test_omop_health_never_leaks_the_drivers_text(client):
     """Unauthenticated, like /health: driver text can name hosts, roles and pool internals."""
     engine = MagicMock()
     engine.connect.side_effect = SQLAlchemyError("password authentication failed for user secret_svc")
-    with patch.object(health_module, "get_engine", return_value=engine):
+    with (
+        patch.object(health_module, "get_engine", return_value=engine),
+        patch.object(health_module, "logger") as logger,
+    ):
         body = client.get("/health/omop").json()
 
     assert body == {"status": "down", "backend": "postgres"}
+    # Nor in the log: no database error text leaves the service (trust/data-access-api/AGENTS.md).
+    logged = " ".join(str(call.args) for call in logger.mock_calls)
+    assert "secret_svc" not in logged
+    assert "SQLAlchemyError" in logged
 
 
 @pytest.mark.asyncio

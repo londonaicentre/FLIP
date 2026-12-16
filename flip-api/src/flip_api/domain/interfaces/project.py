@@ -79,6 +79,10 @@ class IProjectQuery(BaseModel):
     # cohort to build an imaging project against.
     empty_trust_ids: list[UUID] = Field(default_factory=list, alias="emptyTrustIds")
     total_cohort: int | None = Field(default=None, alias="totalCohort")
+    # Distinct patients behind total_cohort (FLIP#2582): fewer than the rows for an imaging cohort or
+    # a tabular one with a row per visit. None when not known (no results yet, or a trust that
+    # predates the count).
+    total_subjects: int | None = Field(default=None, alias="totalSubjects")
     created: str | None = Field(default=None)
     created_by: str | None = Field(default=None, alias="createdBy")
 

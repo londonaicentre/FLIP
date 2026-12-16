@@ -84,7 +84,7 @@ governance:
 # and silently stops taking effect — see README "Upgrading: trustData.version replaces the two
 # per-store pins".
 trustData:
-  version: "20261212"
+  version: "20261215"
   hfRepo: "londonaicentre/trust-data"
   # Seeding (FLIP#1187). The trust-seed post-install/post-upgrade hook loads this trust's slice
   # of `projects` from the dataset into the running omop-db (rows, plus the DICOM vocabulary)
@@ -352,7 +352,7 @@ imagingApi:
     # Imaging follows the approved cohort (FLIP#1860): every COHORT_RECONCILE_MINUTES the cached studies of an
     # accession that left a project's cohort are removed, and its XNAT session once it has been off the cohort for
     # COHORT_REMOVAL_GRACE_HOURS. "0" minutes turns the removal off; downloads of it are refused either way.
-    COHORT_RECONCILE_MINUTES: "15"
+    COHORT_RECONCILE_MINUTES: "1440"
     COHORT_REMOVAL_GRACE_HOURS: "24"
     # A cached study unused for this long is removed (FLIP#1050); "0" keeps every study.
     IMAGE_CACHE_RETENTION_HOURS: "168"
@@ -365,6 +365,9 @@ dataAccessApi:
   # The trust's minimum-cohort disclosure floor (COHORT_QUERY_THRESHOLD). sync-kit writes the
   # kit's value here; the governance document may raise it but never lower it.
   cohortQueryThreshold: 10
+  # How old, in days, the saved rows of an approved cohort may be before training reads OMOP again
+  # (COHORT_REFRESH_DAYS, FLIP#2594). At least 1.
+  cohortRefreshDays: 10
   image:
     repository: ghcr.io/londonaicentre/data-access-api
     tag: stag
@@ -405,8 +408,37 @@ dataAccessApi:
     OMOP_DB_SERVICE_NAME: "omop-db"
     OMOP_POSTGRES_DB: "trustomopdb"
     DATA_ACCESS_POSTGRES_USER: "data_analyst_reader"
-  # Approved-cohort membership store (FLIP#857): one small JSON record per approved project
-  # (the query of record + the approved person/accession ids, no clinical values). Back the
+  # Where this trust's OMOP lives. `postgres`: the omop-db pod below, or omopDb.external.
+  # `snowflake`: the trust's own Snowflake account, read as a service user. The release
+  # then runs no omop-db, no vocabulary load and no OMOP seed, and trust-api asks
+  # data-access-api whether OMOP is up. sync-kit writes this block from the kit's OMOP_BACKEND
+  # and SNOWFLAKE_* lines. The read-only role is the site's to create first
+  # (trust/data-access-api/sql/snowflake_readonly_grants.sql).
+  omop:
+    backend: postgres
+    snowflake:
+      account: ""
+      warehouse: ""
+      database: ""
+      # The schema the site's OMOP views are in. Cohort SQL calls it omop either way.
+      schema: "OMOP"
+      role: ""
+      user: ""
+      # How that user signs in: `key-pair`, or `pat` for a programmatic access token. sync-kit
+      # sets it from the credential the kit names.
+      auth: key-pair
+      # The Secret in the release namespace holding the user's unencrypted PKCS#8 PEM private key
+      # under `private-key`. A Secret of its own, so the key is in no values file and no release
+      # record. Empty means <release>-flip-trust-snowflake-key, which
+      # `make snowflake-key-secret KIT=<CODE>` writes from the kit's SNOWFLAKE_PRIVATE_KEY_FILE
+      # (every deploy of such a kit runs it).
+      keySecretName: ""
+      # The same for `auth: pat`: the Secret holding the token under `token`. Empty means
+      # <release>-flip-trust-snowflake-pat, which `make snowflake-pat-secret KIT=<CODE>` writes from
+      # the kit's SNOWFLAKE_PAT_FILE.
+      patSecretName: ""
+  # Approved-cohort store (FLIP#857): one small JSON record per approved project (the query of
+  # record + the approved person/accession ids) and, for cohortRefreshDays, its rows. Back the
   # PV up — losing it refuses every approved project until the hub re-queues its snapshot
   # (POST /projects/{id}/cohort-snapshots?include_frozen=true, or the backfill's
   # --include-frozen), which re-freezes from live OMOP. Serving is
@@ -657,6 +689,8 @@ omopDb:
   external:
     host: ""
     port: 5432
+    # The schema its OMOP tables are in. Empty means omop. Cohort SQL calls it omop either way.
+    schema: ""
   image:
     repository: ghcr.io/londonaicentre/omop-db
     # Tracks the develop build like every other service in this file. The tag is

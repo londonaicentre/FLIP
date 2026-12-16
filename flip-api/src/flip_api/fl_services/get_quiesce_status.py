@@ -13,13 +13,13 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 
 from flip_api.auth.dependencies import verify_token
 from flip_api.db.database import get_session
-from flip_api.db.models.main_models import FLNets, FLScheduler
+from flip_api.db.models.main_models import FLJob, FLNets, FLScheduler
 from flip_api.domain.interfaces.fl import IQuiesceStatus, ISchedulerStatus
-from flip_api.domain.schemas.status import NetStatus
+from flip_api.domain.schemas.status import JobStatus, NetStatus
 from flip_api.utils.site_manager import is_deployment_mode_enabled
 
 router = APIRouter(prefix="/fl", tags=["fl_services"])
@@ -34,7 +34,7 @@ def get_quiesce_status(
     Report whether the platform is quiesced for a Central Hub redeploy.
 
     An ECS replacement kills an in-flight training run, so the safe-redeploy condition is
-    deployment mode enabled AND no net's scheduler BUSY (FLIP#770). ``make deploy-centralhub``
+    deployment mode enabled AND no net with a run to finish (FLIP#770). ``make deploy-centralhub``
     prints a reminder pointing operators at this endpoint to verify both before deploying.
 
     Args:
@@ -57,12 +57,24 @@ def read_quiesce_status(db: Session) -> IQuiesceStatus:
     Returns:
         IQuiesceStatus: Deployment-mode flag, overall quiesce state, and per-net scheduler status.
     """
-    rows = db.exec(select(FLScheduler, FLNets.name).join(FLNets, FLScheduler.net_id == FLNets.id)).all()  # type: ignore[arg-type]
+    rows = db.exec(
+        select(FLNets.name, col(FLScheduler.status), col(FLJob.status))
+        .select_from(FLScheduler)
+        .join(FLNets, col(FLNets.id) == FLScheduler.net_id)
+        .outerjoin(FLJob, col(FLJob.id) == FLScheduler.job_id)
+    ).all()
 
-    schedulers = [ISchedulerStatus(net=net_name, status=scheduler.status) for scheduler, net_name in rows]
+    schedulers = [
+        ISchedulerStatus(
+            net=net_name,
+            status=net_status,
+            stopping=net_status == NetStatus.BUSY and job_status == JobStatus.DELETED,
+        )
+        for net_name, net_status, job_status in rows
+    ]
 
     return IQuiesceStatus(
         deployment_mode=is_deployment_mode_enabled(db),
-        fl_quiesced=all(s.status != NetStatus.BUSY for s in schedulers),
+        fl_quiesced=not any(s.has_run_to_finish for s in schedulers),
         schedulers=schedulers,
     )

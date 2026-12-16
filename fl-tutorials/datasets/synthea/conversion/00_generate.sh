@@ -14,11 +14,15 @@
 # fixed seeds and reference date. Needs Java 11+ and synthea.jar in SYNTHEA_WORK:
 #   https://github.com/synthetichealth/synthea/releases/download/v3.3.0/synthea-with-dependencies.jar
 #   sha256 8ba04f7d73abadd5a377e41edf24c5c83935a1cb07c6d982cd5db731ef1cf445
+# -e pins the end of the simulation. Without it Synthea simulates up to the moment it starts, so a
+# later run sees a few more deaths, generates as many replacements to keep 25,000 alive, and the
+# cohort differs (29,036 persons on 15 Dec against the 29,028 published). With the date pinned, two
+# runs on the default thread pool agree on every row the export reads.
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 cd "$SYNTHEA_WORK"
 echo "8ba04f7d73abadd5a377e41edf24c5c83935a1cb07c6d982cd5db731ef1cf445  synthea.jar" | sha256sum -c -
-exec java -Xmx16g -jar synthea.jar -p 25000 -s 2517 -cs 2517 -r 20261201 \
+exec java -Xmx16g -jar synthea.jar -p 25000 -s 2517 -cs 2517 -r 20261201 -e 20261211 \
   --exporter.csv.export true --exporter.fhir.export false \
   --exporter.hospital.fhir.export false --exporter.practitioner.fhir.export false \
   --exporter.years_of_history 0 \

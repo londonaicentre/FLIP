@@ -15,7 +15,7 @@
 It has to look like a platform pull — one XNAT scan folder per series, named by the DICOM
 SeriesNumber, the two enrichment masks beside every image — so the tutorial's series selection and
 mask pairing run the same code in the simulator as on a trust. The voxels and affine must survive
-the SimpleITK round trip, and the dataframe must carry query.sql's columns, three rows per study.
+the SimpleITK round trip, and the dataframe must carry query.sql's columns, one row per study.
 """
 
 from __future__ import annotations
@@ -142,35 +142,24 @@ def test_image_voxels_and_grid_survive_the_round_trip(prepare: ModuleType, downl
     np.testing.assert_allclose(written.affine, mask.affine, err_msg="image and mask describe one grid")
 
 
-def test_dataframe_has_three_rows_per_study_with_query_columns(prepare: ModuleType, download: Path) -> None:
+def test_dataframe_has_one_row_per_study_with_query_columns(prepare: ModuleType, download: Path) -> None:
     rows = prepare.prepare(download, download, ["10000_1000000", "10001_1000001"])
 
     with (download / "dataframe.csv").open() as handle:
         table = list(csv.DictReader(handle))
     assert list(table[0]) == prepare.DATAFRAME_COLUMNS
-    assert [r["accession_id"] for r in table] == ["10000_1000000"] * 3 + ["10001_1000001"] * 3
-    assert len({r["image_series_uid"] for r in table}) == 6, "one deterministic SeriesInstanceUID per series"
+    assert [r["accession_id"] for r in table] == ["10000_1000000", "10001_1000001"]
     assert all(r["Modality"] == "Magnetic resonance imaging" and r["Anatomy"] == "Prostatic structure" for r in table)
-    first, second = table[0], table[3]
+    first, second = table
     assert (first["ISUP grade group"], first["Clinically significant cancer"], first["PI-RADS"]) == ("0", "No", "")
     assert (second["ISUP grade group"], second["Clinically significant cancer"], second["PI-RADS"]) == (
         "2",
         "Yes",
         "4.0",
     )
-    assert len(rows) == 6
+    assert len(rows) == 2
     # "person_id" is deliberately absent: partition_cohort would prefer it over accession_id.
     assert "person_id" not in prepare.DATAFRAME_COLUMNS
-
-
-def test_series_uid_matches_the_dicom_writer(prepare: ModuleType) -> None:
-    convert = load_script("convert_mha_to_dicom")
-    from pydicom.uid import generate_uid
-
-    expected = generate_uid(
-        prefix=convert.UID_PREFIX, entropy_srcs=["10000", "1000000", convert.MODALITY_UID_COMPONENT["adc"]]
-    )
-    assert prepare.series_uid("10000", "1000000", "adc") == expected
 
 
 def test_site_tree_is_the_planner_layout(prepare: ModuleType, download: Path, tmp_path: Path) -> None:

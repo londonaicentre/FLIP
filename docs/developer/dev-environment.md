@@ -182,12 +182,56 @@ container, so the hub needs no AWS credentials (FLIP#919, FLIP#1291), and the ex
 are public upstream downloads (FLIP#1292). AWS SSO is needed only for the optional OMOP vocabulary fetch, FL kit
 uploads and the `deploy/aws` targets, which `make check-aws-access` guards.
 
-AI Centre developers: the vocabulary needs only the `dev` profile, whose `FLIPDeveloperAccess` role can read the
-vocabulary bucket and nothing else. Add it to `~/.aws/config` as in Step 3 of
-[`deploy-local-dev.rst`](../source/deploy-flip/deploy-local-dev.rst), then
-`aws sso login --sso-session FLIP_LZA`.
+### AI Centre developers: the `dev` profile for the OMOP vocabulary
 
-Otherwise, configure AWS SSO:
+The licensed OMOP core vocabulary needs only the `dev` profile, whose `FLIPDeveloperAccess` role can read the
+vocabulary bucket and nothing else. Outside the AI Centre, get the vocabulary from OHDSI Athena instead: see
+["Optional: load the OMOP vocabulary"](../source/deploy-flip/deploy-local-dev.rst) in the local walkthrough.
+
+1. Install the [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html).
+2. Ask a maintainer for an AWS IAM Identity Center user in the `FLIPDeveloper` group. Follow its sign-in email, and set a
+   password and MFA at https://londonaicentre.awsapps.com/start.
+3. Add the `dev` profile to `~/.aws/config`, with the staging account ID your maintainer gives you:
+
+   ```ini
+   [sso-session FLIP_LZA]
+   sso_start_url = https://londonaicentre.awsapps.com/start
+   sso_region = eu-west-2
+   sso_registration_scopes = sso:account:access
+
+   [profile dev]
+   sso_session = FLIP_LZA
+   sso_account_id = <staging-account-id>
+   sso_role_name = FLIPDeveloperAccess
+   region = eu-west-2
+   ```
+
+4. Sign in, and check you can read the bucket. Sign in again when the session expires, usually after a working day:
+
+   ```bash
+   aws sso login --sso-session FLIP_LZA
+   aws s3 ls s3://flip-lza-stag-aicentre/vocab/ --profile dev
+   ```
+
+5. Load the vocabulary into each Trust. The first load downloads the bundle into `trust/omop-db/data/`; later loads
+   reuse that copy:
+
+   ```bash
+   export AWS_PROFILE=dev
+   make -C trust/omop-db load-omop-vocab KIT_ENV_FILE=../.env.GSTT.development
+   make -C trust/omop-db load-omop-vocab KIT_ENV_FILE=../.env.KCH.development
+   docker restart trust1-data-access-api-1 trust2-data-access-api-1
+   ```
+
+   Export the profile in your shell rather than setting it in `.env.development`: `make -C trust/omop-db` does not read
+   that file. The targets read the `flip-lza-stag-aicentre` bucket by default; `VOCAB_S3_BUCKET` names another.
+   With `FLIP_INSTANCE` set, the container names carry its prefix (`<instance>-trust1-...`).
+
+The containers never see your AWS credentials; only the download on the host uses them.
+
+### Any other AWS account
+
+Configure AWS SSO:
 
 ```bash
 aws configure sso

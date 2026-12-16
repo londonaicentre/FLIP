@@ -32,11 +32,10 @@ from sqlalchemy.exc import DBAPIError
 from sqlglot.dialects.postgres import Postgres
 from sqlglot.tokens import TokenType
 
-from data_access_api.db import backend as backend_module
-from data_access_api.db.backend import PostgresOmopBackend, SnowflakeOmopBackend
+from data_access_api.db.backend import PostgresOmopBackend
 from data_access_api.services import cohort as cohort_service
 from data_access_api.services.cohort import validate_query
-from tests.db.test_backend import snowflake_settings
+from tests.db.test_backend import make_snowflake
 
 BACKENDS = ["postgres", "snowflake"]
 
@@ -49,8 +48,7 @@ def backend(request):
             yield request.param
         return
     with (
-        patch.object(backend_module, "get_settings", return_value=snowflake_settings()),
-        patch.object(cohort_service, "get_backend", return_value=SnowflakeOmopBackend()),
+        patch.object(cohort_service, "get_backend", return_value=make_snowflake()),
     ):
         yield request.param
 
@@ -59,8 +57,7 @@ def backend(request):
 def snowflake():
     """Run the test body on the Snowflake backend only."""
     with (
-        patch.object(backend_module, "get_settings", return_value=snowflake_settings()),
-        patch.object(cohort_service, "get_backend", return_value=SnowflakeOmopBackend()),
+        patch.object(cohort_service, "get_backend", return_value=make_snowflake()),
     ):
         yield
 
@@ -144,7 +141,7 @@ def test_time_travel_is_refused(backend, query):
     ],
 )
 def test_ordinary_table_clauses_survive(backend, query):
-    assert "omop.person" in validate_query(query)
+    assert "omop.person" in validate_query(query).lower()
 
 
 def test_only_survives_on_postgres_and_is_refused_where_it_cannot_be_read_back():
@@ -153,8 +150,7 @@ def test_only_survives_on_postgres_and_is_refused_where_it_cannot_be_read_back()
     with patch.object(cohort_service, "get_backend", return_value=PostgresOmopBackend()):
         assert validate_query(query) == query
     with (
-        patch.object(backend_module, "get_settings", return_value=snowflake_settings()),
-        patch.object(cohort_service, "get_backend", return_value=SnowflakeOmopBackend()),
+        patch.object(cohort_service, "get_backend", return_value=make_snowflake()),
     ):
         with pytest.raises(HTTPException, match="Could not validate query"):
             validate_query(query)
@@ -558,7 +554,7 @@ def test_snowflake_emission_pins_the_catalog_too(snowflake):
     """``DB.SCHEMA.TABLE`` is Snowflake's ordinary form, and the database is a session property."""
     emitted = validate_query("SELECT person_id FROM person")
 
-    assert "FLIP_TRUST_GSTT.omop.person" in emitted
+    assert "FLIP_TRUST_GSTT.OMOP.person" in emitted
 
 
 def test_snowflake_leaves_unquoted_names_unquoted(snowflake):
@@ -640,15 +636,15 @@ def test_a_quoted_name_snowflake_resolves_elsewhere_is_refused(snowflake, query)
 @pytest.mark.parametrize(
     ("query", "emitted"),
     [
-        pytest.param('SELECT * FROM "OMOP".person', 'SELECT * FROM "OMOP".person', id="quoted-schema"),
+        pytest.param('SELECT * FROM "OMOP".person', "SELECT * FROM OMOP.person", id="quoted-schema"),
         pytest.param(
             'SELECT * FROM "FLIP_TRUST_GSTT"."OMOP".person',
-            'SELECT * FROM "FLIP_TRUST_GSTT"."OMOP".person',
+            'SELECT * FROM "FLIP_TRUST_GSTT".OMOP.person',
             id="quoted-database-and-schema",
         ),
         pytest.param(
             "SELECT * FROM Flip_Trust_Gstt.Omop.person",
-            "SELECT * FROM flip_trust_gstt.omop.person",
+            "SELECT * FROM flip_trust_gstt.OMOP.person",
             id="unquoted-any-case",
         ),
     ],
@@ -656,6 +652,51 @@ def test_a_quoted_name_snowflake_resolves_elsewhere_is_refused(snowflake, query)
 def test_the_names_snowflake_resolves_to_the_omop_schema_are_accepted(snowflake, query, emitted):
     """Unquoted folds to upper case; a quoted name must equal the real upper-case one."""
     assert validate_query(query) == emitted
+
+
+# ── The OMOP schema's real name is the trust's setting ───────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("query", "emitted"),
+    [
+        pytest.param("SELECT person_id FROM omop.person", "SELECT person_id FROM CDM.person", id="qualified"),
+        pytest.param("SELECT person_id FROM person", "SELECT person_id FROM FLIP_TRUST_GSTT.CDM.person", id="pinned"),
+        pytest.param(
+            "SELECT omop.person.person_id FROM omop.person",
+            "SELECT CDM.person.person_id FROM CDM.person",
+            id="column-reference",
+        ),
+    ],
+)
+def test_cohort_sql_names_omop_and_reaches_the_configured_snowflake_schema(query, emitted):
+    """The hub's one query string calls the schema ``omop``; the trust emits its real name."""
+    with patch.object(cohort_service, "get_backend", return_value=make_snowflake(schema_name="CDM")):
+        assert validate_query(query) == emitted
+
+
+def test_the_real_schema_name_is_not_an_alias_for_omop():
+    """One logical name, the same on every trust: a query naming the real schema is refused."""
+    with (
+        patch.object(cohort_service, "get_backend", return_value=make_snowflake(schema_name="CDM")),
+        pytest.raises(HTTPException, match="is not accessible"),
+    ):
+        validate_query("SELECT person_id FROM CDM.person")
+
+
+def test_postgres_emits_and_rechecks_the_configured_schema():
+    """pglast's read-back holds the emitted text to the configured schema, not to ``omop``."""
+    backend = PostgresOmopBackend(schema_name="cdm")
+    with patch.object(cohort_service, "get_backend", return_value=backend):
+        assert validate_query("SELECT person_id FROM omop.person") == "SELECT person_id FROM cdm.person"
+    assert backend.reject_statement("SELECT person_id FROM omop.person") is not None
+
+
+def test_flips_own_sql_reaches_the_configured_schema():
+    with patch.object(cohort_service, "get_backend", return_value=make_snowflake(schema_name="CDM")):
+        sql = cohort_service._omop_sql("SELECT 1 FROM omop.person p JOIN omop.concept c ON c.concept_id = p.x").text
+
+    assert sql == "SELECT 1 FROM CDM.person p JOIN CDM.concept c ON c.concept_id = p.x"
 
 
 def test_postgres_keeps_a_quoted_upper_case_schema_distinct():
@@ -731,7 +772,7 @@ def test_get_records_lower_cases_snowflake_columns(snowflake):
     frame = pd.DataFrame({"PERSON_ID": [1, 2], "ACCESSION_ID": ["a", "b"]})
     with (
         patch.object(cohort_service, "get_engine", return_value=MagicMock()),
-        patch("pandas.read_sql_query", return_value=frame),
+        patch("data_access_api.services.cohort._read_frame", return_value=frame),
     ):
         result = cohort_service.get_records("SELECT person_id, accession_id FROM omop.person", use_cache=False)
 
@@ -745,7 +786,7 @@ def test_get_records_reports_a_missing_snowflake_object_as_a_named_400(snowflake
     error.__str__ = lambda self: "Object 'OMOP.PERSONN' does not exist or not authorized."
     with (
         patch.object(cohort_service, "get_engine", return_value=MagicMock()),
-        patch("pandas.read_sql_query", side_effect=DBAPIError("statement", "params", error)),
+        patch("data_access_api.services.cohort._read_frame", side_effect=DBAPIError("statement", "params", error)),
     ):
         with pytest.raises(HTTPException) as raised:
             cohort_service.get_records("SELECT * FROM omop.personn", use_cache=False)

@@ -11,7 +11,22 @@ A production FLIP deployment has two halves:
 **All traffic is outbound from the trust.** A trust node polls the Central Hub for work; no inbound port is opened on
 the trust host for the hub.
 
-To run the whole platform on one machine for development, see :doc:`deploy-flip/deploy-local-dev`.
+Where to start:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 50 50
+
+   * - You want to
+     - Read
+   * - Try FLIP, or develop it, on one machine
+     - :doc:`deploy-flip/deploy-local-dev`
+   * - Prepare a trust to join FLIP
+     - :doc:`deploy-flip/trust-readiness-checklist`
+   * - Install the node at a trust
+     - :doc:`deploy-flip/deploy-trust-node`, then :doc:`deploy-flip/onboarding-a-trust`
+   * - Run a Central Hub of your own
+     - :doc:`deploy-flip/deploy-central-hub`
 
 .. toctree::
    :maxdepth: 2

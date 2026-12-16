@@ -60,6 +60,8 @@ export interface IResults {
  */
 export interface IOmopCohortResults {
     recordCount: number;
+    // Distinct patients behind recordCount (FLIP#2582); null when not known.
+    subjectCount?: number | null;
     trustsResults: IResults[];
     trustRecordCounts: Record<string, number>;
     trustErrors: Record<string, string>;

@@ -89,4 +89,10 @@ beforeEach(() => {
         statusCode: 200,
         fixture: "project/imagingProjectStatus"
     }).as("imagingStatusGlobal");
+
+    // The catch-all's empty body is not a list; the imaging status card reads this one (FLIP#2582).
+    cy.intercept("/projects/*/cohort-snapshots", {
+        statusCode: 200,
+        body: []
+    }).as("cohortSnapshotsGlobal");
 });

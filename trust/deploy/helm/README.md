@@ -246,7 +246,7 @@ from `dicom.log` and the container log alike. See
 | `imagePullSecrets` | `[]` | Registry credentials for private images |
 | `namespace.create` | `false` | Whether the chart creates the namespace (with the `podSecurity.*` labels). `make deploy` creates it with kubectl instead, without those labels |
 | `namespace.name` | `""` | Namespace name (defaults to release namespace) |
-| `trustData.version` | `20261212` | Mock trust-data version — a git tag on the Hugging Face dataset the trust-seed hook fetches at. One value for both stores |
+| `trustData.version` | `20261215` | Mock trust-data version — a git tag on the Hugging Face dataset the trust-seed hook fetches at. One value for both stores |
 | `trustData.hfRepo` | `londonaicentre/trust-data` | The dataset the seed fetches from |
 | `trustData.seed.enabled` | `true` | Run the `trust-seed` post-install/post-upgrade hook (FLIP#1187): this trust's slice of `projects` into omop-db and, with `orthanc` on, Orthanc — each only while it is empty (no imaging row, no study; FLIP#2111), so an upgrade of a seeded trust loads nothing. `sync-kit` sets it `false` from the kit's `TRUST_DATA_SEED=false`, for a trust with real data (FLIP#1687), and any Makefile render or deploy naming that `KIT` passes `--set trustData.seed.enabled=false` |
 | `trustData.seed.reseed` | `false` | Seed a store that already holds data, Orthanc clearing the listed projects first. Leave it off: `make reseed KIT=<CODE> HUB=<env>` sets it for one run of the seed Job, how a seeded trust moves to a new `trustData.version` |
@@ -585,6 +585,34 @@ Each additional PACS outside the cluster needs its query/retrieve port in
 `networkPolicies.allowedEgressCIDRsWithPorts`. The render-time checks (egress rule, DICOM Service, ingress CIDR)
 look at the default PACS only. Background and the Compose form:
 [PACS](https://londonaicentreflip.readthedocs.io/en/latest/components/component-pacs.html).
+
+### OMOP in the site's Snowflake (FLIP#2355)
+
+A kit with `OMOP_BACKEND=snowflake` makes `sync-kit` write this block into the trust's override, from the
+kit's `SNOWFLAKE_*` lines:
+
+| Parameter | Default | Description |
+| ----------- | --------- | ------------- |
+| `dataAccessApi.omop.backend` | `postgres` | `snowflake`: cohort queries run in the site's own Snowflake account |
+| `dataAccessApi.omop.snowflake.account`, `.warehouse`, `.database`, `.role`, `.user` | `""` | Required on that backend; the render fails naming the one that is empty |
+| `dataAccessApi.omop.snowflake.schema` | `OMOP` | The schema the OMOP views are in (kit: `SNOWFLAKE_SCHEMA`). Cohort SQL calls it `omop` either way |
+| `dataAccessApi.omop.snowflake.auth` | `key-pair` | `pat`: sign in with a programmatic access token. `sync-kit` sets it when the kit names `SNOWFLAKE_PAT_FILE` |
+| `dataAccessApi.omop.snowflake.patSecretName` | `<release>-flip-trust-snowflake-pat` | With `auth: pat`, the Secret holding the token under `token` |
+| `dataAccessApi.omop.snowflake.keySecretName` | `<release>-flip-trust-snowflake-key` | Secret holding the unencrypted PKCS#8 PEM key under `private-key` |
+
+On that backend the chart renders no `omop-db` (StatefulSet, Service or `omopDb.external` alias), no
+`omop-vocab-load` Job and no OMOP half of the seed, whatever `omopDb.enabled` says; trust-api is told to probe
+data-access-api's `/health/omop`.
+
+The private key is not a chart value. `make deploy` and `make deploy-release` run
+`make snowflake-key-secret KIT=<CODE>` first, which reads the file the kit's `SNOWFLAKE_PRIVATE_KEY_FILE`
+names on this machine and applies it as the Secret above; data-access-api mounts it read-only at
+`/run/secrets/snowflake/private-key`. Run the target alone after rotating the key, then restart
+data-access-api.
+
+A kit that names `SNOWFLAKE_PAT_FILE` instead goes through `make snowflake-pat-secret KIT=<CODE>` the same way, and
+the token is mounted at `/run/secrets/snowflake/token`. After renewing the token, run the target alone; no restart is
+needed.
 
 ### OMOP core vocabulary
 
@@ -1044,7 +1072,9 @@ kubectl -n <ns> exec "$pod" -- cat /etc/nginx/tls/ca.crt > flip-trust-web-ca.crt
 
 The PVC is kept on `helm rollback` and `helm uninstall` (`helm.sh/resource-policy: keep`), so the CA clinicians
 installed survives both. A site with its own certificate puts it in a `kubernetes.io/tls` Secret and sets
-`webProxy.tls.existingSecret` to its name.
+`webProxy.tls.existingSecret` to its name. To renew it, update the Secret: the proxy serves the new certificate
+within a few minutes (the kubelet's Secret sync, then the proxy's own check), without a restart. A pair nginx
+refuses, such as a key that does not match, is an `ERROR` in the pod's log, and the old certificate stays served.
 
 **For an operator's check**, nothing needs exposing. On the host that has the kubeconfig:
 

@@ -12,6 +12,7 @@
 
 from dataclasses import replace
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
@@ -368,3 +369,52 @@ def test_a_job_that_could_not_be_failed_is_retried_on_the_next_tick(watched):
     results = [watchdog.tick(MagicMock(), NOW) for _ in range(4)]
 
     assert results == [[], [], [], [watched["job"].model_id]]
+
+
+# --- jobs whose abort failed, which still hold their net (#2553) ------------------------------------
+
+
+@pytest.fixture
+def unaborted():
+    job = _job()
+    with (
+        patch("flip_api.fl_services.watch_jobs.find_watched_jobs", return_value=[]),
+        patch("flip_api.fl_services.watch_jobs.find_unaborted_jobs", return_value=[job]),
+        patch("flip_api.fl_services.watch_jobs.list_backend_jobs") as list_jobs,
+        patch("flip_api.fl_services.watch_jobs.abort_job") as abort,
+        patch("flip_api.fl_services.watch_jobs.release_net_for_job") as release,
+    ):
+        yield SimpleNamespace(job=job, list_jobs=list_jobs, abort=abort, release=release)
+
+
+@pytest.mark.parametrize("status", [FLJobStatus.RUNNING, FLJobStatus.PENDING])
+@pytest.mark.parametrize("abort_error", [None, RuntimeError("FL API down")], ids=["aborted", "abort-fails"])
+def test_an_unaborted_job_the_backend_still_holds_is_aborted_again(unaborted, status, abort_error):
+    unaborted.list_jobs.return_value = _listed(status)
+    unaborted.abort.side_effect = abort_error
+
+    JobWatchdog(strikes=3, prepare_timeout=PREPARE_TIMEOUT).tick(MagicMock(), NOW)
+
+    unaborted.list_jobs.assert_called_once_with("http://fl-api-net-1:8000", ["study-a"])
+    unaborted.abort.assert_called_once_with("http://fl-api-net-1:8000", "run-1", "study-a")
+    unaborted.release.assert_not_called()
+
+
+@pytest.mark.parametrize("listed", [_listed(FLJobStatus.STOPPED), []], ids=["ended", "not-listed"])
+def test_the_net_of_an_unaborted_job_is_freed_once_the_backend_has_ended_it(unaborted, listed):
+    unaborted.list_jobs.return_value = listed
+    session = MagicMock()
+
+    JobWatchdog(strikes=3, prepare_timeout=PREPARE_TIMEOUT).tick(session, NOW)
+
+    unaborted.abort.assert_not_called()
+    unaborted.release.assert_called_once_with(unaborted.job.job_id, session)
+
+
+def test_an_unaborted_job_keeps_its_net_while_the_fl_api_cannot_say(unaborted):
+    unaborted.list_jobs.return_value = None
+
+    JobWatchdog(strikes=3, prepare_timeout=PREPARE_TIMEOUT).tick(MagicMock(), NOW)
+
+    unaborted.abort.assert_not_called()
+    unaborted.release.assert_not_called()

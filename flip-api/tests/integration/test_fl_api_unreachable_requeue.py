@@ -28,7 +28,7 @@ from flip_api.domain.schemas.status import JobStatus, ModelStatus, NetStatus, Pr
 from flip_api.domain.schemas.types import FLBackend
 from flip_api.fl_services.services.fl_scheduler_service import (
     check_for_available_net,
-    release_scheduler_for_model,
+    release_net_for_job,
     requeue_job,
 )
 
@@ -60,7 +60,7 @@ def test_a_requeued_job_is_queued_at_its_old_place_and_its_net_freed(session, jo
     ctx = job_being_prepared
 
     assert requeue_job(ctx["job"].id, session) is True
-    assert release_scheduler_for_model(ctx["model"].id, session) == 1
+    assert release_net_for_job(ctx["job"].id, session)
 
     session.expire_all()
     job = session.get(FLJob, ctx["job"].id)

@@ -228,6 +228,7 @@ def test_data_access_api_reads_omop_from_snowflake(specs: dict) -> None:
     env = containers(specs["data-access-api"])[0]["env"]
     assert env["OMOP_BACKEND"] == "snowflake"
     assert env["SNOWFLAKE_DATABASE"] == "FLIP_TRUST_GSTT"
+    # SPCS would otherwise give the container its own schema, APP.
     assert env["SNOWFLAKE_SCHEMA"] == "OMOP"
     assert env["SNOWFLAKE_ROLE"] == "FLIP_GSTT_OMOP_READER"
     assert env["SNOWFLAKE_WAREHOUSE"] == "FLIP_GSTT_WH"
@@ -238,7 +239,7 @@ def test_data_access_api_reads_omop_from_snowflake(specs: dict) -> None:
     # there ("overlaps a location reserved by Snowflake"), and SPCS mounts the token at
     # /snowflake/session/token without being asked.
     assert "sessionTokenConfig" not in container
-    assert "DATA_ACCESS_POSTGRES_PASSWORD" not in env
+    assert not [name for name in env if "POSTGRES" in name]
 
 
 def test_governance_is_mounted_read_only_for_data_access_api(manifest: dict) -> None:
@@ -484,6 +485,7 @@ def test_the_selftest_job_checks_from_inside_with_the_read_only_role(specs: dict
     assert container["env"]["SNOWFLAKE_ROLE"] == "FLIP_GSTT_OMOP_READER"
     # It imports data-access-api's settings, which refuse to load without the backend.
     assert container["env"]["OMOP_BACKEND"] == "snowflake"
+    assert container["env"]["SNOWFLAKE_SCHEMA"] == "OMOP"
     urls = json.loads(container["env"]["SELFTEST_HEALTH_URLS"])
     assert set(urls) == {"trust-api", "data-access-api", "imaging-api"}
     assert all(url.endswith(".snowflakecomputing.internal:8000/health") for url in urls.values())

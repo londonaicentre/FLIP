@@ -110,11 +110,14 @@ _EMPTY_DRYRUN = $(if $(filter undefined,$(origin DRYRUN)),,$(if $(DRYRUN),,yes))
 _UPLOAD_ASKED = $(or $(filter 0 false no,$(_CLI_DRY_RUN)),$(_EMPTY_DRYRUN))
 _PREVIEW_ASKED = $(or $(filter-out 0 false no,$(_CLI_DRY_RUN)),$(filter --dryrun,$(DRYRUN)))
 S3_DRYRUN = $(if $(_UPLOAD_ASKED),$(if $(_PREVIEW_ASKED),--dryrun),--dryrun)
+# A real upload refuses to delete anything in S3 unless ALLOW_S3_DELETE=1 (FLIP#2565): it is for a net's first upload.
+REFUSE_S3_DELETE = $(REPO_ROOT)/deploy/aws/scripts/refuse-s3-sync-delete.sh
 upload-creds-to-s3: ## Upload net-NET_NUMBER's creds to the kit bucket (HUB=stag|prod; a dry run until DRY_RUN=0)
 	@[ "$(origin DRYRUN)" = undefined ] || echo "ℹ️  DRYRUN is deprecated: DRY_RUN=0 uploads, DRY_RUN=1 previews."
 	@[ -n "$(AICENTRE_BUCKET_NAME)" ] || { echo "❌ AICENTRE_BUCKET_NAME not set — run with HUB=stag|prod"; exit 1; }
 	@[ -n "$(FLOWER_KIT_DATE)" ] || { echo "❌ FLOWER_KIT_DATE not set — add it to the env file (e.g. 20260811)"; exit 1; }
 	@echo "⬆️  Uploading Flower creds (net-$(NET_NUMBER)) → s3://$(AICENTRE_BUCKET_NAME)/fl-flower-participant-kits/$(FLOWER_KIT_DATE)/net-$(NET_NUMBER) $(S3_DRYRUN)"
+	$(if $(S3_DRYRUN),,$(REFUSE_S3_DELETE) ./provision/creds/net-$(NET_NUMBER) s3://$(AICENTRE_BUCKET_NAME)/fl-flower-participant-kits/$(FLOWER_KIT_DATE)/net-$(NET_NUMBER) --exclude "certificates/ca.key")
 	aws s3 sync ./provision/creds/net-$(NET_NUMBER) s3://$(AICENTRE_BUCKET_NAME)/fl-flower-participant-kits/$(FLOWER_KIT_DATE)/net-$(NET_NUMBER) --delete --exclude "certificates/ca.key" $(S3_DRYRUN)
 # Deprecated: the same as `make provision NET_NUMBER=1`, which it runs.
 generate-tls-certificates-net-1: ## Deprecated: make provision NET_NUMBER=1

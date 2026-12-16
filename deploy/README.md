@@ -38,7 +38,7 @@ whose images it builds**, so most of them are elsewhere.
 | Run/change the **Central Hub** container stack | `deploy/compose/compose.*.yml` (run with `--project-directory deploy`, as the Makefiles do: their relative paths are from `deploy/`) |
 | Run/change the **trust** container stack | [`trust/deploy/`](../trust/deploy/README.md) |
 | Run/change **XNAT** (a Compose project per trust) | `trust/xnat/docker-compose-stack*.yml` |
-| Build/populate the mock **OMOP** database | `trust/omop-db/compose.yml` |
+| Build the **OMOP** database image or load its sample data | [`trust/omop-db/`](../trust/omop-db/README.md) |
 | Run the **FL** services standalone | `fl-services/<backend>/compose*.yml` |
 | Provision **AWS** (the hub: ECS, RDS, the SSM bastion; a trust node is `trust/deploy/terraform/aws/`) | [`deploy/aws/`](aws/README.md) |
 | Provision an **Azure** trust (VM or AKS) | [`trust/deploy/terraform/azure/`](../trust/deploy/terraform/azure/README.md) |
@@ -102,7 +102,7 @@ FLIP uses AWS RDS PostgreSQL. The minimum supported version is PostgreSQL 15; th
 
 ### Prerequisites
 
-The workstation prerequisites for a hub deploy — the GHCR login (a `read:packages` token), AWS CLI SSO, the AWS profile aliases — are in
+The workstation prerequisites for a hub deploy — the GitHub CLI, AWS CLI SSO, the AWS profile aliases — are in
 [Deploy the Central Hub → Prerequisites](https://londonaicentreflip.readthedocs.io/en/latest/deploy-flip/deploy-central-hub.html#prerequisites).
 
 ### Final configuration
@@ -246,7 +246,7 @@ runs `trust/Makefile`'s `ensure_data_dirs`, which chowns it to UID 999 first.
 caller is not root, so a developer needs no `sudo` to seed the mock storage directory in dev.
 
 Unlike Orthanc's storage directory, XNAT's dev tree is not chowned through a container. `xnat-reset` creates
-`trust/xnat/xnat-data-trust<N>/` owned by the kit's `FLIP_UID`, or by UID 1001 for a kit without one. A development kit
+`trust/data/<CODE>/xnat/` owned by the kit's `FLIP_UID`, or by UID 1001 for a kit without one. A development kit
 made by `make register-trusts` gets your ids when you have no passwordless `sudo`, so the tree is yours. A kit without
 them leaves it to UID 1001 — unprivileged when the invoking developer is themselves UID 1001 with its GID (the GitHub
 runner is too), under `sudo` otherwise — and on a host whose developer is not UID 1001 that tree is readable but not
@@ -438,8 +438,9 @@ cannot be re-targeted at a different handler by rewriting the unauthenticated `t
 covered: the trust's own responses (cohort results, task outcomes) travel back to the hub as plain JSON under TLS
 only.
 
-Two operational consequences, both with the operator procedure in the manual's
-[Upgrading across the payload-encryption change](https://londonaicentreflip.readthedocs.io/en/latest/deploy-flip/deploy-central-hub.html#upgrading-across-the-payload-encryption-change):
+Two operational consequences. The manual's
+[The encryption key must match everywhere](https://londonaicentreflip.readthedocs.io/en/latest/deploy-flip/deploy-central-hub.html#the-encryption-key-must-match-everywhere)
+has how to recover the key a hub runs with:
 
 - **The key must be byte-identical on the hub and on every trust container that decrypts** (trust-api,
   imaging-api, data-access-api), and decode to exactly 32 bytes: every service refuses a shorter key at load rather

@@ -215,7 +215,9 @@ names each directory; the table gives the default the production stack uses when
        a lost archive.
    * - Cohort snapshot store
      - ``COHORT_SNAPSHOT_STORAGE_DIR`` (``/opt/flip/cohort-snapshots/trust-<N>``)
-     - The frozen cohort of each approved project: person and accession IDs, no clinical values.
+     - The frozen cohort of each approved project: person and accession IDs. Also ``rows.json``, the project's cohort
+       rows: patient data, deleted from the store after 10 days. Leave those files out of the backup; they are read
+       from OMOP again.
      - Partly. Re-freezing rebuilds it from the live database, which may no longer match the original cohort.
    * - Kit file
      - ``trust/.env.<CODE>.prod`` in the checkout. For an EC2 trust it stays on the admin's workstation.

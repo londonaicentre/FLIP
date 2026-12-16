@@ -14,6 +14,8 @@
 
 
 
+import type { IProjectQuery } from "@/services/project-service";
+
 /*
  * There is deliberately no client-side SQL denylist here. A keyword regex
  * refuses legitimate SQL (the standard `SUBSTRING()` function, for one) while
@@ -43,4 +45,29 @@ export const filterByQueriedTrustIds = <T extends { id: string }>(
     const set = new Set(queriedTrustIds);
 
     return trusts.filter((t) => set.has(t.id));
+};
+
+/**
+ * The element id of the project page's Project Staging card. The cohort query page links to
+ * `/project/<id>#project-staging`, and the project page outlines the card when it sees this hash.
+ */
+export const PROJECT_STAGING_ANCHOR = "project-staging";
+
+/**
+ * The trusts a project can be staged with: those whose cohort query response gave a usable cohort.
+ *
+ * That is `respondedTrustIds − erroredTrustIds − emptyTrustIds`, the set the hub's stage guard accepts.
+ * A trust that joined after the query, has not answered yet, could not run it, errored or returned no
+ * records (a genuine zero or a privacy-suppressed count, #519) is left out. A trust still running never
+ * holds the others back: it is simply not in the set until it answers.
+ *
+ * Returns undefined when there is no query, so callers can tell "no query yet" from "no trust ready".
+ */
+export const stageableTrustIds = (
+    query: Pick<IProjectQuery, "respondedTrustIds" | "erroredTrustIds" | "emptyTrustIds"> | null | undefined
+): string[] | undefined => {
+    if (!query) return undefined;
+    const excluded = new Set([...(query.erroredTrustIds ?? []), ...(query.emptyTrustIds ?? [])]);
+
+    return (query.respondedTrustIds ?? []).filter((id) => !excluded.has(id));
 };

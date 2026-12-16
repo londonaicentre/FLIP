@@ -20,7 +20,7 @@ provisioning live in [`../fl-services/AGENTS.md`](../fl-services/AGENTS.md).
 | `instance.mk` | Derives `INSTANCE_PREFIX` and `COMPOSE_PROJECT` once, for every Makefile that needs them |
 | `fl_backend.mk` | Derives `FL_PROVISIONED_DIR` and the `DOCKER_FL_{API,SERVER,CLIENT}_NAME` images from `FL_BACKEND`; also sets `FL_JOBS_DIR`, `FL_BUILD_TAG` and the `DOCKER_FL_REGISTRY` default |
 | `env_mode.mk` | Derives everything `HUB` means (`ENV`, `ENV_FILE_NAME`, `ENV_CLASS`, `IS_DEPLOYED`, `kit_file`) once, for every Makefile that takes it |
-| `data_root.mk` | Validates a trust kit's `FLIP_DATA_ROOT` (FLIP#2113), the one directory under which each store gets a fixed folder, for the trust Makefiles |
+| `data_root.mk` | Validates a trust kit's `FLIP_DATA_ROOT` (FLIP#2113), the one directory under which each store gets a fixed folder, for the trust Makefiles, and gives a development trust its default, `trust/data/<CODE>` |
 | `portable.mk` | Portability helpers for the trust Makefiles (BSD/macOS hosts, Docker without root) and the GHCR-mirrored throwaway helper container (FLIP#1784) |
 | `aws/` | The hub's Terraform/OpenTofu root (moved from `providers/AWS/` in #1438) |
 | `README.md` | Compose file matrix and the external networks these files join |
