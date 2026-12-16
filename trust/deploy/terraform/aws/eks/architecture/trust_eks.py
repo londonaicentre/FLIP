@@ -238,7 +238,7 @@ def _externals(drawn: _Drawn) -> tuple[Node, Node, Node]:
     """The three places the cluster dials out to; it reads nothing else from the hub."""
     hub = drawn.node("Central Hub", Server, caption="Central Hub\n(any FLIP hub)")
     ghcr = drawn.node("GHCR", Github, caption="GHCR\n(trust images)")
-    hf = drawn.node("Hugging Face", Internet, caption="Hugging Face\nlondonaicentre/trust-data\n(seed data)")
+    hf = drawn.node("Hugging Face", Internet, caption="Hugging Face\nlondonaicentre/\ntrust-data\n(seed data)")
     return hub, ghcr, hf
 
 
@@ -331,7 +331,7 @@ def _draw_workload(drawn: _Drawn) -> None:
         nodes = drawn.node("Nodes", EC2Instances, caption="Nodes\nkubelet, containerd")
         with _cluster("kube-system (EKS add-ons)"):
             cni = drawn.node("VPC CNI", Pod, caption="VPC CNI\n(NetworkPolicy\nenforcement on)")
-            drawn.node("Cluster add-ons", Pod, caption="kube-proxy · CoreDNS\nPod Identity agent")
+            drawn.node("Cluster add-ons", Pod, caption="kube-proxy\nCoreDNS · Pod\nIdentity agent")
             csi = drawn.node("EBS CSI driver", Pod, caption="EBS CSI driver\n(default class: gp3)")
             efs_csi = drawn.node("EFS CSI driver", Pod, caption="EFS CSI driver\n(class xnat-efs)")
         with _cluster("Namespace flip-trust (flip-trust chart · values-eks + values-small-node)"):
@@ -353,7 +353,7 @@ def _draw_workload(drawn: _Drawn) -> None:
     efs = drawn.node(
         "XNAT archive (EFS)",
         ElasticFileSystemEFS,
-        caption="EFS: XNAT archive\n(RWX: Container Service\npods on any node)",
+        caption="EFS: XNAT archive\n(RWX: Container\nService pods on\nany node)",
     )
     efs_role = drawn.node("EFS CSI role", IAMRole, caption="EFS CSI role")
     database = _managed_postgres(drawn)
