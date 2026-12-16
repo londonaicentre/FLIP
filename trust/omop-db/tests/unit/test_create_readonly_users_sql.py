@@ -192,3 +192,17 @@ def test_the_other_database_revocation_runs_on_every_run() -> None:
 
     assert "IF NOT EXISTS" not in block
     assert "\\if" not in block
+
+
+def test_the_grants_on_the_database_run_whether_or_not_the_role_exists() -> None:
+    """Roles belong to the server, grants to one database: a role from another database holds none here."""
+    sql = _statements()
+    create_branch_end = sql.index("END IF;", sql.index("CREATE ROLE omop_readonly_base"))
+
+    for grant in (
+        "GRANT CONNECT ON DATABASE %I TO omop_readonly_base",
+        "GRANT USAGE ON SCHEMA omop TO omop_readonly_base",
+        "GRANT SELECT ON ALL TABLES IN SCHEMA omop TO omop_readonly_base",
+        "GRANT SELECT ON ALL SEQUENCES IN SCHEMA omop TO omop_readonly_base",
+    ):
+        assert sql.index(grant) > create_branch_end, f"{grant} is skipped for a role that already exists"

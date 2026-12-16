@@ -40,34 +40,23 @@
 -- Create read-only role template (reusable for multiple users)
 DO $$
 BEGIN
-    -- Create base read-only role if it doesn't exist
     IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'omop_readonly_base') THEN
         CREATE ROLE omop_readonly_base;
-        
-        -- Grant basic database connection using current database
-        EXECUTE format('GRANT CONNECT ON DATABASE %I TO omop_readonly_base', current_database());
-        
-        -- Grant schema usage
-        GRANT USAGE ON SCHEMA omop TO omop_readonly_base;
-        
-        -- Grant SELECT on all existing tables
-        GRANT SELECT ON ALL TABLES IN SCHEMA omop TO omop_readonly_base;
-        
-        -- Grant SELECT on all existing sequences (for ID columns, pagination)
-        GRANT SELECT ON ALL SEQUENCES IN SCHEMA omop TO omop_readonly_base;
-        
-        -- Ensure future tables are also readable
-        ALTER DEFAULT PRIVILEGES IN SCHEMA omop 
-            GRANT SELECT ON TABLES TO omop_readonly_base;
-            
-        -- Ensure future sequences are also readable
-        ALTER DEFAULT PRIVILEGES IN SCHEMA omop 
-            GRANT SELECT ON SEQUENCES TO omop_readonly_base;
-            
-        RAISE NOTICE 'Created base read-only role: omop_readonly_base for database: %', current_database();
+        RAISE NOTICE 'Created base read-only role: omop_readonly_base';
     ELSE
         RAISE NOTICE 'Base read-only role already exists: omop_readonly_base';
     END IF;
+
+    -- Granted on every run: roles belong to the server and grants to one database, so a second
+    -- OMOP database on a server, or one created again, meets a role that holds nothing in it.
+    EXECUTE format('GRANT CONNECT ON DATABASE %I TO omop_readonly_base', current_database());
+    GRANT USAGE ON SCHEMA omop TO omop_readonly_base;
+    GRANT SELECT ON ALL TABLES IN SCHEMA omop TO omop_readonly_base;
+    GRANT SELECT ON ALL SEQUENCES IN SCHEMA omop TO omop_readonly_base; -- ID columns, pagination
+
+    -- Tables and sequences created later are readable too
+    ALTER DEFAULT PRIVILEGES IN SCHEMA omop GRANT SELECT ON TABLES TO omop_readonly_base;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA omop GRANT SELECT ON SEQUENCES TO omop_readonly_base;
 END
 $$;
 
