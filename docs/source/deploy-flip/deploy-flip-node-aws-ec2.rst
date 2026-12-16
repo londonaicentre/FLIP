@@ -103,7 +103,8 @@ egress, typically a central firewall or inspection VPC that holds the site's pub
 allowlists the destinations below.
 
 **Egress the site must allow**: everything in :ref:`deploy-trust-node-network`, plus the AWS services
-below. The node's security group allows only 443, 80, the FL port and the VPC DNS resolver; a site
+below. The node's security group allows only 443, 80, the FL port and the VPC DNS resolver, with the
+database's port inside the VPC when the site's OMOP is in Amazon RDS (:ref:`ec2-omop-rds`); a site
 firewall narrows that to these names.
 
 .. list-table::
