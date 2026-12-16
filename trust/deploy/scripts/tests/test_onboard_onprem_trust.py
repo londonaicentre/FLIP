@@ -1345,6 +1345,21 @@ def test_66_an_unset_data_dir_fails_naming_the_shared_fallback() -> None:
         _assert("trust/.env.example" in hints, "points at the template's line", hints)
 
 
+def test_70_a_trust_whose_omop_is_elsewhere_has_no_omop_store() -> None:
+    """Its kit needs no OMOP_DATA_DIR, and a line left from its own omop-db is not judged (FLIP#2604)."""
+    print("\n[70] OMOP in an external PostgreSQL or Snowflake -> OMOP data dir skipped, Orthanc's still required")
+    for kit in ({"OMOP_EXTERNAL_HOST": "omop.example"}, {"OMOP_BACKEND": "snowflake"}):
+        omop = mod.check_data_dir("OMOP data dir", "OMOP_DATA_DIR", kit, True, SCRIPTS_DIR.parents[2])
+        _assert(omop.status == mod.Status.SKIPPED, f"{kit}: skipped", omop.detail)
+        _assert(next(iter(kit)) in omop.detail, "the reason names the kit line", omop.detail)
+        orthanc = mod.check_data_dir("Orthanc storage dir", "ORTHANC_STORAGE_DIR", kit, True, SCRIPTS_DIR.parents[2])
+        _assert(orthanc.status == mod.Status.FAIL, f"{kit}: Orthanc's is still required", orthanc.detail)
+        with tempfile.TemporaryDirectory() as td:
+            others = {var: f"{td}/{var.lower()}" for var in mod.DATA_DIR_VARS if var != "OMOP_DATA_DIR"}
+            paths = mod.check_data_dir_paths({**kit, **others, "OMOP_DATA_DIR": "./omop"}, True, "trust/.env.SITE.prod")
+        _assert(paths.status == mod.Status.PASS, f"{kit}: a leftover OMOP_DATA_DIR is not judged", paths.detail)
+
+
 def test_53_log_level_info_passes_and_unset_warns() -> None:
     """INFO (any non-DEBUG level) passes; an unset level is a WARN naming the variable."""
     print("\n[53] TRUST_LOG_LEVEL=INFO -> PASS; unset -> WARN")
@@ -1685,6 +1700,7 @@ def main() -> None:
     test_65_a_deployed_kit_is_judged_by_hub_not_by_its_file_name()
     test_66_an_unset_data_dir_fails_naming_the_shared_fallback()
     test_67_dicom_sender_whitelist_row()
+    test_70_a_trust_whose_omop_is_elsewhere_has_no_omop_store()
     test_53_log_level_info_passes_and_unset_warns()
     test_54_hub_shared_allows_the_other_backends_kit_date_empty()
     test_55_hub_shared_keys_are_trust_kit_libs_minus_the_optional_ones()

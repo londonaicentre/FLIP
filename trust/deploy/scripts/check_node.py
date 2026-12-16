@@ -406,11 +406,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     site_data = args.site and not seeded
     no_data = "" if seeded else "TRUST_DATA_SEED=false, so the node holds no sample data"
-    no_omop = no_data
-    if kit.get("OMOP_BACKEND", "").strip().strip("\"'") == "snowflake":
-        no_omop = "OMOP_BACKEND=snowflake: OMOP is in the site's Snowflake, so the node has no omop-db"
-    elif kit.get("OMOP_EXTERNAL_HOST", "").strip().strip("\"'"):
-        no_omop = "OMOP_EXTERNAL_HOST: OMOP is in an external PostgreSQL, so the node has no omop-db"
+    no_omop = trust_kit_lib.omop_elsewhere(kit) or no_data
     node = DockerNode(args.project, args.xnat_stack)
     declared = read_declared(args.declared_hashes)
     started = datetime.now(timezone.utc)

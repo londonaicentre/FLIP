@@ -1233,6 +1233,8 @@ def check_data_dir(
     """
     if not kit_present:
         return Check(label, Status.PENDING, "pending — needs kit file")
+    if var_name not in data_dir_vars(kit_vars):
+        return trust_checks.skipped(label, trust_kit_lib.omop_elsewhere(kit_vars))
     raw = kit_vars.get(var_name, "") or (data_dir_default(var_name, kit_vars) if data_root(kit_vars) else "")
     if not raw:
         # Still required: the deployed fallback is one directory for every trust on the host.
@@ -1353,6 +1355,11 @@ PRE_ROOT_DEFAULTS: dict[str, str] = {
 }
 
 
+def data_dir_vars(kit_vars: dict[str, str]) -> tuple[str, ...]:
+    """The stores this node has: every one, less OMOP's on a trust whose OMOP is elsewhere."""
+    return tuple(v for v in DATA_DIR_VARS if v != "OMOP_DATA_DIR" or not trust_kit_lib.omop_elsewhere(kit_vars))
+
+
 def _raw_data_root(kit_vars: dict[str, str]) -> str:
     """FLIP_DATA_ROOT as make reads an included kit: an inline comment dropped."""
     return kit_vars.get("FLIP_DATA_ROOT", "").split("#", 1)[0].strip()
@@ -1445,7 +1452,7 @@ def check_data_dir_paths(kit_vars: dict[str, str], kit_present: bool, kit_path: 
         )
     relative: list[str] = []
     blocked: dict[str, str] = {}
-    for var in DATA_DIR_DEFAULTS:
+    for var in data_dir_vars(kit_vars):
         default = data_dir_default(var, kit_vars)
         raw = kit_vars.get(var, "").strip()
         if raw and not raw.startswith("/"):
@@ -1522,10 +1529,10 @@ def check_data_root(kit_vars: dict[str, str], kit_present: bool, kit_file: Path,
     slot = kit_vars.get("FL_KIT_SLOT_NUMBER", "").strip() or "<N>"
     moved = [
         f"{var} ({old} → {Path(root) / folder})"
-        for var, folder in DATA_ROOT_FOLDERS.items()
+        for var in data_dir_vars(kit_vars)
         if not kit_vars.get(var, "").strip()
         and _in_use(old := Path(PRE_ROOT_DEFAULTS[var].format(slot=slot)))
-        and not _in_use(Path(root) / folder)
+        and not _in_use(Path(root) / (folder := DATA_ROOT_FOLDERS[var]))
     ]
     if moved:
         return Check(
