@@ -40,7 +40,7 @@
 - **flip-utils** (#2511, #2504). Removed: `flip.nvflare.components.InitialPTModelLocator` (use `PTModelLocator`), `flip.utils.get_model_weights_diff` (send `FLModel(params=diff, params_type="DIFF")`), `FlipTasks.CLEANUP`, `FlipTasks.POST_TASK`, `FlipEvents.LOG_EXCEPTION`, `FlipMetricsLabel` and `FLIP_PARTICIPATING_CLIENTS_KEY`. `FLIP()` now takes only `job_type`. `flip.monai.build_datalist` skips only a study that imaging-api answers 404 for, and raises on any other fetch error instead of training on what is left.
 - **Deleting a trust uses up its FL kit slot** (#2551). A trust in a queued or running job cannot be deleted, and the hub names the models it is in. The upgrade also retires the free slots that a deleted trust may still hold a kit for.
 - **Hub Terraform drops its pre-v0.17 state migrations** (#2511). A fork whose state still uses addresses from before v0.17 must apply v0.18.x first. Applied directly, this release plans replacements, among them the Cognito user pool.
-- **Developers.** The development UI moves to host port 44350 (#2500); an existing `.env.development` keeps its port. A new development kit keeps its trust's data under `trust/data/<CODE>/` (#2598). `make up` refuses an env file that still holds a `<placeholder>` (#2512). The omop-db build-and-populate stack (`up-build`, `populate`, …) is removed (#2592).
+- **Developers.** The development UI moves to host port 44350 (#2500); an existing `.env.development` keeps its port. A new development kit keeps its trust's data under `trust/data/<CODE>/` (#2598). `make up` refuses an env file that still holds a `<placeholder>` (#2512). The omop-db build-and-populate stack (`up-build`, `populate`, …) is removed (#2592). A local copy of the health-records tutorial data predates #2526's cohort and fails `ehr_risk_prediction` with missing columns: fetch it again with `make -C fl-tutorials download-synthea-data`.
 
 ## :arrows_counterclockwise: Site upgrade
 
@@ -117,14 +117,24 @@
 
 Tutorial suite, on a GPU host:
 
-- [ ] FLARE — `make -C fl-tutorials run-all-tutorials`
-- [ ] Flower — `make -C fl-tutorials run-all-tutorials FL_BACKEND=flower`
-- [ ] Host and date recorded: —, —
+- [x] FLARE — `make -C fl-tutorials run-all-tutorials`
+- [x] Flower — `make -C fl-tutorials run-all-tutorials FL_BACKEND=flower`
+- [x] Host and date recorded: NVIDIA GeForce RTX 5090 workstation, 16 December 2026
+
+FLARE: all 12 tutorials passed in 9 min 6 s — totalsegmentator_inference 2 min 21 s, xray_diffusion 4 min 35 s, arkplus_fine_tuning 2 min 34 s, arkplus_multimodel_classification_evaluation 1 min 5 s, 3d_spleen_segmentation 2 min 8 s, brain_mri_ldm_stage1_autoencoder 1 min 17 s, brain_mri_ldm_stage2_diffusion 54 s, xray_classification 42 s, arkplus_baseline_classification_evaluation 29 s, 3d_spleen_segmentation_evaluation 28 s, biomarker_causal_discovery 28 s, ehr_risk_prediction 39 s.
+Flower: all 6 tutorials passed in 3 min 24 s — xray_classification 31 s, 3d_spleen_segmentation_evaluation 27 s, 3d_prostate_segmentation 44 s, 3d_spleen_segmentation 49 s, biomarker_causal_discovery 21 s, ehr_risk_prediction 32 s.
 
 Full-platform smoke test, against a running deployment:
 
-- [ ] FLARE — `make e2e_smoke`
-- [ ] Flower — `make e2e_smoke FL_BACKEND=flower`
+- [x] FLARE — `make e2e_smoke`
+- [x] Flower — `make e2e_smoke FL_BACKEND=flower`
+
+Run at `d7e5dcfe8` on an isolated instance (`rel0190`) built from that commit — every repo-built image at `:rel0190`, checked by `make release-verify` — started from empty state: FLARE reached RESULTS_UPLOADED in 9 min 30 s; Flower reached RESULTS_UPLOADED in 5 min 29 s.
+
+At the same commit: `make unit_test` passed, `make integration_test` passed.
+
+Environment: Docker 29.9.3, Compose 5.7.1, NVIDIA driver 580.196.07, Python 3.12.3; the instance's trusts ran as the operator (`FLIP_UID`).
+Tutorial data (fingerprint of each dataset's file names and sizes): ad_biomarkers present, arkplus `626254234e21`, brain_mri `0aa26210ea11`, prostate `d6e0e32b5d19`, spleen `0fc48aebe174`, synthea `1d9268096229`, totalsegmentator `5b903c6d52fc`, weights `9f7039321ac1`, xrays_mini_300 `063512017121`.
 
 ## :file_folder: PRs merged in this release
 
