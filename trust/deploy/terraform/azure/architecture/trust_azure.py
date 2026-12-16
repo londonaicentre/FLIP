@@ -237,7 +237,7 @@ def _externals(drawn: _Drawn) -> tuple[Node, Node, Node]:
     """The places every Azure node dials out to."""
     hub = drawn.node("Central Hub", Server, caption="Central Hub\n(any FLIP hub)")
     ghcr = drawn.node("GHCR", Github, caption="GHCR\n(trust images)")
-    hf = drawn.node("Hugging Face", Internet, caption="Hugging Face\nlondonaicentre/trust-data\n(seed data)")
+    hf = drawn.node("Hugging Face", Internet, caption="Hugging Face\nlondonaicentre/\ntrust-data\n(seed data)")
     return hub, ghcr, hf
 
 
@@ -305,10 +305,10 @@ def _draw_vm(drawn: _Drawn) -> None:
 
     # Outbound only, through the NAT gateway (or the site's routes on a site subnet).
     trust_api >> Edge(label="HTTPS :443\nTRUST_API_KEY") >> nat
-    fl_client >> Edge(label="FL TLS\n:8002 / :8003") >> nat
+    fl_client >> Edge(label="FL TLS\n:443 or :8002 prod / :8003 stag") >> nat
     vm >> Edge(label="git, images,\nseed data :443") >> nat
     nat - Edge(style="dashed") - pip
-    pip >> Edge(label="hub API :443\nFL :8002 / :8003") >> hub
+    pip >> Edge(label="hub API :443\nFL :443, :8002 / :8003") >> hub
     pip >> Edge(label=":443") >> ghcr
     pip >> Edge(label=":443") >> hf
     pip >> Edge(label=":443") >> github
@@ -355,9 +355,9 @@ def _draw_aks(drawn: _Drawn) -> None:
     identity - Edge(style="dotted") - api
 
     trust_api >> Edge(label="HTTPS :443\nTRUST_API_KEY") >> nat
-    fl_client >> Edge(label="FL TLS\n:8002 / :8003") >> nat
+    fl_client >> Edge(label="FL TLS\n:443 or :8002 prod / :8003 stag") >> nat
     nat - Edge(style="dashed", label="userAssignedNATGateway\n(or userDefinedRouting)") - pip
-    pip >> Edge(label="hub API :443\nFL :8002 / :8003") >> hub
+    pip >> Edge(label="hub API :443\nFL :443, :8002 / :8003") >> hub
     pip >> Edge(label="image pulls :443") >> ghcr
     pip >> Edge(label="seed job :443") >> hf
 

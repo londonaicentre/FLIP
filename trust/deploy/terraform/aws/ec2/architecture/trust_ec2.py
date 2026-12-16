@@ -212,7 +212,7 @@ def _externals(drawn: _Drawn) -> tuple[Node, Node, Node]:
     """The three places the node dials out to; it reads nothing else from the hub."""
     hub = drawn.node("Central Hub", Server, caption="Central Hub\n(any FLIP hub)")
     ghcr = drawn.node("GHCR", Github, caption="GHCR\n(trust images)")
-    hf = drawn.node("Hugging Face", Internet, caption="Hugging Face\nlondonaicentre/trust-data\n(seed data)")
+    hf = drawn.node("Hugging Face", Internet, caption="Hugging Face\nlondonaicentre/\ntrust-data\n(seed data)")
     return hub, ghcr, hf
 
 
@@ -251,7 +251,7 @@ def _draw_network(drawn: _Drawn) -> None:
             role = drawn.node(
                 "IAM role",
                 IAMRole,
-                caption="Node IAM role\nSSM · CloudWatch agent\n+ kit read (optional)",
+                caption="Node IAM role\nSSM · CloudWatch\nagent · kit read\n(optional)",
             )
             ssm = drawn.node("Systems Manager", SystemsManager, caption="SSM Session\nManager\n(the only way in)")
             logs = drawn.node("CloudWatch Logs", CloudwatchLogs, caption="CloudWatch Logs\n/aws/ec2/\nflip-trust")
