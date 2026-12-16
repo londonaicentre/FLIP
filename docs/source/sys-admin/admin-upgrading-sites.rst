@@ -26,8 +26,8 @@ Two rules apply throughout:
   to the release the hub reports, and stops if the hub cannot say. It tells you when a newer release exists, but
   offers it only once the hub runs it.
 - **The site operator triggers the upgrade.** Nothing on the hub pushes an upgrade. The release notes' *Site upgrade*
-  section is the prompt; you run the command on your own host when you are ready. A Kubernetes Trust whose Trust Admin has
-  switched on automatic upgrades runs it for the operator instead: see :ref:`admin-trust-auto-upgrade`.
+  section is the prompt; you run the command on your own host when you are ready. A Kubernetes Trust whose Trust Admin
+  has switched on automatic upgrades runs it for the operator instead: see :ref:`admin-trust-auto-upgrade`.
 
 .. warning::
 
@@ -64,8 +64,7 @@ Two rules apply throughout:
 The operator's runbook
 **********************
 
-This is the procedure for an on-premises (Docker Compose) site, the common case. The Kubernetes and EC2 variants
-follow it.
+This is the procedure for an on-premises Docker Compose site. The Kubernetes and EC2 variants follow it.
 
 Step 1 — Read the release
 =========================
@@ -136,8 +135,8 @@ Step 3 — Move your FLIP checkout to the release
 
 *Who: site operator*
 
-The compose files, Makefiles, XNAT's compose files and the upgrade command itself come from your git checkout, not from the
-images. The checkout must be at the same tag as the images you are about to run.
+The compose files, Makefiles, XNAT's compose files and the upgrade command itself come from your git checkout, not from
+the images. The checkout must be at the same tag as the images you are about to run.
 
 .. code-block:: shell
 
@@ -155,18 +154,11 @@ upgrade refuses a release from a checkout at any other tag (exit code 6).
 
    - Run ``unset PROD`` first if your shell still exports it (a ``sudo -E`` prefix passes it through too). Any
      ``PROD`` now stops make.
-   - An old-named kit keeps working for one release. The commands find it and print the exact rename.
-   - Rename it to ``trust/.env.<slot>.prod`` before the next release, but only once you will not roll back past this
-     one. Earlier releases know only the old names.
+   - The commands still find an old-named kit, and print the exact rename to ``trust/.env.<slot>.prod``. Releases before
+     v0.14.0 know only the old names.
    - Move it (``mv``), never copy it. Two names for one kit stop make.
    - The running stack needs nothing, because the commands recognise it as this trust under either name. Never move the
      trust to another slot because of the rename.
-
-.. note::
-
-   **Upgrading from v0.7.0 or earlier.** The ``upgrade-onprem-trust`` command does not exist in those checkouts; it
-   arrives with the checkout in this step. A hub on v0.7.0 or earlier does not report its release either, so until
-   the hub has moved past it, pass ``TAG=vX.Y.Z`` explicitly.
 
 Step 4 — Run the upgrade
 ========================
@@ -235,9 +227,9 @@ playbook; see :ref:`onprem-operator-access`):
 #. **Pull** the new images.
 #. **Back up XNAT** while it runs:
 
-   - dump ``xnat-db`` with ``pg_dumpall`` into ``$XNAT_DATA_DIR/backups/``, written as xnat-web's uid. Without a complete
-     dump the upgrade stops before touching XNAT. An upgrade before this release made ``backups/`` as root; the first
-     upgrade after it stops there and prints the one-time ``chown`` to run as root;
+   - dump ``xnat-db`` with ``pg_dumpall`` into ``$XNAT_DATA_DIR/backups/``, written as xnat-web's uid. Without a
+     complete dump the upgrade stops before touching XNAT. A site upgraded by a release before v0.15.0 has a
+     ``backups/`` owned by root: the next upgrade stops there and prints the one-time ``chown`` to run as root;
    - when the release moves ``xnat-db`` to a newer PostgreSQL major (12 to 16 with FLIP#1812), stop ``xnat-web`` and
      dump the ``xnat`` database beside the running cluster. The new ``xnat-db`` restores it into a fresh cluster on its
      first start, before XNAT can connect, and leaves the old cluster where it was.
@@ -247,11 +239,11 @@ playbook; see :ref:`onprem-operator-access`):
    ``deploy_trust-network-<N>``); they become ``flip-trust``, ``flip-xnat`` and ``flip-trust-network``. The upgrade
    removes the XNAT stack and the trust's containers, replaces the overlay with a bridge network (on the kit's
    ``TRUST_NETWORK_SUBNET`` when set), copies the Loki and Grafana volumes to the new names (the old ones stay until you
-   remove them), and both come back below on Docker Compose. OMOP, Orthanc and XNAT data are not touched. A container outside the trust still attached to the overlay
-   stops the upgrade before anything is stopped, named: disconnect it (``docker network disconnect``) and run the
-   upgrade again. If the step fails after stopping XNAT, run the same upgrade again with ``XNAT_PREPARED=1``: XNAT was
-   backed up just before, and with XNAT down the backup cannot run again. On a node already on a bridge this step does
-   nothing.
+   remove them), and both come back below on Docker Compose. OMOP, Orthanc and XNAT data are not touched. A container
+   outside the trust still attached to the overlay stops the upgrade before anything is stopped, named: disconnect it
+   (``docker network disconnect``) and run the upgrade again. If the step fails after stopping XNAT, run the same
+   upgrade again with ``XNAT_PREPARED=1``: XNAT was backed up just before, and with XNAT down the backup cannot run
+   again. On a node already on a bridge this step does nothing.
 #. **Recreate** only the containers whose image or configuration changed. OMOP, Orthanc and XNAT data stay on their
    bind mounts.
 #. **Re-apply the OMOP read-only role's grants** in the running ``omop-db``, from the script its new image ships. The
@@ -345,8 +337,8 @@ The upgrade never re-seeds data and never resets XNAT.
      - Check out the release you want and re-run.
    * - 5
      - An image is not published at the target tag, or the registry could not be asked.
-     - Pick a tag built for every image, or pin the odd image; for a registry fault check ``docker login`` and the
-       network.
+     - Pick a tag built for every image, or pin the odd image; for a registry fault run
+       ``docker logout ghcr.io`` and check this host's route to the registry.
    * - 6
      - The checkout is not at the target tag, or git could not read the checkout.
      - Check out the tag (step 3), or apply the printed ``safe.directory`` fix.
@@ -436,9 +428,9 @@ If ``xnat-db`` has refused to start:
 
 .. warning::
 
-   Unlike Compose, the chart's mock-data seed also runs on upgrade. While ``trustData.seed.enabled`` is on, every
-   upgrade re-applies the listed mock projects (only those projects' rows are replaced). For a site whose stores
-   hold real data only, set ``TRUST_DATA_SEED=false`` in the kit; ``sync-kit`` carries it into the release.
+   The chart's sample-data seed also runs on upgrade, but fills only an empty store: an OMOP database with no imaging
+   rows, or an Orthanc with no studies. A site with its own data must still set ``TRUST_DATA_SEED=false`` in the kit,
+   because a real OMOP database with no imaging rows counts as empty. ``sync-kit`` carries the setting into the release.
 
 **Databases initialised before the role split.** If your XNAT database volume was created by an older chart, it
 holds a single superuser named ``xnat`` and no ``postgres`` role. Releases from ``v0.14.0`` connect as whichever role
@@ -446,7 +438,8 @@ the volume has, so the upgrade completes and re-syncs the application role's pas
 the application role stays the database superuser (see :ref:`ts-k8s-xnat-db-roles`). The move to PostgreSQL 16
 converges them, because the database is restored into a cluster with the current two roles.
 
-**The two XNAT database passwords must differ.** xnat-db's ``guard-xnat-db-passwords.sh`` refuses to start it when these are equal:
+**The two XNAT database passwords must differ.** xnat-db's ``guard-xnat-db-passwords.sh`` refuses to start it when these
+are equal:
 
 - in the kit: ``XNAT_DATASOURCE_PASSWORD`` and ``XNAT_DATASOURCE_ADMIN_PASSWORD``;
 - in ``values-secrets.yaml``: ``xnat-datasource-password`` and ``xnat-datasource-admin-password``.
@@ -472,9 +465,9 @@ rotate one of them before the upgrade, or the pod stops for that reason instead.
      - ``flClient.image.pin`` (on NVFLARE, an image from FLIP#1570 or later; see the note on release versus
        ``sha-`` tags)
 
-A release tag never needs a pin. They are the only way to move a Kubernetes site to a ``sha-`` tag that some images
-were never built at: a StatefulSet rolled onto a tag that does not exist stays down. The three XNAT builds no longer
-share ``sha-`` tags, so set ``XNAT_TAG`` (or ``xnat.image.pin``) to a release tag (or ``stag``/``prod``) published for all
+A release tag never needs a pin. They are the only way to move a Kubernetes site to a ``sha-`` tag that some images were
+never built at: a StatefulSet rolled onto a tag that does not exist stays down. The three XNAT builds no longer share
+``sha-`` tags, so set ``XNAT_TAG`` (or ``xnat.image.pin``) to a release tag (or ``stag``/``prod``) published for all
 three.
 
 .. note::
@@ -498,9 +491,9 @@ Docker context as ``make deploy`` in ``trust/deploy/terraform/aws/ec2``.
    make -C trust/deploy/terraform/aws/ec2 upgrade KIT=<CODE> HUB=<env> [TAG=vX.Y.Z]
 
 It takes the same options as the on-premises upgrade and never re-seeds data. It ends with the node check, as the
-on-premises upgrade does; ``make -C trust/deploy/terraform/aws/ec2 check-node KIT=<CODE> HUB=<env>`` runs it again. ``make deploy`` remains the
-first-install command: it seeds an empty OMOP and Orthanc and resets the XNAT archive. On a node whose XNAT holds
-data it stops before touching anything; ``RESET_XNAT=1`` is the deliberate wipe.
+on-premises upgrade does; ``make -C trust/deploy/terraform/aws/ec2 check-node KIT=<CODE> HUB=<env>`` runs it again.
+``make deploy`` remains the first-install command: it seeds an empty OMOP and Orthanc and resets the XNAT archive. On a
+node whose XNAT holds data it stops before touching anything; ``RESET_XNAT=1`` is the deliberate wipe.
 
 .. _upgrade-rolling-back:
 
@@ -520,29 +513,6 @@ bind its port. Remove it first (``docker ps --filter name=web-proxy`` shows its 
 .. code-block:: shell
 
    docker rm -f <xnat-stack>-web-proxy-1
-
-**Rolling back to v0.7.0 or earlier.** Those releases have no ``:vX.Y.Z`` images (the registry check refuses
-``TAG=v0.7.0``) and their checkouts have no upgrade command. Stay on your current checkout and use the images built from
-that release's commit:
-
-.. list-table::
-   :header-rows: 1
-
-   * - Release
-     - Image tag
-   * - v0.7.0
-     - ``sha-23cf331``
-   * - v0.6.0
-     - ``sha-22d845f``
-
-.. code-block:: shell
-
-   make upgrade-onprem-trust KIT=<CODE> TAG=sha-23cf331
-
-A ``sha-`` tag has no release order, so the command does not see this as a downgrade and needs no ``FORCE=1``: check the
-printed ``site <current> → target sha-…`` yourself. The old images then run under the newer checkout's compose files, a
-pairing no release was tested in. Use it to get back, not to stay. On NVFLARE the FL client does not start in that
-pairing at all: those images predate the read-only client kit (FLIP#1570) that the newer compose files expect.
 
 .. warning::
 
@@ -597,10 +567,10 @@ until it is re-keyed. On the admin workstation:
 Then mark *Refreshed kit needed: yes* in the release's Site upgrade section, with the keys that changed, so operators
 replace the block before upgrading.
 
-A site on a Docker Compose host or a Kubernetes cluster needs none of these three steps. Once the hub runs the new values, the site's Trust
-Admin downloads an update kit from Trust settings on My Trust and the operator installs it with ``install-kit``
-(step 2 of the operator's part). A kit downloaded from the UI is built from the deployed hub's own settings, not from
-your env file.
+A site on a Docker Compose host or a Kubernetes cluster needs none of these three steps. Once the hub runs the new
+values, the site's Trust Admin downloads an update kit from Trust settings on My Trust and the operator installs it with
+``install-kit`` (step 2 of the operator's part). A kit downloaded from the UI is built from the deployed hub's own
+settings, not from your env file.
 
 .. _upgrade-hub:
 
@@ -623,7 +593,7 @@ Approved cohorts after an upgrade
 *Who: project approver or FLIP admin*
 
 A site releases row-level data only for a cohort membership **frozen** when the project was approved. A project approved
-on an earlier release has no frozen membership, so every site refuses it (training and the imaging pull both stop) until
+before v0.13.0 has no frozen membership, so every site refuses it (training and the imaging pull both stop) until
 it is frozen. The project page shows those sites as *not frozen*.
 
 To freeze them:
@@ -644,17 +614,16 @@ What can go wrong
 *****************
 
 ``Could not read the hub's version … Pass the release explicitly: TAG=vX.Y.Z``
-   The hub is unreachable from this host, or it is on v0.7.0 or earlier and reports a version number rather than an
-   image tag. Pass ``TAG=`` from the release page.
+   The hub is unreachable from this host. Pass ``TAG=`` from the release page.
 
 ``this kit's AES key differs from the hub's``
    Your Hub-shared block is stale. Ask the admin for a refreshed kit (see `Refreshing site kits`_) and replace the
-   block, or download an update kit from Trust settings on My Trust and install it (step 2). Once the kit carries the hub's key, the row becomes a warning that trust-api still runs the old key, and the
-   upgrade recreates it.
+   block, or download an update kit from Trust settings on My Trust and install it (step 2). Once the kit carries the
+   hub's key, the row becomes a warning that trust-api still runs the old key, and the upgrade recreates it.
 
 ``Could not ask the registry whether … is published``
-   Not a missing image: the registry refused or did not answer. Check ``docker login`` for the registry and this host's
-   route to it, then re-run. Nothing was changed. The site images are public, so ``denied`` from ``ghcr.io`` means this
+   Not a missing image: the registry refused or did not answer. Check this host's route to ``ghcr.io``, then
+   re-run. Nothing was changed. The site images are public, so ``denied`` from ``ghcr.io`` means this
    host presents a stale or expired login: run ``docker logout ghcr.io`` (with ``sudo`` as well, if you upgrade under
    ``sudo``) and re-run.
 

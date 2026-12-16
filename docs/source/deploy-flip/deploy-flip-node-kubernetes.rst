@@ -15,25 +15,27 @@
 Deploy on an existing Kubernetes cluster
 ########################################
 
-The ``flip-trust`` Helm chart deploys the trust node onto a Kubernetes cluster the trust already runs. Use it when
-the trust's platform team operates Kubernetes rather than standalone hosts. To build a cluster for the chart from
-code instead, see :doc:`deploy-flip-node-aws-eks` or :doc:`deploy-flip-node-azure-aks`. This page is step 5 of
-:doc:`onboarding-a-trust`.
+This page installs a trust node on a Kubernetes cluster with FLIP's Helm chart, ``flip-trust``. **It is the way we
+recommend to run a production trust** (:ref:`why <onprem-kubernetes-recommended>`).
 
-As on every platform, **all traffic to the hub is outbound**. Every application Service is ``ClusterIP``; the one
-optional inbound path is the DICOM receiver for a real PACS (see `Connect a real PACS`_).
+You need either a cluster the trust already runs, or one Linux server to install single-node k3s on
+(`A self-managed cluster: k3s`_). To build a cluster from code in the trust's own cloud account instead, see
+:doc:`deploy-flip-node-aws-eks` or :doc:`deploy-flip-node-azure-aks`.
 
 .. admonition:: Before you start
    :class: note
 
-   Do steps 1 to 4 of :doc:`onboarding-a-trust` first: you need the kit file and this trust's FL participant kit.
-   When the node is deployed and its DICOM path verified, continue at step 6 there.
+   This page is step 5 of :doc:`onboarding-a-trust`. You need the trust's kit first: either downloaded from the FLIP UI
+   (:ref:`onboarding-kit-from-ui`), or a tarball from the FLIP admin (steps 1 to 4 there).
 
-The chart is validated on single-node k3s, and its self-test passes on AKS (:doc:`deploy-flip-node-azure-aks`) and
-Amazon EKS (:doc:`deploy-flip-node-aws-eks`) with both FL backends. On a cluster the trust runs itself, use k3s (see
-`A self-managed cluster: k3s`_); kind is for development only. Read `Known limitations`_, particularly storage
-and Pod Security, before choosing it for a production trust. The :gh:`Helm chart README <trust/deploy/helm/README.md>` has the full values
-and secrets reference.
+   Read `Known limitations`_ too, particularly storage and Pod Security, before you choose a cluster for production.
+
+The page has five steps: check out the release and install the kit, generate the passwords, put the federated-learning
+(FL) files on the node, deploy, and check that images can flow. The chart is tested on single-node k3s, AKS and Amazon
+EKS with both FL frameworks. kind is for development only.
+
+As on every platform, **all traffic to the hub is outbound**. Nothing in the node is reachable from outside the cluster
+until you open it, for your PACS or for clinicians' browsers.
 
 .. contents:: On this page
    :local:
@@ -121,13 +123,10 @@ Cluster
   not the ``kubernetes`` Service. k3s and kind listen on 6443, minikube on 8443: find it with
   ``kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes`` and set
   ``networkPolicies.apiServer`` (``cidrs`` and ``port``). AKS and EKS listen on 443, which the chart already allows.
-- **RBAC.** Cluster-admin works. The least an account needs is the built-in ``admin`` role in the trust's
-  namespace, the right to write ResourceQuotas there (``admin`` only reads them, and the chart creates one for
-  XNAT's conversion jobs), and the namespace created for it by a cluster administrator. ``make preflight`` names any
-  kind of object the account cannot create before the deploy starts. The namespace is ``flip-trust`` unless you pass
-  ``NAMESPACE=``. Reading StorageClasses is optional (the preflight's default-class check). ``stage-kit`` and
-  ``stage-vocab`` outside kind also read the nodes and create and exec into a root pod with a ``hostPath``, which is
-  as good as root on that node (Step 3). The roles to grant are under :ref:`ts-k8s-namespaced-account`.
+- **An account with enough rights.** Cluster-admin works. An account limited to one namespace also works:
+  :ref:`ts-k8s-namespaced-account` lists the roles to grant. The namespace is ``flip-trust`` unless you pass
+  ``NAMESPACE=``. Putting the kit on the node in Step 3 runs a root pod there for a moment, which is as good as root on
+  that node.
 
 .. list-table:: Default volume sizes
    :header-rows: 1
@@ -160,6 +159,9 @@ Cluster
    * - Grafana
      - 1Gi
      - No
+   * - The web pages' certificate authority
+     - 64Mi
+     - Yes
 
 Every volume is ``ReadWriteOnce`` by default. On a **multi-node** cluster, see `Known limitations`_.
 
@@ -274,25 +276,47 @@ Step 1 — Check out the release and copy in the kit
 *****************************************************
 
 *Who: trust operator.* Run this and every later command from the repo root of a FLIP checkout. ``<env>`` is the
-``HUB`` value the kit was made for (``prod`` or ``stag``).
+``HUB`` value the kit was made for (``prod`` or ``stag``), and ``<kube-context>`` is the cluster's name in
+``kubectl config get-contexts``.
+
+Check out the release the hub runs; the FLIP admin tells you which. Never use a branch tip: the chart comes from this
+checkout.
 
 .. code-block:: shell
 
-   git fetch --tags origin && git checkout v<X.Y.Z>   # the release the hub runs
-   cp <received kit file> trust/
+   git clone https://github.com/londonaicentre/FLIP.git && cd FLIP   # if there is no checkout yet
+   git fetch --tags origin && git checkout v<X.Y.Z>
 
-The chart templates come from the checkout, so never deploy from a branch tip. The chart never registers anything
-itself: the kit file ``trust/.env.<CODE>.<env>`` is what the admin's registration produced.
+Then install the kit, in the way that matches how you received it.
 
-**A trust with real data:** add ``TRUST_DATA_SEED=false`` to the kit file before the first deploy. Every
-``deploy-trust-k8s KIT=<CODE>`` and ``upgrade-trust-k8s`` then turns the chart's mock-data seed job off
-(``trustData.seed.enabled``), so FLIP's sample data never reaches your OMOP database or PACS. Any other ``deploy``
-that names ``KIT=<CODE>`` turns it off as well, with or without the override; only a ``deploy`` naming no kit leaves
-the chart's default, which seeds. On AKS and EKS, ``join`` installs the kit from the tarball and deploys in
-one step, so ask the hub admin to add the line before packaging the kit. Leave it unset on a test trust. A test trust
-that takes part in imaging rounds also needs ``trustData.seed.orthanc: true`` in your values file (see `Key values`_):
-the default seeds OMOP only, so its cohorts match patients whose studies its PACS does not have. For the
-DICOM vocabulary that normally comes with the sample data, see :ref:`onprem-core-vocabulary`.
+**A kit downloaded from the FLIP UI.** One command decrypts it, writes the **kit file**, ``trust/.env.<CODE>.<env>``,
+with this trust's settings and credentials, and puts the FL files on the node:
+
+.. code-block:: shell
+
+   make -C trust/deploy/helm install-kit FILE=<downloaded file> KIT=<CODE> HUB=<env> KUBE_CONTEXT=<kube-context>
+
+Do Step 2 next, and skip Step 3. On a managed cluster (AKS, EKS), add ``KIT_SOURCE=secret``.
+
+**A kit that came as a tarball.** Unpack it and copy the kit file into the checkout. Step 3 uses the unpacked folder:
+
+.. code-block:: shell
+
+   mkdir -p $HOME/flip-trust-kit
+   tar -C $HOME/flip-trust-kit -xzf flip-trust-kit-<slot>-<date>.tar.gz
+   cp $HOME/flip-trust-kit/.env.<CODE>.<env> trust/
+
+Sample data or your own
+=======================
+
+**A trust with real data:** add ``TRUST_DATA_SEED=false`` to the kit file before the first deploy. Otherwise the deploy
+loads FLIP's sample patients into an empty OMOP database. On AKS and EKS, ``join`` installs the kit and deploys in one
+step, so ask the FLIP admin to add the line before packaging the kit. If your OMOP database needs the DICOM vocabulary,
+which normally comes with the sample data, see :ref:`onprem-core-vocabulary`.
+
+**A test trust** leaves the line out. If it takes part in imaging projects, also set ``trustData.seed.orthanc: true`` in
+your values file (see `Key values`_). Without it only the OMOP database gets sample data, so a cohort matches patients
+whose studies the sample PACS does not have.
 
 **A test trust on FL slot 3 or above** shares its sample data with another trust. The sample data has two
 partitions, and the seed takes the trust's slot (``FL_KIT_SLOT_NUMBER`` in the kit) wrapped round them: slot 3 gets
@@ -314,53 +338,13 @@ The kit holds the per-trust keys. The chart's other secrets (OMOP, XNAT, Orthanc
      --env-file trust/.env.<CODE>.<env> \
      --output-dir build --secrets-file trust/deploy/helm/values-secrets.yaml
 
-This writes ``trust/deploy/helm/values-secrets.yaml`` (mode ``0600``). The other file it writes,
-``values-override.yaml``, goes to the gitignored ``build/``: the deploy does not read it, and the chart's own copy is
-tracked, so writing over it would stop the next upgrade's ``git checkout``. It builds ``orthanc-registered-users`` from
-the kit's ``ORTHANC_USERNAME`` and ``ORTHANC_PASSWORD``, as Compose does; Orthanc will not start without it.
+This writes ``trust/deploy/helm/values-secrets.yaml``, which the deploy reads. It also writes a file under ``build/``,
+which you can ignore.
 
 .. warning::
 
    ``values-secrets.yaml`` holds live trust credentials. It is gitignored; never commit it. The tracked
    ``values-secrets.yaml.example`` is only a field reference with every slot empty.
-
-XNAT's administrator
-====================
-
-FLIP configures XNAT as its own administrator, ``flipAdmin`` (the chart's ``xnat.web.adminUser``), with the kit's
-``XNAT_ADMIN_PASSWORD``, and disables XNAT's built-in ``admin`` account, as XNAT recommends for a production site.
-XNAT never runs on its factory ``admin`` / ``admin``: on a new database, xnat-web creates ``admin`` with
-``XNAT_ADMIN_PASSWORD``. The ``xnat-init`` job then signs in as ``admin``, creates ``flipAdmin`` and disables
-``admin``. Every later deploy signs in as ``flipAdmin``. ``new_trust.py`` mints ``XNAT_ADMIN_PASSWORD`` for you;
-otherwise set it to the trust's own value (for example from ``openssl rand -hex 24``) before the first deploy.
-
-``flipAdmin`` holds XNAT's ``non_expiring`` role. XNAT expires a password a year after it was set and then
-refuses the account's API calls, which would stop every deploy.
-
-**A trust installed before FLIP#1569** still runs as ``admin`` with ``XNAT_ADMIN_PASSWORD``. Its next deploy
-migrates it the same way: it creates ``flipAdmin`` with that password and disables ``admin``. Nothing changes in
-the kit.
-
-**A kit whose** ``XNAT_ADMIN_PASSWORD`` **is still** ``admin``, the value the kit template used to ship, gives
-every site the same password. Put a new value in the kit, generate the secrets file again and deploy: the
-``xnat-init`` job signs in with ``admin`` once, sets the kit's new password and carries on. This works only while
-XNAT still holds ``admin``. Any other password is changed in XNAT first, as below. Do the same for
-``XNAT_SERVICE_PASSWORD`` if it is still ``flip``. Every deploy sets the service account's password to the kit's, so
-changing only the kit is enough there.
-
-**People use their own accounts.** ``flipAdmin`` is FLIP's account for configuring XNAT. It is not for people
-to sign in with. FLIP creates an XNAT account for each member of an approved project. An administrator who needs
-one signs in as ``flipAdmin`` once, creates a personal account with the roles they need, and uses that account
-from then on.
-
-**Changing the password later.** Change ``flipAdmin``'s password in XNAT first, signed in with the current one. Then
-put the same value in the kit's ``XNAT_ADMIN_PASSWORD``, generate the secrets file again and deploy.
-
-.. warning::
-
-   Do not change only the kit, unless XNAT still holds ``admin`` (above). XNAT then accepts the password for
-   neither account, the ``xnat-init`` job
-   fails, and every retry counts towards XNAT locking the account after about 20 failed sign-ins.
 
 *************************************
 Step 3 — Stage the FL participant kit
@@ -368,59 +352,42 @@ Step 3 — Stage the FL participant kit
 
 *Who: trust operator*
 
-**The chart never fetches the FL kit.** A trust holds no FLIP AWS credentials, so the kit must be on the node before
-the FL client starts.
+Skip this step if you ran ``install-kit`` in Step 1, which has already done it.
 
-**A kit downloaded from the FLIP UI** (:ref:`onboarding-kit-from-ui`) needs no ``KIT_SRC``. One command decrypts it,
-creates or updates the kit file and stages its FL files, so run it before Step 2 and skip the rest of this step:
-
-.. code-block:: shell
-
-   make -C trust/deploy/helm install-kit FILE=<downloaded file> KIT=<CODE> HUB=<env> KUBE_CONTEXT=<kube-context>
-
-On a trust that is already running, follow it with ``make -C trust/deploy/helm restart-fl-clients
-KUBE_CONTEXT=<kube-context>`` while no FL job runs: a running FL client keeps the kit it started with.
-
-``NODE`` and ``KIT_MOVED`` mean what they mean for ``stage-kit`` below, and ``KIT_SOURCE=secret`` writes the kit
-Secret instead (see the managed-cluster section). The decrypted FL files exist only for the length of the command, in
-an owner-only folder under the chart's ``build/``.
-
-**A kit that came as a tarball** is staged from its folder:
+The **FL participant kit** is the folder of certificates and keys the FL client signs in to the hub with. The chart does
+not fetch it, so it must be on the node before the FL client starts. Copy it there from the folder you unpacked in
+Step 1:
 
 .. code-block:: shell
 
    make -C trust/deploy/helm stage-kit KIT=<CODE> HUB=<env> KIT_SRC=<slot-kit-dir> KUBE_CONTEXT=<kube-context>
 
-- ``KIT_SRC`` is the slot's own kit: for FLARE the folder holding ``local/``, ``startup/`` and ``transfer/``; for
-  Flower ``certificates/`` and ``keys/`` with this slot's credential only. The target reads the backend from that
-  shape and refuses a folder with neither shape or both (``FL_BACKEND=nvflare|flower`` overrides).
-- ``KUBE_CONTEXT`` is required, so the kit never lands in whichever cluster ``kubectl`` happens to point at.
-- The kit goes to the path the kit file names: ``fl-kit/`` under its ``FLIP_DATA_ROOT``, else its ``FL_KIT_DIR``
-  (``/opt/flip/fl-kit`` in every kit as shipped). Every deploy and upgrade of that kit mounts the same path, so pass
-  the same ``KIT`` and ``HUB`` here and at the deploy; a ``KIT`` that names no kit file is refused. Any previous kit
-  there is removed first. To use another path, set it in the kit file before you stage. To move a deployed trust's
-  kit (a ``FLIP_DATA_ROOT`` added to its kit file moves it too), change the kit file, then pass ``KIT_MOVED=1`` to
-  ``stage-kit`` and to the next deploy or upgrade: without it, ``stage-kit`` refuses to stage anywhere else than the
-  release mounts, and a deploy that would change that path stops before it changes anything. Once the FL client is
-  running from the new path, delete the old folder on the node yourself: ``stage-kit`` clears only the folder it
-  copies to, and the old one still holds the kit's private key.
-- ``NODE=<name>`` names the node the kit goes to. A one-node cluster needs none. With several, ``stage-kit`` refuses
-  to guess: name the node the FL client runs on, which is imaging-api's unless ``flClient.affinity`` says otherwise.
+- ``KIT_SRC`` is the trust's own folder inside the kit: ``fl-kit/net-1/services/<slot>`` for NVIDIA FLARE, or
+  ``fl-kit/net-1`` for Flower.
+- ``NODE=<name>`` names the node to copy to, on a cluster with more than one: the node the FL client runs on, which is
+  imaging-api's unless ``flClient.affinity`` says otherwise.
+
+The kit goes to ``/opt/flip/fl-kit`` on the node, or to ``fl-kit/`` under ``FLIP_DATA_ROOT`` if the kit file sets it.
+Any kit already there is replaced. To use another path, set it in the kit file first.
 
 .. note::
 
-   On a kind development cluster ``stage-kit`` copies with ``docker cp``. On any other cluster (k3s, a VM) it starts
-   a short-lived root pod on the node, with the kit's path mounted as a ``hostPath``, and copies with
-   ``kubectl cp``. That needs no docker or shell on the host, but RBAC to read the nodes and to create and exec
-   into that pod, which is as good as root on the node. If the cluster will not run the pod, ``stage-kit`` prints
-   the same steps as one command to run as root on the node. A namespace under Pod Security ``baseline`` refuses
-   every ``hostPath``, the chart's own kit mount included, so use the kit Secret below there. Otherwise place the
-   kit at that path by your site's own means, owned by uid 1000 (FLARE) or 49999 (Flower) and readable by no one
-   else. On a host
-   shared with people, check that uid isn't a person's account: whoever holds it can read the kit's private key.
+   **If the cluster will not run the copying pod.** ``stage-kit`` copies through a short-lived root pod on the node. If
+   the cluster refuses it, ``stage-kit`` prints the same steps as one command to run as root on the node. A namespace
+   under the Pod Security profile ``baseline`` refuses every ``hostPath`` volume, the FL client's own included: use the
+   kit Secret below there.
 
-If you skip this step, the FL client pod stays ``Pending`` with a ``hostPath type check failed`` event naming the
-missing path.
+   **On a node shared with people,** check that user 1000 (FLARE) or 49999 (Flower) is nobody's account. Whoever holds
+   that id can read the kit's private key.
+
+Without the kit on the node, the FL client's pod stays ``Pending`` with a ``hostPath type check failed`` event.
+
+Move the kit of a running trust
+===============================
+
+Adding ``FLIP_DATA_ROOT`` to the kit file of a deployed trust also moves its FL kit. Change the kit file, then pass
+``KIT_MOVED=1`` to ``stage-kit`` and to the next deploy or upgrade; without it both stop before changing anything. Once
+the FL client runs from the new path, delete the old folder on the node yourself: it still holds the kit's private key.
 
 On a managed cluster (AKS, EKS): the kit from a Secret
 ======================================================
@@ -477,8 +444,9 @@ This runs, in order:
    chart's ``values.yaml``, ``values-secrets.yaml`` and the override, in that order. It then waits for the core
    workloads to roll out and runs the ``xnat-init`` job (see the wait budget below).
 #. **Keys.** Patches the kit's per-trust keys into the release Secret and restarts trust-api, imaging-api and
-   data-access-api. This runs even if the install step failed, so trust-api never polls with a stale key; the
-   command still exits with the install's status.
+   data-access-api. An FL client whose service key changed restarts too, which ends its running job. This runs even if
+   the install step failed, so trust-api never polls with a stale key; the command still exits with the install's
+   status.
 
 To check a host before deploying, run the preflight alone:
 ``make -C trust/deploy/helm preflight KIT=<CODE> HUB=<env>``.
@@ -536,137 +504,48 @@ neither implies the other.
 ``smoke-cstore``
    Sends a real DICOM C-STORE from Orthanc to XNAT and checks XNAT received it. It needs an Orthanc that already
    holds an instance (``trustData.seed.orthanc: true``). Exit 0 is a pass and 1 a failure. An **inconclusive** result
-   prints a yellow warning but still exits 0: re-run it with the PACS idle before trusting the path.
+   prints a yellow warning but still exits 0: re-run it with the PACS idle before trusting the path. With
+   ``pacs.storeSenders`` set it is skipped, and exits 0.
 
 .. important::
 
    A DICOM C-ECHO is not a substitute. It never reaches XNAT's importer and passes even when every store is aborted.
 
-The trust self-test
-===================
+Run the self-test
+=================
 
-``make -C trust/deploy/helm selftest KUBE_CONTEXT=<ctx>`` runs the acceptance checklist that every trust shape
-shares, the same one as the VM node self-test, against the deployed release:
+The self-test checks the whole node and writes a report, which you can keep as the record of the install. Run it while
+the trust is idle:
 
-.. list-table::
-   :header-rows: 1
-   :widths: 30 70
+.. code-block:: shell
 
-   * - Check
-     - Passes when
-   * - services ready
-     - Every Deployment, StatefulSet and DaemonSet of the release has finished rolling out (all replicas updated and
-       ready, no old pod left).
-   * - fl kit delivered
-     - The FL client sees its kit (``/app/startup/fed_client.json``; Flower: ``/certs/ca.crt`` and ``/keys``).
-   * - trust-api / imaging-api / data-access-api health
-     - Each answers its own ``/health`` with ``"status":"ok"``.
-   * - omop seeded
-     - ``omop.image_occurrence`` has rows (persons alone may be Synthea's).
-   * - orthanc seeded
-     - Orthanc holds studies.
-   * - orthanc requires auth
-     - Orthanc answers 401 without credentials.
-   * - xnat c-store
-     - ``smoke-cstore`` exits 0; its inconclusive exit 2 fails the check.
-   * - dcm2niix conversion
-     - The smallest CR, CT, MR or PET series among the first 50 Orthanc lists, imported into a throwaway
-       ``FLIPSELFTEST`` project, is converted by a dcm2niix job: its container ends ``Complete`` and the scan holds a ``.nii``/``.nii.gz`` file within 10 minutes
-       (``--conversion-timeout``).
-   * - gpu driver
-     - ``nvidia-smi`` answers on the machine the self-test runs on. It fails whenever ``nvidia-smi`` fails, notably
-       after an NVIDIA library update without a reboot (``Driver/library version mismatch``), which stops every new
-       GPU pod; with no ``nvidia-smi`` it warns. It runs only when the release asks for a GPU (the FL client's
-       ``flClient.gpu.enabled``, NVFLARE job pods with ``maxGpus``, or MONAI Label's ``gpu.enabled``) and the
-       kubeconfig's API server is a loopback address or local socket (k3s's own kubeconfig, on the node); a server
-       named by the node's own IP counts as another machine. Otherwise it skips and says why. ``upgrade-trust-k8s``
-       refuses to start in the same state, before anything is replaced (``SKIP_GPU_CHECK=1`` overrides). The
-       automatic upgrade agent does not check it: on a GPU node, reboot after an NVIDIA driver update before its
-       next tick.
-   * - fl client running
-     - The FL client is running, with no restart, at two samples 45 s apart.
-   * - hub heartbeat
-     - Only with ``HUB_CHECK=1``, otherwise skipped: trust-api's last heartbeat reached the hub and the hub holds the
-       same key. A heartbeat the hub refused, for a wrong API key for example, fails this row.
-   * - declared endpoints reachable
-     - Only with ``HUB_CHECK=1``: the hub API answers trust-api's pod, and the FL server answers the FL client's
-       (through the pod's proxy on Flower, as the client's own traffic goes).
-   * - clock matches hub
-     - Only with ``HUB_CHECK=1``: the clock of trust-api's pod, which is its node's, compared with the hub's, read
-       from the ``Date`` header of the hub's ``/health`` answer to within about a second. A Flower hub refuses a trust
-       more than 5 seconds ahead or 305 behind (:ref:`ts-fl-clock-ahead`), so either fails the row. A reading too
-       close to the 5 second limit to tell, or more than 60 seconds behind, is a **warning**. On a cluster with
-       several nodes, the FL client's node is not asked if it is another one.
-   * - undeclared destinations blocked
-     - Two hosts no trust needs (``example.com``, ``www.wikipedia.org``) do not answer on 443 from the trust-api and
-       FL client pods. One that answers is a **warning** that names it and does not fail the self-test: what your
-       network allows is your decision. A firewall's block page or a TLS-inspecting proxy answering in their place
-       counts as blocked. It is a sample of two hosts, not a proof. The chart's default egress policy
-       allows 443 to any address, so expect the warning unless you have narrowed it
-       (:gh:`NETWORK-POLICY.md <trust/deploy/helm/NETWORK-POLICY.md>`) or a firewall does.
-   * - fl client isolated
-     - The FL client's pod connects to imaging-api and to none of Orthanc (4242, 8042), XNAT (8104, 8080) and the OMOP
-       database (5432), each tried by pod address. The FL client runs the researcher's code, so one that answers
-       **fails** the self-test. The chart's NetworkPolicies are what keep it out: this row fails on a cluster whose
-       network plugin does not enforce them, or with ``networkPolicies.enabled`` off.
-   * - no configuration drift
-     - Every object of the release matches the manifest Helm deployed (``kubectl diff``), and nothing but Helm and the
-       cluster's own controllers has set a field the manifest does not declare. A failure names each object, and for a field set by hand,
-       which field, by what and when. It never prints a value. ``kubectl rollout restart``, labels and annotations
-       added by hand, and the kit keys ``patch-kit-secrets`` writes are not drift; a chart label or annotation that
-       was changed is.
+   make -C trust/deploy/helm selftest KUBE_CONTEXT=<ctx>
 
-Each report is headed by what it checked (the release, each service's image, the hub when ``HUB_CHECK=1``, and the
-version of the checks) and closes with a **Not covered** list: what a pass of its rows does not show.
+Add ``HUB_CHECK=1`` to check the connection to the hub as well. The report goes to ``build/selftest/``, and the command
+fails if any check does. `What the self-test checks`_ explains each row.
 
-A check that needs sample data the release does not load passes as *skipped*, with the reason:
-
-- With ``trustData.seed.enabled`` off (``TRUST_DATA_SEED=false`` in the kit) the release holds your own data:
-  ``omop seeded``, ``xnat c-store`` and ``dcm2niix conversion`` skip, so no study is sent, and ``orthanc seeded``
-  skips while Orthanc holds no study.
-- With only ``trustData.seed.orthanc`` off (the chart default): ``orthanc seeded``, ``xnat c-store`` and
-  ``dcm2niix conversion`` skip while Orthanc holds no study. If it holds studies anyway, loaded another way, the
-  self-test sends one to XNAT and converts one series, as a cohort pull would.
-- ``dcm2niix conversion`` also skips when Orthanc holds no CR, CT, MR or PET series, for example only DX chest
-  X-rays: XNAT's Container Service does not convert those (X-ray projects read DICOM, with conversion off).
-
-- **No hub needed.** An unreachable hub or FL server is not a failure, unless you ask for the heartbeat row with
-  ``HUB_CHECK=1`` on a release that is joined to a hub.
-- **No extra permissions in the cluster.** The checks run in pods the release already has, so the self-test adds no
-  RBAC or NetworkPolicy exception. The drift row is the exception to "in a pod": it reads the release with your own
-  ``helm`` and ``kubectl``, and ``kubectl diff`` needs the right to dry-run a patch of the release's objects.
-- **Conversion check.** A C-STORE alone shows XNAT received a study, not that this cluster can convert it. So the
-  check starts one dcm2niix job and deletes its ``FLIPSELFTEST`` project when it ends, pass or fail. If other
-  conversions are queued, its job waits for a slot under the cap (:ref:`ts-k8s-dcm2niix-jobs-cap`), so run the
-  self-test on an idle trust.
-- **Report.** It writes ``selftest-k8s-<backend>-<stamp>.json``, ``.md`` and ``.html`` (and ``latest-k8s-<backend>.md``
-  and ``.html``; the HTML is one page that needs no internet access to open or print) under
-  ``SELFTEST_OUT`` (default ``build/selftest/`` in the checkout) and exits non-zero on any failure.
-
-Continue at step 6 of :doc:`onboarding-a-trust`.
+Then continue at step 6 of :doc:`onboarding-a-trust`.
 
 *****************************
 Load the OMOP core vocabulary
 *****************************
 
-*Who: trust operator.* Why the vocabulary is needed, and how to export it, is step 7 of :doc:`onboarding-a-trust`.
-After a default install, Helm prints a warning that it is not loaded. If you already have the folder, do steps 1 to 3
-before the first deploy and Step 4 loads it in the same run. The chart loads it from a folder you stage
-onto the node; it fetches nothing and needs no cloud credentials, so this works without AWS access:
+*Who: trust operator.* :ref:`onprem-core-vocabulary` says why the node needs the vocabulary and how to download it.
+Until you load it, Helm prints a warning after every deploy. The chart loads it from a folder you copy onto the node. If
+you already have that folder, do this before the first deploy, and Step 4 loads it in the same run:
 
-1. Get the vocabulary as a folder of Athena CSVs. With access to the AI Centre bucket, run
-   ``make -C trust/deploy/helm download-vocab`` on your own machine (it uses your AWS CLI profile). Otherwise export
-   it from OHDSI Athena as step 7 of :doc:`onboarding-a-trust` describes, and unzip the export into a folder.
+1. Export the vocabulary from OHDSI Athena as :ref:`onprem-core-vocabulary` describes, and unzip it into a folder.
+   (AI Centre staff can run ``make -C trust/deploy/helm download-vocab`` on their own machine instead.)
 2. Stage it onto the node: ``make -C trust/deploy/helm stage-vocab KIT=<CODE> HUB=<env> VOCAB_DIR=<folder>
    KUBE_CONTEXT=<kube-context>``. It lands at ``omop-vocab/`` under the kit's ``FLIP_DATA_ROOT``, else
    ``/opt/flip/omop-vocab``, the same way ``stage-kit`` reaches the node (Step 3). With more than
    one node, name it with ``NODE=<name>`` and pin the load job to it with ``omopDb.vocabLoad.nodeSelector`` (for
    example ``kubernetes.io/hostname: <node>``). The folder is read only for the first load: once the database holds the
    vocabulary, later upgrades skip it, so you may remove it.
-3. Set ``OMOP_VOCAB_DIR`` in the kit to the path ``stage-vocab`` printed (the kit ships the line commented out:
-   remove the ``#`` and put your path), then run (or re-run) Step 4. The full roster loaded in about eight minutes on
-   an NVMe disk; on slower storage allow up to the 25 minutes step 7 of :doc:`onboarding-a-trust` gives. ``sync-kit`` writes it into
-   ``omopDb.vocabLoad.hostPath`` and a load job runs after each install or upgrade, loading only what is missing.
+3. Set ``OMOP_VOCAB_DIR`` in the kit to the path ``stage-vocab`` printed (the kit ships the line commented out: remove
+   the ``#`` and put your path), then run (or re-run) Step 4. The full roster loaded in about eight minutes on an NVMe
+   disk; on slower storage allow up to the 25 minutes step 7 of :doc:`onboarding-a-trust` gives. ``sync-kit`` writes it
+   into ``omopDb.vocabLoad.hostPath`` and a load job runs after each install or upgrade, loading only what is missing.
 
 .. warning::
 
@@ -682,13 +561,6 @@ without it: cohort queries that name concepts through ``omop.concept`` then retu
 With ``HUB`` set, pass it by hand:
 ``QUERY_FILE=fl-tutorials/nvflare/image_classification/xray_classification/query_novocab.sql`` (Flower:
 ``fl-tutorials/flower/image_classification/xray_classification/query_novocab.sql``).
-
-.. note::
-
-   Charts before FLIP#923 fetched the bundle from S3 inside the cluster. A values file that still sets
-   ``omopDb.vocabLoad.s3Bucket``, ``bundleName``, ``awsProfile``, ``hostAwsMount``, ``fetchResources`` or
-   ``workDirSize`` now fails to render; the chart README, "Upgrading: the chart no longer fetches the vocabulary from
-   S3", has the steps.
 
 .. seealso::
 
@@ -713,7 +585,8 @@ overlay win for the keys they set. Do not pass settings with
      - Default
      - What it does
    * - ``flClient.kitHostPath``
-     - ``fl-kit/`` under the kit's ``FLIP_DATA_ROOT``, else its ``FL_KIT_DIR``, else ``/opt/flip/fl-kit`` (set by the Makefile deploys)
+     - ``fl-kit/`` under the kit's ``FLIP_DATA_ROOT``, else its ``FL_KIT_DIR``, else ``/opt/flip/fl-kit`` (set by the
+       Makefile deploys)
      - Path **on the node** holding the FL kit. Required whenever the FL client is enabled with the default
        ``flClient.kit.source=hostPath``; unused with ``flClient.kit.source=secret`` (AKS). A deploy that names a
        kit takes it from the kit file: ``fl-kit/`` under ``FLIP_DATA_ROOT``, else ``FL_KIT_DIR`` (see Step 3).
@@ -777,9 +650,9 @@ HUB=<env>``, then re-run Step 4. The chart README's "Trust governance policy" se
 OMOP in your own Snowflake account
 ==================================
 
-A site whose OMOP is in Snowflake sets ``OMOP_BACKEND=snowflake`` and the ``SNOWFLAKE_*`` lines in the kit file.
-The next ``deploy-trust-k8s`` or ``upgrade-trust-k8s`` then installs the service user's private key as a Secret,
-points the Data Access API at the account and runs no OMOP database in the cluster. What your Snowflake
+A site whose OMOP is in Snowflake sets ``OMOP_BACKEND=snowflake`` and the ``SNOWFLAKE_*`` lines in the kit file. The
+next ``deploy-trust-k8s`` or ``upgrade-trust-k8s`` then installs the service user's private key or access token as a
+Secret, points the Data Access API at the account and runs no OMOP database in the cluster. What your Snowflake
 administrator provides first, and what changes on the node, is in :ref:`omop-snowflake-node`.
 
 Connect a real PACS
@@ -810,6 +683,8 @@ node port with the ranges they browse from, and name the address they type, so t
 
 Unless ``webProxy.tls.existingSecret`` names the site's certificate, the proxy makes one under a CA of its own, to
 install on the clinicians' machines. The chart README, "Opening the trust web UIs", has the command that prints it.
+When the site renews its own certificate, update that Secret: the proxy serves the new one within a few minutes,
+without a restart.
 
 The trust's own firewall must also let those ranges reach the node on that port: request the rule with the
 others in :ref:`deploy-trust-node-internal-rules`.
@@ -818,20 +693,165 @@ others in :ref:`deploy-trust-node-internal-rules`.
 
    :doc:`../components/component-pacs`, "Exposing the DICOM Receiver", for the values and the network rules.
 
+********************
+XNAT's administrator
+********************
+
+FLIP configures XNAT as its own administrator, ``flipAdmin`` (the chart's ``xnat.web.adminUser``), with the kit's
+``XNAT_ADMIN_PASSWORD``, and disables XNAT's built-in ``admin`` account, as XNAT recommends for a production site.
+The kit already holds a random ``XNAT_ADMIN_PASSWORD``. The first deploy creates ``flipAdmin`` with it, and every later
+deploy signs in as ``flipAdmin``.
+
+``flipAdmin`` holds XNAT's ``non_expiring`` role. XNAT expires a password a year after it was set and then
+refuses the account's API calls, which would stop every deploy.
+
+**An older trust** may still run as ``admin`` with ``XNAT_ADMIN_PASSWORD``. Its next deploy
+migrates it the same way: it creates ``flipAdmin`` with that password and disables ``admin``. Nothing changes in
+the kit.
+
+**A kit whose** ``XNAT_ADMIN_PASSWORD`` **is still** ``admin``, the value the kit template used to ship, gives
+every site the same password. Put a new value in the kit, generate the secrets file again and deploy: the
+``xnat-init`` job signs in with ``admin`` once, sets the kit's new password and carries on. This works only while
+XNAT still holds ``admin``. Any other password is changed in XNAT first, as below. Do the same for
+``XNAT_SERVICE_PASSWORD`` if it is still ``flip``. Every deploy sets the service account's password to the kit's, so
+changing only the kit is enough there.
+
+**People use their own accounts.** ``flipAdmin`` is FLIP's account for configuring XNAT. It is not for people
+to sign in with. FLIP creates an XNAT account for each member of an approved project. An administrator who needs
+one signs in as ``flipAdmin`` once, creates a personal account with the roles they need, and uses that account
+from then on.
+
+**Changing the password later.** Change ``flipAdmin``'s password in XNAT first, signed in with the current one. Then
+put the same value in the kit's ``XNAT_ADMIN_PASSWORD``, generate the secrets file again and deploy.
+
+.. warning::
+
+   Do not change only the kit, unless XNAT still holds ``admin`` (above). XNAT then accepts the password for
+   neither account, the ``xnat-init`` job
+   fails, and every retry counts towards XNAT locking the account after about 20 failed sign-ins.
+
+*************************
+What the self-test checks
+*************************
+
+``make -C trust/deploy/helm selftest KUBE_CONTEXT=<ctx>`` runs these checks against the deployed release. A Docker
+Compose node gets the same ones.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Check
+     - Passes when
+   * - services ready
+     - Every Deployment, StatefulSet and DaemonSet of the release has finished rolling out (all replicas updated and
+       ready, no old pod left).
+   * - fl kit delivered
+     - The FL client sees its kit (``/app/startup/fed_client.json``; Flower: ``/certs/ca.crt`` and ``/keys``).
+   * - trust-api / imaging-api / data-access-api health
+     - Each answers its own ``/health`` with ``"status":"ok"``.
+   * - omop seeded
+     - ``omop.image_occurrence`` has rows (persons alone may be Synthea's).
+   * - orthanc seeded
+     - Orthanc holds studies.
+   * - orthanc requires auth
+     - Orthanc answers 401 without credentials.
+   * - xnat c-store
+     - ``smoke-cstore`` exits 0; its inconclusive exit 2 fails the check.
+   * - dcm2niix conversion
+     - The smallest CR, CT, MR or PET series among the first 50 Orthanc lists, imported into a throwaway
+       ``FLIPSELFTEST`` project, is converted by a dcm2niix job: its container ends ``Complete`` and the scan holds a
+       ``.nii``/``.nii.gz`` file within 10 minutes (``--conversion-timeout``).
+   * - gpu driver
+     - ``nvidia-smi`` answers on the machine the self-test runs on. It fails whenever ``nvidia-smi`` fails, notably
+       after an NVIDIA library update without a reboot (``Driver/library version mismatch``), which stops every new
+       GPU pod; with no ``nvidia-smi`` it warns. It runs only when the release asks for a GPU (the FL client's
+       ``flClient.gpu.enabled``, NVFLARE job pods with ``maxGpus``, or MONAI Label's ``gpu.enabled``) and the
+       kubeconfig's API server is a loopback address or local socket (k3s's own kubeconfig, on the node); a server
+       named by the node's own IP counts as another machine. Otherwise it skips and says why. ``upgrade-trust-k8s``
+       refuses to start in the same state, before anything is replaced (``SKIP_GPU_CHECK=1`` overrides). The
+       automatic upgrade agent does not check it: on a GPU node, reboot after an NVIDIA driver update before its
+       next tick.
+   * - fl client running
+     - The FL client is running, with no restart, at two samples 45 s apart.
+   * - hub heartbeat
+     - Only with ``HUB_CHECK=1``, otherwise skipped: trust-api's last heartbeat reached the hub and the hub holds the
+       same key. A heartbeat the hub refused, for a wrong API key for example, fails this row.
+   * - declared endpoints reachable
+     - Only with ``HUB_CHECK=1``: the hub API answers trust-api's pod, and the FL server answers the FL client's
+       (through the pod's proxy on Flower, as the client's own traffic goes).
+   * - clock matches hub
+     - Only with ``HUB_CHECK=1``: the clock of trust-api's pod, which is its node's, compared with the hub's, read
+       from the ``Date`` header of the hub's ``/health`` answer to within about a second. A Flower hub refuses a trust
+       more than 5 seconds ahead or 305 behind (:ref:`ts-fl-clock-ahead`), so either fails the row. A reading too
+       close to the 5 second limit to tell, or more than 60 seconds behind, is a **warning**. On a cluster with
+       several nodes, the FL client's node is not asked if it is another one.
+   * - undeclared destinations blocked
+     - Two hosts no trust needs (``example.com``, ``www.wikipedia.org``) do not answer on 443 from the trust-api and
+       FL client pods. One that answers is a **warning** that names it and does not fail the self-test: what your
+       network allows is your decision. A firewall's block page or a TLS-inspecting proxy answering in their place
+       counts as blocked. It is a sample of two hosts, not a proof. The chart's default egress policy
+       allows 443 to any address, so expect the warning unless you have narrowed it
+       (:gh:`NETWORK-POLICY.md <trust/deploy/helm/NETWORK-POLICY.md>`) or a firewall does.
+   * - fl client isolated
+     - The FL client's pod connects to imaging-api and to none of Orthanc (4242, 8042), XNAT (8104, 8080) and the OMOP
+       database (5432), each tried by pod address. The FL client runs the researcher's code, so one that answers
+       **fails** the self-test. The chart's NetworkPolicies are what keep it out: this row fails on a cluster whose
+       network plugin does not enforce them, or with ``networkPolicies.enabled`` off.
+   * - no configuration drift
+     - Every object of the release matches the manifest Helm deployed (``kubectl diff``), and nothing but Helm and the
+       cluster's own controllers has set a field the manifest does not declare. A failure names each object, and for a
+       field set by hand, which field, by what and when. It never prints a value. ``kubectl rollout restart``, labels
+       and annotations added by hand, and the kit keys ``patch-kit-secrets`` writes are not drift; a chart label or
+       annotation that was changed is.
+
+Each report is headed by what it checked (the release, each service's image, the hub when ``HUB_CHECK=1``, and the
+version of the checks) and closes with a **Not covered** list: what a pass of its rows does not show.
+
+A check that needs sample data the release does not load passes as *skipped*, with the reason:
+
+- With ``trustData.seed.enabled`` off (``TRUST_DATA_SEED=false`` in the kit) the release holds your own data:
+  ``omop seeded``, ``xnat c-store`` and ``dcm2niix conversion`` skip, so no study is sent, and ``orthanc seeded``
+  skips while Orthanc holds no study.
+- With only ``trustData.seed.orthanc`` off (the chart default): ``orthanc seeded``, ``xnat c-store`` and
+  ``dcm2niix conversion`` skip while Orthanc holds no study. If it holds studies anyway, loaded another way, the
+  self-test sends one to XNAT and converts one series, as a cohort pull would.
+- With OMOP in Snowflake, ``omop seeded`` skips.
+- With ``pacs.storeSenders`` set, ``xnat c-store`` and ``dcm2niix conversion`` skip: XNAT then refuses a study sent by
+  the trust's own Orthanc.
+- ``dcm2niix conversion`` also skips when Orthanc holds no CR, CT, MR or PET series, for example only DX chest
+  X-rays: XNAT's Container Service does not convert those (X-ray projects read DICOM, with conversion off).
+
+- **No hub needed.** An unreachable hub or FL server is not a failure, unless you ask for the heartbeat row with
+  ``HUB_CHECK=1`` on a release that is joined to a hub.
+- **No extra permissions in the cluster.** The checks run in pods the release already has, so the self-test adds no
+  RBAC or NetworkPolicy exception. The drift row is the exception to "in a pod": it reads the release with your own
+  ``helm`` and ``kubectl``, and ``kubectl diff`` needs the right to dry-run a patch of the release's objects.
+- **Conversion check.** A C-STORE alone shows XNAT received a study, not that this cluster can convert it. So the
+  check starts one dcm2niix job and deletes its ``FLIPSELFTEST`` project when it ends, pass or fail. If other
+  conversions are queued, its job waits for a slot under the cap (:ref:`ts-k8s-dcm2niix-jobs-cap`), so run the
+  self-test on an idle trust.
+- **Report.** It writes ``selftest-k8s-<backend>-<stamp>.json``, ``.md`` and ``.html`` (and ``latest-k8s-<backend>.md``
+  and ``.html``; the HTML is one page that needs no internet access to open or print) under
+  ``SELFTEST_OUT`` (default ``build/selftest/`` in the checkout) and exits non-zero on any failure.
+
 *********
 Upgrading
 *********
 
 *Who: trust operator*
 
-Check out the new release tag first, then:
+A node on Kubernetes can upgrade itself each time the hub moves to a new release: :ref:`admin-trust-auto-upgrade`. To
+upgrade by hand, check out the new release tag, then:
 
 .. code-block:: shell
 
    make -C trust/deploy/helm upgrade-trust-k8s KIT=<CODE> HUB=<env> [TAG=vX.Y.Z] [KUBE_CONTEXT=<ctx>]
 
-``TAG`` defaults to the release the hub runs. The command pins it in your kit, regenerates the override and Secret
-from the kit, and runs ``helm upgrade``. Volumes survive and the API deployments roll onto the new images.
+``TAG`` defaults to the release the hub runs. The command pins it in your kit, regenerates the override, updates the
+trust's keys in the Secret, and runs ``helm upgrade``. Volumes survive and the API deployments roll onto the new images.
+In a new checkout, run ``make -C trust/deploy/helm sync-kit KIT=<CODE> HUB=<env>`` first: the upgrade needs the override
+file it writes.
 
 When the admin refreshes your kit's hub-shared settings, see "Later — rotate hub-shared settings" on
 :doc:`onboarding-a-trust`.
@@ -842,7 +862,7 @@ When the admin refreshes your kit's hub-shared settings, see "Later — rotate h
    data yet. A site whose stores hold real data must set ``TRUST_DATA_SEED=false`` in the kit (see
    `Step 1 — Check out the release and copy in the kit`_); the upgrade carries it into the release.
 
-   An upgrade never re-seeds a store that holds data (FLIP#2111). After a release that moves ``trustData.version``,
+   An upgrade never re-seeds a store that holds data. After a release that moves ``trustData.version``,
    move a sample-data trust to it with:
 
    .. code-block:: shell
@@ -851,7 +871,7 @@ When the admin refreshes your kit's hub-shared settings, see "Later — rotate h
 
 .. note::
 
-   Every platform release also publishes this chart to GHCR as a versioned OCI artifact (FLIP#1646), whose chart
+   Every platform release also publishes this chart to GHCR as a versioned OCI artifact, whose chart
    version, ``appVersion`` and ``global.image.tag`` all carry the release:
 
    .. code-block:: shell
@@ -860,6 +880,13 @@ When the admin refreshes your kit's hub-shared settings, see "Later — rotate h
 
    The in-tree chart is deliberately unversioned (``0.0.0-dev``, floating image tag), so the Make targets above
    deploy what the checkout holds. The chart README's "The published chart" section has the details.
+
+.. note::
+
+   **A very old values file may fail to render.** The chart no longer downloads the vocabulary itself. If your values
+   file still sets any of ``s3Bucket``, ``bundleName``, ``awsProfile``, ``hostAwsMount``, ``fetchResources`` or
+   ``workDirSize`` under ``omopDb.vocabLoad``, follow "Upgrading: the chart no longer fetches the vocabulary from S3" in
+   the :gh:`chart README <trust/deploy/helm/README.md>`.
 
 .. seealso::
 
@@ -885,22 +912,26 @@ what is installed: ``make -C trust/deploy/helm list``.
    the usual ``Delete`` reclaim policy: Orthanc's PACS store, XNAT's archive, the shared images volume, Grafana and
    data-access-api's approved-cohort store. Back these up first if the data matters.
 
-What survives is the namespace, the FL kit staged on the node, and the StatefulSet volumes of the OMOP database,
-XNAT database and Loki. A later deploy therefore comes back with the OMOP and XNAT databases but an empty PACS and
-an empty XNAT archive, so the XNAT database points at files that no longer exist. Delete those StatefulSet volume
-claims yourself for a clean slate.
+What survives is the namespace, the FL kit staged on the node, the web pages' certificate authority (so clinicians need
+not trust a new one), and the StatefulSet volumes of the OMOP database, XNAT database and Loki. A later deploy therefore
+comes back with the OMOP and XNAT databases but an empty PACS and an empty XNAT archive, so the XNAT database points at
+files that no longer exist. Delete those StatefulSet volume claims yourself for a clean slate.
 
-Two Secrets also survive, because FLIP applies them with ``kubectl`` rather than through the release. Delete them when
+These Secrets also survive, because FLIP applies them with ``kubectl`` rather than through the release. Delete them when
 the trust leaves FLIP:
 
 - ``trust-release-flip-trust-fl-kit``, when the kit is held in a Secret (``flClient.kit.source=secret``): the FL
   kit, with the trust's FL private key.
 - ``trust-release-flip-trust-secrets``, on a trust with automatic upgrades: every password of the node and its hub
   API key.
+- ``trust-release-flip-trust-snowflake-key`` or ``trust-release-flip-trust-snowflake-pat``, on a trust whose OMOP is in
+  Snowflake: the service user's private key or access token.
 
 .. code-block:: shell
 
-   kubectl delete secret -n flip-trust trust-release-flip-trust-fl-kit trust-release-flip-trust-secrets
+   kubectl delete secret -n flip-trust --ignore-not-found \
+     trust-release-flip-trust-fl-kit trust-release-flip-trust-secrets \
+     trust-release-flip-trust-snowflake-key trust-release-flip-trust-snowflake-pat
 
 ***************
 Troubleshooting

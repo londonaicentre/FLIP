@@ -82,8 +82,8 @@ async def omop_health() -> dict[str, str]:
         with get_engine().connect():
             pass
     except SQLAlchemyError as exc:
-        # Category only on the wire: the driver's text can name hosts, roles and pool
-        # internals, and this endpoint is unauthenticated.
-        logger.error(f"OMOP liveness probe failed on the {backend} backend: {exc}")
+        # The class alone, here and on the wire: the driver's text can name hosts, roles and pool
+        # internals, or quote row values, and this endpoint is unauthenticated.
+        logger.error(f"OMOP liveness probe failed on the {backend} backend ({type(exc).__name__})")
         return {"status": "down", "backend": backend}
     return {"status": "ok", "backend": backend}

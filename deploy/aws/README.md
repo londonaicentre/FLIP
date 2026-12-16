@@ -45,7 +45,7 @@ In every model, trusts poll the Central Hub for tasks over HTTPS. All communicat
 
 ## Prerequisites
 
-Tools, environment files, AWS profiles and the GHCR login:
+Tools, environment files and AWS profiles:
 [Deploy the Central Hub → Prerequisites](https://londonaicentreflip.readthedocs.io/en/latest/deploy-flip/deploy-central-hub.html#prerequisites).
 
 ### Required AWS Permissions

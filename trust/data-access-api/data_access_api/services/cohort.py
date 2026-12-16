@@ -107,7 +107,7 @@ def _warn_if_vocabulary_missing() -> None:
                 return
     except SQLAlchemyError as exc:
         # Never escalate: the caller's response is already correct without this diagnosis.
-        logger.debug(f"Could not check whether the OMOP vocabulary is loaded: {exc}")
+        logger.debug(f"Could not check whether the OMOP vocabulary is loaded ({type(exc).__name__})")
         return
 
     logger.error(

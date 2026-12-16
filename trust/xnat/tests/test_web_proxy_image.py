@@ -13,7 +13,8 @@
 
 Each listener is switched on by its WEB_PROXY_<NAME>_UPSTREAM and fronts one app from its own port, so
 plain HTTP redirects to https, and XNAT's session cookie never reaches Orthanc or MONAI Label. A stub
-nginx stands in for the three apps and answers with the Cookie header it was sent.
+nginx stands in for the three apps and answers with the Cookie header it was sent. A renewed certificate is
+served without a restart (FLIP#2613).
 
 Needs a Docker daemon, so it runs only with WEB_PROXY_IMAGE_TESTS=1: the CI job sets it, and a laptop
 whose Docker runs other work is left alone.
@@ -21,6 +22,7 @@ whose Docker runs other work is left alone.
 
 import os
 import re
+import ssl
 import subprocess
 import time
 import uuid
@@ -188,6 +190,76 @@ def test_the_ca_survives_a_restart(proxy_factory):
     renamed = proxy_factory({"WEB_PROXY_XNAT_UPSTREAM": "xnat-web:8080", "WEB_TLS_HOSTNAMES": "web.example"}, first.tls)
     _wait_ready(renamed, "xnat")
     assert (renamed.tls / "ca.crt").read_bytes() != ca
+
+
+def _site_pair(folder: Path, name: str) -> tuple[bytes, bytes]:
+    """A site's certificate and key, as their PEM."""
+    crt, key = folder / f"{name}.crt", folder / f"{name}.key"
+    subprocess.run(
+        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", f"/CN={name}",
+         "-keyout", key, "-out", crt],
+        capture_output=True, check=True, timeout=60,
+    )  # fmt: skip
+    return crt.read_bytes(), key.read_bytes()
+
+
+def _install(tls: Path, crt: bytes, key: bytes) -> None:
+    """Put a pair in the folder as `make web-tls` does: each file written beside its place, then moved there."""
+    for name, pem in (("tls.crt", crt), ("tls.key", key)):
+        new = tls / f"{name}.new"
+        new.write_bytes(pem)
+        new.chmod(0o644)  # the image's uid is not the test's
+        new.replace(tls / name)
+
+
+def _wait_for(condition, what: str, proxy: Proxy) -> None:
+    for _ in range(60):
+        if condition():
+            return
+        time.sleep(0.5)
+    pytest.fail(f"{what}:\n{_logs(proxy)}")
+
+
+def _logs(proxy: Proxy) -> str:
+    logs = _docker("logs", proxy.container, check=False)
+    return logs.stdout + logs.stderr
+
+
+def _serves(proxy: Proxy, crt: bytes) -> bool:
+    try:
+        served = ssl.get_server_certificate(("127.0.0.1", int(proxy.port("xnat"))), timeout=5)
+    except (OSError, ValueError):  # not listening yet
+        return False
+    return served.strip() == crt.decode().strip()
+
+
+def test_a_renewed_certificate_is_served_without_a_restart(proxy_factory, tmp_path: Path):
+    """Nothing restarts web-proxy when a site renews its certificate, on Compose or on Kubernetes."""
+    old, new, newer = (_site_pair(tmp_path, name) for name in ("old", "new", "newer"))
+    tls = tmp_path / "site"
+    tls.mkdir()
+    tls.chmod(0o755)
+    _install(tls, *old)
+    proxy = proxy_factory({"WEB_PROXY_XNAT_UPSTREAM": "xnat-web:8080", "WEB_TLS_RELOAD_SECONDS": "1"}, tls)
+    started_at = ("inspect", "-f", "{{.State.StartedAt}}", proxy.container)
+    _wait_for(lambda: _serves(proxy, old[0]), "the first certificate was never served", proxy)
+    started = _docker(*started_at).stdout
+
+    _install(tls, *new)
+    _wait_for(lambda: _serves(proxy, new[0]), "the renewed certificate was never served", proxy)
+
+    # A pair nginx cannot use changes nothing, however often it is tried, and is logged once.
+    for bad in ((newer[0], new[1]), (b"not a certificate\n", newer[1])):
+        refusals = _logs(proxy).count("ERROR: the certificate changed")
+        _install(tls, *bad)
+        _wait_for(lambda seen=refusals: _logs(proxy).count("ERROR: the certificate changed") > seen, "no error", proxy)
+        time.sleep(4)
+        assert _logs(proxy).count("ERROR: the certificate changed") == refusals + 1
+        assert _serves(proxy, new[0]), _logs(proxy)
+
+    _install(tls, *newer)
+    _wait_for(lambda: _serves(proxy, newer[0]), "the pair after a refused one was never served", proxy)
+    assert _docker(*started_at).stdout == started
 
 
 def test_a_read_only_folder_without_a_certificate_names_the_files(image: str, network: str, tmp_path: Path):
