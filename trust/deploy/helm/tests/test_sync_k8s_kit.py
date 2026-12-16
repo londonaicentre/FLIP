@@ -781,13 +781,20 @@ def test_render_override_refuses_a_backend_it_does_not_know():
         sync_k8s_kit.render_override({**_FL_KIT, "OMOP_BACKEND": "oracle"}, "Trust_K8s", "eu-west-2")
 
 
-def test_render_override_carries_an_external_postgres_beside_a_staged_vocabulary():
-    kit = {**_FL_KIT, "OMOP_EXTERNAL_HOST": "db.postgres.database.azure.com", "OMOP_VOCAB_DIR": "/opt/vocab"}
+def test_render_override_writes_every_omop_db_line_in_one_block():
+    """YAML keeps the last of two `omopDb:` keys, so a second block would drop the first one's lines."""
+    kit = {
+        **_FL_KIT,
+        "OMOP_EXTERNAL_HOST": "db.postgres.database.azure.com",
+        "OMOP_VOCAB_DIR": "/opt/vocab",
+        "OMOP_DB_TAG": "v0.6.0",
+    }
     out = sync_k8s_kit.render_override(kit, "TEST", "eu-west-2")
     omop_db = yaml.safe_load(out)["omopDb"]
     assert omop_db == {
         "enabled": False,
         "external": {"host": "db.postgres.database.azure.com"},
+        "image": {"pin": "v0.6.0"},
         "vocabLoad": {"hostPath": "/opt/vocab"},
     }
     kit |= {"OMOP_EXTERNAL_PORT": "6543", "OMOP_EXTERNAL_SSLMODE": "require"}

@@ -832,7 +832,7 @@ def render_override(
         ]
     # The compose opt-outs (OMOP_DB_TAG / ORTHANC_TAG / XNAT_TAG) hold one image back from
     # the release pin; the chart's `image.pin` values are their Kubernetes twin.
-    for kit_key, values_key in (("OMOP_DB_TAG", "omopDb"), ("ORTHANC_TAG", "orthanc"), ("XNAT_TAG", "xnat")):
+    for kit_key, values_key in (("ORTHANC_TAG", "orthanc"), ("XNAT_TAG", "xnat")):
         pin = kit.get(kit_key, "").strip()
         if pin:
             lines += [f"{values_key}:", "  image:", f"    pin: {pin}", ""]
@@ -884,7 +884,10 @@ def render_override(
     if seed_values:
         lines += ["trustData:", "  seed:", *seed_values, ""]
 
+    # One omopDb block: YAML keeps the last of two, so a second one would drop the first's lines.
     omop_db = external_omop_values(kit)
+    if omop_db_pin := kit.get("OMOP_DB_TAG", "").strip():
+        omop_db += ["  image:", f"    pin: {omop_db_pin}"]
     if vocab_dir and vocab_load:
         omop_db += ["  vocabLoad:", f"    hostPath: {yaml_quote(vocab_dir)}"]
     if omop_db:
