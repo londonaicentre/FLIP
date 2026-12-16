@@ -51,9 +51,9 @@ def _ingress_rules_on(security_group: str) -> dict[str, str]:
 def test_every_reference_to_the_two_groups_is_accounted_for() -> None:
     """A rule the discovery above cannot see (another resource type, a local, inline) still fails here."""
     allowed = {
-        # flip-api SG: four ingress rules (one Flower-only), one egress rule, a source for RDS, RDS Proxy and
-        # fl-api, two attachments (the service and the one-shot database role task).
-        FLIP_API_SG: 4 + 1 + 3 + 2,
+        # flip-api SG: four ingress rules (one Flower-only), one egress rule, a source for RDS and fl-api,
+        # two attachments (the service and the one-shot database role task).
+        FLIP_API_SG: 4 + 1 + 2 + 2,
         # NLB SG: the fl-api rule, the two targets that admit it, its one attachment.
         NLB_SG: 1 + 2 + 1,
     }

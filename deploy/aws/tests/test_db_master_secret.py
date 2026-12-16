@@ -14,9 +14,9 @@
 
 """Only the database role task is given the RDS master user's credentials (FLIP#2456).
 
-flip-api logs in as its own role, so the master secret has one reader left besides the unused
-proxy: the execution role of the one-shot task in ``db_app_role.tf``. A grant on it anywhere else,
-the shared execution role above all, would let any task definition be handed the master password.
+flip-api logs in as its own role, so the master secret has one reader: the execution role of the
+one-shot task in ``db_app_role.tf``. A grant on it anywhere else, the shared execution role above
+all, would let any task definition be handed the master password.
 """
 
 from pathlib import Path
@@ -31,8 +31,8 @@ EVERYTHING = "\n".join(SOURCES.values())
 
 def test_only_the_database_role_task_is_given_the_master_secret() -> None:
     users = {name for name, source in SOURCES.items() if MASTER_USER_ARN in source}
-    # main.tf only outputs the ARN; rds_proxy.tf is the unused proxy, removed with it.
-    assert users == {"db_app_role.tf", "main.tf", "rds_proxy.tf"}
+    # main.tf only outputs the ARN.
+    assert users == {"db_app_role.tf", "main.tf"}
 
 
 def test_no_policy_reaches_the_master_secret_by_its_name() -> None:

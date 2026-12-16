@@ -49,7 +49,7 @@ from pathlib import Path
 
 from diagrams import Cluster, Diagram, Edge, Node
 from diagrams.aws.compute import EC2, ECR, Fargate
-from diagrams.aws.database import RDS, RDSPostgresqlInstance
+from diagrams.aws.database import RDSPostgresqlInstance
 from diagrams.aws.engagement import SES
 from diagrams.aws.general import Users
 from diagrams.aws.management import CloudwatchLogs, ParameterStore
@@ -113,7 +113,6 @@ TERRAFORM_ADDRESSES: dict[str, tuple[str, ...]] = {
     "fl-api-net-1": ("aws_ecs_service.fl_api_net_1", "aws_ecs_task_definition.fl_api_net_1"),
     "fl-server-net-1": ("aws_ecs_service.fl_server_net_1", "aws_ecs_task_definition.fl_server_net_1"),
     "fl-serverapp-net-1": ("aws_ecs_service.fl_serverapp_net_1", "aws_ecs_task_definition.fl_serverapp_net_1"),
-    "RDS Proxy": ("aws_db_proxy.flip_db",),
     "RDS PostgreSQL": ("module.flip_db", "aws_db_subnet_group.flip_db_subnet_group"),
     "EFS": ("aws_efs_file_system.flip_fl",),
     "SSM bastion": ("aws_instance.ec2_instance", "aws_iam_role_policy.bastion_session"),
@@ -139,7 +138,6 @@ TERRAFORM_ADDRESSES: dict[str, tuple[str, ...]] = {
         "aws_cloudwatch_log_group.ecs_flip_api",
         "aws_cloudwatch_log_group.ecs_fl_api_net_1",
         "aws_cloudwatch_log_group.ecs_fl_server_net_1",
-        "aws_cloudwatch_log_group.rds_proxy",
     ),
 }
 
@@ -150,7 +148,6 @@ DRAWN_RESOURCE_TYPES: frozenset[str] = frozenset(
         "aws_ecs_cluster",
         "aws_ecs_service",
         "aws_lb_target_group",
-        "aws_db_proxy",
         "aws_efs_file_system",
         "aws_instance",
         "aws_service_discovery_private_dns_namespace",
@@ -332,7 +329,6 @@ def _draw_data(drawn: _Drawn) -> None:
     with _cluster(drawn.mark("Workload account VPC (accelerator-provisioned)")):
         with _cluster(drawn.mark("App subnets") + "\n(route to the TGW)"):
             flip_api, fl_api, fl_server, fl_serverapp = _fargate_services(drawn)
-            rds_proxy = drawn.node("RDS Proxy", RDS, caption="RDS Proxy\n(IAM auth, TLS)")
             efs = drawn.node("EFS", EFS, caption="EFS\n(FL workspaces)")
         with _cluster(drawn.mark("Data subnets") + "\n(local routes only)"):
             rds = drawn.node("RDS PostgreSQL", RDSPostgresqlInstance)
@@ -362,7 +358,7 @@ def _draw_data(drawn: _Drawn) -> None:
         logs = drawn.node("CloudWatch Logs", CloudwatchLogs)
         drawn.node("ACM certificates", ACM, caption="ACM cert, NLB :443\n(once DNS moves)")
 
-    flip_api >> Edge(label="SQL") >> rds_proxy >> rds
+    flip_api >> Edge(label="SQL\n(IAM auth, TLS)") >> rds
     fl_api >> efs
     fl_server >> efs
     fl_serverapp >> efs

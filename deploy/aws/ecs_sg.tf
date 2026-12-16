@@ -22,7 +22,7 @@
 # fails with DependencyViolation after the rules are already gone (FLIP#2093).
 # Each group therefore takes a `name_prefix` and creates its replacement first;
 # the service moves onto it in place and the old group goes last, once its task
-# has stopped. The rules that name a group (here, efs.tf, rds_proxy.tf,
+# has stopped. The rules that name a group (here, efs.tf, db_app_role.tf,
 # fl_ingress_lza.tf) are created first too, so the old ones are not deleted
 # until the new ones exist. They still go before the old task stops, so a
 # replacement costs a minute or two while the new task starts. A rule edit that

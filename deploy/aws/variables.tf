@@ -77,8 +77,8 @@ variable "lza_web_demo_distribution_arn" {
 # as `(sensitive value)` and the image-tag diff that the FLIP#751 pin exists to
 # make reviewable disappears with it.
 #
-# Neither is a credential. Production authenticates to Postgres through RDS Proxy
-# with a per-connection IAM token (rds_proxy.tf, FLIP#556) — there is no password
+# Neither is a credential. Production authenticates to Postgres with a
+# per-connection IAM token (db_app_role.tf, FLIP#2456) — there is no password
 # in the task environment, and the database sits in a private subnet with no
 # public endpoint. A database name and a role name are configuration.
 #
