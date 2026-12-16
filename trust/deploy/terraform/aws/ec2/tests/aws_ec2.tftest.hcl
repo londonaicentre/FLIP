@@ -170,7 +170,13 @@ run "egress_allows_the_fl_endpoint_ports_given" {
   }
   assert {
     condition     = length(aws_vpc_security_group_egress_rule.node) == 7
-    error_message = "Egress is HTTPS, HTTP, DNS (udp+tcp) and the FL ports, nothing else."
+    error_message = "Egress is HTTPS, HTTP, DNS (udp+tcp), the OMOP database and the FL ports, nothing else."
+  }
+  assert {
+    condition = alltrue([
+      for r in aws_vpc_security_group_egress_rule.node : can(regex("^[a-zA-Z0-9. _:/()#,@\\[\\]+=&;{}!$*-]{1,255}$", r.description))
+    ])
+    error_message = "EC2 refuses a rule description with any other character, an apostrophe among them, and only at apply."
   }
 }
 

@@ -52,16 +52,18 @@ def make(
 ) -> subprocess.CompletedProcess[str]:
     """Run a target. `terraform` is a stub that logs its arguments beside the kit and answers `output` from the
     root's state: the node `state_name`, its kit bucket `state_bucket` and KMS key `state_key` (bucket None: a state
-    from before the root recorded them), and an instance only when `applied`."""
+    from before the root recorded them). Not `applied`, the state is empty, which Terraform answers as it does: a
+    warning on stdout and exit 0."""
     stub = kit.parent / "tf-stub" / "terraform"
     stub.parent.mkdir(exist_ok=True)
     recorded = "exit 1" if state_bucket is None else f"printf %s '{state_bucket}'"
     named = "exit 1" if state_bucket is None else f"printf %s '{state_name}'"
     key = "exit 1" if state_bucket is None else f"printf %s '{state_key}'"
+    empty = "" if applied else "  output*) printf '\\nWarning: No outputs found\\n\\nThe state file has none.\\n' ;;\n"
     stub.write_text(
-        f'#!/bin/sh\necho "$*" >> {kit.parent}/terraform.calls\ncase "$*" in\n'
+        f'#!/bin/sh\necho "$*" >> {kit.parent}/terraform.calls\ncase "$*" in\n{empty}'
         f"  *node_name) {named} ;;\n  *kit_bucket_name) {recorded} ;;\n  *kit_kms_key_arn) {key} ;;\n"
-        f"  *instance_id) exit {0 if applied else 1} ;;\nesac\n"
+        "  *instance_id) exit 0 ;;\nesac\n"
     )
     stub.chmod(0o755)
     env = dict(os.environ if env is None else env)

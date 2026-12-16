@@ -89,8 +89,11 @@ endef
 # for none, wins and reads no state; the key then comes from KIT_KMS_KEY_ARN alone. The read replaces
 # itself with its result: it runs once, and only in a recipe that names it, so help, test and lint
 # never run terraform for it. `!` is a node applied before the state recorded these, `-` a root with
-# no node yet or a state that cannot be read.
-STATE_NODE_READ = n=$$($(TF) output -raw node_name 2>/dev/null) && b=$$($(TF) output -raw kit_bucket_name 2>/dev/null) \
+# no node yet or a state that cannot be read. An empty state answers `output -raw` with exit 0 and a
+# warning on stdout, which is not a name.
+STATE_NODE_READ = n=$$($(TF) output -raw node_name 2>/dev/null) \
+	&& case "$$n" in (*"No outputs found"*) echo '-'; exit ;; esac \
+	&& b=$$($(TF) output -raw kit_bucket_name 2>/dev/null) \
 	&& k=$$($(TF) output -raw kit_kms_key_arn 2>/dev/null) && echo "$$n $${b:--} $${k:--}" \
 	|| { $(TF) output -raw instance_id >/dev/null 2>&1 && echo '!' || echo '-'; }
 STATE_NODE = $(eval STATE_NODE := $$(shell $$(STATE_NODE_READ)))$(STATE_NODE)
