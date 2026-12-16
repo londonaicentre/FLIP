@@ -287,10 +287,10 @@ Two consequences:
 
 .. note::
 
-   A cohort query must be a single ``SELECT``-shaped statement of at most 10 KiB, using only tables in the
-   ``omop`` schema, with literal integer ``LIMIT``/``OFFSET`` values. The Trust's Data Access API enforces
-   this: it parses the query, checks it and runs its own re-emitted copy, in which ``omop`` names the
-   Trust's real OMOP schema (``POSTGRES_SCHEMA`` or ``SNOWFLAKE_SCHEMA``; ``omop`` unless the Trust sets it). See :ref:`create-cohort-query` for
+   A cohort query must be a single ``SELECT``-shaped statement of at most 10 KiB, using only tables in the ``omop``
+   schema, with literal integer ``LIMIT``/``OFFSET`` values. The Trust's Data Access API enforces this: it parses the
+   query, checks it and runs its own re-emitted copy, in which ``omop`` names the Trust's real OMOP schema
+   (``POSTGRES_SCHEMA`` or ``SNOWFLAKE_SCHEMA``; ``omop`` unless the Trust sets it). See :ref:`create-cohort-query` for
    the user workflow.
 
 .. _omop-backends:
@@ -373,7 +373,8 @@ A Trust connects to the OMOP database it already has when that database is in a 
 Database for PostgreSQL, Amazon RDS or any server its node can reach. FLIP reads it through a read-only login, and never
 creates, upgrades or backs up the server.
 
-A node in a cloud (:doc:`Azure VM </deploy-flip/deploy-flip-node-azure>`, :doc:`AKS </deploy-flip/deploy-flip-node-azure-aks>`,
+A node in a cloud (:doc:`Azure VM </deploy-flip/deploy-flip-node-azure>`,
+:doc:`AKS </deploy-flip/deploy-flip-node-azure-aks>`,
 :doc:`EC2 </deploy-flip/deploy-flip-node-aws-ec2>`, :doc:`EKS </deploy-flip/deploy-flip-node-aws-eks>`) always reads its
 OMOP this way, or from the Trust's Snowflake: it runs no OMOP database, and a kit that names none is refused. On an
 on-premises host or a Kubernetes cluster of the Trust's own it is a choice.
@@ -394,8 +395,8 @@ The Trust's database administrator does this once, on a database that holds the 
         -v data_analyst_password='<password>' -f trust/omop-db/files/create_readonly_users.sql
 
 #. Set these lines in the Trust's kit file. With a kit from the hub admin, ask them to add the lines before they package
-   the tarball. With one downloaded from the UI, install it first and add them to ``trust/.env.<CODE>.<env>``: installing
-   the same kit again keeps them.
+   the tarball. With one downloaded from the UI, install it first and add them to ``trust/.env.<CODE>.<env>``:
+   installing the same kit again keeps them.
 
 .. list-table::
    :widths: 36 18 46
@@ -426,28 +427,32 @@ The Trust's database administrator does this once, on a database that holds the 
 
 Leave ``OMOP_BACKEND`` unset: a kit with both ``OMOP_BACKEND=snowflake`` and ``OMOP_EXTERNAL_HOST`` is refused.
 
-Then start the Trust as on any node of its kind (``join``, ``deploy`` or ``up-onprem-trust``). The start ends by reading the
-database as a cohort query would: when it is unreachable, its certificate is refused or it holds no ``omop`` schema, the
-start fails and prints the reason. Run the same check at any time with ``make -C trust check-omop KIT=<CODE> HUB=<env>``, or
-with the ``check-omop`` target of ``trust/deploy/helm`` on Kubernetes.
+Then start the Trust as on any node of its kind (``join``, ``deploy`` or ``up-onprem-trust``). The start ends by reading
+the database as a cohort query would: when it is unreachable, its certificate is refused or it holds no ``omop`` schema,
+the start fails and prints the reason. Run the same check at any time with
+``make -C trust check-omop KIT=<CODE> HUB=<env>``, or with the ``check-omop`` target of ``trust/deploy/helm`` on
+Kubernetes.
 
-The Trust API keeps asking the Data Access API's ``/health/omop``, which opens a session with the read-only login, so the
-hub shows OMOP down when the database stops answering.
+The Trust API keeps asking the Data Access API's ``/health/omop``, which opens a session with the read-only login, so
+the hub shows OMOP down when the database stops answering.
 
 .. _omop-test-database:
 
 Setting up a test database
 --------------------------
 
-A test Trust has no OMOP of its own, so one is made for it first, in two steps that are separate from starting the Trust:
+A test Trust has no OMOP of its own, so one is made for it first, in two steps that are separate from starting the
+Trust:
 
-#. Create a small server and an empty database named as ``OMOP_POSTGRES_DB``. FLIP uses no extension; PostgreSQL 17 is the
-   version its own OMOP image runs. The page of each kind of node has the commands, with the smallest size the cloud sells.
-#. Put the server's name in the kit as ``OMOP_EXTERNAL_HOST`` and run ``prepare-omop``. It signs in as the database's admin,
-   creates the ``omop`` schema and the read-only login, then loads the DICOM vocabulary and FLIP's sample patients.
+#. Create a small server and an empty database named as ``OMOP_POSTGRES_DB``. FLIP uses no extension; PostgreSQL 17 is
+   the version its own OMOP image runs. The page of each kind of node has the commands, with the smallest size the cloud
+   sells.
+#. Put the server's name in the kit as ``OMOP_EXTERNAL_HOST`` and run ``prepare-omop``. It signs in as the database's
+   admin, creates the ``omop`` schema and the read-only login, then loads the DICOM vocabulary and FLIP's sample
+   patients.
 
-The Trust then connects to that database as it would to a real one. The admin's login goes in a file of its own, and never
-in the kit:
+The Trust then connects to that database as it would to a real one. The admin's login goes in a file of its own, and
+never in the kit:
 
 .. code-block:: shell
 
@@ -511,10 +516,10 @@ Authentication is **never** by password, and there is no setting for one. Three 
   ``/snowflake/session/token`` and connects back to its own account through ``SNOWFLAKE_HOST``. Nothing is
   stored, and the token is re-read on every connect so a rotation is picked up. This is how an SPCS service is
   meant to authenticate, and it is used when the Trust sets neither of the files below.
-- **Key pair**, the one to prefer for a Trust node outside Snowflake: a ``TYPE = SERVICE`` Snowflake user, which cannot have a
-  password at all, with its private key mounted into the Data Access API as a read-only file. The key is an
-  unencrypted PKCS#8 PEM: a passphrase would be stored beside it on the same node, so it would protect nothing.
-  Convert an encrypted key with ``openssl pkcs8 -topk8 -nocrypt -in <key> -out <file>``.
+- **Key pair**, the one to prefer for a Trust node outside Snowflake: a ``TYPE = SERVICE`` Snowflake user, which cannot
+  have a password at all, with its private key mounted into the Data Access API as a read-only file. The key is an
+  unencrypted PKCS#8 PEM: a passphrase would be stored beside it on the same node, so it would protect nothing. Convert
+  an encrypted key with ``openssl pkcs8 -topk8 -nocrypt -in <key> -out <file>``.
 - **Programmatic access token**, for a site that issues its service users tokens and not key pairs
   (:ref:`omop-snowflake-pat`). It expires, and the token itself is sent at each sign-in, which a private key never
   is. A kit names a key or a token, not both.
@@ -570,9 +575,10 @@ directory is left as it is.
 What the Trust's Snowflake administrator provides:
 
 - **A service user, the read-only role and a warehouse**, with
-  :gh:`trust/data-access-api/sql/snowflake_readonly_grants.sql` (section 5 creates the user and its network
-  policy). You make the key pair and send only the public half (:ref:`omop-snowflake-key`). Give FLIP a small warehouse of its own with a credit limit: the script
-  sets a statement timeout on the warehouse, and a warehouse of its own shows what FLIP costs.
+  :gh:`trust/data-access-api/sql/snowflake_readonly_grants.sql` (section 5 creates the user and its network policy). You
+  make the key pair and send only the public half (:ref:`omop-snowflake-key`). Give FLIP a small warehouse of its own
+  with a credit limit: the script sets a statement timeout on the warehouse, and a warehouse of its own shows what FLIP
+  costs.
 - **A schema of OMOP views**, ``OMOP`` unless the kit's ``SNOWFLAKE_SCHEMA`` names another. Cohort queries
   still call it ``omop`` (:ref:`omop-schema-mapping`), and a Trust whose tables are named or keyed differently
   builds views with the OMOP names there.
@@ -706,9 +712,9 @@ start, so an upgrade also narrows a role created by an older chart. A database t
 .. note::
 
    The admin of a managed PostgreSQL is not a superuser, so it cannot withdraw what the service itself grants to every
-   login, such as connecting to the server's other databases or calling some built-in functions. ``prepare-omop`` withdraws
-   what it may and prints one warning for each kind that stays. Writing to OMOP is refused either way. Give FLIP a server of
-   its own if the others on it must stay out of reach.
+   login, such as connecting to the server's other databases or calling some built-in functions. ``prepare-omop``
+   withdraws what it may and prints one warning for each kind that stays. Writing to OMOP is refused either way. Give
+   FLIP a server of its own if the others on it must stay out of reach.
 
 .. note::
 
@@ -733,10 +739,10 @@ project's cohort membership is fixed at approval. Both are described on :doc:`co
 Mocked instance for development
 *******************************
 
-Development and staging Trust stacks run a mocked OMOP database, the ``ghcr.io/londonaicentre/omop-db``
-PostgreSQL image built from ``trust/omop-db/``. Its synthetic cohort data is a single canonical CSV dataset on
-the public Hugging Face dataset `londonaicentre/trust-data <https://huggingface.co/datasets/londonaicentre/trust-data>`_,
-split deterministically across however many mock Trusts you stand up.
+Development and staging Trust stacks run a mocked OMOP database, the ``ghcr.io/londonaicentre/omop-db`` PostgreSQL image
+built from ``trust/omop-db/``. Its synthetic cohort data is a single canonical CSV dataset on the public Hugging Face
+dataset `londonaicentre/trust-data <https://huggingface.co/datasets/londonaicentre/trust-data>`_, split
+deterministically across however many mock Trusts you stand up.
 
 Getting the data
 ================

@@ -156,17 +156,16 @@ four ways:
 - **A permissions boundary.** Pass the estate's as ``BOUNDARY_ARN``; the hub's own roles carry it too.
 - **No** ``SSM_ENDPOINTS``. The estate's central endpoints already serve SSM and CloudWatch, and the
   VPC's gateway endpoint serves S3.
-- **The kit from the hub's bucket.** ``KIT_BUCKET`` and ``KIT_KMS_KEY_ARN`` are the hub's kit bucket and
-  its key. The node reads its slot's kit itself, so ``stage-kit`` needs no ``KIT_SRC``.
-  Both are given once, to the first ``plan``: later plans and the steps that configure the host read them
-  back from the node's Terraform state (the ``kit_bucket_name`` and ``kit_kms_key_arn`` outputs), and take the
-  kit date from the kit file (``FLARE_KIT_DATE`` or ``FLOWER_KIT_DATE``, by its FL backend). ``KIT_BUCKET=``,
-  ``KIT_KMS_KEY_ARN=`` or ``FL_KIT_DATE=`` on the command line still overrides each; a typed ``KIT_BUCKET``
-  reads neither from the state, so pass the key with it. An empty ``KIT_BUCKET=`` to ``plan`` is how the
-  node's kit read is removed. The state also records the node's name: with more than one node in a checkout, a step run for
-  one node while the root is initialised for another stops and names the ``make init`` to run. A node applied
-  before the state recorded these stops ``plan`` and those steps until ``KIT_BUCKET`` is typed once, to a
-  ``plan`` that is then applied.
+- **The kit from the hub's bucket.** ``KIT_BUCKET`` and ``KIT_KMS_KEY_ARN`` are the hub's kit bucket and its key. The
+  node reads its slot's kit itself, so ``stage-kit`` needs no ``KIT_SRC``. Both are given once, to the first ``plan``:
+  later plans and the steps that configure the host read them back from the node's Terraform state (the
+  ``kit_bucket_name`` and ``kit_kms_key_arn`` outputs), and take the kit date from the kit file (``FLARE_KIT_DATE`` or
+  ``FLOWER_KIT_DATE``, by its FL backend). ``KIT_BUCKET=``, ``KIT_KMS_KEY_ARN=`` or ``FL_KIT_DATE=`` on the command line
+  still overrides each; a typed ``KIT_BUCKET`` reads neither from the state, so pass the key with it. An empty
+  ``KIT_BUCKET=`` to ``plan`` is how the node's kit read is removed. The state also records the node's name: with more
+  than one node in a checkout, a step run for one node while the root is initialised for another stops and names the
+  ``make init`` to run. A node applied before the state recorded these stops ``plan`` and those steps until
+  ``KIT_BUCKET`` is typed once, to a ``plan`` that is then applied.
 
 The steps are those in *Build the node and join* below, with these flags:
 
@@ -239,9 +238,9 @@ Build the node and join
 ``deploy`` needs the trust's OMOP database, named in the kit as ``OMOP_EXTERNAL_HOST``: the node runs none, and a kit
 without the line is refused. A test trust sets one up first (:ref:`ec2-omop-rds`).
 
-With a kit downloaded from the FLIP UI (:ref:`onboarding-kit-from-ui`) there is no kit file or kit folder to be
-sent: ``make install-kit FILE=<downloaded file> KIT=$KIT HUB=$HUB`` creates the kit file before ``plan``, with the
-stores left at the paths this node prepares, and ``make stage-kit FILE=<downloaded file> KIT=$KIT HUB=$HUB`` replaces the
+With a kit downloaded from the FLIP UI (:ref:`onboarding-kit-from-ui`) there is no kit file or kit folder to be sent:
+``make install-kit FILE=<downloaded file> KIT=$KIT HUB=$HUB`` creates the kit file before ``plan``, with the stores left
+at the paths this node prepares, and ``make stage-kit FILE=<downloaded file> KIT=$KIT HUB=$HUB`` replaces the
 ``stage-kit`` line above. Both ask for the file's passphrase, and the decrypted FL files exist only for the length of
 ``stage-kit``. For a later update kit, run both again and then ``make upgrade``.
 
@@ -257,20 +256,20 @@ To check the node has joined:
 
 Before ``deploy``:
 
-- **Host paths in the kit must be the ones this install fills.** A kit scaffolded by
-  ``make new-trust`` carries relative ones (``ORTHANC_STORAGE_DIR=./orthanc/…``, ``BASE_IMAGES_DOWNLOAD_DIR``,
-  ``XNAT_DATA_DIR``); over the ssh docker context they would resolve to your checkout, so ``deploy`` and
-  ``upgrade`` refuse them. Comment them out: each defaults under ``/opt/flip``. ``FL_KIT_DIR`` has no default
-  and must be set, to an absolute path: ``provision`` and ``stage-kit`` put the FL kit there. On a first
-  install the play and the seed prepare and fill fixed directories whatever the kit says, so ``deploy`` refuses a kit that names another place for one of them (the stack would start on directories
-  nothing filled): ``BASE_IMAGES_DOWNLOAD_DIR`` (``/opt/flip/data/trust-<slot>``) and, unless the kit sets
-  ``TRUST_DATA_SEED=false``, ``ORTHANC_STORAGE_DIR`` (``/opt/flip/orthanc/orthanc-storage``).
-  ``XNAT_DATA_DIR`` and ``COHORT_SNAPSHOT_STORAGE_DIR`` take any absolute path. ``upgrade`` fills nothing, so a
-  live node keeps whatever absolute paths its kit names.
-- **A trust on slot 3 or above** shares a partition of the mock dataset, which has two: the seed takes the slot
-  wrapped round them (slot 3 gets partition 1, slot 4 partition 2). ``SOURCE_TRUST=1`` (or 2) picks one, on the
-  ``make`` command line or as a line in the kit file, which ``seed``, ``deploy`` and ``prepare-omop`` read when the command
-  line names none. Put it in the kit: OMOP and the PACS are seeded apart, and must get the same partition.
+- **Host paths in the kit must be the ones this install fills.** A kit scaffolded by ``make new-trust`` carries relative
+  ones (``ORTHANC_STORAGE_DIR=./orthanc/…``, ``BASE_IMAGES_DOWNLOAD_DIR``, ``XNAT_DATA_DIR``); over the ssh docker
+  context they would resolve to your checkout, so ``deploy`` and ``upgrade`` refuse them. Comment them out: each
+  defaults under ``/opt/flip``. ``FL_KIT_DIR`` has no default and must be set, to an absolute path: ``provision`` and
+  ``stage-kit`` put the FL kit there. On a first install the play and the seed prepare and fill fixed directories
+  whatever the kit says, so ``deploy`` refuses a kit that names another place for one of them (the stack would start on
+  directories nothing filled): ``BASE_IMAGES_DOWNLOAD_DIR`` (``/opt/flip/data/trust-<slot>``) and, unless the kit sets
+  ``TRUST_DATA_SEED=false``, ``ORTHANC_STORAGE_DIR`` (``/opt/flip/orthanc/orthanc-storage``). ``XNAT_DATA_DIR`` and
+  ``COHORT_SNAPSHOT_STORAGE_DIR`` take any absolute path. ``upgrade`` fills nothing, so a live node keeps whatever
+  absolute paths its kit names.
+- **A trust on slot 3 or above** shares a partition of the mock dataset, which has two: the seed takes the slot wrapped
+  round them (slot 3 gets partition 1, slot 4 partition 2). ``SOURCE_TRUST=1`` (or 2) picks one, on the ``make`` command
+  line or as a line in the kit file, which ``seed``, ``deploy`` and ``prepare-omop`` read when the command line names
+  none. Put it in the kit: OMOP and the PACS are seeded apart, and must get the same partition.
 - **A trust with its own data** sets ``TRUST_DATA_SEED=false`` in the kit: ``deploy`` and ``seed`` then load
   none of the sample data into its Orthanc, and ``prepare-omop`` is refused. Any other
   value than ``true`` or ``false`` stops them before the stack is touched.
@@ -298,8 +297,8 @@ Setting up a test database
 A test trust has no OMOP of its own, so create one after ``apply`` and fill it after ``provision``
 (:ref:`omop-test-database`).
 
-RDS wants subnets in two availability zones, and the VPC this root creates has one. In that VPC, first add a second private
-subnet, which needs no route out. A site's own VPC usually has one already:
+RDS wants subnets in two availability zones, and the VPC this root creates has one. In that VPC, first add a second
+private subnet, which needs no route out. A site's own VPC usually has one already:
 
 .. code-block:: bash
 
@@ -333,24 +332,25 @@ Put the address the last command prints in the kit file as ``OMOP_EXTERNAL_HOST`
 The admin's file is read on your machine and not copied to the node. To load your copy of the licensed vocabulary as
 well, reach the database through the node: ``ssh -L 15432:<database address>:5432 flip-<env>-<code>``.
 
-Delete the database, its subnet group, its security group and the second subnet before ``destroy``: they keep the VPC from
-being deleted.
+Delete the database, its subnet group, its security group and the second subnet before ``destroy``: they keep the VPC
+from being deleted.
 
 ******************
 Operate and remove
 ******************
 
-- ``make check-node KIT=… HUB=…`` checks the running stack from your machine, over the same docker context. It
-  runs the checks of an on-prem node and writes the same report, under ``build/checks/`` in the checkout
-  (:ref:`what it checks <onprem-node-check>`). ``make deploy`` and ``make upgrade`` end with it; a check that does not pass is a
-  warning and never fails either verb. This node's security group allows 80 and 443 to any address, so expect the
-  ⚠️ row about destinations outside FLIP's list.
+- ``make check-node KIT=… HUB=…`` checks the running stack from your machine, over the same docker context. It runs the
+  checks of an on-prem node and writes the same report, under ``build/checks/`` in the checkout
+  (:ref:`what it checks <onprem-node-check>`). ``make deploy`` and ``make upgrade`` end with it; a check that does not
+  pass is a warning and never fails either verb. This node's security group allows 80 and 443 to any address, so expect
+  the ⚠️ row about destinations outside FLIP's list.
 - ``make upgrade KIT=… HUB=… TAG=vX.Y.Z`` moves the node to a release with its data in place (see
   :doc:`/sys-admin/admin-upgrading-sites`). ``make deploy`` is the first-install verb: never use it on a
   live node. On a node whose XNAT holds data it stops before touching anything; ``RESET_XNAT=1`` is the deliberate
   wipe.
-- ``make stage-kit`` re-stages the FL kit after a re-registration; ``make seed RESEED=1`` re-seeds after a
-  data version bump (the stack must be stopped), and ``make prepare-omop RESEED=true`` re-seeds a test database. Without ``RESEED=1`` the seed fills only an empty store.
+- ``make stage-kit`` re-stages the FL kit after a re-registration; ``make seed RESEED=1`` re-seeds after a data version
+  bump (the stack must be stopped), and ``make prepare-omop RESEED=true`` re-seeds a test database. Without ``RESEED=1``
+  the seed fills only an empty store.
 - To remove the node, first deregister the trust on the hub, then run ``make destroy KIT=… HUB=…``. It
   removes the node with its root volume, and so its PACS and XNAT data, and in own-VPC mode its network. The OMOP
   database stays. It names
