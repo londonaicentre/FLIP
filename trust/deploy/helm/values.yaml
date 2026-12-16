@@ -686,11 +686,19 @@ flClient:
 # ---------------------------------------------------------------------------
 omopDb:
   enabled: true
+  # enabled: false with a host here: the trust reads OMOP from that PostgreSQL database (Azure Database for
+  # PostgreSQL, Amazon RDS, the site's own), signed in as dataAccessApi.env.DATA_ACCESS_POSTGRES_USER, and the
+  # release runs no omop-db, vocabulary load or OMOP seed. sync-kit writes it from the kit's OMOP_EXTERNAL_HOST.
   external:
     host: ""
     port: 5432
+    # libpq's sslmode. verify-full checks the server's certificate against the public authorities and Amazon
+    # RDS's, both in the image; a server without TLS needs `disable` here.
+    sslmode: verify-full
     # The schema its OMOP tables are in. Empty means omop. Cohort SQL calls it omop either way.
     schema: ""
+    # Set by `make prepare-omop` alone: render the one-off Job that prepares the database.
+    prepare: false
   image:
     repository: ghcr.io/londonaicentre/omop-db
     # Tracks the develop build like every other service in this file. The tag is

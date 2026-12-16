@@ -19,7 +19,8 @@
 #   port            a number, or port_from_kit for the FL port
 #   when            always | first-install | provisioning
 #   platform        omitted: every node. Otherwise the one kind of node that also needs it
-#                   (azure-vm, aks, kubernetes; snowflake-omop is a node with OMOP_BACKEND=snowflake)
+#                   (azure-vm, aks, kubernetes; snowflake-omop is a node with OMOP_BACKEND=snowflake, external-omop one
+#                   with OMOP_EXTERNAL_HOST)
 
 [[endpoint]]
 name = "hub-api"
@@ -76,7 +77,7 @@ platform = "azure-vm"
 hosts = ["github.com", "astral.sh", "releases.astral.sh", "galaxy.ansible.com", "codeload.github.com"]
 port = 443
 when = "provisioning"
-why = "First boot clones FLIP at a pinned commit, installs uv and downloads the Ansible role that installs Docker"
+why = "First boot clones FLIP at a pinned commit, installs uv and downloads the Ansible role that installs Docker; a release upgrade or reprovision fetches FLIP again"
 
 [[endpoint]]
 name = "kubernetes-seed-job"
@@ -93,6 +94,14 @@ hosts = []
 port = 443
 when = "always"
 why = "Microsoft's outbound rules for AKS (the AzureKubernetesService FQDN tag) on 443. One row holds one port: the same rules also need UDP 1194, TCP 9000 and NTP to AzureCloud.<region>"
+
+[[endpoint]]
+name = "external-omop"
+platform = "external-omop"
+host_from_kit = "OMOP_EXTERNAL_HOST"
+port = 5432
+when = "always"
+why = "The site's own PostgreSQL database, where cohort queries run (on OMOP_EXTERNAL_PORT if the kit sets one)"
 
 [[endpoint]]
 name = "snowflake-omop"

@@ -169,8 +169,31 @@ run "egress_allows_the_fl_endpoint_ports_given" {
     error_message = "Each FL endpoint port gets its own egress rule."
   }
   assert {
-    condition     = length(aws_vpc_security_group_egress_rule.node) == 6
-    error_message = "Egress is HTTPS, HTTP, DNS (udp+tcp) and the FL ports, nothing else."
+    condition     = length(aws_vpc_security_group_egress_rule.node) == 7
+    error_message = "Egress is HTTPS, HTTP, DNS (udp+tcp), the OMOP database and the FL ports, nothing else."
+  }
+  assert {
+    condition = alltrue([
+      for r in aws_vpc_security_group_egress_rule.node : can(regex("^[a-zA-Z0-9. _:/()#,@\\[\\]+=&;{}!$*-]{1,255}$", r.description))
+    ])
+    error_message = "EC2 refuses a rule description with any other character, an apostrophe among them, and only at apply."
+  }
+}
+
+run "egress_reaches_the_omop_database_inside_the_vpc_only" {
+  command = plan
+
+  variables {
+    omop_db_port = 5433
+  }
+
+  assert {
+    condition = (
+      aws_vpc_security_group_egress_rule.node["omop-db"].from_port == 5433 &&
+      aws_vpc_security_group_egress_rule.node["omop-db"].to_port == 5433 &&
+      aws_vpc_security_group_egress_rule.node["omop-db"].cidr_ipv4 == module.network.vpc_cidr
+    )
+    error_message = "The site's OMOP database is reached on its own port, inside the VPC."
   }
 }
 
@@ -234,9 +257,8 @@ run "kit_bucket_grants_read_on_this_slots_kit_only" {
       "arn:aws:s3:::hub-kits/fl-flare-participant-kits/*/net-*/services/Trust_2/*",
       "arn:aws:s3:::hub-kits/fl-flower-participant-kits/*/net-*/certificates/ca.crt",
       "arn:aws:s3:::hub-kits/fl-flower-participant-kits/*/net-*/keys/supernode_credentials_2",
-      "arn:aws:s3:::hub-kits/vocab/*",
     ])
-    error_message = "GetObject covers this slot's kit and the vocabulary, never another trust's kit or the server's."
+    error_message = "GetObject covers this slot's kit, never another trust's kit or the server's."
   }
 }
 

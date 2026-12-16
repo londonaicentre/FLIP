@@ -244,8 +244,7 @@ images tree). Roles are found beside the play, so no `roles_path` configuration 
 
 **Data.** The playbook puts no data on the host. The OMOP and Orthanc stores start empty, and
 `make -C trust up-trust` seeds them from the canonical dataset at bring-up (`ensure-seeded`).
-The licensed core vocabulary is not seeded. On EC2 it is fetched from the hub's S3 bucket through an
-instance role. On-prem, load it yourself: `make -C trust/omop-db load-omop-vocab` fetches the AI Centre's copy, which FLIP
+The licensed core vocabulary is not seeded. Load it yourself: `make -C trust/omop-db load-omop-vocab` fetches the AI Centre's copy, which FLIP
 cannot pass on, so a site outside the AI Centre loads its own Athena export ("Step 7 — Load the OMOP core vocabulary" in
 `docs/source/deploy-flip/onboarding-a-trust.rst`).
 

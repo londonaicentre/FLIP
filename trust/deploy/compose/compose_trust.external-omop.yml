@@ -1,0 +1,36 @@
+# Copyright (c) Guy's and St Thomas' NHS Foundation Trust & King's College London
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#     http://www.apache.org/licenses/LICENSE-2.0
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+
+
+# External PostgreSQL overlay, for a site whose OMOP is in a PostgreSQL database this node does not run, such as
+# Azure Database for PostgreSQL or Amazon RDS. Applied by trust/Makefile only when the kit sets OMOP_EXTERNAL_HOST
+# (see OMOP_OVERRIDE), in development and production alike. `make -C trust prepare-omop` creates the OMOP schema and
+# the read-only login there first; the node then holds that login (DATA_ACCESS_POSTGRES_*) and no other.
+
+services:
+
+  # This trust runs no omop-db: the profile is never switched on. The data directory of one that
+  # ran before the switch is left as it is.
+  omop-db:
+    profiles: ["local-omop"]
+
+  data-access-api:
+    environment:
+      POSTGRES_HOST: ${OMOP_EXTERNAL_HOST:?the external OMOP overlay needs OMOP_EXTERNAL_HOST in the kit}
+      POSTGRES_PORT: ${OMOP_EXTERNAL_PORT:-5432}
+      # Encrypted, and the server's certificate checked, unless the kit says otherwise.
+      POSTGRES_SSLMODE: ${OMOP_EXTERNAL_SSLMODE:-verify-full}
+
+  trust-api:
+    environment:
+      # OMOP is not a port on the trust network here: the health probe asks data-access-api.
+      OMOP_BACKEND: postgres-external

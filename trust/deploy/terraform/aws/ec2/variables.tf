@@ -80,7 +80,7 @@ variable "permissions_boundary_arn" {
 }
 
 variable "kit_bucket_name" {
-  description = "S3 bucket the node may read its FL kit and the OMOP vocabulary from (read-only, the kit and vocab prefixes only). Empty grants no S3 access: the kit is then delivered out of band."
+  description = "S3 bucket the node may read its FL kit from (read-only, the kit prefixes only). Empty grants no S3 access: the kit is then delivered out of band."
   type        = string
   default     = ""
 }
@@ -108,8 +108,14 @@ variable "fl_server_ports" {
   default     = [8002]
 }
 
+variable "omop_db_port" {
+  description = "Port of the PostgreSQL holding the site's OMOP (the kit's OMOP_EXTERNAL_HOST), opened outbound to the VPC's own range only."
+  type        = number
+  default     = 5432
+}
+
 variable "ssm_endpoints" {
-  description = "Create interface endpoints for SSM (ssm, ssmmessages, ec2messages, ~$24/month per AZ) in the node's VPC. Needed only on a subnet with no internet route to SSM. Covers Session Manager only: CloudWatch, the S3 kit and vocabulary, and the rest of the node's egress still need the site's own route."
+  description = "Create interface endpoints for SSM (ssm, ssmmessages, ec2messages, ~$24/month per AZ) in the node's VPC. Needed only on a subnet with no internet route to SSM. Covers Session Manager only: CloudWatch, the S3 kit, and the rest of the node's egress still need the site's own route."
   type        = bool
   default     = false
 }

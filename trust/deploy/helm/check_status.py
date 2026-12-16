@@ -710,11 +710,15 @@ def main(
         "xnat-db": 1,
         "minio": 0,  # Optional — warn if missing, pass if present
     }
-    # A trust whose OMOP is in Snowflake runs no omop-db; trust-api's ConfigMap says which it is.
+    # A trust whose OMOP is elsewhere runs no omop-db; trust-api's ConfigMap says which it is.
     omop_backend = kubectl_field(f"configmap/{helm_release}-flip-trust-trust-api", namespace, "{.data.OMOP_BACKEND}")
-    if omop_backend == "snowflake":
+    elsewhere = {
+        "snowflake": "in Snowflake (dataAccessApi.omop.backend)",
+        "postgres-external": "in an external PostgreSQL (omopDb.external)",
+    }
+    if omop_backend in elsewhere:
         del expected_services["omop-db"]
-        print_status("INFO", "OMOP is in Snowflake (dataAccessApi.omop.backend): no omop-db is expected")
+        print_status("INFO", f"OMOP is {elsewhere[omop_backend]}: no omop-db is expected")
 
     for svc, min_ready in expected_services.items():
         svc_pods = release_pods(helm_release, svc, namespace)

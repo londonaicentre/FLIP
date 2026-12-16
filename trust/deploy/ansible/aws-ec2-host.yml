@@ -17,8 +17,7 @@
 #
 # Needs: flip_aicentre_bucket, fl_kit_date and trust_data_version (asserted by the importing
 # play), trust_num (the kit's slot number; 1 before registration), fl_backend.
-# Tags: flkit (kit staging only), data / seed / omop-vocab (the seed and the vocabulary load,
-# which need the kit's OMOP credentials).
+# Tags: flkit (kit staging only), seed (the Orthanc seed, which needs the kit's Orthanc login).
 
 ---
 - name: hold the NVIDIA driver on a GPU trust host
@@ -120,7 +119,7 @@
   become: true
   # `flkit` so this kit-staging play can be run on its own (e.g. re-staging a
   # kit after re-registration) via `--tags flkit`, without the host reboot /
-  # OMOP+Orthanc seeding the full playbook performs.
+  # Orthanc seeding the full playbook performs.
   tags: flkit
   vars:
     fl_kit_source: s3
@@ -139,21 +138,9 @@
   roles:
     - flip_cloudwatch_agent
 
-- name: seed the trust's OMOP database and Orthanc from the canonical dataset on Trust EC2
+- name: seed the trust's Orthanc from the canonical dataset on Trust EC2
   hosts: trust_ec2
   become: true
-  tags: [data, seed]
+  tags: [seed]
   roles:
     - flip_trust_seed
-
-- name: load OMOP core vocabulary on Trust EC2
-  # The canonical dataset carries no core vocabulary (FLIP#842/#843): it is licensed, so
-  # it is loaded separately (role flip_omop_vocab), into the cluster the seed play above
-  # filled, via a throwaway container on a loopback-only port. The loader skips tables
-  # that already hold the core vocabulary, so re-runs are safe. Bundle comes from the org
-  # S3 bucket via the instance role.
-  hosts: trust_ec2
-  become: true
-  tags: [data, omop, omop-vocab]
-  roles:
-    - flip_omop_vocab

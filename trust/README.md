@@ -326,8 +326,8 @@ Recovering a half-loaded DICOM vocabulary: the loader skips itself when its scaf
 concept is present, and that concept is committed before the bulk load, so a run killed in
 between leaves a database that reports itself loaded and is skipped for good.
 `make -C trust/omop-db load-dicom-vocab FORCE_DICOM_VOCAB=1` reloads over it. The same
-variable reaches the Kubernetes hook (`trustData.seed.forceDicomVocab`) and the EC2 play
-(`make -C trust/deploy/terraform/aws/ec2 seed KIT=<CODE> HUB=<hub> FORCE_DICOM_VOCAB=1`).
+variable reaches the Kubernetes hook (`trustData.seed.forceDicomVocab`) and `prepare-omop`, for a trust
+whose OMOP is in a PostgreSQL of the site's own.
 
 ### Which partition a trust is seeded with
 

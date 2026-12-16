@@ -130,7 +130,7 @@ make clear-jobs                            # delete dcm2niix Jobs created before
 ```
 
 These drive [`trust/deploy/helm`](../../helm/README.md) on the cluster's kube context,
-with `values-aks.yaml`, `values-small-node.yaml` and no vocabulary load.
+with `values-aks.yaml`, `values-small-node.yaml` and no OMOP database: the kit names the site's.
 
 ## Joining a hub
 
@@ -152,6 +152,19 @@ KIT=<CODE> HUB=<env>` in place of `kit-upload` (it decrypts the file here and up
 node's own settings appended, stages the FL kit for the client that reads it and runs
 `up-onprem-trust`, whose checklist gates the start. The node's FL client dials the hub's FL
 edge itself (outbound); nothing listens on the node.
+
+## Moving to a new release
+
+In `vm/`, `upgrade` moves the joined trust to a release with its data kept: the node fetches the
+release tags, moves its checkout to `TAG` (without it, the release the hub runs) and runs
+`upgrade-onprem-trust`, never `join`'s first install.
+
+```bash
+make upgrade AZ_SUBSCRIPTION="$SUB" KIT=<kit name> HUB=<env> [TAG=vX.Y.Z]
+make logs    AZ_SUBSCRIPTION="$SUB" UNIT=flip-upgrade-<kit name>
+```
+
+The steps, and how to start on a node whose code predates the verb: [Move the node to a new release](../../../../docs/source/deploy-flip/deploy-flip-node-azure.rst).
 
 ## Choosing a region
 

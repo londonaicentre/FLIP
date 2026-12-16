@@ -28,7 +28,8 @@ Architecture
 
 The diagram is drawn from the node's Terraform code, so it shows what ``make apply`` builds.
 Dashed boxes exist only in some configurations: the node's own NAT gateway (no ``SUBNET_ID``),
-the budget alert and the daily shutdown.
+the budget alert and the daily shutdown. The OMOP database is the site's own: the node connects to
+it, and no Terraform here creates it (:ref:`azure-vm-omop-postgres`).
 
 .. figure:: ../assets/generated/trust-node-azure-vm.png
    :align: center
@@ -39,7 +40,8 @@ the budget alert and the daily shutdown.
          own public IP exists only on a standalone node; an optional daily shutdown schedule stops the VM. The kit
          drop is a private blob container the VM reads with its managed identity. The operator reaches the VM
          only through Azure Run Command; every arrow to the Central Hub, GHCR, Hugging Face and GitHub leaves the
-         node.
+         node. The Data Access API reads the site's OMOP from Azure Database for PostgreSQL over TLS
+         on port 5432: the node runs no OMOP database.
 
    The VM node, its kit drop and the bootstrap layer.
 
@@ -97,7 +99,8 @@ address the node's traffic leaves from**, and tell them whenever it changes.
 **What the Trust's firewall must allow, outbound only.** Everything in
 :ref:`deploy-trust-node-network`, plus three first-boot extras on the VM:
 
-- ``github.com``: first boot clones FLIP at a pinned commit.
+- ``github.com``: first boot clones FLIP at a pinned commit, and the node fetches FLIP again to move to a new
+  release or another commit.
 - ``astral.sh`` and ``releases.astral.sh``: first boot installs uv.
 - ``galaxy.ansible.com`` and ``codeload.github.com``: first boot downloads the Ansible role that installs Docker.
 
@@ -228,10 +231,11 @@ on-prem trust, from the root of a FLIP checkout:
 
 .. important::
 
-   ``join`` starts the trust, and a trust loads FLIP's synthetic patients into its OMOP database and PACS at first
-   start unless its kit says ``TRUST_DATA_SEED=false``. For a node that will hold real patient data, the hub admin
-   adds that line to the kit file before packaging the tarball. The UI download route below packs the kit as it
-   comes, so use the hub admin's route for such a node.
+   ``join`` needs the trust's OMOP database, named in the kit as ``OMOP_EXTERNAL_HOST``: the node runs none, and a kit
+   without the line is refused. A test trust sets one up first (:ref:`azure-vm-omop-postgres`). For a trust with its own
+   data the kit also says ``TRUST_DATA_SEED=false``, or FLIP's sample studies are loaded into its PACS at first start. The
+   hub admin adds both lines before packaging the tarball. With the UI download route below, install the kit and add them
+   before ``kit-upload-ui``.
 
 The hub admin hands the tarball to the node operator. From ``trust/deploy/terraform/azure/vm``, the
 operator uploads it to the kit drop and installs it with ``join``:
@@ -261,17 +265,123 @@ checking the running stack (``make check-onprem-trust KIT=<CODE>`` on the node r
 client dials the hub's FL edge outbound. The edge admits only declared trust addresses, so the FLIP
 team must have added the node's egress address first (see :ref:`deploy-flip-node-azure-network`).
 
+.. _azure-vm-omop-postgres:
+
+**************************************
+OMOP in Azure Database for PostgreSQL
+**************************************
+
+The node runs no OMOP database. It connects to the one the site already has, in Azure Database for PostgreSQL or any
+PostgreSQL it reaches: :ref:`omop-managed-postgres` has the kit lines and the read-only login, and ``join`` refuses a kit
+that names no database. A production site gives the server private access in its own VNet, and passes the node a subnet
+that reaches it (``SUBNET_ID``).
+
+Setting up a test database
+==========================
+
+A test trust has no OMOP of its own, so create one after ``apply`` and fill it before ``join`` (:ref:`omop-test-database`).
+
+Create the server and its database, in a resource group of their own, so that ``destroy`` never touches them. On the
+node's own network, ``apply`` prints its outbound IP, and the server's firewall admits that address alone:
+
+.. code-block:: bash
+
+   az provider register --subscription "$SUB" --namespace Microsoft.DBforPostgreSQL --wait   # once per subscription
+   az group create --subscription "$SUB" -n <resource group> -l <location>
+   az postgres flexible-server create --subscription "$SUB" -g <resource group> -n <server name> -l <location> \
+     --version 17 --tier Burstable --sku-name Standard_B1ms --storage-size 32 \
+     --admin-user omopadmin --admin-password '<password>' --public-access <outbound IP>
+   az postgres flexible-server db create --subscription "$SUB" -g <resource group> -s <server name> -n trustomopdb
+
+The server's name is ``<server name>.postgres.database.azure.com``: it goes in the kit file as
+``OMOP_EXTERNAL_HOST``.
+
+The admin's login travels in the kit tarball as ``omop-admin.env``. ``kit-upload-ui`` adds it when given
+``OMOP_ADMIN_ENV_FILE``; with a hub admin's tarball, add it yourself:
+
+.. code-block:: bash
+
+   # a kit downloaded from the FLIP UI: install it, add OMOP_EXTERNAL_HOST to trust/.env.<CODE>.<env>, then upload it
+   make -C ../../../.. install-kit FILE=<downloaded file> HUB=<env> KIT=<CODE> FL_KIT_OUT="$(mktemp -d)"
+   make kit-upload-ui AZ_SUBSCRIPTION="$SUB" FILE=<downloaded file> KIT=<CODE> HUB=<env> OMOP_ADMIN_ENV_FILE=omop-admin.env
+
+   # or a tarball whose kit file the hub admin has already given the line
+   gunzip flip-trust-kit-<slot>-<date>.tar.gz
+   tar -rf flip-trust-kit-<slot>-<date>.tar omop-admin.env && gzip flip-trust-kit-<slot>-<date>.tar
+   make kit-upload AZ_SUBSCRIPTION="$SUB" TARBALL=flip-trust-kit-<slot>-<date>.tar.gz
+
+   # set the database up, then join
+   make prepare-omop AZ_SUBSCRIPTION="$SUB" NAME=<uploaded tarball> KIT=<CODE> HUB=<env>
+   make logs         AZ_SUBSCRIPTION="$SUB" UNIT=flip-prepare-omop-<CODE>
+   make join         AZ_SUBSCRIPTION="$SUB" NAME=<uploaded tarball> KIT=<CODE> HUB=<env>
+
+``join`` deletes the admin's login from the node. The uploaded tarball is deleted from the kit drop within about 48 hours.
+
+.. _deploy-flip-node-azure-upgrade:
+
+******************************
+Move the node to a new release
+******************************
+
+A node that has joined a hub moves to a new FLIP release with ``upgrade``, from ``vm/``. Its data stays: this is the
+on-premises upgrade (:ref:`admin-upgrading-sites`), run on the node.
+
+.. code-block:: bash
+
+   make upgrade AZ_SUBSCRIPTION="$SUB" KIT=<CODE> HUB=<env>               # the release the hub runs
+   make upgrade AZ_SUBSCRIPTION="$SUB" KIT=<CODE> HUB=<env> TAG=vX.Y.Z    # or a release you name
+   make logs    AZ_SUBSCRIPTION="$SUB" UNIT=flip-upgrade-<CODE>
+
+On the node, ``upgrade``:
+
+#. Refuses unless the node joined as ``KIT`` and holds that trust's kit file for ``HUB``, with the line that names its
+   OMOP database (:ref:`azure-vm-omop-postgres`).
+#. Fetches the release tags and, without ``TAG``, asks the hub which release it runs. A hub on the ``sha-`` build of a
+   release commit names that release; a hub on any other build is refused, and you pass ``TAG``.
+#. Checks the release from the code the trust runs now. A move to an older release, or to a release whose images are
+   not all published, is refused here, with nothing changed.
+#. Moves the node's checkout to the release tag.
+#. Runs ``make upgrade-onprem-trust KIT=<CODE> HUB=<env> TAG=<release> YES=1``: the readiness checklist, then the
+   upgrade (pull the release's images, recreate what changed and upgrade XNAT in place, with no re-seed and no XNAT
+   reset), then the node check.
+#. Installs that release's ``flip-node``, once the upgrade has finished.
+
+It runs as a unit on the node, so Run Command's time limit does not cut it off: follow it with ``make logs``. If it
+stops after the checkout has moved, the checkout stays at the release and the node keeps the ``flip-node`` that
+started the upgrade: fix what the log names and run the same ``make upgrade`` again. When the log says XNAT was backed
+up and then stopped (an upgrade that moves an older layout stops it), the backup cannot be taken again with XNAT down:
+resume with ``make upgrade ... TAG=<the same release> XNAT_PREPARED=1``, which skips it.
+
+Keep the node running until the upgrade finishes: a ``make stop`` or the evening auto-shutdown part-way through stops
+it, and it does not resume on its own. Start it well before the 19:00 shutdown, or turn the shutdown off for the day
+(the Terraform variable ``auto_shutdown_enabled``).
+
+``upgrade`` moves the code with a checkout and does not run the provisioning play again. The play sets up the host,
+which a release upgrade does not need, and it would reset the ownership of the images directories for the FL backend
+the node was first built with, not the joined kit's. When a release's notes ask for a host change, run
+``make reprovision`` (without ``REF``) after the upgrade.
+
+.. note::
+
+   ``upgrade`` is newer than v0.18.0. On a node whose code is older, the node answers it with ``flip-node``'s usage
+   line. Move its code once with ``make reprovision REF=vX.Y.Z``, the release you are moving to, then run
+   ``make upgrade ... TAG=vX.Y.Z``. That reprovision runs the provisioning play under the running trust, with the
+   effects above: it may restart Docker, and it sets the images directories' owners for the FL backend the node was
+   first built with, which on a node that joined a kit for the other backend is the wrong one. Do it when no job is
+   running.
+
+``upgrade`` only moves forward: it refuses an older release and takes no ``FORCE``. Rolling a node back is not a node
+command yet; talk to the FLIP team first.
+
 ******************
 Operate and remove
 ******************
 
 Run these from ``vm/`` with ``AZ_SUBSCRIPTION="$SUB"``, like every node command.
 
-- ``make reprovision REF=<sha or vX.Y.Z>`` moves the node's code without rebuilding it. Without ``REF`` it runs the
-  play again on the code the node is already at: the ref given to ``plan`` is the one for first boot only.
-- There is no release upgrade for an Azure VM node yet. ``join`` is a first install, which refuses once XNAT holds
-  data, and ``reprovision`` moves the code without upgrading the running trust. Talk to the FLIP team before a node
-  that holds data needs a new release.
+- ``make reprovision REF=<sha or vX.Y.Z>`` moves the node's code without rebuilding it, and leaves the running trust on
+  its release: ``make upgrade`` moves both (:ref:`deploy-flip-node-azure-upgrade`). Without ``REF`` it runs the play
+  again on the code the node is already at: the ref given to ``plan`` is the one for first boot only.
 - ``make stop`` / ``make start`` deallocate and start the VM (a stopped VM costs only its disks,
   plus the NAT gateway on a standalone node). The VM also shuts itself down at 19:00 UK time by default.
 - ``make destroy`` (with the same ``SUBNET_ID``) removes the node, its network and the kit drop,

@@ -24,10 +24,9 @@ contract with the hub (``healthy | degraded | down | unknown``):
   the PACS itself, so it maps to ``unknown`` rather than ``down``. It is the default PACS; a PACS
   registered beside it is reported as ``dicom-<XNAT id>``, from the same call (FLIP#2015).
 - ``omop`` is a raw TCP connect on the Postgres backend — trust-api deliberately carries no
-  database driver. On the Snowflake backend (FLIP#13) there is no TCP port to connect to, so
-  the probe asks data-access-api's ``/health/omop`` instead: the service that actually holds
-  the driver opens a session and reports what happened, rather than this one reporting a
-  permanently red port.
+  database driver. An OMOP that is not on the node (Snowflake, or an external PostgreSQL) is
+  asked for through data-access-api's ``/health/omop`` instead: the service that actually holds
+  the driver opens a session and reports what happened.
 
 Failure semantics: a probe can never raise out of ``collect_once`` (a leaked bug maps to
 ``unknown``), and a cycle that fails **or hangs** drops the cached snapshot entirely —
@@ -221,10 +220,10 @@ async def _probe_omop(client: httpx.AsyncClient) -> dict:
     """Probe the trust's OMOP, however it is reachable on this backend.
 
     A local Postgres is a TCP port on the trust network and trust-api carries no driver, so it
-    is probed with a bare connect. A Snowflake OMOP is an HTTPS endpoint in the trust's own
-    Snowflake tenancy reached with credentials only data-access-api holds, so the probe is
-    delegated to that service's ``/health/omop`` — the alternative is a port probe that can
-    only ever answer "down" (FLIP#13).
+    is probed with a bare connect. An OMOP elsewhere (Snowflake, or an external PostgreSQL) is
+    reached with credentials only data-access-api holds, so the probe is delegated to that
+    service's ``/health/omop``, which also tells an external database nobody prepared from a
+    working one (FLIP#13, FLIP#2604).
 
     Args:
         client (httpx.AsyncClient): HTTP client shared across probes.

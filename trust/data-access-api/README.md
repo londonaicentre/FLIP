@@ -55,13 +55,14 @@ It requires the [OMOP database](../omop-db/) to be running and populated with da
 
 ## Configuration
 
-Key environment variables. Most come from the trust kit file — template at [`../.env.example`](../.env.example), copied per trust to `trust/.env.<CODE>.<env>`. The Postgres backend's are the container's own `POSTGRES_*` names, which Compose and Helm fill from the kit lines named below; `POSTGRES_HOST` is an internal-topology constant with a default in `data_access_api/db/backend.py` (`"omop-db"`), which only Helm's external OMOP sets.
+Key environment variables. Most come from the trust kit file — template at [`../.env.example`](../.env.example), copied per trust to `trust/.env.<CODE>.<env>`. The Postgres backend's are the container's own `POSTGRES_*` names, which Compose and Helm fill from the kit lines named below; `POSTGRES_HOST` is an internal-topology constant with a default in `data_access_api/db/backend.py` (`"omop-db"`), which only an OMOP outside the node changes.
 
 | Variable | Description |
 | --- | --- |
 | `OMOP_BACKEND` | Which OMOP backend to read: `postgres` (default) or `snowflake`. Unset or empty = `postgres`, so a kit file carrying only the `*POSTGRES*` variables keeps working untouched. See [OMOP backends](#omop-backends) |
 | `POSTGRES_HOST` | Docker service name or hostname of the OMOP database (`postgres` backend; default `omop-db`) |
 | `POSTGRES_PORT` | Port of the OMOP database (`postgres` backend; default 5432) |
+| `POSTGRES_SSLMODE` | libpq `sslmode`; unset for the node's own database, which has no certificate. A trust whose OMOP is in a PostgreSQL it does not run (kit: `OMOP_EXTERNAL_HOST`) gets `verify-full`, checked against the CA bundle in this image |
 | `POSTGRES_USER` | PostgreSQL username for OMOP database access (kit: `DATA_ACCESS_POSTGRES_USER`) |
 | `POSTGRES_PASSWORD` | PostgreSQL password for OMOP database access (kit: `DATA_ACCESS_POSTGRES_PASSWORD`). Give it raw, never percent-encoded: the service URL-escapes it when it builds the connection URL |
 | `POSTGRES_DB` | Name of the OMOP PostgreSQL database (kit: `OMOP_POSTGRES_DB`) |
@@ -120,7 +121,7 @@ its own (`make -C trust/deploy/helm snowflake-key-secret`) on Kubernetes.
 
 | `OMOP_BACKEND` | Where OMOP is | Notes |
 | --- | --- | --- |
-| `postgres` (default) | The trust node's PostgreSQL `omop-db`, or any PostgreSQL it can reach | Dev/CI default. Behaviourally unchanged by the seam: same URL, same `create_engine(echo=False)`, same psycopg2 diagnostics, same emitted SQL |
+| `postgres` (default) | The trust node's PostgreSQL `omop-db`, or the server the kit's `OMOP_EXTERNAL_HOST` names (`docs/source/components/component-omop-database.rst` ("OMOP in a managed PostgreSQL")) | Dev/CI default. Behaviourally unchanged by the seam: same URL, same `create_engine(echo=False)`, same psycopg2 diagnostics, same emitted SQL |
 | `snowflake` | The trust's own Snowflake warehouse | Reached over outbound HTTPS 443. Snowflake drops idle sessions, so the pool checks each connection with the driver's heartbeat (no SQL) and replaces it after an hour |
 
 **One query string, every backend.** The hub fans out a single cohort query, authored in PostgreSQL

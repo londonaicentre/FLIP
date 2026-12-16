@@ -50,7 +50,6 @@ def test_composes_only_aws_free_roles():
         "flip_fl_kit",
         "flip_observability_config",
     ]
-    assert "flip_omop_vocab" not in roles, "the OMOP vocab role fetches from S3"
 
 
 def test_fl_kit_is_not_fetched_from_s3():

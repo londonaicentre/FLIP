@@ -729,6 +729,25 @@ def omop_values(kit: dict[str, str]) -> list[str]:
     return lines
 
 
+def external_omop_values(kit: dict[str, str]) -> list[str]:
+    """The ``omopDb:`` lines for an OMOP in a PostgreSQL outside the cluster: empty for any other trust.
+
+    Raises:
+        ValueError: The kit names an external PostgreSQL and Snowflake.
+    """
+    host = kit.get("OMOP_EXTERNAL_HOST", "").strip()
+    if _is_placeholder(host):
+        return []
+    if kit.get("OMOP_BACKEND", "").strip() == "snowflake":
+        raise ValueError("set OMOP_BACKEND=snowflake or OMOP_EXTERNAL_HOST, not both")
+    lines = ["  enabled: false", "  external:", f"    host: {yaml_quote(host)}"]
+    for kit_key, value_key in (("OMOP_EXTERNAL_PORT", "port"), ("OMOP_EXTERNAL_SSLMODE", "sslmode")):
+        value = kit.get(kit_key, "").strip()
+        if not _is_placeholder(value):
+            lines.append(f"    {value_key}: {value}")
+    return lines
+
+
 def fl_client_key(internal_key: str) -> str:
     """The fl-client's key, derived as templates/secrets.yaml and the services' fl_client_key() do."""
     return hashlib.sha256(f"flip-fl-client:{internal_key}".encode()).hexdigest()
@@ -813,7 +832,7 @@ def render_override(
         ]
     # The compose opt-outs (OMOP_DB_TAG / ORTHANC_TAG / XNAT_TAG) hold one image back from
     # the release pin; the chart's `image.pin` values are their Kubernetes twin.
-    for kit_key, values_key in (("OMOP_DB_TAG", "omopDb"), ("ORTHANC_TAG", "orthanc"), ("XNAT_TAG", "xnat")):
+    for kit_key, values_key in (("ORTHANC_TAG", "orthanc"), ("XNAT_TAG", "xnat")):
         pin = kit.get(kit_key, "").strip()
         if pin:
             lines += [f"{values_key}:", "  image:", f"    pin: {pin}", ""]
@@ -865,13 +884,14 @@ def render_override(
     if seed_values:
         lines += ["trustData:", "  seed:", *seed_values, ""]
 
+    # One omopDb block: YAML keeps the last of two, so a second one would drop the first's lines.
+    omop_db = external_omop_values(kit)
+    if omop_db_pin := kit.get("OMOP_DB_TAG", "").strip():
+        omop_db += ["  image:", f"    pin: {omop_db_pin}"]
     if vocab_dir and vocab_load:
-        lines += [
-            "omopDb:",
-            "  vocabLoad:",
-            f"    hostPath: {yaml_quote(vocab_dir)}",
-            "",
-        ]
+        omop_db += ["  vocabLoad:", f"    hostPath: {yaml_quote(vocab_dir)}"]
+    if omop_db:
+        lines += ["omopDb:", *omop_db, ""]
 
     # The chart does not fetch the participant kit — a trust holds no FLIP AWS
     # credentials, and the kit reaches the operator out-of-band (trust/README.md).

@@ -188,11 +188,11 @@ html_static_path = ["_static"]
 
 # -- Generated figures -------------------------------------------------------
 # The architecture diagrams are diagram-as-code kept beside the Terraform they depict, each drift-guarded by that
-# tree's tests: the Central Hub (deploy/aws/architecture/central_hub.py) and the trust nodes on AWS EC2,
-# Amazon EKS and Azure (trust/deploy/terraform/{aws/ec2,aws/eks,azure}/architecture/). They are rendered here at
-# build time into assets/generated/ (gitignored), so the published deployment pages always show the pictures for the
-# commit they document and no PNG has to be kept in sync by hand. Needs graphviz `dot`: ReadTheDocs installs it via
-# build.apt_packages, the docs CI job via apt-get.
+# tree's tests: the Central Hub (deploy/aws/architecture/central_hub.py) and the trust nodes on AWS EC2, Amazon
+# EKS, Azure and Snowflake (trust/deploy/terraform/{aws/ec2,aws/eks,azure,snowflake}/architecture/). They are
+# rendered here at build time into assets/generated/ (gitignored), so the published deployment pages always show the
+# pictures for the commit they document and no PNG has to be kept in sync by hand. Needs graphviz `dot`: ReadTheDocs
+# installs it via build.apt_packages, the docs CI job via apt-get.
 
 AWS_PROVIDER_DIR = REPO_ROOT / "deploy" / "aws"
 DIAGRAM_SCRIPTS = (
@@ -200,6 +200,7 @@ DIAGRAM_SCRIPTS = (
     REPO_ROOT / "trust" / "deploy" / "terraform" / "aws" / "ec2" / "architecture" / "trust_ec2.py",
     REPO_ROOT / "trust" / "deploy" / "terraform" / "aws" / "eks" / "architecture" / "trust_eks.py",
     REPO_ROOT / "trust" / "deploy" / "terraform" / "azure" / "architecture" / "trust_azure.py",
+    REPO_ROOT / "trust" / "deploy" / "terraform" / "snowflake" / "architecture" / "trust_snowflake.py",
 )
 GENERATED_ASSETS_DIR = Path(__file__).resolve().parent / "assets" / "generated"
 SKIP_DIAGRAMS_ENV = "FLIP_DOCS_SKIP_DIAGRAMS"

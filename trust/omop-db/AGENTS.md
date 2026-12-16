@@ -22,6 +22,11 @@ Two halves of one pipeline (merged from the retired private `flip-omop-db` repo,
    pgdata snapshot — `make -C trust up-trust` runs the seed.
 
 
+**A database this image does not run** (`OMOP_EXTERNAL_HOST`, FLIP#2604) gets the same schema, roles and rows from
+`files/prepare_database.sh`, run from this image by `prepare-omop`, then `seed_trust.sh`. It reuses the init chain's own
+SQL, so there is one schema of record. Its admin is not a superuser: `create_readonly_users.sql` withdraws what it may and
+warns about what stays, and must keep working for both.
+
 ## The vocabulary seeding model (FLIP#842/#843)
 
 No published artifact (image, HF dataset) carries the licensed core vocabulary. Every

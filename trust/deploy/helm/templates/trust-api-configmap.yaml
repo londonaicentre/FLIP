@@ -31,8 +31,8 @@ data:
   LOG_LEVEL: {{ .Values.logLevel | quote }}
   TRUST_NUMBER: {{ .Values.trustNumber | quote }}
   # Which probe answers "is OMOP up": a TCP connect to omop-db, or data-access-api's /health/omop
-  # for an OMOP in Snowflake, which is not a port on the trust network.
-  OMOP_BACKEND: {{ include "flip-trust.omopBackend" . | quote }}
+  # for an OMOP outside the release (Snowflake, or an external PostgreSQL).
+  OMOP_BACKEND: {{ ternary "postgres-external" (include "flip-trust.omopBackend" .) (eq (include "flip-trust.omopExternal" .) "true") | quote }}
   # The fl-client has no health endpoint; the health collector reports the image tag this
   # release pins for it, so the hub's Connection Status names the FL build (FLIP#1204).
   # Must stay in step with the tag flip-trust.flClientImage renders.

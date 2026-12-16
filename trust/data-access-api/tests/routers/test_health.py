@@ -159,3 +159,14 @@ async def test_omop_health_names_the_configured_backend(client):
         patch.object(health_module, "get_settings", return_value=settings),
     ):
         assert client.get("/health/omop").json() == {"status": "ok", "backend": "snowflake"}
+
+
+@pytest.mark.asyncio
+async def test_omop_health_says_when_nobody_prepared_the_database(client):
+    """An external PostgreSQL that answers but is empty would fail every cohort query (FLIP#2604)."""
+    engine = MagicMock()
+    engine.connect.return_value.__enter__.return_value.scalar.return_value = False
+    with patch.object(health_module, "get_engine", return_value=engine):
+        body = client.get("/health/omop").json()
+
+    assert body == {"status": "down", "backend": "postgres", "reason": "no-omop-schema"}
