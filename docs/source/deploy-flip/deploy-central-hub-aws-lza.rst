@@ -199,8 +199,9 @@ these requirements is the platform team's choice.
      - Pass TCP through to the FL port (``/flip/networking/fl_port``). Where the sites' addresses are known,
        admit only them. For the hub's admins to
        :ref:`admit a site themselves <deploy-central-hub-admit-trust-address>`, admit the entries of a prefix
-       list named ``flip-fl-trust-addresses``, created in the workload account and shared with the account that
-       holds the edge.
+       list in the networking account, with a role there that the hub's admins can assume and that edits only
+       that list. Put both ARNs in the workload account's ``/flip/networking/fl_trust_list`` parameter, as JSON
+       with the keys ``prefix_list_arn`` and ``role_arn``.
      - Terminate or inspect TLS, at the edge or at a central firewall, or put an application load balancer or a
        CDN on the path. Each node checks the FL server's certificate against its kit, and NVFLARE nodes also
        present their own.

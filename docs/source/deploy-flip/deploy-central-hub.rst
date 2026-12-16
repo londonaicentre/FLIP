@@ -279,11 +279,12 @@ its traffic leaves from is listed. The trust operator sends that address (the on
 seconds, on every FL port of that hub, with no pull request and no Terraform apply.
 ``make -C deploy/aws trust-addresses HUB=<hub>`` lists what is admitted, and
 ``make -C deploy/aws remove-trust-address CIDR=<address> HUB=<hub>`` withdraws an address. The command takes a public
-IPv4 address or a range no wider than /24, and refuses anything else: nothing in AWS checks what the list holds.
-A trust on a site-to-site VPN needs no entry.
+IPv4 address or a range no wider than /24, and refuses anything else. A trust on a site-to-site VPN needs no entry.
 
-The addresses are the entries of a prefix list named ``flip-fl-trust-addresses`` in the hub's AWS account, which the
-platform team creates and names in the edge's security group (:ref:`deploy-central-hub-aws-lza-edge`).
+The addresses are the entries of a prefix list in the platform's networking account, one per hub, which the platform
+team creates and names in the edge's security group (:ref:`deploy-central-hub-aws-lza-edge`). The three commands
+need ``FLIPAdminAccess`` in the hub's own account: that access, and no other, can assume the role that edits the
+hub's list.
 
 **Getting the kit to the trust host** is a separate, explicit step; nothing copies the kit file anywhere.
 

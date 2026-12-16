@@ -10,13 +10,13 @@
 # limitations under the License.
 """``make admit-trust-address``, ``trust-addresses`` and ``remove-trust-address`` (FLIP#2538).
 
-The hub's edge admits FL connections only from the entries of the hub account's
-``flip-fl-trust-addresses`` prefix list, and these targets are the only thing that writes to it.
-Nothing in AWS checks what the list holds, so the targets are where a range that would open the
-endpoint is refused.
+The hub's edge admits FL connections only from the entries of the hub's prefix list in the Network
+account. AWS Config reports a range that would open the endpoint only once it is in the list, so the
+targets are where one is refused.
 
 The tests run the real targets with ``aws`` stubbed on PATH (no credentials, no network). The stub
 keeps a prefix list in a JSON file and, as EC2 does, refuses a change made against a stale version.
+It answers for the list only to the role's session, in the list's region.
 """
 
 import json
@@ -38,7 +38,22 @@ path = os.environ["PREFIX_LIST_STATE"]
 with open(path) as handle:
     state = json.load(handle)
 command = args[1]
-if command == "describe-managed-prefix-lists":
+if args[0] == "ec2":
+    session = (os.environ.get("AWS_SESSION_TOKEN"), os.environ.get("AWS_REGION"), os.environ.get("AWS_PROFILE"))
+    if session != ("editor-session", "eu-west-2", None):
+        sys.exit(f"UnauthorizedOperation: {session}")
+if command == "get-parameter":
+    if not state["handoff"]:
+        sys.exit("An error occurred (ParameterNotFound) when calling the GetParameter operation")
+    print(json.dumps({"Parameter": {"Value": json.dumps(state["handoff"])}}))
+elif command == "get-caller-identity":
+    print(json.dumps({"Arn": "arn:aws:sts::111111111111:assumed-role/AWSReservedSSO_FLIPAdminAccess_x/admin.name"}))
+elif command == "assume-role":
+    if not state["may_assume"]:
+        sys.exit("An error occurred (AccessDenied) when calling the AssumeRole operation")
+    keys = {"AccessKeyId": "stub", "SecretAccessKey": "stub", "SessionToken": "editor-session"}  # pragma: allowlist secret
+    print(json.dumps({"Credentials": keys}))
+elif command == "describe-managed-prefix-lists":
     print(json.dumps({"PrefixLists": state["lists"]}))
 elif command == "get-managed-prefix-list-entries":
     print(json.dumps({"Entries": state["entries"]}))
@@ -59,10 +74,23 @@ else:
 """
 
 
-class Hub:
-    """A stubbed hub account holding one trust list."""
+HANDOFF = {
+    "prefix_list_arn": "arn:aws:ec2:eu-west-2:222222222222:prefix-list/pl-0probe",
+    "role_arn": "arn:aws:iam::222222222222:role/FLIPTrustListEditor-stag",
+}
 
-    def __init__(self, tmp_path: Path, entries: dict[str, str], max_entries: int = 20, lists: int = 1) -> None:
+
+class Hub:
+    """A stubbed hub account, and its trust list in a stubbed Network account."""
+
+    def __init__(
+        self,
+        tmp_path: Path,
+        entries: dict[str, str],
+        max_entries: int = 20,
+        handoff: dict[str, str] | None = HANDOFF,
+        may_assume: bool = True,
+    ) -> None:
         self.tmp_path = tmp_path
         self.state = tmp_path / "prefix-list.json"
         self.runs = 0
@@ -70,7 +98,9 @@ class Hub:
         self.state.write_text(
             json.dumps(
                 {
-                    "lists": [one] * lists,
+                    "handoff": handoff,
+                    "may_assume": may_assume,
+                    "lists": [one],
                     "entries": [{"Cidr": cidr, "Description": site} for cidr, site in entries.items()],
                 }
             )
@@ -209,13 +239,33 @@ def test_the_listing_names_each_address_its_site_and_how_full_the_list_is(tmp_pa
     assert not _modified(run)
 
 
-def test_an_account_without_the_list_says_who_creates_it(tmp_path: Path) -> None:
-    hub = Hub(tmp_path, {}, lists=0)
+def test_the_list_is_edited_as_the_hubs_editor_role_under_the_callers_name(hub: Hub) -> None:
+    run = hub.make("admit-trust-address", CIDR="1.1.1.1", SITE="BDMS")
+
+    assert run.returncode == 0, run.output
+    assume = next(call for call in run.calls if "assume-role" in call)
+    assert f"--role-arn {HANDOFF['role_arn']}" in assume
+    assert "--role-session-name admin.name" in assume
+
+
+def test_a_caller_who_may_not_assume_the_role_is_told_who_can(tmp_path: Path) -> None:
+    hub = Hub(tmp_path, {"9.9.9.9/32": "KCL"}, may_assume=False)
 
     run = hub.make("admit-trust-address", CIDR="1.1.1.1", SITE="BDMS")
 
     assert run.returncode != 0
-    assert "has no 'flip-fl-trust-addresses' prefix list" in run.output
+    assert "only the hub's FLIPAdminAccess can change or list its trust addresses" in run.output
+    assert "AccessDenied" in run.output
+    assert hub.entries == {"9.9.9.9/32": "KCL"}
+
+
+def test_a_hub_without_a_list_says_who_creates_it(tmp_path: Path) -> None:
+    hub = Hub(tmp_path, {}, handoff=None)
+
+    run = hub.make("admit-trust-address", CIDR="1.1.1.1", SITE="BDMS")
+
+    assert run.returncode != 0
+    assert "has no /flip/networking/fl_trust_list parameter" in run.output
     assert "aicentre-lza-iac" in run.output
 
 
