@@ -311,9 +311,13 @@ it, are the Trust's decisions.
      - Where OMOP is
      - Notes
    * - ``postgres`` (default)
-     - The PostgreSQL database on the Trust node, or another PostgreSQL the node can reach on port 5432
+     - The PostgreSQL database on the Trust node
      - The shipped default and the dev/CI path. A kit file that names no backend selects this, so an existing
        Trust needs no change at all.
+   * - ``postgres`` with ``OMOP_EXTERNAL_HOST``
+     - A PostgreSQL the node does not run: Azure Database for PostgreSQL, Amazon RDS, or a server of the site's own
+     - The node runs no OMOP database. Prepared once with the database admin's login, then read over TLS with a
+       read-only one (:ref:`omop-managed-postgres`).
    * - ``snowflake``
      - The Trust's own Snowflake warehouse
      - For a Trust that has migrated its OMOP into Snowflake. The query executes in the Trust's own Snowflake
@@ -359,6 +363,96 @@ OMOP names, in the schema FLIP reads, over its own tables:
 
 That keeps one query meaning the same thing at every Trust, and FLIP's read-only role sees only what the Trust put
 in those views.
+
+.. _omop-managed-postgres:
+
+OMOP in a managed PostgreSQL
+============================
+
+A Trust can keep its OMOP in its cloud's own PostgreSQL service in place of the database container on the node:
+Azure Database for PostgreSQL, Amazon RDS, or any PostgreSQL server the node can reach. The setting and the two
+steps are the same on every kind of node. FLIP does not create the database server: it is the site's, and it
+outlives the node.
+
+.. list-table::
+   :widths: 34 20 46
+   :header-rows: 1
+
+   * - Kit line
+     - Default
+     - What it is
+   * - ``OMOP_EXTERNAL_HOST``
+     - unset
+     - The server's name, as the cloud gives it. Setting it is what selects this mode.
+   * - ``OMOP_EXTERNAL_PORT``
+     - ``5432``
+     - The server's port.
+   * - ``OMOP_EXTERNAL_SSLMODE``
+     - ``verify-full``
+     - The connection is encrypted, and the server's certificate and name are checked against the public certificate
+       authorities and Amazon RDS's. Any libpq ``sslmode`` is accepted, for a server of the site's own.
+
+``OMOP_POSTGRES_DB`` names the database on that server (``trustomopdb`` unless the kit changes it), and
+``DATA_ACCESS_POSTGRES_PASSWORD`` is the password the read-only login is given. Leave ``OMOP_BACKEND`` unset: a kit
+with both ``OMOP_BACKEND=snowflake`` and ``OMOP_EXTERNAL_HOST`` is refused.
+
+**Before the two steps**, the site:
+
+#. creates the server and an empty database named as ``OMOP_POSTGRES_DB``. FLIP uses no extension; PostgreSQL 17 is the
+   version the node's own database runs;
+#. lets the node, and nothing else of the Trust's, reach it on its port. The page of each kind of node has the commands;
+#. adds ``OMOP_EXTERNAL_HOST`` to the kit file. With a kit from the hub admin, ask them to add it before they package the
+   tarball. With one downloaded from the UI, install it first and add the line to ``trust/.env.<CODE>.<env>``: installing
+   the same kit again keeps it.
+
+**Step 1, once: prepare the database.** ``prepare-omop`` signs in as the database's admin. It creates the ``omop``
+schema and the read-only login, then loads the DICOM vocabulary and FLIP's sample patients. The admin's login goes in a
+file of its own, and never in the kit:
+
+.. code-block:: shell
+
+   # omop-admin.env, readable by you alone (chmod 600); the values are not quoted
+   OMOP_POSTGRES_USER=<admin>
+   OMOP_POSTGRES_PASSWORD=<password>
+
+.. list-table::
+   :widths: 26 74
+   :header-rows: 1
+
+   * - Node
+     - Step 1
+   * - On-premises host
+     - ``make -C trust prepare-omop KIT=<CODE> HUB=<env> OMOP_ADMIN_ENV_FILE=<file>``, on the host
+   * - AWS EC2
+     - The same target of ``trust/deploy/terraform/aws/ec2``, after ``provision`` (:ref:`ec2-omop-rds`)
+   * - Azure VM
+     - The file goes in the kit tarball, then ``make prepare-omop`` before ``join`` (:ref:`azure-vm-omop-postgres`)
+   * - Kubernetes, with AKS and EKS
+     - The same target of ``trust/deploy/helm``, before the first deploy (:ref:`aks-omop-postgres`, :ref:`eks-omop-rds`)
+
+It runs on the node, or in the cluster, so the database never has to admit an operator's machine. It can be repeated: a
+database that already holds the OMOP tables keeps them and their rows, and only the read-only login, its password and
+its grants are applied again. ``RESEED=true`` loads the sample patients again.
+
+.. important::
+
+   For a database that holds real patient data, set ``TRUST_DATA_SEED=false`` in the kit before this step. It then loads
+   no rows: on an OMOP database of the site's own it only creates the read-only login.
+
+The licensed vocabulary is not loaded, and cohort queries that name concepts through ``omop.concept`` need it
+(:ref:`onprem-core-vocabulary`). The x-ray tutorial ships a ``query_novocab.sql`` that does not.
+
+**Step 2: start the Trust** as on any node of its kind (``join``, ``deploy`` or ``up-onprem-trust``). It starts no OMOP
+database, and the only database login it holds is the read-only one. The start ends by reading the database as a cohort
+query would. If step 1 was skipped, the database is unreachable or its certificate is refused, the start fails and prints
+the reason. Run the same check at any time with ``make -C trust check-omop KIT=<CODE> HUB=<env>``, or with the
+``check-omop`` target of ``trust/deploy/helm`` on Kubernetes.
+
+**Health.** The Trust API asks the Data Access API's ``/health/omop``, which opens a session with the read-only login, so
+the hub shows OMOP down when the database is unreachable or holds no ``omop`` schema.
+
+**Backups, upgrades and scaling** are the managed service's and the site's own. Removing the node leaves the database, and
+its bill, in place: a test database is deleted separately.
 
 Configuring a Snowflake Trust
 =============================
@@ -413,7 +507,7 @@ egresses through a proxy needs that proxy configured for the connector.
 
 **Health.** ``data-access-api`` exposes ``/health/omop``, which opens a session and reports what happened (on
 Snowflake with the driver's heartbeat, which runs no query: the Trust API asks every 30 seconds); the
-Trust API uses it instead of the TCP port probe whenever the backend is not ``postgres``, so a Snowflake Trust
+Trust API uses it instead of the TCP port probe whenever the OMOP database is not on the node, so a Snowflake Trust
 reports a truthful OMOP status rather than a permanently red port.
 
 .. _omop-snowflake-node:
@@ -579,7 +673,15 @@ On the ``postgres`` backend the Data Access API runs cohort queries as a **read-
 
 This is the database half of the Data Access API's query validation. Compose and Kubernetes apply the same
 grants, at different times: Compose when the database is first initialised, the Kubernetes chart on every pod
-start, so an upgrade also narrows a role created by an older chart.
+start, so an upgrade also narrows a role created by an older chart. A database the node does not run gets them from
+``prepare-omop`` (:ref:`omop-managed-postgres`).
+
+.. note::
+
+   The admin of a managed PostgreSQL is not a superuser, so it cannot withdraw what the service itself grants to every
+   login, such as connecting to the server's other databases or calling some built-in functions. ``prepare-omop`` withdraws
+   what it may and prints one warning for each kind that stays. Writing to OMOP is refused either way. Give FLIP a server of
+   its own if the others on it must stay out of reach.
 
 .. note::
 

@@ -37,7 +37,8 @@ Architecture
 ************
 
 The diagrams are generated from the Terraform in ``trust/deploy/terraform/aws/ec2``, so they match what it deploys.
-Dashed boxes are optional: the own-VPC network mode, the SSM endpoints, the stop/start schedule and the S3 kit read.
+Dashed boxes are optional: the own-VPC network mode, the SSM endpoints, the stop/start schedule, the S3 kit read,
+and an OMOP database in Amazon RDS, which the site creates (:ref:`ec2-omop-rds`).
 
 .. figure:: ../assets/generated/trust-node-aws-ec2-network.png
    :align: center
@@ -46,7 +47,8 @@ Dashed boxes are optional: the own-VPC network mode, the SSM endpoints, the stop
          encrypted gp3 root volume, with no public IP and no inbound rule. Optional SSM interface endpoints sit in
          the subnet; a NAT gateway with an Elastic IP and an internet gateway exist only in the own-VPC mode.
          Regional services: the node IAM role, SSM Session Manager, CloudWatch Logs and an optional EventBridge
-         stop/start schedule. An optional kit bucket and KMS key sit in the kit owner's account. Every arrow to
+         stop/start schedule. An optional Amazon RDS for PostgreSQL in the VPC holds the site's OMOP, reached over
+         TLS on port 5432. An optional kit bucket and KMS key sit in the kit owner's account. Every arrow to
          the Central Hub, GHCR and Hugging Face leaves the node; the operator reaches it through SSM only.
 
    The node in its network, the AWS services it uses, and its outbound paths.
@@ -57,7 +59,8 @@ Dashed boxes are optional: the own-VPC network mode, the SSM endpoints, the stop
          data-access-api, the OMOP database and Orthanc), XNAT as its own Compose project (xnat-web and its database), and
          the observability stack (Alloy, Loki, Grafana). trust-api polls the hub over HTTPS, the FL client
          connects to the hub's FL endpoint over TLS, and the host pulls images from GHCR and the
-         seed data from Hugging Face.
+         seed data from Hugging Face. Optionally, data-access-api reads OMOP from Amazon RDS for PostgreSQL in
+         place of the OMOP database on the node.
 
    The services on the host, and what each connects out to.
 
@@ -276,6 +279,54 @@ Before ``deploy``:
 - **An AWS Free plan account** launches only Free-Tier-eligible instance types: ``t3.xlarge`` fails at
   ``apply``, after the network is created. ``INSTANCE_TYPE=m7i-flex.large`` (2 vCPU, 8 GiB) runs the x-ray
   tutorial end to end (checked on 21 Oct 2026, cohort to results, no memory pressure).
+
+.. _ec2-omop-rds:
+
+******************
+OMOP in Amazon RDS
+******************
+
+The node can read the site's OMOP from Amazon RDS for PostgreSQL and run no OMOP database itself.
+:ref:`omop-managed-postgres` explains the kit line and the two steps; on this node they are as follows.
+
+RDS wants subnets in two availability zones, and the VPC this root creates has one. In that VPC, first add a second private
+subnet, which needs no route out. A site's own VPC usually has one already:
+
+.. code-block:: bash
+
+   SUBNET=$(terraform output -raw subnet_id)
+   VPC=$(aws ec2 describe-subnets --subnet-ids $SUBNET --query 'Subnets[0].VpcId' --output text)
+   SECOND=$(aws ec2 create-subnet --vpc-id $VPC --cidr-block 10.60.2.0/24 --availability-zone <another zone> \
+     --query Subnet.SubnetId --output text)
+
+Then create the database, reachable from the node alone:
+
+.. code-block:: bash
+
+   aws rds create-db-subnet-group --db-subnet-group-name <name> --db-subnet-group-description "FLIP OMOP" \
+     --subnet-ids $SUBNET $SECOND
+   DB_SG=$(aws ec2 create-security-group --vpc-id $VPC --group-name <name> --description "FLIP OMOP" \
+     --query GroupId --output text)
+   aws ec2 authorize-security-group-ingress --group-id $DB_SG --protocol tcp --port 5432 \
+     --cidr $(terraform output -raw private_ip)/32
+   aws rds create-db-instance --db-instance-identifier <name> --engine postgres --engine-version 17 \
+     --db-instance-class db.t4g.micro --allocated-storage 20 --storage-encrypted --no-publicly-accessible \
+     --db-name trustomopdb --master-username omopadmin --master-user-password '<password>' \
+     --db-subnet-group-name <name> --vpc-security-group-ids $DB_SG
+   aws rds describe-db-instances --db-instance-identifier <name> --query 'DBInstances[0].Endpoint.Address' --output text
+
+Put the address the last command prints in the kit file as ``OMOP_EXTERNAL_HOST``, then run ``plan`` and ``apply`` again:
+the node's security group lists every port it may connect out to, and the kit line opens the database's, inside the VPC
+only. Between ``provision`` and ``deploy``:
+
+.. code-block:: bash
+
+   make prepare-omop KIT=$KIT HUB=$HUB OMOP_ADMIN_ENV_FILE=omop-admin.env
+
+The admin's file is read on your machine and not copied to the node. ``deploy`` then seeds the PACS alone.
+
+Delete the database, its subnet group, its security group and the second subnet before ``destroy``: they keep the VPC from
+being deleted.
 
 ******************
 Operate and remove

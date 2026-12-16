@@ -174,6 +174,23 @@ run "egress_allows_the_fl_endpoint_ports_given" {
   }
 }
 
+run "egress_reaches_an_external_omop_inside_the_vpc_only" {
+  command = plan
+
+  variables {
+    omop_db_port = 5433
+  }
+
+  assert {
+    condition = (
+      aws_vpc_security_group_egress_rule.node["omop-db"].from_port == 5433 &&
+      aws_vpc_security_group_egress_rule.node["omop-db"].to_port == 5433 &&
+      aws_vpc_security_group_egress_rule.node["omop-db"].cidr_ipv4 == module.network.vpc_cidr
+    )
+    error_message = "The site's OMOP database is reached on its own port, inside the VPC."
+  }
+}
+
 run "ssm_access_is_sessions_only_never_parameters" {
   command = plan
 

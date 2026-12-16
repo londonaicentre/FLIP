@@ -28,6 +28,7 @@ data:
   # DNS alias and maps no port.
   POSTGRES_HOST: {{ .Values.omopDb.external.host | quote }}
   POSTGRES_PORT: {{ .Values.omopDb.external.port | quote }}
+  POSTGRES_SSLMODE: {{ .Values.omopDb.external.sslmode | quote }}
   {{- with .Values.omopDb.external.schema }}
   POSTGRES_SCHEMA: {{ . | quote }}
   {{- end }}

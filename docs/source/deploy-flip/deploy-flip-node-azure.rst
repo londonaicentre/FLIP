@@ -26,7 +26,8 @@ Architecture
 
 The diagram is drawn from the node's Terraform code, so it shows what ``make apply`` builds.
 Dashed boxes exist only in some configurations: the node's own NAT gateway (no ``SUBNET_ID``),
-the budget alert and the daily shutdown.
+the budget alert, the daily shutdown, and a managed OMOP database, which the site creates
+(:ref:`azure-vm-omop-postgres`).
 
 .. figure:: ../assets/generated/trust-node-azure-vm.png
    :align: center
@@ -37,7 +38,8 @@ the budget alert and the daily shutdown.
          own public IP exists only on a standalone node; an optional daily shutdown schedule stops the VM. The kit
          drop is a private blob container the VM reads with its managed identity. The operator reaches the VM
          only through Azure Run Command; every arrow to the Central Hub, GHCR, Hugging Face and GitHub leaves the
-         node.
+         node. Optionally, the Data Access API reads the site's OMOP from Azure Database for PostgreSQL over TLS
+         on port 5432, in place of the OMOP database on the node.
 
    The VM node, its kit drop and the bootstrap layer.
 
@@ -257,6 +259,50 @@ node's own settings appended, stages the FL kit for the client that reads it and
 checking the running stack (``make check-onprem-trust KIT=<CODE>`` on the node repeats that check). The node's FL
 client dials the hub's FL edge outbound. The edge admits only declared trust addresses, so the FLIP
 team must have added the node's egress address first (see :ref:`deploy-flip-node-azure-network`).
+
+.. _azure-vm-omop-postgres:
+
+**************************************
+OMOP in Azure Database for PostgreSQL
+**************************************
+
+The node can read the site's OMOP from an Azure Database for PostgreSQL flexible server and run no OMOP database itself.
+:ref:`omop-managed-postgres` explains the kit line and the two steps; on this node they are as follows.
+
+Create the server and its database, in a resource group of their own, so that ``destroy`` never touches them. On the
+node's own network, ``apply`` prints its outbound IP, and the server's firewall admits that address alone:
+
+.. code-block:: bash
+
+   az postgres flexible-server create --subscription "$SUB" -g <resource group> -n <server name> -l <location> \
+     --version 17 --tier Burstable --sku-name Standard_B1ms --storage-size 32 \
+     --admin-user omopadmin --admin-password '<password>' --public-access <outbound IP>
+   az postgres flexible-server db create --subscription "$SUB" -g <resource group> -s <server name> -d trustomopdb
+
+A production site gives the server private access in its own VNet instead, and passes the node a subnet that reaches it
+(``SUBNET_ID``). The server's name is ``<server name>.postgres.database.azure.com``: it goes in the kit file as
+``OMOP_EXTERNAL_HOST``.
+
+The admin's login travels in the kit tarball as ``omop-admin.env``. ``kit-upload-ui`` adds it when given
+``OMOP_ADMIN_ENV_FILE``; with a hub admin's tarball, add it yourself:
+
+.. code-block:: bash
+
+   # a kit downloaded from the FLIP UI: install it, add OMOP_EXTERNAL_HOST to trust/.env.<CODE>.<env>, then upload it
+   make -C ../../../.. install-kit FILE=<downloaded file> HUB=<env> KIT=<CODE> FL_KIT_OUT="$(mktemp -d)"
+   make kit-upload-ui AZ_SUBSCRIPTION="$SUB" FILE=<downloaded file> KIT=<CODE> HUB=<env> OMOP_ADMIN_ENV_FILE=omop-admin.env
+
+   # or a tarball whose kit file the hub admin has already given the line
+   gunzip flip-trust-kit-<slot>-<date>.tar.gz
+   tar -rf flip-trust-kit-<slot>-<date>.tar omop-admin.env && gzip flip-trust-kit-<slot>-<date>.tar
+   make kit-upload AZ_SUBSCRIPTION="$SUB" TARBALL=flip-trust-kit-<slot>-<date>.tar.gz
+
+   # step 1, then step 2
+   make prepare-omop AZ_SUBSCRIPTION="$SUB" NAME=<uploaded tarball> KIT=<CODE> HUB=<env>
+   make logs         AZ_SUBSCRIPTION="$SUB" UNIT=flip-prepare-omop-<CODE>
+   make join         AZ_SUBSCRIPTION="$SUB" NAME=<uploaded tarball> KIT=<CODE> HUB=<env>
+
+``join`` deletes the admin's login from the node. The uploaded tarball is deleted from the kit drop within about 48 hours.
 
 ******************
 Operate and remove

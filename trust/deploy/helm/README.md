@@ -531,18 +531,32 @@ Chart-specific notes (the full operational guide, including the stock-viewer qui
 
 ### External Service Override
 
-The stateful services `omopDb` and `orthanc` support external overrides (`xnat` has no `external` block):
+The stateful services `omopDb` and `orthanc` support external overrides (`xnat` has no `external` block). With
+`enabled: false`, the chart creates an `ExternalName` Service pointing to the external host instead of deploying the
+service itself.
+
+For OMOP, set `OMOP_EXTERNAL_HOST` in the kit file rather than values. `sync-kit` then writes:
 
 ```yaml
 omopDb:
   enabled: false
   external:
-    host: "my-rds-instance.cluster-xxx.eu-west-2.rds.amazonaws.com"
+    host: "<name>.<id>.eu-west-2.rds.amazonaws.com"
     port: 5432
+    sslmode: verify-full   # any libpq sslmode; `disable` for a server without TLS
 ```
 
-When `enabled: false`, the chart creates an `ExternalName` Service pointing to
-the external host instead of deploying the service itself.
+data-access-api connects to that host by its own name, so its certificate can be checked, and a NetworkPolicy opens the
+port to data-access-api alone. Fill the database before the first deploy, from a Job in the cluster:
+
+```bash
+make prepare-omop KIT=<CODE> HUB=<env> KUBE_CONTEXT=<ctx> OMOP_ADMIN_ENV_FILE=<file>   # RESEED=true loads the rows again
+```
+
+The file holds the database admin's `OMOP_POSTGRES_USER=` and `OMOP_POSTGRES_PASSWORD=`, unquoted. It is a Secret for as
+long as the Job runs, and is in no kit, values file or release. `make deploy-release` ends with `make check-omop`, which
+fails when data-access-api cannot read the database. The whole procedure is in
+`docs/source/components/component-omop-database.rst` ("OMOP in a managed PostgreSQL").
 
 ### More than one PACS
 

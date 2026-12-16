@@ -23,8 +23,9 @@ diagrams (or an explicit exemption) changing with it. The Sphinx build (``docs/s
 for the Amazon EKS node page.
 
 The cluster reads nothing from a hub and admits nothing inbound: every arrow to the hub, GHCR and Hugging Face
-starts on a node. Dashed nodes and clusters exist only in the created-network mode (no ``subnet_ids``): the public
-subnet, the NAT gateway and the internet gateway.
+starts on a node. Dashed nodes and clusters exist only in some configurations: the public subnet, the NAT gateway and
+the internet gateway in the created-network mode (no ``subnet_ids``), and an OMOP in the site's own RDS database (the
+kit's ``OMOP_EXTERNAL_HOST``), which no Terraform here creates.
 
 Graphviz is not installed on the dev hosts; without ``dot`` this module refuses to render. Run it in docker::
 
@@ -43,6 +44,7 @@ from pathlib import Path
 
 from diagrams import Cluster, Diagram, Edge, Node
 from diagrams.aws.compute import EC2Instances, ElasticKubernetesService
+from diagrams.aws.database import RDSPostgresqlInstance
 from diagrams.aws.general import Users
 from diagrams.aws.management import CloudwatchLogs
 from diagrams.aws.network import IGW, Endpoint, NATGateway
@@ -132,6 +134,7 @@ TERRAFORM_ADDRESSES: dict[str, tuple[str, ...]] = {
     "data-access-api": (),
     "fl-client-net-1": (),
     "omop-db": (),
+    "Managed PostgreSQL": (),
     "orthanc": (),
     "xnat-web": (),
     "xnat-db": (),
@@ -240,6 +243,14 @@ def _externals(drawn: _Drawn) -> tuple[Node, Node, Node]:
     return hub, ghcr, hf
 
 
+def _managed_postgres(drawn: _Drawn) -> Node:
+    """An OMOP in the site's own RDS database, which replaces omop-db when the kit sets OMOP_EXTERNAL_HOST."""
+    with _cluster("The site's OMOP database, in place of omop-db\n(optional: OMOP_EXTERNAL_HOST)", optional=True):
+        return drawn.node(
+            "Managed PostgreSQL", RDSPostgresqlInstance, caption="Amazon RDS\nfor PostgreSQL", style="dashed"
+        )
+
+
 def _draw_network(drawn: _Drawn) -> None:
     """The cluster in its network, its IAM roles and logs, and the operator's only way in."""
     operator = drawn.node("Operator", Users, caption="Site operator\nterraform · kubectl · helm\nfrom one admitted IP")
@@ -265,6 +276,7 @@ def _draw_network(drawn: _Drawn) -> None:
                     Endpoint,
                     caption="Private API endpoint\n(EKS-managed ENIs\nin both subnets)",
                 )
+            database = _managed_postgres(drawn)
             with _cluster(drawn.mark("Public subnet") + "\n(created VPC only)", optional=True):
                 nat = drawn.node("NAT gateway", NATGateway, caption="NAT gateway\n+ Elastic IP", style="dashed")
             igw = drawn.node("Internet gateway", IGW, caption="Internet gateway\n(created VPC only)", style="dashed")
@@ -303,6 +315,7 @@ def _draw_network(drawn: _Drawn) -> None:
     nodes - Edge(style="dotted", label="NFS mount") - efs
     efs_role >> Edge(style="dotted", label="access points") >> efs
     control_plane >> Edge(label="control-plane logs") >> logs
+    nodes >> Edge(style="dashed", label="cohort SQL :5432\n(TLS, inside the VPC)") >> database
 
     # Outbound only: the nodes dial everything; nothing dials them.
     nodes >> Edge(label="trust-api HTTPS :443\nFL TLS :443, :8002 / :8003\nimages, seed data :443") >> nat
@@ -347,6 +360,7 @@ def _draw_workload(drawn: _Drawn) -> None:
         caption="EFS: XNAT archive\n(RWX: Container Service\npods on any node)",
     )
     efs_role = drawn.node("EFS CSI role", IAMRole, caption="EFS CSI role")
+    database = _managed_postgres(drawn)
     hub, ghcr, hf = _externals(drawn)
 
     operator >> Edge(label="helm, kubectl") >> control_plane
@@ -356,6 +370,7 @@ def _draw_workload(drawn: _Drawn) -> None:
     fl_client >> Edge(label="cohort data") >> data_access
     fl_client >> Edge(label="images") >> imaging_api
     data_access >> Edge(label="SQL") >> omop
+    data_access >> Edge(style="dashed", label="or SQL :5432 (TLS)") >> database
     imaging_api >> Edge(label="REST") >> xnat_web
     xnat_web >> Edge(label="DQR: C-MOVE / C-STORE", dir="both") >> orthanc
     xnat_web >> xnat_db

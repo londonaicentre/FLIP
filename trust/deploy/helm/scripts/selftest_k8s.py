@@ -472,6 +472,8 @@ def missing_sample_data(values: dict) -> tuple[str, str]:
         return reason, reason
     if values.get("dataAccessApi", {}).get("omop", {}).get("backend") == "snowflake":
         omop = "dataAccessApi.omop.backend=snowflake: OMOP is in the site's Snowflake, so the release has no omop-db"
+    elif not values.get("omopDb", {}).get("enabled", True):
+        omop = "omopDb.enabled=false: OMOP is in an external PostgreSQL, so the release has no omop-db"
     else:
         omop = "" if seed.get("omop", True) else "trustData.seed.omop=false, so OMOP holds no sample data"
     orthanc = "" if seed.get("orthanc", False) else "trustData.seed.orthanc=false, so Orthanc holds no sample studies"

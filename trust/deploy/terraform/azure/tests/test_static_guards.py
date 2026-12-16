@@ -43,6 +43,7 @@ TARGETS = {
         "kit-upload",
         "kit-upload-ui",
         "selftest-kit",
+        "prepare-omop",
         "join",
         "logs",
         "report",

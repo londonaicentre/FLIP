@@ -39,7 +39,8 @@ Architecture
          and one system node pool running the flip-trust chart's pods: trust-api, the FL client and the other
          trust services. A NAT gateway with its own public IP exists only on a standalone cluster. The operator
          uses kubectl and Helm through Entra ID; every arrow to the Central Hub, GHCR and Hugging Face leaves the
-         cluster.
+         cluster. Optionally, the Data Access API reads the site's OMOP from Azure Database for PostgreSQL over TLS
+         on port 5432, in place of the OMOP database in the cluster.
 
    The one-node AKS cluster running the ``flip-trust`` chart.
 
@@ -149,6 +150,40 @@ The trust has joined the hub once its heartbeat is answered. Look for ``200 OK``
 .. code-block:: bash
 
    kubectl --context flipaz-aks -n flip-trust logs deploy/trust-release-flip-trust-trust-api | grep heartbeat   # 200 OK
+
+.. _aks-omop-postgres:
+
+*************************************
+OMOP in Azure Database for PostgreSQL
+*************************************
+
+The cluster can read the site's OMOP from an Azure Database for PostgreSQL flexible server and run no OMOP database
+itself. :ref:`omop-managed-postgres` explains the kit line and the two steps; on this cluster they are as follows.
+
+Create the server and its database in a resource group of their own, with a firewall that admits the cluster's outbound IP
+alone (``terraform output -raw outbound_ip``):
+
+.. code-block:: bash
+
+   az postgres flexible-server create --subscription "$SUB" -g <resource group> -n <server name> -l <location> \
+     --version 17 --tier Burstable --sku-name Standard_B1ms --storage-size 32 \
+     --admin-user omopadmin --admin-password '<password>' --public-access <outbound IP>
+   az postgres flexible-server db create --subscription "$SUB" -g <resource group> -s <server name> -d trustomopdb
+
+A production site gives the server private access in its own VNet instead, and passes the cluster a subnet that reaches
+it.
+
+With ``OMOP_EXTERNAL_HOST=<server name>.postgres.database.azure.com`` in the kit file, from the repo root:
+
+.. code-block:: bash
+
+   # the kit file, trust/.env.<CODE>.<env>: from the hub admin's tarball, or from a kit downloaded from the FLIP UI
+   tar -xzf flip-trust-kit-<slot>-<date>.tar.gz -C trust .env.<CODE>.<env>
+   make -C trust install-kit FILE=<downloaded file> HUB=<env> KIT=<CODE> FL_KIT_OUT="$(mktemp -d)"   # then add the line
+
+   make -C trust/deploy/helm prepare-omop KIT=<CODE> HUB=<env> KUBE_CONTEXT=<cluster> OMOP_ADMIN_ENV_FILE="$PWD/omop-admin.env"
+
+Then ``join`` as above. The admin's login is in the cluster only while ``prepare-omop`` runs.
 
 ******************
 Operate and remove

@@ -108,6 +108,12 @@ variable "fl_server_ports" {
   default     = [8002]
 }
 
+variable "omop_db_port" {
+  description = "Port of the PostgreSQL holding the site's OMOP when the node runs no omop-db (the kit's OMOP_EXTERNAL_HOST): opened outbound to the VPC's own range only. Null for a node that runs its own."
+  type        = number
+  default     = null
+}
+
 variable "ssm_endpoints" {
   description = "Create interface endpoints for SSM (ssm, ssmmessages, ec2messages, ~$24/month per AZ) in the node's VPC. Needed only on a subnet with no internet route to SSM. Covers Session Manager only: CloudWatch, the S3 kit and vocabulary, and the rest of the node's egress still need the site's own route."
   type        = bool

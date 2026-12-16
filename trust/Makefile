@@ -13,7 +13,7 @@
 .PHONY: build up _dev-host-ready down prepare-artifacts up-trust down-trust create-trust-network selftest-node check-node _declared-hashes restart-trust reset-data reset-data-kit xnat-first-install-guard upgrade-trust _upgrade-trust-apply up-trust-ec2 down-trust-ec2 \
 	up-fl-clients up-fl-clients-kit down-fl-clients down-fl-clients-kit onboard-onprem-trust \
 	create-networks remove-networks recreate-networks migrate-trust-layout tests \
-	seed-omop seed-orthanc seed seed-trusts remove-stray-studies ensure-seeded wait-omop-db omop-db-roles wait-pacs load-synthea-ehr load-adni-cohort \
+	seed-omop seed-orthanc seed seed-trusts remove-stray-studies ensure-seeded prepare-omop check-omop wait-omop-db omop-db-roles wait-pacs load-synthea-ehr load-adni-cohort \
 	publish-trust-data test-trust-data-tools integration_test require-xnat-aetitle check-governance reload-governance prepare-host-dirs \
 	reconvert-nifti install-kit rotate-internal-service-key require-kit-file help
 # HUB selects the compose-file suffix (__DCKR_SUFFIX: every deployed environment
@@ -297,24 +297,31 @@ TRUST_OVERRIDE := $(if $(IS_DEPLOYED),,$(if $(filter Trust_1,$(FL_KIT_SLOT)),-f 
 # the path from the kit itself.
 SITE_CA_OVERRIDE := $(if $(strip $(SITE_CA_BUNDLE)),-f deploy/compose/compose_trust.site-ca.yml,)
 
-# Where the kit says this trust's OMOP lives: unset or postgres is the trust's own omop-db; snowflake is the
-# site's Snowflake account, and the overlay then gives data-access-api the account and its credential, tells trust-api
-# which health probe to use and starts no omop-db. Part of DOCKER_COMPOSE_CMD, as the site CA overlay is.
-# LOCAL_OMOP is empty on such a trust: the targets that work on omop-db refuse or skip by it.
+# Where the kit says this trust's OMOP lives: unset or postgres is the trust's own omop-db, or the PostgreSQL that
+# OMOP_EXTERNAL_HOST names; snowflake is the site's Snowflake account. For the last two an overlay gives
+# data-access-api the connection, tells trust-api which health probe to use and starts no omop-db. Part of
+# DOCKER_COMPOSE_CMD, as the site CA overlay is.
+# LOCAL_OMOP is empty on such a trust: the targets that work on omop-db refuse or skip by it, naming OMOP_PLACE.
 OMOP_BACKEND_EFFECTIVE := $(or $(strip $(subst ",,$(subst ',,$(OMOP_BACKEND)))),postgres)
 ifneq ($(filter-out postgres snowflake,$(OMOP_BACKEND_EFFECTIVE)),)
 $(error ❌ OMOP_BACKEND must be postgres or snowflake, not '$(OMOP_BACKEND_EFFECTIVE)' ($(KIT_FILE)))
 endif
-LOCAL_OMOP := $(if $(filter snowflake,$(OMOP_BACKEND_EFFECTIVE)),,true)
-OMOP_OVERRIDE := $(if $(LOCAL_OMOP),,-f deploy/compose/compose_trust.snowflake-omop.yml)
-ifneq ($(and $(OMOP_OVERRIDE),$(strip $(SNOWFLAKE_PRIVATE_KEY_FILE)),$(strip $(SNOWFLAKE_PAT_FILE))),)
+OMOP_SNOWFLAKE := $(filter snowflake,$(OMOP_BACKEND_EFFECTIVE))
+EXTERNAL_OMOP := $(strip $(subst ",,$(subst ',,$(OMOP_EXTERNAL_HOST))))
+ifneq ($(and $(OMOP_SNOWFLAKE),$(EXTERNAL_OMOP)),)
+$(error ❌ set OMOP_BACKEND=snowflake or OMOP_EXTERNAL_HOST, not both ($(KIT_FILE)))
+endif
+LOCAL_OMOP := $(if $(OMOP_SNOWFLAKE)$(EXTERNAL_OMOP),,true)
+OMOP_OVERRIDE := $(if $(LOCAL_OMOP),,-f deploy/compose/compose_trust.$(if $(EXTERNAL_OMOP),external,snowflake)-omop.yml)
+OMOP_PLACE := $(if $(EXTERNAL_OMOP),an external PostgreSQL (OMOP_EXTERNAL_HOST=$(EXTERNAL_OMOP)),the site's Snowflake (OMOP_BACKEND=snowflake))
+ifneq ($(and $(OMOP_SNOWFLAKE),$(strip $(SNOWFLAKE_PRIVATE_KEY_FILE)),$(strip $(SNOWFLAKE_PAT_FILE))),)
 $(error ❌ set SNOWFLAKE_PRIVATE_KEY_FILE or SNOWFLAKE_PAT_FILE, not both ($(KIT_FILE)))
 endif
 
 # Guard for a target that works on the trust's own omop-db.
 define require_local_omop
 	@[ -n "$(LOCAL_OMOP)" ] || { \
-	  echo "❌ $(KIT) reads OMOP from the site's Snowflake (OMOP_BACKEND=snowflake): it has no omop-db for $@ to work on."; \
+	  echo "❌ $(KIT) reads OMOP from $(OMOP_PLACE): it has no omop-db for $@ to work on."; \
 	  exit 1; }
 endef
 
@@ -784,6 +791,7 @@ up-trust: require-kit-file require-xnat-aetitle create-networks create-trust-net
 	@echo "$(GPU_STATUS_MSG)"
 	@$(if $(MONAILABEL_OVERRIDE),echo "$(MONAI_LABEL_STATUS_MSG)",:)
 	$(TRUST_VARS) ${DOCKER_COMPOSE_CMD} $(GPU_OVERRIDE) $(MONAILABEL_OVERRIDE) $(TRUST_OVERRIDE) -p $(TRUST_PROJECT) up -d $(UP_PULL_FLAGS)
+	$(if $(EXTERNAL_OMOP),$(MAKE) check-omop KIT=$(KIT) HUB=$(HUB))
 	$(MAKE) ensure-seeded KIT=$(KIT) HUB=$(HUB)
 	@echo "🩻 Starting XNAT for $(KIT)..."
 	$(MAKE) -C xnat up-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
@@ -1165,6 +1173,7 @@ up-trust-ec2: require-xnat-aetitle
 	$(ensure_snapshot_dir)
 	$(MAKE) create-networks create-trust-network KIT=$(KIT) HUB=$(HUB)
 	$(TRUST_VARS) NUM_AVAILABLE_GPUS=0 ${DOCKER_COMPOSE_CMD} -p $(TRUST_PROJECT) up -d --pull always
+	$(if $(EXTERNAL_OMOP),$(MAKE) check-omop KIT=$(KIT) HUB=$(HUB))
 	@echo "🩻 Starting XNAT for $(KIT)..."
 	$(MAKE) -C xnat up-xnat KIT=$(KIT) HUB=$(HUB) $(XNAT_KIT_FILE_ARG)
 
@@ -1283,6 +1292,47 @@ omop-db-roles: wait-omop-db
 	@echo "🔐 Re-applying the read-only role's grants in omop-db ($(KIT))..."
 	@docker exec "$(call trust_container,omop-db)" /docker-entrypoint-initdb.d/50_create_readonly_users.sh
 
+# An OMOP in a PostgreSQL database this node does not run (OMOP_EXTERNAL_HOST, FLIP#2604) takes two steps.
+# Step 1, prepare-omop: in the empty database the kit names, create the OMOP schema and the read-only login,
+# then load the sample data (not with TRUST_DATA_SEED=false). It signs in as the database's admin, whose name and
+# password are in a file of their own and never in the kit: OMOP_ADMIN_ENV_FILE holds OMOP_POSTGRES_USER=<admin>
+# and OMOP_POSTGRES_PASSWORD=<password>, unquoted. Run it where the database answers: on the node, or with
+# DOCKER_CONTEXT set to it, since nothing is mounted from this checkout. Safe to repeat; RESEED=true loads the
+# sample data again, after a trust/.data_version bump. Step 2 is the normal bring-up.
+#   make -C trust prepare-omop KIT=<CODE> HUB=<env> OMOP_ADMIN_ENV_FILE=/root/omop-admin.env
+OMOP_SSLMODE = $(or $(strip $(subst ",,$(subst ',,$(OMOP_EXTERNAL_SSLMODE)))),verify-full)
+OMOP_DB_IMAGE = ghcr.io/londonaicentre/omop-db:$(or $(OMOP_DB_TAG),$(DOCKER_TAG))
+# uv's image, the one the Helm chart and the EC2 play run seed_trust.sh in (tests/test_external_omop_compose.py).
+SEED_IMAGE = ghcr.io/londonaicentre/mirror/astral-sh/uv:python3.13-bookworm-slim@sha256:531f855bda2c73cd6ef67d56b733b357cea384185b3022bd09f05e002cd144ca
+OMOP_PREPARE_VOLUME = $(TRUST_PROJECT)-omop-prepare
+OMOP_PREPARE_RUN = docker run --rm -v $(OMOP_PREPARE_VOLUME):/work -e WORK_DIR=/work --env-file "$(OMOP_ADMIN_ENV_FILE)" \
+	-e OMOP_DB_HOST=$(EXTERNAL_OMOP) -e OMOP_DB_PORT=$(or $(OMOP_EXTERNAL_PORT),5432) -e OMOP_POSTGRES_DB=$(OMOP_POSTGRES_DB) \
+	-e PGSSLMODE=$(OMOP_SSLMODE)
+prepare-omop: export DATA_ACCESS_POSTGRES_PASSWORD := $(DATA_ACCESS_POSTGRES_PASSWORD)
+prepare-omop:
+	$(require_kit_file)
+	$(require_trust_data_seed)
+	@[ -n "$(EXTERNAL_OMOP)" ] || { echo "❌ $(KIT_FILE_LABEL) sets no OMOP_EXTERNAL_HOST: this trust runs its own omop-db, which prepares itself."; exit 1; }
+	@[ -f "$(OMOP_ADMIN_ENV_FILE)" ] || { echo "❌ OMOP_ADMIN_ENV_FILE=<file with OMOP_POSTGRES_USER= and OMOP_POSTGRES_PASSWORD= of the database's admin> is required."; exit 1; }
+	@trap 'docker volume rm -f $(OMOP_PREPARE_VOLUME) >/dev/null' EXIT; set -e; \
+	$(OMOP_PREPARE_RUN) -e DATA_ACCESS_POSTGRES_PASSWORD $(OMOP_DB_IMAGE) /flip/omop/prepare_database.sh; \
+	if [ "$(TRUST_DATA_SEED_EFFECTIVE)" = false ]; then \
+	  echo "⏭️  Sample data is off for $(KIT) (TRUST_DATA_SEED=false): no rows loaded."; exit 0; \
+	fi; \
+	COPYFILE_DISABLE=1 tar -cf - seed_trust.sh .data_manifest.json omop-db/pyproject.toml omop-db/README.md omop-db/src \
+	  | docker run --rm -i -v $(OMOP_PREPARE_VOLUME):/work $(OMOP_DB_IMAGE) tar -xf - --no-same-owner -C /work; \
+	$(OMOP_PREPARE_RUN) $(if $(filter verify-%,$(OMOP_SSLMODE)),-e PGSSLROOTCERT=/work/ca-bundle.pem) -e TOOLS_SPEC="omop-db-tools @ /work/omop-db" -e SEEDER=none \
+	  -e TRUST_DATA_MANIFEST=/work/.data_manifest.json -e TRUST_DATA_VERSION=$(shell tr -d ' \n\r\t' < .data_version) \
+	  -e PROJECTS="$(PROJECTS)" -e SOURCE_TRUST=$(SOURCE_TRUST) -e NUM_TRUSTS=$(NUM_TRUSTS) -e RESEED=$(or $(RESEED),false) \
+	  $(SEED_IMAGE) bash /work/seed_trust.sh
+	@echo "✅ OMOP for $(KIT) is ready. Next, start the trust; remove $(OMOP_ADMIN_ENV_FILE) if nothing else needs it."
+
+# Whether data-access-api can read that database, with the driver's own message when it cannot. Run by the bring-up
+# verbs, so a database nobody prepared stops them with its name rather than answering every cohort query with an error.
+check-omop:
+	$(require_kit)
+	@docker exec "$(call trust_container,data-access-api)" python -m data_access_api.scripts.check_omop
+
 wait-pacs:
 	$(require_kit)
 	@echo "⏳ Waiting for Orthanc ($(KIT)) on 127.0.0.1:$(PACS_LOOPBACK_PORT)..."
@@ -1311,7 +1361,7 @@ ifeq ($(TRUST_DATA_SEED_EFFECTIVE),false)
 	@echo "⏭️  Sample data is off for $(KIT) (TRUST_DATA_SEED=false): nothing loaded into OMOP or the PACS."
 else
 	@if [ -z "$(LOCAL_OMOP)" ]; then \
-	  echo "⏭️  OMOP ($(KIT)) is in the site's Snowflake: no sample rows are loaded, only the PACS is looked at."; \
+	  echo "⏭️  OMOP ($(KIT)) is in $(OMOP_PLACE): no sample rows are loaded here, only the PACS is looked at."; \
 	elif docker exec $(call trust_container,omop-db) psql -U '$(OMOP_POSTGRES_USER)' -d '$(OMOP_POSTGRES_DB)' \
 	    -tAc 'SELECT 1 FROM omop.image_occurrence LIMIT 1' 2>/dev/null | grep -qx 1; then \
 	  echo "✅ OMOP ($(KIT)) already holds data, left as it is (re-seed: make -C trust seed-omop KIT=$(KIT))"; \

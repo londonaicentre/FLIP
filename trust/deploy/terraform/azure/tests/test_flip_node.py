@@ -477,3 +477,27 @@ def test_join_starts_a_detached_unit(tmp_path):
     env, log = _setup(tmp_path, disk_present=True, has_fs=True)
     assert _run(env, "join", "flip-trust-kit-AZ1-20261009.tar.gz", "AZ1", "stag").returncode == 0
     assert "systemd-run --unit=flip-join-AZ1" in log.read_text()
+
+
+# ── prepare-omop: fill the external OMOP database before the join (FLIP#2604) ────────────────
+
+
+def test_prepare_omop_uses_the_admins_login_once_and_deletes_it(tmp_path):
+    env, log = _setup(tmp_path, disk_present=True, has_fs=True)
+    (Path(env["FLIP_DIR"]) / "FLIP" / "trust").mkdir(parents=True)
+    admin = {"omop-admin.env": "OMOP_POSTGRES_USER=flipadmin\n"}
+    _stub_curl(env, tmp_path, _join_kit(tmp_path, "nvflare", admin))
+    _stub(Path(env["PATH"].split(":")[0]), "make", f'echo "make $*" >> "{log}"')
+    result = _run(env, "run-prepare-omop", "flip-trust-kit-AZ1.tar.gz", "AZ1", "stag")
+    assert result.returncode == 0, result.stderr
+    delivered = Path(env["FLIP_DIR"]) / "kits" / "flip-trust-kit-AZ1" / "omop-admin.env"
+    assert f"prepare-omop KIT=AZ1 HUB=stag OMOP_ADMIN_ENV_FILE={delivered}" in log.read_text()
+    assert not delivered.exists()
+    assert "up-onprem-trust" not in log.read_text(), "the join starts the trust"
+    assert not (Path(env["FLIP_DIR"]) / ".joined").exists(), "the self-test may still run"
+
+
+def test_join_leaves_no_database_admin_login_on_the_node(tmp_path):
+    env, _, result = _join(tmp_path, "nvflare", extra={"omop-admin.env": "OMOP_POSTGRES_USER=flipadmin\n"})
+    assert result.returncode == 0, result.stderr
+    assert not list(Path(env["FLIP_DIR"]).rglob("omop-admin.env"))

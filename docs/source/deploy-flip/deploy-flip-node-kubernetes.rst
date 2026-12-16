@@ -78,8 +78,8 @@ What gets deployed
      - Log storage, log collection (a DaemonSet) and dashboards
      - Yes (Loki, Grafana)
 
-``omopDb`` can point at an external database instead: set ``omopDb.enabled: false`` and ``omopDb.external.host`` /
-``.port``, and the chart creates an ``ExternalName`` Service in its place.
+OMOP can be in a PostgreSQL database outside the cluster instead, such as a cloud's managed one: set
+``OMOP_EXTERNAL_HOST`` in the kit file (`OMOP in a managed PostgreSQL`_).
 
 *************
 Prerequisites
@@ -746,7 +746,8 @@ overlay win for the keys they set. Do not pass settings with
      - Pins the vocabulary load job to the node holding that folder, on a cluster with more than one node.
    * - ``omopDb.enabled`` / ``omopDb.external.host``
      - ``true`` / ``""``
-     - Use an external OMOP database instead of the in-cluster one.
+     - Use an external OMOP database instead of the in-cluster one. ``sync-kit`` sets both from the kit's
+       ``OMOP_EXTERNAL_HOST``, with ``.port`` and ``.sslmode`` (``verify-full``).
    * - ``<block>.persistence.storageClassName`` / ``.size``
      - cluster default / see above
      - Storage class and size per volume (``sharedImagesPvc.*`` for the shared images volume).
@@ -773,6 +774,14 @@ overlay win for the keys they set. Do not pass settings with
 **Governance policy.** A trust's optional governance document is set through the kit, not as a value: point
 ``ACCESS_POLICY_FILE`` at it in the kit file, validate it with ``make -C trust check-governance KIT=<CODE>
 HUB=<env>``, then re-run Step 4. The chart README's "Trust governance policy" section has the details.
+
+OMOP in a managed PostgreSQL
+============================
+
+A site whose OMOP is in Azure Database for PostgreSQL, Amazon RDS or a PostgreSQL server of its own sets
+``OMOP_EXTERNAL_HOST`` in the kit file. Before the first deploy, ``make -C trust/deploy/helm prepare-omop`` fills that
+database from a Job in the cluster; the deploys after it run no OMOP database and open the database's port to the Data
+Access API alone. Both steps are in :ref:`omop-managed-postgres`.
 
 OMOP in your own Snowflake account
 ==================================

@@ -23,7 +23,8 @@ for the Azure node page. Two pictures, never deployed together: the VM node and 
 ``flip-trust`` Helm chart. Both read nothing from a hub and admit nothing inbound; every arrow to the hub, GHCR and
 Hugging Face starts on the node. Dashed nodes and clusters exist only in some configurations: the network module's
 own VNet + NAT gateway (only without ``existing_subnet_id``), the budget (``create_budget``), the daily shutdown
-(``auto_shutdown_enabled``) and the kit drop (``kit_drop_enabled``, on by default).
+(``auto_shutdown_enabled``), the kit drop (``kit_drop_enabled``, on by default) and an OMOP in the site's own Azure
+Database for PostgreSQL (the kit's ``OMOP_EXTERNAL_HOST``), which no Terraform here creates.
 
 Graphviz is not installed on the dev hosts; without ``dot`` this module refuses to render. Run it in docker::
 
@@ -42,6 +43,7 @@ from pathlib import Path
 
 from diagrams import Cluster, Diagram, Edge, Node
 from diagrams.azure.compute import VM, Disks, KubernetesServices
+from diagrams.azure.database import DatabaseForPostgresqlServers
 from diagrams.azure.general import CostBudgets, DevConsole, Scheduler
 from diagrams.azure.identity import ManagedIdentities, Users
 from diagrams.azure.network import NetworkInterfaces, NetworkSecurityGroupsClassic, PublicIpAddresses
@@ -113,6 +115,7 @@ TERRAFORM_ADDRESSES: dict[str, tuple[str, ...]] = {
     "trust-api": (),
     "fl-client-net-1": (),
     "Other trust services": (),
+    "Managed PostgreSQL": (),
 }
 
 #: Resource types that are architecture: every resource of one of these types, in any root or module of this tree,
@@ -238,6 +241,18 @@ def _externals(drawn: _Drawn) -> tuple[Node, Node, Node]:
     return hub, ghcr, hf
 
 
+def _managed_postgres(drawn: _Drawn, services: Node) -> None:
+    """An OMOP in the site's own Azure database, which replaces omop-db when the kit sets OMOP_EXTERNAL_HOST."""
+    with _cluster("The site's OMOP database, in place of omop-db\n(optional: OMOP_EXTERNAL_HOST)", optional=True):
+        database = drawn.node(
+            "Managed PostgreSQL",
+            DatabaseForPostgresqlServers,
+            caption="Azure Database\nfor PostgreSQL",
+            style="dashed",
+        )
+    services >> Edge(style="dashed", label="cohort SQL :5432\n(TLS, data-access-api)") >> database
+
+
 def _draw_vm(drawn: _Drawn) -> None:
     """The VM node: NIC behind a deny-all NSG, cloud-init, the kit drop, Run Command as the only way in."""
     operator = drawn.node("Operator", Users, caption="Operator\n(az CLI, Entra ID)")
@@ -260,7 +275,7 @@ def _draw_vm(drawn: _Drawn) -> None:
                     disk = drawn.node("Data disk", Disks, caption="Data disk\n/opt/flip (128 GB)")
                     trust_api = drawn.node("trust-api", Server)
                     fl_client = drawn.node("fl-client-net-1", Server)
-                    drawn.node(
+                    services = drawn.node(
                         "Other trust services",
                         Server,
                         caption="imaging-api\ndata-access-api\nomop-db · orthanc\nXNAT (swarm)\nloki · alloy · grafana",
@@ -276,6 +291,7 @@ def _draw_vm(drawn: _Drawn) -> None:
                 drawn.mark("Kit drop") + " (kit_drop_enabled)\nshared keys off · firewall: node subnet + operator IP"
             ):
                 kits = drawn.node("kits container", BlobStorage, caption="kits (private)\nblobs deleted after 1 day")
+        _managed_postgres(drawn, services)
         run_command = drawn.node("Run Command", DevConsole, caption="Azure Run Command\n(the only way in)")
 
     hub, ghcr, hf = _externals(drawn)
@@ -322,7 +338,7 @@ def _draw_aks(drawn: _Drawn) -> None:
                     with _cluster("System node pool: 1 × Standard_D4s_v5 · namespace flip-trust"):
                         trust_api = drawn.node("trust-api", Pod)
                         fl_client = drawn.node("fl-client-net-1", Pod)
-                        drawn.node(
+                        services = drawn.node(
                             "Other trust services",
                             Pod,
                             caption="imaging-api\ndata-access-api\nomop-db · orthanc\nXNAT\nloki · alloy · grafana",
@@ -333,6 +349,7 @@ def _draw_aks(drawn: _Drawn) -> None:
                         caption="Cluster identity\nNetwork Contributor\non the subnet",
                     )
             nat, pip = _network(drawn)
+        _managed_postgres(drawn, services)
 
     hub, ghcr, hf = _externals(drawn)
 

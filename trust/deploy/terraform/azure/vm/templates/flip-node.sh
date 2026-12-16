@@ -33,7 +33,7 @@ FL_KIT_DIR="${FLIP_FL_KIT_DIR:-${FLIP_DIR}/fl-kit}"
 source "${NODE_ENV}"
 
 usage() {
-    echo "usage: flip-node provision [REF] | reprovision [REF] | status | fetch-kit NAME.tar.gz | selftest nvflare|flower | join NAME.tar.gz KIT HUB | logs UNIT [LINES] | report nvflare|flower" >&2
+    echo "usage: flip-node provision [REF] | reprovision [REF] | status | fetch-kit NAME.tar.gz | selftest nvflare|flower | prepare-omop NAME.tar.gz KIT HUB | join NAME.tar.gz KIT HUB | logs UNIT [LINES] | report nvflare|flower" >&2
     exit 2
 }
 
@@ -249,10 +249,10 @@ check_join_args() { # NAME KIT HUB
     fi
 }
 
-# Install a hub-registered kit (package-onprem-trust-kit's tarball, via the kit drop) and bring
-# the trust up through the on-prem verb, whose checklist gates the start.
-run_join() {
-    local name="$1" kit="$2" hub="$3" src backend kit_file
+# Fetch a hub-registered kit (package-onprem-trust-kit's tarball, via the kit drop), check it and install
+# its kit file. Sets src, backend and kit_file for the caller.
+install_trust_kit() {
+    local name="$1" kit="$2" hub="$3"
     fetch_kit "${name}"
     src="${FLIP_DIR}/kits/${name%.tar.gz}"
     if [ ! -f "${src}/.env.${kit}.${hub}" ] || [ ! -d "${src}/fl-kit/net-1" ]; then
@@ -269,6 +269,22 @@ run_join() {
     esac
     kit_file="${REPO_DIR}/trust/.env.${kit}.${hub}"
     install -m 0600 "${src}/.env.${kit}.${hub}" "${kit_file}"
+}
+
+# Prepare the external OMOP database the kit names (OMOP_EXTERNAL_HOST), before the join. The tarball
+# carries the database admin's login beside the kit file, in omop-admin.env; it is deleted here.
+run_prepare_omop() {
+    local kit="$2" hub="$3" src backend kit_file
+    install_trust_kit "$@"
+    trap 'rm -f "'"${src}"'/omop-admin.env"' EXIT
+    make -C "${REPO_DIR}/trust" prepare-omop "KIT=${kit}" "HUB=${hub}" "OMOP_ADMIN_ENV_FILE=${src}/omop-admin.env"
+}
+
+# Bring the trust up through the on-prem verb, whose checklist gates the start.
+run_join() {
+    local kit="$2" hub="$3" src backend kit_file
+    install_trust_kit "$@"
+    rm -f "${src}/omop-admin.env" # for prepare-omop alone
     echo "${kit}" > "${JOINED_MARKER}"
     # The node's own settings go last so they win over the template's (the kit file is make syntax).
     cat >> "${kit_file}" <<NODE
@@ -323,6 +339,14 @@ case "${cmd}" in
     join)
         check_join_args "$@"
         start_unit "flip-join-$2" "${FLIP_NODE_BIN}" run-join "$1" "$2" "$3"
+        ;;
+    prepare-omop)
+        check_join_args "$@"
+        start_unit "flip-prepare-omop-$2" "${FLIP_NODE_BIN}" run-prepare-omop "$1" "$2" "$3"
+        ;;
+    run-prepare-omop)
+        check_join_args "$@"
+        run_prepare_omop "$1" "$2" "$3"
         ;;
     run-join)
         check_join_args "$@"

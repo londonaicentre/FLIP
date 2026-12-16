@@ -50,8 +50,10 @@
 - name: assert the kit credentials are set
   assert:
     that:
-      - omop_postgres_password is defined and omop_postgres_password | length > 0
-      - data_access_postgres_password is defined and data_access_postgres_password | length > 0
+      - (not seed_omop_enabled | bool) or (omop_postgres_password is defined and omop_postgres_password | length > 0)
+      - >-
+        (not seed_omop_enabled | bool) or
+        (data_access_postgres_password is defined and data_access_postgres_password | length > 0)
       - (not seed_orthanc_enabled | bool) or (orthanc_username is defined and orthanc_username | length > 0)
       - (not seed_orthanc_enabled | bool) or (orthanc_password is defined and orthanc_password | length > 0)
     fail_msg: >-
@@ -83,6 +85,7 @@
   loop:
     - "{{ omop_dir }}"
     - "{{ omop_dir }}/db_data"
+  when: seed_omop_enabled | bool
 
 - name: create the Orthanc storage directory owned by container UID 999
   file:
@@ -137,6 +140,7 @@
         -e DATA_ACCESS_POSTGRES_PASSWORD={{ data_access_postgres_password }}
         {{ omop_db_image }}
       no_log: true
+      when: seed_omop_enabled | bool
 
     - name: start a throwaway Orthanc on the storage directory
       command: >
@@ -167,14 +171,14 @@
         -e SOURCE_TRUST={{ seed_source_trust }}
         -e FL_SLOT={{ seed_fl_slot }}
         -e NUM_TRUSTS={{ seed_num_trusts }}
-        -e SEED_OMOP=true
+        -e SEED_OMOP={{ 'true' if seed_omop_enabled | bool else 'false' }}
         -e SEED_ORTHANC={{ 'true' if seed_orthanc_enabled | bool else 'false' }}
         -e FORCE_DICOM_VOCAB={{ '1' if seed_force_dicom_vocab | bool else '' }}
         -e RESEED={{ 'true' if seed_reseed_enabled | bool else 'false' }}
         -e OMOP_DB_HOST=127.0.0.1
         -e OMOP_DB_PORT={{ seed_omop_port }}
         -e OMOP_POSTGRES_USER={{ seed_omop_user }}
-        -e OMOP_POSTGRES_PASSWORD={{ omop_postgres_password }}
+        -e OMOP_POSTGRES_PASSWORD={{ omop_postgres_password | default('') }}
         -e OMOP_POSTGRES_DB={{ seed_omop_db }}
         -e ORTHANC_URL=http://127.0.0.1:{{ seed_orthanc_port }}
         -e ORTHANC_USERNAME={{ orthanc_username | default('') }}

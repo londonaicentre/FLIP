@@ -24,7 +24,8 @@ Sphinx build (``docs/source/conf.py``) renders the pictures for the AWS EC2 node
 The node reads nothing from a hub: it is one EC2 instance in the site's own account, with no public IP and no
 inbound security-group rule. Every arrow to the hub, GHCR and Hugging Face starts on the node. Dashed nodes and
 edges are optional: the network module's own VPC (only without ``subnet_id``), the SSM interface endpoints
-(``ssm_endpoints``), the stop/start schedule (``schedule_enabled``) and the S3 kit read (``kit_bucket_name``).
+(``ssm_endpoints``), the stop/start schedule (``schedule_enabled``), the S3 kit read (``kit_bucket_name``) and an OMOP
+in the site's own RDS database (the kit's ``OMOP_EXTERNAL_HOST``), which no Terraform here creates.
 
 Graphviz is not installed on the dev hosts; without ``dot`` this module refuses to render. Run it in docker::
 
@@ -43,6 +44,7 @@ from pathlib import Path
 
 from diagrams import Cluster, Diagram, Edge, Node
 from diagrams.aws.compute import EC2
+from diagrams.aws.database import RDSPostgresqlInstance
 from diagrams.aws.general import Users
 from diagrams.aws.integration import EventbridgeScheduler
 from diagrams.aws.management import CloudwatchLogs, SystemsManager
@@ -94,6 +96,7 @@ TERRAFORM_ADDRESSES: dict[str, tuple[str, ...]] = {
     "data-access-api": (),
     "fl-client-net-1": (),
     "omop-db": (),
+    "Managed PostgreSQL": (),
     "orthanc": (),
     "xnat-web": (),
     "xnat-db": (),
@@ -214,6 +217,14 @@ def _externals(drawn: _Drawn) -> tuple[Node, Node, Node]:
     return hub, ghcr, hf
 
 
+def _managed_postgres(drawn: _Drawn) -> Node:
+    """An OMOP in the site's own RDS database, which replaces omop-db when the kit sets OMOP_EXTERNAL_HOST."""
+    with _cluster("The site's OMOP database, in place of omop-db\n(optional: OMOP_EXTERNAL_HOST)", optional=True):
+        return drawn.node(
+            "Managed PostgreSQL", RDSPostgresqlInstance, caption="Amazon RDS\nfor PostgreSQL", style="dashed"
+        )
+
+
 def _draw_network(drawn: _Drawn) -> None:
     """The node in its network (both modes), the AWS services it calls, the operator's only way in."""
     operator = drawn.node("Operator", Users, caption="Site operator\nTerraform · Ansible\ndocker over SSM")
@@ -234,6 +245,7 @@ def _draw_network(drawn: _Drawn) -> None:
                     caption="SSM interface\nendpoints (×3)\n(optional:\nssm_endpoints)",
                     style="dashed",
                 )
+            database = _managed_postgres(drawn)
             with _cluster(drawn.mark("Public subnet") + "\n(created VPC only)", optional=True):
                 nat = drawn.node("NAT gateway", NATGateway, caption="NAT gateway\n+ Elastic IP", style="dashed")
             igw = drawn.node("Internet gateway", IGW, caption="Internet gateway\n(created VPC only)", style="dashed")
@@ -276,6 +288,7 @@ def _draw_network(drawn: _Drawn) -> None:
     host >> Edge(label="SSM agent :443\n(outbound)") >> ssm
     host >> Edge(style="dashed") >> endpoints >> Edge(style="dashed") >> ssm
     host >> Edge(label="syslog,\ndocker logs") >> logs
+    host >> Edge(style="dashed", label="cohort SQL :5432\n(TLS, inside the VPC)") >> database
     host >> Edge(style="dashed", label="kit staging,\nvocab load") >> kit_bucket
     kms - Edge(style="dotted", label="decrypt via S3") - kit_bucket
     scheduler >> Edge(style="dashed", label="Start/StopInstances", constraint="false") >> host
@@ -300,6 +313,7 @@ def _draw_host(drawn: _Drawn) -> None:
             loki = drawn.node("loki", Loki)
             grafana = drawn.node("grafana", Grafana)
 
+    database = _managed_postgres(drawn)
     hub, ghcr, hf = _externals(drawn)
 
     trust_api >> Edge(label="imaging tasks") >> imaging_api
@@ -307,6 +321,7 @@ def _draw_host(drawn: _Drawn) -> None:
     fl_client >> Edge(label="cohort data") >> data_access
     fl_client >> Edge(label="images") >> imaging_api
     data_access >> Edge(label="SQL") >> omop
+    data_access >> Edge(style="dashed", label="or SQL :5432 (TLS)") >> database
     imaging_api >> Edge(label="REST") >> xnat_web
     xnat_web >> Edge(label="DQR: C-MOVE / C-STORE", dir="both") >> orthanc
     xnat_web >> xnat_db

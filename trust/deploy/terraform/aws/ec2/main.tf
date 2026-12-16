@@ -39,6 +39,7 @@ locals {
       { key = "dns-tcp", port = 53, protocol = "tcp", cidr = "${cidrhost(module.network.vpc_cidr, 2)}/32", description = "VPC DNS resolver (TCP fallback)" },
     ],
     [for p in var.fl_server_ports : { key = "fl-${p}", port = p, protocol = "tcp", cidr = "0.0.0.0/0", description = "Hub FL endpoint (internet-facing)" }],
+    var.omop_db_port == null ? [] : [{ key = "omop-db", port = var.omop_db_port, protocol = "tcp", cidr = module.network.vpc_cidr, description = "The site's OMOP PostgreSQL, inside the VPC" }],
   )
 }
 

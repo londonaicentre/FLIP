@@ -28,6 +28,8 @@ seed_source_trust: "{{ source_trust | default(([seed_trust_num | int, 1] | max -
 seed_fl_slot: "{{ '' if source_trust is defined else seed_trust_num }}"
 seed_project_list: "{{ seed_projects | default('cxr_project', true) }}"
 seed_orthanc_enabled: "{{ seed_orthanc | default(true) }}"
+# False when the trust's OMOP is not on this host (an external PostgreSQL, or Snowflake).
+seed_omop_enabled: "{{ seed_omop | default(true) }}"
 # Recovery only — see the seed task below.
 seed_force_dicom_vocab: "{{ force_dicom_vocab | default(false) }}"
 seed_reseed_enabled: "{{ seed_reseed | default(false) }}"

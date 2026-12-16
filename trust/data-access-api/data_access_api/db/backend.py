@@ -40,7 +40,7 @@ from typing import Annotated, Any, ClassVar, Literal
 import pandas as pd
 from pydantic import Field, FilePath, SecretStr, StringConstraints, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from sqlalchemy import URL, Engine, create_engine, event
+from sqlalchemy import URL, Connection, Engine, create_engine, event, text
 from sqlalchemy.exc import DisconnectionError
 from sqlglot import exp
 
@@ -113,6 +113,17 @@ class OmopBackend(BaseSettings, ABC):
             MissingIdentifier | None: ``("table" | "column", identifier)`` when the error is
             one of those two diagnostics, else None (the caller answers an opaque category).
         """
+
+    def has_omop_tables(self, connection: Connection) -> bool:
+        """Whether the OMOP schema is there, where asking costs nothing: True on a backend that does not look.
+
+        Args:
+            connection (Connection): An open connection to this backend.
+
+        Returns:
+            bool: False when the database answers but holds no OMOP schema.
+        """
+        return True
 
     # ── Identifiers: one folding rule, and the catalog the backend pins ──────────────────
 
@@ -254,6 +265,11 @@ class PostgresOmopBackend(OmopBackend):
     user: Required
     password: SecretStr = Field(min_length=1)
     schema_name: SchemaName = Field("omop", validation_alias="POSTGRES_SCHEMA")
+    # How the connection is encrypted, in libpq's words. Unset for the node's own omop-db, which is on the
+    # trust network and serves no TLS; Compose and Helm set it for a database elsewhere.
+    sslmode: Literal["disable", "prefer", "require", "verify-ca", "verify-full"] | None = None
+    # The authorities the two verify modes check the server's certificate against (see the Dockerfile).
+    sslrootcert: str = "/etc/ssl/certs/omop-ca-bundle.pem"
 
     @property
     def url(self) -> URL:
@@ -279,9 +295,19 @@ class PostgresOmopBackend(OmopBackend):
         point. ``_POSTGRES_SESSION_OPTIONS`` sets what a clean session is, and the ``checkout``
         hook puts each session back to it before use.
         """
-        engine = create_engine(self.url, echo=False, connect_args={"options": _POSTGRES_SESSION_OPTIONS})
+        connect_args = {"options": _POSTGRES_SESSION_OPTIONS}
+        if self.sslmode:
+            connect_args["sslmode"] = self.sslmode
+            if self.sslmode.startswith("verify-"):
+                connect_args["sslrootcert"] = self.sslrootcert
+        engine = create_engine(self.url, echo=False, connect_args=connect_args)
         event.listen(engine, "checkout", _postgres_reset_session)
         return engine
+
+    def has_omop_tables(self, connection: Connection) -> bool:
+        """Look for the ``person`` table, which every OMOP schema has."""
+        person = f"{self.schema_name}.person"
+        return bool(connection.scalar(text("SELECT to_regclass(:person) IS NOT NULL"), {"person": person}))
 
     def reject_statement(self, sql: str) -> str | None:
         """Require that PostgreSQL's own parser reads the text as one SELECT over the OMOP schema.

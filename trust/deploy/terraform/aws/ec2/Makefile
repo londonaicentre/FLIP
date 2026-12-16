@@ -71,6 +71,7 @@ TF_VARS = -var 'name=$(NAME)' -var 'region=$(REGION)' -var 'subnet_id=$(SUBNET_I
 	-var 'instance_type=$(INSTANCE_TYPE)' -var 'permissions_boundary_arn=$(BOUNDARY_ARN)' \
 	-var 'kit_bucket_name=$(TF_KIT_BUCKET)' $(if $(TF_KIT_BUCKET),-var 'kit_slot=$(KIT_SLOT)') \
 	-var 'kit_kms_key_arn=$(TF_KIT_KMS_KEY_ARN)' -var 'fl_server_ports=[$(FL_PORT)]' \
+	$(if $(call kit_get,OMOP_EXTERNAL_HOST),-var 'omop_db_port=$(or $(call kit_get,OMOP_EXTERNAL_PORT),5432)') \
 	-var 'ssm_endpoints=$(SSM_ENDPOINTS)' -var 'schedule_enabled=$(SCHEDULE)'
 DESTROY_PUBLIC_KEY := ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINNJS9sQraFNfnq0au6+vksilL+ct4B2O0yRqzcYY+oe destroy-only
 
@@ -175,7 +176,7 @@ KIT_SOURCE_ARGS = $(if $(KIT_SRC),-e fl_kit_source=local -e fl_kit_local_src=$(a
 	$(NODE_KIT_BUCKET),-e flip_aicentre_bucket=$(NODE_KIT_BUCKET) -e fl_kit_date=$(FL_KIT_DATE),-e fl_kit_source=precreate \
 	-e fl_kit_precreate_slot=Trust_$(KIT_SLOT)))
 
-.PHONY: help init plan apply destroy output ssh-config provision install-kit stage-kit seed deploy upgrade check-node shell test lint
+.PHONY: help init plan apply destroy output ssh-config provision install-kit stage-kit prepare-omop seed deploy upgrade check-node shell test lint
 
 help: ## Show this help message
 	@echo "FLIP AWS EC2 trust node (KIT=<CODE> HUB=<env>):"
@@ -269,7 +270,10 @@ define require_trust_data_seed
 		echo "❌ TRUST_DATA_SEED must be true or false in $(notdir $(KIT_FILE)), not '$(TRUST_DATA_SEED_EFFECTIVE)'."; exit 1;; esac
 endef
 SAMPLE_DATA_OFF = $(filter false,$(TRUST_DATA_SEED_EFFECTIVE))
-SEED_SKIP_TAGS = $(if $(NODE_KIT_BUCKET),$(if $(SAMPLE_DATA_OFF),--skip-tags seed),--skip-tags omop-vocab)
+# Set when the kit says OMOP is not on the node (OMOP_EXTERNAL_HOST, or Snowflake): the play then fills Orthanc alone.
+OMOP_ELSEWHERE = $(call kit_get,OMOP_EXTERNAL_HOST)$(filter snowflake,$(call kit_get,OMOP_BACKEND))
+LOAD_VOCAB = $(if $(OMOP_ELSEWHERE),,$(NODE_KIT_BUCKET))
+SEED_SKIP_TAGS = $(if $(LOAD_VOCAB),$(if $(SAMPLE_DATA_OFF),--skip-tags seed),--skip-tags omop-vocab)
 # The seed's images at the tags compose runs them at: the kit's OMOP_DB_TAG / ORTHANC_TAG pin, else DOCKER_TAG.
 seed_tag = $(or $(call kit_get,$(1)),$(call kit_get,DOCKER_TAG))
 # The partition the seed loads: the command line, else the kit file, as `make -C trust` reads it.
@@ -283,14 +287,23 @@ seed: ## Seed OMOP + Orthanc from the canonical dataset (not with TRUST_DATA_SEE
 	$(require_kit)
 	$(require_trust_data_seed)
 	$(require_node_state)
-	$(if $(and $(SAMPLE_DATA_OFF),$(if $(NODE_KIT_BUCKET),,off)),@echo "⏭️  Sample data is off for $(KIT) (TRUST_DATA_SEED=false) and there is no KIT_BUCKET for the vocabulary: nothing to load.",$(call play,--tags data $(SEED_SKIP_TAGS) \
+	$(if $(and $(SAMPLE_DATA_OFF),$(if $(LOAD_VOCAB),,off)),@echo "⏭️  Sample data is off for $(KIT) (TRUST_DATA_SEED=false) and there is no vocabulary to load (no KIT_BUCKET, or OMOP is not on the node): nothing to load.",$(call play,--tags data $(SEED_SKIP_TAGS) \
 		-e omop_postgres_user=$(call kit_get,OMOP_POSTGRES_USER) -e omop_postgres_password=$(call kit_get,OMOP_POSTGRES_PASSWORD) \
 		-e omop_postgres_db=$(call kit_get,OMOP_POSTGRES_DB) -e data_access_postgres_password=$(call kit_get,DATA_ACCESS_POSTGRES_PASSWORD) \
 		-e orthanc_username=$(call kit_get,ORTHANC_USERNAME) -e orthanc_password=$(call kit_get,ORTHANC_PASSWORD) \
-		-e vocab_s3_bucket=$(NODE_KIT_BUCKET) -e omop_db_tag=$(call seed_tag,OMOP_DB_TAG) -e orthanc_tag=$(call seed_tag,ORTHANC_TAG) \
+		$(if $(OMOP_ELSEWHERE),-e seed_omop=false) -e vocab_s3_bucket=$(LOAD_VOCAB) -e omop_db_tag=$(call seed_tag,OMOP_DB_TAG) -e orthanc_tag=$(call seed_tag,ORTHANC_TAG) \
 		$(if $(SEED_PROJECTS),-e seed_projects="$(SEED_PROJECTS)") $(if $(SEED_ORTHANC),-e seed_orthanc=$(SEED_ORTHANC)) \
 		$(if $(SEED_SOURCE_TRUST),-e source_trust=$(SEED_SOURCE_TRUST)) $(if $(filter 1,$(FORCE_DICOM_VOCAB)),-e force_dicom_vocab=true) \
 		$(if $(filter 1,$(RESEED)),-e seed_reseed=true)))
+
+# An OMOP in a PostgreSQL database the node does not run, such as Amazon RDS (the kit's OMOP_EXTERNAL_HOST): run once
+# before deploy. It runs on the node, the only machine the database admits, through its docker context; the admin
+# file is read here and never copied there.
+prepare-omop: ## Prepare the external OMOP database the kit names, from the node: OMOP_ADMIN_ENV_FILE=<its admin login>
+	$(require_kit)
+	@docker context inspect $(NAME) >/dev/null 2>&1 || docker context create $(NAME) --docker "host=ssh://$(NAME)"
+	DOCKER_CONTEXT=$(NAME) $(MAKE) -C $(REPO_ROOT)/trust prepare-omop KIT=$(KIT) HUB=$(HUB) \
+		OMOP_ADMIN_ENV_FILE="$(abspath $(OMOP_ADMIN_ENV_FILE))"
 
 # First install: the stack is stopped before the seed and started after it. The kit is read here, on
 # this workstation, and the node's daemon is driven over the ssh docker context, so the kit never

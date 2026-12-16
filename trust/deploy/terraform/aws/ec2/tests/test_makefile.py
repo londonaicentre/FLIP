@@ -531,3 +531,33 @@ def test_no_target_reads_a_hub_env_file():
     text = (ROOT / "Makefile").read_text()
     assert not re.search(r"^-?include .*MAIN_ENV_FILE", text, re.M)
     assert "HUB_ENV_FILE" not in text
+
+
+@pytest.mark.parametrize(("port_line", "port"), [("", "5432"), ("OMOP_EXTERNAL_PORT=5433\n", "5433")])
+def test_plan_opens_the_external_omop_port(tmp_path, port_line, port):
+    kit = kit_with(tmp_path, f"OMOP_EXTERNAL_HOST=flip.abc.eu-west-2.rds.amazonaws.com\n{port_line}")
+    assert f"-var 'omop_db_port={port}'" in make("plan", kit).stdout
+
+
+def test_plan_opens_no_database_port_for_a_node_with_its_own_omop(kit):
+    assert "omop_db_port" not in make("plan", kit).stdout
+
+
+@pytest.mark.parametrize("line", ["OMOP_EXTERNAL_HOST=flip.abc.eu-west-2.rds.amazonaws.com", "OMOP_BACKEND=snowflake"])
+def test_a_trust_whose_omop_is_elsewhere_gets_its_pacs_filled_and_no_vocabulary(tmp_path, line):
+    """The play's throwaway omop-db would fill a database the node never runs (FLIP#2604)."""
+    out = make("seed", kit_with(tmp_path, f"{line}\n"), "KIT_BUCKET=hub-kits").stdout
+    assert "-e seed_omop=false" in out
+    assert "--skip-tags omop-vocab" in out
+
+
+def test_a_trust_with_its_own_omop_db_is_seeded_as_before(kit):
+    assert "seed_omop" not in make("seed", kit).stdout
+
+
+def test_prepare_omop_runs_on_the_node_through_its_docker_context(tmp_path):
+    """The database admits the node alone; the admin's file stays on this machine."""
+    kit = kit_with(tmp_path, "OMOP_EXTERNAL_HOST=flip.abc.eu-west-2.rds.amazonaws.com\n")
+    out = make("prepare-omop", kit, "OMOP_ADMIN_ENV_FILE=/root/omop-admin.env").stdout
+    assert "DOCKER_CONTEXT=flip-stag-test" in out
+    assert "prepare-omop KIT=TEST" in out

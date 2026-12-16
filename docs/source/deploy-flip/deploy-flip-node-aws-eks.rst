@@ -24,7 +24,7 @@ Architecture
 ************
 
 The diagrams are drawn from the Terraform itself, so they show exactly what it creates. Dashed boxes exist
-only when the root creates its own network.
+only when the root creates its own network, or when the site keeps its OMOP in Amazon RDS (:ref:`eks-omop-rds`).
 
 .. figure:: ../assets/generated/trust-node-aws-eks-network.png
    :align: center
@@ -36,7 +36,8 @@ only when the root creates its own network.
          internet gateway exists only in the created network. Amazon EKS runs the control plane, on standard
          support only, with a public API endpoint that admits the operator's address only. Regional services:
          the cluster, node, EBS CSI and EFS CSI roles, and CloudWatch Logs for the control plane's api, audit and
-         authenticator logs. Every arrow to the Central Hub, GHCR and Hugging Face leaves the nodes.
+         authenticator logs. An optional Amazon RDS for PostgreSQL in the VPC holds the site's OMOP, reached over
+         TLS on port 5432. Every arrow to the Central Hub, GHCR and Hugging Face leaves the nodes.
 
    The cluster in its network, the AWS services it uses, and its outbound paths.
 
@@ -49,7 +50,8 @@ only when the root creates its own network.
          (xnat-web and its database), the observability stack, the seed job, the FL kit Secret, the
          ReadWriteOnce volume claims and the NetworkPolicies. trust-api polls the hub over HTTPS, the FL client
          connects to the hub's FL endpoint over TLS, the nodes pull images from GHCR and the seed
-         job fetches the seed data from Hugging Face.
+         job fetches the seed data from Hugging Face. Optionally, data-access-api reads OMOP from Amazon RDS for
+         PostgreSQL in place of the OMOP database in the cluster.
 
    The ``flip-trust`` chart on the cluster, and what each part connects out to.
 
@@ -206,6 +208,48 @@ To redeploy from the installed kit:
 To move the trust to a release, check out its tag and run ``make -C trust/deploy/helm upgrade-trust-k8s KIT=$KIT
 HUB=$HUB KUBE_CONTEXT=flip-<env>-<code>`` from the repo root (:doc:`/sys-admin/admin-upgrading-sites`). The overlays
 the kit file records still apply.
+
+.. _eks-omop-rds:
+
+******************
+OMOP in Amazon RDS
+******************
+
+The cluster can read the site's OMOP from Amazon RDS for PostgreSQL and run no OMOP database itself.
+:ref:`omop-managed-postgres` explains the kit line and the two steps; on this cluster they are as follows.
+
+Create the database in the cluster's two private subnets, reachable from its nodes alone:
+
+.. code-block:: bash
+
+   CLUSTER=$(terraform output -raw cluster_name)
+   vpc() { aws eks describe-cluster --name $CLUSTER --query "cluster.resourcesVpcConfig.$1" --output text; }
+
+   aws rds create-db-subnet-group --db-subnet-group-name <name> --db-subnet-group-description "FLIP OMOP" \
+     --subnet-ids $(vpc 'subnetIds[]')
+   DB_SG=$(aws ec2 create-security-group --vpc-id $(vpc vpcId) --group-name <name> --description "FLIP OMOP" \
+     --query GroupId --output text)
+   aws ec2 authorize-security-group-ingress --group-id $DB_SG --protocol tcp --port 5432 \
+     --source-group $(vpc clusterSecurityGroupId)
+   aws rds create-db-instance --db-instance-identifier <name> --engine postgres --engine-version 17 \
+     --db-instance-class db.t4g.micro --allocated-storage 20 --storage-encrypted --no-publicly-accessible \
+     --db-name trustomopdb --master-username omopadmin --master-user-password '<password>' \
+     --db-subnet-group-name <name> --vpc-security-group-ids $DB_SG
+   aws rds describe-db-instances --db-instance-identifier <name> --query 'DBInstances[0].Endpoint.Address' --output text
+
+Put the address the last command prints in the kit file as ``OMOP_EXTERNAL_HOST``. From the repo root:
+
+.. code-block:: bash
+
+   # the kit file, trust/.env.<CODE>.<env>: from the hub admin's tarball, or from a kit downloaded from the FLIP UI
+   tar -xzf flip-trust-kit-<slot>-<date>.tar.gz -C trust .env.<CODE>.<env>
+   make -C trust install-kit FILE=<downloaded file> HUB=$HUB KIT=$KIT FL_KIT_OUT="$(mktemp -d)"   # then add the line
+
+   make -C trust/deploy/helm prepare-omop KIT=$KIT HUB=$HUB KUBE_CONTEXT=flip-<env>-<code> OMOP_ADMIN_ENV_FILE="$PWD/omop-admin.env"
+
+Then ``join`` as above. The admin's login is in the cluster only while ``prepare-omop`` runs.
+
+Delete the database, its subnet group and its security group before ``destroy``: they keep the VPC from being deleted.
 
 ******
 Remove

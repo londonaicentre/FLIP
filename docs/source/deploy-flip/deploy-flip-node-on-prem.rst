@@ -432,6 +432,10 @@ the admin manages them.
      - The host's CA bundle, where a proxy re-signs HTTPS with your organisation's own CA
        (:ref:`onprem-forward-proxy`).
      - Inspecting proxy
+   * - ``OMOP_EXTERNAL_HOST``
+     - The PostgreSQL server holding your OMOP, where the node should not run one. Fill it with ``prepare-omop``
+       before the first start (:ref:`omop-managed-postgres`).
+     - OMOP in another PostgreSQL
    * - ``OMOP_BACKEND``
      - ``snowflake`` where your OMOP is in your own Snowflake account: cohort queries then run there and the node
        runs no OMOP database. It needs the ``SNOWFLAKE_*`` lines beside it (:ref:`omop-snowflake-node`).
