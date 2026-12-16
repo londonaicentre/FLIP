@@ -256,7 +256,7 @@ To check the node has joined:
 
 Before ``deploy``:
 
-- **Host paths in the kit must be the ones this install fills.** A kit scaffolded by ``make new-trust`` carries relative
+- **Host paths in the kit must be the ones this install fills.** A kit made by v0.18.0 or earlier carries relative
   ones (``ORTHANC_STORAGE_DIR=./orthanc/…``, ``BASE_IMAGES_DOWNLOAD_DIR``, ``XNAT_DATA_DIR``); over the ssh docker
   context they would resolve to your checkout, so ``deploy`` and ``upgrade`` refuse them. Comment them out: each
   defaults under ``/opt/flip``. ``FL_KIT_DIR`` has no default and must be set, to an absolute path: ``provision`` and
