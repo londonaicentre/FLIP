@@ -411,8 +411,8 @@ def test_the_node_mounts_its_own_logging_config(kit, tmp_path):
     repo = ROOT.parents[4]
     probe = f"include {ROOT}/Makefile\n__probe:\n\t@$(MAKE) -s -C {repo}/trust -f Makefile -f {tmp_path}/p.mk __obs\n"
     (tmp_path / "p.mk").write_text("__obs:\n\t@echo OBS=$(OBSERVABILITY_CONFIG_DIR)\n")
-    for line, expected in (("", "/opt/flip/config/observability"), ("OBSERVABILITY_CONFIG_DIR=/srv/obs\n", "/srv/obs")):
-        path = kit_with(tmp_path, line)
+    for named, expected in (("", "/opt/flip/config/observability"), ("/srv/obs", "/srv/obs")):
+        path = kit_with(tmp_path, f"OBSERVABILITY_CONFIG_DIR={named}\n" if named else "")
         cmd = ["make", "-s", "-C", str(ROOT), "-f", "-", "__probe", "KIT=TEST", "HUB=stag", f"KIT_FILE={path}"]
         result = subprocess.run(cmd, input=probe, capture_output=True, text=True, timeout=60)
         assert f"OBS={expected}" in result.stdout, result.stdout + result.stderr
