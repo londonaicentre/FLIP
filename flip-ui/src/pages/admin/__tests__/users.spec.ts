@@ -14,7 +14,7 @@
 import { createTestingPinia } from "@pinia/testing";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { nextTick, ref } from "vue";
+import { computed, nextTick, ref } from "vue";
 
 import { makeMockAuthProvider, resetMockAuthProvider } from "@/auth/__tests__/mock-provider";
 import { IUser, IUserProject } from "@/services/user-service";
@@ -52,8 +52,12 @@ vi.mock("swrv", () => ({
         // The page requests /users…, /roles, /trust and the selected user's projects. Route by
         // key; the projects key is empty at setup, when no user is selected yet.
         if (!key) {
+            // The page keeps each list with the key it was fetched for; pair userProjects with the live key.
             return {
-                data: userProjects,
+                data: computed(() => userProjects.value && {
+                    url: keyFn(),
+                    projects: userProjects.value
+                }),
                 mutate: mutateProjects,
                 error: ref(null)
             };
