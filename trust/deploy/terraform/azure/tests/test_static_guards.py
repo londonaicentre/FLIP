@@ -45,6 +45,7 @@ TARGETS = {
         "selftest-kit",
         "prepare-omop",
         "join",
+        "upgrade",
         "logs",
         "report",
         "stop",

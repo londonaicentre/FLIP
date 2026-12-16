@@ -153,6 +153,19 @@ node's own settings appended, stages the FL kit for the client that reads it and
 `up-onprem-trust`, whose checklist gates the start. The node's FL client dials the hub's FL
 edge itself (outbound); nothing listens on the node.
 
+## Moving to a new release
+
+In `vm/`, `upgrade` moves the joined trust to a release with its data kept: the node fetches the
+release tags, moves its checkout to `TAG` (without it, the release the hub runs) and runs
+`upgrade-onprem-trust`, never `join`'s first install.
+
+```bash
+make upgrade AZ_SUBSCRIPTION="$SUB" KIT=<kit name> HUB=<env> [TAG=vX.Y.Z]
+make logs    AZ_SUBSCRIPTION="$SUB" UNIT=flip-upgrade-<kit name>
+```
+
+The steps, and how to start on a node whose code predates the verb: [Move the node to a new release](../../../../docs/source/deploy-flip/deploy-flip-node-azure.rst).
+
 ## Choosing a region
 
 `LOCATION` (default `uksouth`) is the node's region; the bootstrap's state storage stays in

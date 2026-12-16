@@ -75,25 +75,6 @@ data "aws_iam_policy_document" "ecs_task_execution_secrets" {
     }
   }
 
-  # The RDS master user's credentials, for the one-shot task that makes flip-api's
-  # database role (db_app_role.tf). No long-running task definition references them.
-  statement {
-    sid       = "ReadDbMasterSecret"
-    actions   = ["secretsmanager:GetSecretValue"]
-    resources = [module.flip_db.db_instance_master_user_secret_arn]
-  }
-
-  statement {
-    sid       = "DecryptDbMasterSecret"
-    actions   = ["kms:Decrypt"]
-    resources = [data.aws_kms_alias.secretsmanager.target_key_arn]
-    condition {
-      test     = "StringEquals"
-      variable = "kms:ViaService"
-      values   = ["secretsmanager.${var.AWS_REGION}.amazonaws.com"]
-    }
-  }
-
   statement {
     sid     = "ReadFlipSsmParameters"
     actions = ["ssm:GetParameters", "ssm:GetParameter"]
