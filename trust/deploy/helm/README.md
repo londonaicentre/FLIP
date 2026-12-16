@@ -608,7 +608,7 @@ The private key is not a chart value. `make deploy` and `make deploy-release` ru
 `make snowflake-key-secret KIT=<CODE>` first, which reads the file the kit's `SNOWFLAKE_PRIVATE_KEY_FILE`
 names on this machine and applies it as the Secret above; data-access-api mounts it read-only at
 `/run/secrets/snowflake/private-key`. Run the target alone after rotating the key, then restart
-data-access-api. A site that keeps its own Secret names it in `keySecretName`.
+data-access-api.
 
 A kit that names `SNOWFLAKE_PAT_FILE` instead goes through `make snowflake-pat-secret KIT=<CODE>` the same way, and
 the token is mounted at `/run/secrets/snowflake/token`. After renewing the token, run the target alone; no restart is
