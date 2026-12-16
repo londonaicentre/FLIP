@@ -36,11 +36,8 @@ Architecture
    At a glance: three zones and two paths. Every request enters through the platform team's networking account,
    and the workload account has no internet route of its own. The generated diagrams below show every resource.
 
-The diagrams below are drawn each time this documentation is built, by a script kept next to the Terraform it
-depicts. A test pins every drawn node to a resource in the ``.tf`` files, and every load-bearing resource to a drawn
-node. The networking account's edge
-and the Transit Gateway belong to the platform team and are drawn from the handoff contract, not from FLIP's
-Terraform. The security controls are on :ref:`security`.
+The diagrams below are drawn from FLIP's Terraform, except the networking account's edge and the Transit Gateway, which
+belong to the platform team. The security controls are on :ref:`security`.
 
 .. figure:: ../assets/generated/central-hub-aws-lza-network.png
    :align: center
@@ -328,13 +325,10 @@ Create ``.env.prod`` (or ``.env.stag``) from the shipped example env file, then 
   variable on the staging GitHub environment: the hub puts it in the kits downloaded from the FLIP UI, and without it
   they carry ``FL_SERVER_PORT``. FLARE kits take the port from the staging
   provisioning file instead (``connect_to`` in ``fl-services/nvflare/provision/net-1_project_stag.yml``).
-- ``COGNITO_ADMIN_EMAIL`` and ``COGNITO_RESEARCHER_EMAIL`` name the two users Terraform creates in the pool. Both
-  are **required**: ``make plan`` and ``make apply`` refuse to run without them (targets that run no Terraform,
-  such as registering a trust, do not need them) (``COGNITO_RESEARCHER_EMAIL=none`` creates no researcher).
-  Set them before the first apply: the users cannot be changed afterwards without removing them from the Terraform
-  state, so on an existing hub they must be the addresses its pool already holds. They are
-  read from the env file by ``make plan`` and ``make apply`` on a laptop, and from the GitHub environment's variables
-  of the same names by the CI apply.
+- ``COGNITO_ADMIN_EMAIL`` and ``COGNITO_RESEARCHER_EMAIL`` name the first two users, which Terraform creates. Both are
+  **required** by ``make plan`` and ``make apply``; ``COGNITO_RESEARCHER_EMAIL=none`` creates no researcher. Set them
+  before the first apply, because the users cannot easily be changed afterwards. On an existing hub they must be the
+  addresses it already holds. The CI apply reads them from the GitHub environment's variables of the same names.
 - Mint the secrets (``AES_KEY_BASE64``, ``FL_API_KEY``, ``ADMIN_USER_PASSWORD``) for the account. Do not
   reuse another account's Secrets Manager secret.
 

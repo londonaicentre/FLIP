@@ -4,15 +4,33 @@
 Deploy on a Docker Compose host (on-prem)
 #########################################
 
-This page installs a trust node as a Docker Compose stack on an Ubuntu host the trust owns. It is step 5 of
-:doc:`onboarding-a-trust`; a node inside a TRE installs the same way.
+This page installs a trust node with Docker Compose on one Ubuntu host that the trust owns. A node inside a Trusted
+Research Environment (TRE) installs the same way.
+
+.. _onprem-kubernetes-recommended:
+
+.. admonition:: For a production trust we recommend Kubernetes
+   :class: important
+
+   If the trust has a Kubernetes cluster, or can run one (a single-node k3s on this same server is enough), use the Helm
+   chart instead: :doc:`deploy-flip-node-kubernetes`. On Kubernetes:
+
+   - the node can upgrade itself when the hub moves to a new release (:ref:`admin-trust-auto-upgrade`);
+   - every service has CPU and memory limits;
+   - network policies limit the ports the node may connect out on;
+   - with NVIDIA FLARE, each training job can run in a pod of its own, which holds a GPU only while it trains.
+
+   Docker Compose has none of these. It suits pilots, test trusts, and sites that cannot run Kubernetes or whose only
+   way out is a forward proxy.
 
 .. admonition:: Before you start
    :class: note
 
-   Start on :doc:`onboarding-a-trust`: you need the trust's kit, either downloaded from the FLIP UI
-   (:ref:`onboarding-kit-from-ui`) or as a tarball from the FLIP admin (steps 1 to 4 there). When the stack is up,
-   continue at step 6 there.
+   This page is step 5 of :doc:`onboarding-a-trust`. You need the trust's kit first: either downloaded from the FLIP UI
+   (:ref:`onboarding-kit-from-ui`), or a tarball from the FLIP admin (steps 1 to 4 there).
+
+The page has four steps: check out the release, put the kit in place, edit it for your host, and start the stack. The
+sections after Step 4 explain the details the steps link to.
 
 .. contents:: On this page
    :local:
@@ -22,255 +40,33 @@ This page installs a trust node as a Docker Compose stack on an Ubuntu host the 
 Prerequisites
 *************
 
-The requirements every trust node shares (trust data, Central Hub, network) are on :doc:`deploy-trust-node`. The
-host itself needs:
+:doc:`deploy-trust-node` has what every trust node needs: data, a PACS, the hub and the network rules. The host itself
+needs:
 
-- **Ubuntu 22.04 or newer**, physical or VM, with a login user that has the access listed under
-  `Access the operator needs`_ (the Ansible step also needs ``sudo``). Choose 24.04 for a new host: FLIP supports
-  22.04 until its first release after May 2027, when Canonical's standard support for 22.04 ends. The readiness
-  checklist's *Host OS* row warns on 22.04 until then.
+- **Ubuntu 24.04**, physical or VM. 22.04 also works, until FLIP's first release after May 2027.
+- **A login user that can use Docker.** It needs no ``sudo`` for the commands on this page, but somebody has to prepare
+  the data directories: `Access the operator needs`_ gives the two ways.
 - **Internet access**, to pull Docker images and packages.
 - **A synchronised clock**: ``chrony`` or ``systemd-timesyncd`` with a time server the host can reach, so that
   ``timedatectl`` shows ``System clock synchronized: yes``. A Flower hub refuses a node whose clock is more than
   **5 seconds** ahead of its own, and the node's log does not say why (:ref:`ts-fl-clock-ahead`).
-- **Docker in swarm mode, as a manager** (XNAT's Container Service runs its jobs as swarm services; details under
-  `Access the operator needs`_).
-  The readiness checklist tells you if it is missing; the one-off fix, which keeps the swarm's ports on loopback, is
-  ``docker swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377`` (`Swarm on loopback`_).
-- **A writable directory for FLIP**, default ``/opt/flip``, with the sub-directories the stack mounts. The
-  :gh:`on-prem Ansible playbook <trust/deploy/ansible/onprem.yml>` creates them and shows the full list.
+- **Docker in swarm mode.** XNAT runs its image-conversion jobs as swarm services. Turn it on once, with its ports kept
+  off the network (`Swarm on loopback`_):
+
+  .. code-block:: shell
+
+     docker swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377
+
+- **A directory for FLIP's data**, ``/opt/flip`` by default.
+- **uv**, which runs FLIP's Python tools (`install it <https://docs.astral.sh/uv/getting-started/installation/>`_), and
+  Python 3.11 or later, which ``uv`` installs where it can download it.
 - **For GPU training or evaluation:** an NVIDIA GPU on driver **580 or newer** (check *Driver Version* in
-  ``nvidia-smi``) and the
-  `NVIDIA Container Toolkit <https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html>`_.
-  The FL images bring their own CUDA 13 runtime, so the host needs no CUDA toolkit. The playbook installs neither
-  the driver nor the toolkit. A CPU-only host (``NUM_AVAILABLE_GPUS=0`` in the kit) needs neither.
+  ``nvidia-smi``) and the `NVIDIA Container Toolkit
+  <https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html>`_. The FL images bring
+  their own CUDA 13 runtime, so the host needs no CUDA toolkit. A CPU-only host needs neither.
 
-.. _onprem-operator-access:
-
-*************************
-Access the operator needs
-*************************
-
-No FLIP command on this page runs ``sudo`` itself. The account that runs them needs:
-
-- **Docker socket access**: ``docker ps`` works, and the daemon is in swarm mode as a manager (the init under
-  `Swarm on loopback`_ once makes it one; a worker node cannot create the Container Service's swarm services). Socket
-  access is root-equivalent on the host, so granting it is the host owner's decision, not FLIP's.
-- **Bind-mount directories owned by the uid of the container that writes them.** Two ways to get there:
-
-  - **Run the containers as yourself.** Set ``FLIP_UID`` and ``FLIP_GID`` in the kit to your own ids (``id -u``,
-    ``id -g``). Every container that writes a bind mount then runs as you, so the directories you create with
-    ``mkdir -p`` are already right and nothing needs root. This is the route for a host where you have Docker but
-    no ``sudo``. The one exception is ``xnat-db``, which still starts as root and re-owns its own data directory
-    to the image's ``postgres`` user (uid 70), as every existing site's database already is: deleting that
-    directory later needs root, so a second install on the same tree does too. Decide before the first install:
-    a live site's data carries the ids it was installed with, and ``make upgrade-onprem-trust`` refuses a kit that
-    turns ``FLIP_UID`` on, changes it or clears it afterwards.
-  - **Keep the images' own users** (the table below). Have whoever prepares the host run, once, as root:
-
-    .. code-block:: shell
-
-       make -C trust prepare-host-dirs KIT=<CODE> HUB=prod
-
-    It creates every directory below with its owner (the FL kit it only gives to its uid, once you have unpacked
-    it) and deletes nothing, so it is safe to re-run.
-
-  On the first route ``make up-onprem-trust`` creates the XNAT tree itself; on the second it only checks the
-  ownership, and a failed check names the fix.
-
-  .. list-table::
-     :header-rows: 1
-     :widths: 40 12 48
-
-     * - Written by
-       - uid (default)
-       - Directory (kit file)
-     * - imaging-api, data-access-api, the FLARE client
-       - 1000
-       - ``BASE_IMAGES_DOWNLOAD_DIR``, ``COHORT_SNAPSHOT_STORAGE_DIR``
-     * - the FLARE client alone
-       - 1000
-       - ``FL_KIT_DIR/net-<N>/services/<slot>``: the kit itself. The client reads ``startup/client.key``, which
-         like the rest of the kit is readable by its owner alone, and writes ``local/`` and ``transfer/`` at
-         start, so the whole slot directory must be that uid's. ``prepare-host-dirs`` gives it to 1000, or
-         ``chown -R 1000:1000`` it yourself (Step 2); the playbook does it when it downloads the kit from S3, and
-         under ``FLIP_UID`` the kit you extracted is already yours.
-     * - the Flower SuperNode alone
-       - 49999
-       - ``FL_KIT_DIR/net-1``: ``certificates/`` and ``keys/supernode_credentials_<N>``, readable by their owner
-         alone. ``prepare-host-dirs`` gives the ``net-1`` directory to 49999, or ``chown -R 49999:49999`` it
-         yourself (Step 2); the playbook does it when it downloads the kit from S3, and under ``FLIP_UID`` the kit
-         you extracted is already yours.
-     * - xnat-web
-       - 1001
-       - ``XNAT_DATA_DIR``
-     * - Orthanc
-       - 999
-       - ``ORTHANC_STORAGE_DIR``
-     * - omop-db
-       - 999 (Postgres)
-       - ``OMOP_DATA_DIR``. omop-db starts as root and its entrypoint hands this directory to Postgres on first
-         boot, so leave its owner to that rather than setting it by hand. Under ``FLIP_UID`` it runs as you instead,
-         and the directory must already be yours.
-     * - Flower SuperNode
-       - gid 49999
-       - ``BASE_IMAGES_DOWNLOAD_DIR/net-<N>``, group-writable
-
-  The simplest way to place them is ``FLIP_DATA_ROOT`` in the kit: one absolute directory, this trust's alone, that
-  holds its five data stores, each in a fixed folder (``omop``, ``orthanc``, ``xnat``, ``images``,
-  ``cohort-snapshots``). The FL kit stays at ``FL_KIT_DIR``. A kit file that ``install-kit`` creates sets it to
-  ``/opt/flip/<CODE>-<hub>``; to keep the stores off the root filesystem, edit it to the data disk before the first
-  ``up-onprem-trust``. A store's own setting (``OMOP_DATA_DIR``, ``ORTHANC_STORAGE_DIR``,
-  ``BASE_IMAGES_DOWNLOAD_DIR``, ``COHORT_SNAPSHOT_STORAGE_DIR``, ``XNAT_DATA_DIR``) still wins over it. Without
-  ``FLIP_DATA_ROOT``, set those five to absolute paths: the kit template carries the development values, which are
-  relative and so land inside the checkout, and unset ones fall back to per-slot defaults under ``/opt/flip``, except
-  ``OMOP_DATA_DIR`` and ``ORTHANC_STORAGE_DIR``, whose fallbacks (``/opt/flip/omop/db_data``,
-  ``/opt/flip/orthanc/orthanc-storage``) are the same for every trust on the host: the checklist fails a kit that
-  leaves either unset with no ``FLIP_DATA_ROOT``.
-
-  ``FLIP_DATA_ROOT`` moves no data. On a trust that is already running, every store whose own setting is unset
-  would restart on an empty folder under the root: either set each to where it is now, or move the data there with
-  the stack stopped. The checklist's *Data root* row fails when a store would be left behind, or when another kit on
-  the host names the same root.
-  The checklist's *Data dir paths* row warns on a relative path and fails on one that does not exist yet and that
-  you cannot create, or whose parent you cannot even enter.
-- **Read access to the checkout and the FL kit** (``FL_KIT_DIR``).
-- **The logging config** (Loki, Alloy, Grafana) is mounted from the checkout's ``trust/observability`` folder, so
-  keep the checkout where it is while the stack runs. A host the playbook provisioned mounts the copy it made under
-  ``/opt/flip/config/observability`` instead, for as long as that copy matches the checkout (after an upgrade the
-  checkout's is used), and ``OBSERVABILITY_CONFIG_DIR`` in the kit names any other folder.
-- **Python 3.11 or later** for the readiness checklist and ``make -C trust check-governance``. ``uv`` installs one when
-  it can download it; otherwise the host must provide a ``python3.11`` or newer. The checklist refuses an older
-  interpreter up front.
-
-How you run the commands on this page depends on the host:
-
-- **Provisioned by the Ansible playbook below.** The playbook creates the directories but deliberately does not add
-  the login user to the ``docker`` group. Run every command as ``sudo -E make …`` (``-E`` keeps your ``$HOME``, so
-  root's Docker reads your ``~/.docker/config.json``, which holds the containers' proxy setting behind a
-  :ref:`forward proxy <onprem-forward-proxy>`).
-- **Docker access but no** ``sudo`` (common in trusted research environments). Run the commands as yourself, with
-  ``FLIP_UID``/``FLIP_GID`` set to your ids or once the host owner has run ``prepare-host-dirs``.
-- **No Docker available to you.** Use the Helm chart (:doc:`deploy-flip-node-kubernetes`).
-
-Rootless Docker is untested and not supported: its container uids map to subordinate ids of your account, so
-``FLIP_UID`` would have to name container root, which has never been tested.
-
-.. _onprem-swarm-loopback:
-
-*****************
-Swarm on loopback
-*****************
-
-Only this host's XNAT uses the swarm: its Container Service creates each job as a swarm service through the local
-Docker socket, and no other host joins. So the swarm's ports stay on loopback:
-
-.. code-block:: shell
-
-   docker swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377
-
-Its manager port (2377/tcp) and its gossip port (7946/tcp and udp) then listen on ``127.0.0.1`` only. A plain
-``docker swarm init``, or ``--advertise-addr 127.0.0.1`` without ``--listen-addr``, leaves both open on every
-interface. The readiness checklist's *Docker swarm* row warns when either listens beyond loopback.
-
-No flag moves 4789/udp, the VXLAN port of the swarm's overlay networks: whenever it is open, the kernel binds it on
-every interface (``--data-path-addr 127.0.0.1`` included). FLIP's jobs use no overlay network, but **the host firewall
-must not admit 4789/udp from the network**. To see what the swarm listens on:
-
-.. code-block:: shell
-
-   ss -lntu | grep -E ':(2377|7946|4789)\b'
-
-Move a host that is already in a swarm
-======================================
-
-``docker swarm update`` cannot change where a swarm listens, so a host initialised the old way leaves the swarm and
-initialises it again. Leaving deletes everything the swarm holds: its services (a Container Service job still running is lost),
-its overlay networks (``ingress`` included), its secrets and its configs. Containers outside the swarm, bridge
-networks, volumes and images stay. Do it only:
-
-- on a trust at release v0.18.0 or later. Before that (FLIP#2356) XNAT itself ran as a swarm stack on an overlay
-  network, which leaving would remove: upgrade first (:doc:`/sys-admin/admin-upgrading-sites`);
-- when ``docker service ls`` lists nothing, so no job is running, and ``docker network ls --filter driver=overlay``
-  lists ``ingress`` alone;
-- on a swarm that is this host's alone (``docker info --format '{{.Swarm.Nodes}}'`` prints ``1``). A swarm shared with
-  other hosts must stay reachable by them: admit 2377/tcp and 7946/tcp+udp from those hosts only.
-
-.. code-block:: shell
-
-   docker swarm leave --force
-   docker swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377
-
-The new swarm starts from Docker's defaults. FLIP sets no other option when it creates one, but if the site's first
-init gave one (``--default-addr-pool``, ``--data-path-port``, ``--autolock``), give it again on the second line.
-
-Then run the readiness checklist again (``make onboard-onprem-trust KIT=<CODE>``): its *Docker swarm* row passes
-without a warning.
-
-.. _onprem-forward-proxy:
-
-**********************
-Behind a forward proxy
-**********************
-
-Where all outbound traffic goes through a proxy, as in most trusted research environments, four settings matter:
-
-- **Image pulls** use the Docker daemon's own proxy setting (a systemd drop-in). The host owner sets it.
-- **Containers** get no proxy unless you give them one. Without it, trust-api cannot reach the hub and a Flower
-  SuperNode cannot reach the FL server. Put it in your Docker client config, ``~/.docker/config.json``; Compose
-  passes it to every container it creates. ``noProxy`` must name the stack's own services, or their calls to each
-  other go to the proxy too. Add your site's internal domains to it.
-
-  .. code-block:: json
-
-     {
-       "proxies": {
-         "default": {
-           "httpProxy": "http://proxy.example.nhs.uk:3128",
-           "httpsProxy": "http://proxy.example.nhs.uk:3128",
-           "noProxy": "localhost,127.0.0.1,trust-api,data-access-api,imaging-api,orthanc,omop-db,xnat-web,loki"
-         }
-       }
-     }
-
-  Merge the ``proxies`` key into the file if it exists; containers created before the change keep their old
-  environment until they are recreated. The proxy must also allow the FL server's port (the kit's
-  ``FL_EDGE_PORT_OVERRIDE``, else ``FL_EDGE_PORT``, else ``FL_SERVER_PORT``) where it is not 443. The NVIDIA FLARE
-  client does not use the proxy, so a FLARE trust needs a firewall rule to that port instead.
-- **A proxy that inspects HTTPS** re-signs every response with a certificate from your organisation's own CA.
-  The host already trusts that CA. A container does not, so trust-api's calls to the hub fail with
-  ``CERTIFICATE_VERIFY_FAILED``. Set ``SITE_CA_BUNDLE`` in the kit to the absolute path of the host's CA bundle:
-  ``/etc/ssl/certs/ca-certificates.crt`` on Debian and Ubuntu, ``/etc/pki/tls/certs/ca-bundle.crt`` on RHEL.
-  trust-api, the one container that calls the hub, gets that file read-only and verifies the hub against it. You
-  create no certificate. On a running trust, ``make upgrade-onprem-trust KIT=<CODE>`` recreates trust-api with
-  the bundle. The FL connection is not covered and must stay exempt from inspection
-  (:ref:`deploy-trust-node-network`).
-- **Your shell** may export ``http_proxy`` too. Then ``curl http://127.0.0.1:<port>`` goes to the proxy, and a
-  published port seems not to answer. Use ``curl --noproxy '*' …``, or export ``NO_PROXY=localhost,127.0.0.1``
-  (and ``no_proxy``). The readiness checklist's loopback probe of trust-api bypasses the proxy; its hub and
-  registry probes go through it, as the containers will.
-
-*******************************
-Provision the host with Ansible
-*******************************
-
-*Who: whoever prepares the host.* Run this **on the trust host**, from the repo root of a FLIP checkout (it needs
-`uv <https://docs.astral.sh/uv/guides/install-python/>`_):
-
-.. code-block:: shell
-
-   read -rsp 'Sudo password: ' ANSIBLE_BECOME_PASS && export ANSIBLE_BECOME_PASS
-   make -C deploy/aws provision-local-trust KIT=<CODE> HUB=<hub>
-
-It installs Docker and the base packages, creates the directories under ``/opt/flip``, pre-creates the FL kit tree
-under ``/opt/flip/fl-kit`` and copies the logging stack's config into place.
-
-.. note::
-
-   The target also reads the hub env file and downloads the FL participant kit from S3, so as shipped it suits a
-   host the FLIP team provisions. A trust operator without AWS access prepares the host to the prerequisites above
-   and gets the FL kit in the tarball instead. The :gh:`Ansible README <trust/deploy/ansible/README.md>` has the
-   details, including the FL slot the playbook pre-creates (``Trust_2`` by default).
+If the FLIP team prepares the host for you, they use an Ansible playbook: `Provision the host with Ansible`_. If all
+outbound traffic goes through a proxy, read `Behind a forward proxy`_ before Step 4.
 
 ******************************
 Step 1 — Check out the release
@@ -312,10 +108,13 @@ This is the usual route. The site's Trust Admin downloads ``flip-trust-kit-<CODE
 
    make -C trust install-kit FILE=<path to the downloaded file>
 
-It asks for the passphrase, writes the kit file ``trust/.env.<CODE>.prod``, generates the trust-local passwords on
-the host and puts the FL files under the kit's ``FL_KIT_DIR`` with the right owner. Nothing is unpacked by hand. Add
-``HUB=stag`` for the staging hub. It needs ``openssl`` and ``uv``, and a relative ``FILE`` is read from ``trust/``,
-not the repo root, so give an absolute path. The whole route is in :ref:`onboarding-kit-from-ui`.
+Give an absolute path, and add ``HUB=stag`` for the staging hub. The command asks for the passphrase, then:
+
+- writes the **kit file**, ``trust/.env.<CODE>.prod``, with this trust's settings and credentials;
+- generates the passwords of the trust's own services;
+- puts the FL client's files in place, with the right owner.
+
+There is nothing to unpack by hand: go on to Step 3.
 
 A tarball from the FLIP admin
 =============================
@@ -326,28 +125,29 @@ A tarball from the FLIP admin
    tar -C $HOME/flip-trust-kit -xzf flip-trust-kit-<slot>-<date>.tar.gz
    cp $HOME/flip-trust-kit/.env.<CODE>.prod trust/
 
-The tarball holds the kit file ``.env.<CODE>.prod`` (``.stag`` for the staging hub) and an ``fl-kit/`` folder. Keep ``fl-kit/`` exactly as it is: the
-stack mounts that layout into the FL client.
+The tarball holds the **kit file**, ``.env.<CODE>.prod`` (``.stag`` for the staging hub), with this trust's settings and
+credentials, and an ``fl-kit/`` folder with the FL client's files. Keep the layout of ``fl-kit/`` exactly as it is.
 
-Everything in ``fl-kit/`` is readable by its owner alone (files ``600``, folders ``700``), because it holds the FL
-client's private key, so the client's uid must own it. Run the one command for your kit's backend; the FLIP admin's
-packager prints it for you. On FLARE (uid 1000), the slot directory:
+``fl-kit/`` holds the FL client's private key, so only its owner can read it, and that owner must be the user the FL
+client runs as. Run the one command for your kit's FL framework, which the FLIP admin can tell you.
+
+NVIDIA FLARE, where the client runs as user 1000:
 
 .. code-block:: shell
 
    sudo chown -R 1000:1000 $HOME/flip-trust-kit/fl-kit/net-1/services/<slot>
 
-On Flower (uid 49999), the whole ``net-1`` directory. Never run this on a FLARE kit: it takes the slot directory
-from uid 1000 too.
+Flower, where it runs as user 49999. Never run this one on a FLARE kit:
 
 .. code-block:: shell
 
    sudo chown -R 49999:49999 $HOME/flip-trust-kit/fl-kit/net-1
 
-Skip the ``chown`` when the kit sets ``FLIP_UID`` to your own uid, or when the host owner runs ``prepare-host-dirs``
-in Step 4: it gives the kit to the same uid. Run the readiness checklist with ``sudo -E`` afterwards to let it look
-inside the kit, or it reports the kit as not checked. A kit unpacked from an older tarball has world-readable files:
-run ``chmod -R go-rwx`` on its ``fl-kit/`` folder too (``prepare-host-dirs`` does that as well).
+You do not need the ``chown`` if the containers will run as you (``FLIP_UID`` in Step 3), or if the host owner runs
+``prepare-host-dirs`` in Step 4.
+
+If anyone but the owner can read the files in ``fl-kit/``, the tarball is an old one: run ``chmod -R go-rwx`` on the
+folder too.
 
 ***********************************
 Step 3 — Edit the kit for your host
@@ -355,8 +155,12 @@ Step 3 — Edit the kit for your host
 
 *Who: trust operator*
 
-In ``trust/.env.<CODE>.prod``, change only the settings below. Leave the *Hub-shared* and *Kit credentials* blocks alone;
-the admin manages them.
+Edit the kit file, ``trust/.env.<CODE>.prod``. Most sites set only the data directory, the web certificate, the number
+of GPUs and, for a trust with real data, ``TRUST_DATA_SEED=false`` and the PACS settings. Leave the *Hub-shared* and
+*Kit credentials* blocks alone: the FLIP admin manages them.
+
+To connect your own PACS, set ``PACS_HOST``, ``PACS_AETITLE`` and ``PACS_QR_PORT`` as
+:doc:`../components/component-pacs` describes. The shipped values point at the sample PACS on the node.
 
 .. list-table::
    :header-rows: 1
@@ -443,44 +247,64 @@ the admin manages them.
      - Your site's own privacy filter on FL updates (FLARE only). See :ref:`onprem-site-privacy-policy`.
      - Optional
 
-.. note::
-
-   **Older kits without** ``XNAT_WEB_PORT``. A kit that sets only ``XNAT_PORT`` gives the DICOM receiver and the web
-   UI the same number, so ``up-onprem-trust`` is **refused** with a message naming both values and the file to edit.
-   Add ``XNAT_WEB_PORT`` (for example 8105) to the kit before your next deployment.
-
 ********************************************************
 Step 4 — Run the readiness checklist and start the stack
 ********************************************************
 
 *Who: trust operator, from the repo root*
 
-Skip this if you run as root, on a host the playbook provisioned, or with ``FLIP_UID``/``FLIP_GID`` set to your own ids.
-Otherwise the host owner first runs ``make -C trust prepare-host-dirs KIT=<CODE> HUB=prod`` as root
-(:ref:`onprem-operator-access`). On a playbook-provisioned host, run the commands below as ``sudo -E make …``.
+First, the data directories must have the right owners. Do nothing if the kit sets ``FLIP_UID`` and ``FLIP_GID`` to your
+own ids, if you run as root, or if the Ansible playbook prepared the host. Otherwise the host owner runs this once, as
+root:
 
 .. code-block:: shell
 
-   make onboard-onprem-trust KIT=<CODE>   # readiness checklist
-   make up-onprem-trust KIT=<CODE>        # starts only if every check passes
+   make -C trust prepare-host-dirs KIT=<CODE> HUB=prod
 
-Both default to the production hub (``HUB=prod``); add ``HUB=stag`` for staging. The checklist prints a ✅ or ❌ for
-each precondition: the host's Ubuntu release (a warning only), the kit file, Docker swarm (a warning when it listens
-beyond loopback), the hub-shared settings and credentials being filled in, the hub API and the FL endpoint reachable
-from this host (the image registries too, as a warning), trust-local passwords, ``FL_KIT_DIR`` and the FL kit
-contents, and GPU capacity. Fix every ❌ row; ``up-onprem-trust`` runs the same checks and will not start until they
-pass.
+Then run the checklist. It changes nothing, so you can run it as often as you like:
 
-.. _onprem-node-check:
+.. code-block:: shell
 
-Once the stack is up, ``up-onprem-trust`` checks it and writes a report. The check never changes the outcome of the
-install: a service that is still starting shows as a ❌ row, and you run the check again when it has settled:
+   make onboard-onprem-trust KIT=<CODE>
+
+It prints a ✅ or ❌ for each thing the node needs: the kit, Docker, the passwords, the FL files, the GPUs, and whether
+this host can reach the hub. Fix every ❌ row, then start the stack:
+
+.. code-block:: shell
+
+   make up-onprem-trust KIT=<CODE>
+
+It runs the same checks first, and starts only if they pass. Add ``HUB=stag`` to each command for the staging hub. On a
+host the playbook prepared, run them as ``sudo -E make …``.
+
+.. warning::
+
+   ``up-onprem-trust`` is for the first install, and resets XNAT. If XNAT already holds data it stops before touching
+   anything and names the upgrade command. ``RESET_XNAT=1`` wipes it deliberately, for example to repeat a first install
+   that failed part-way. To change a running trust, use the rotate and upgrade sections of :doc:`onboarding-a-trust`.
+
+**The install has worked when:**
+
+- trust-api's log shows its polls answered ``200 OK``: ``docker logs -f flip-trust-trust-api-1``;
+- within about 30 seconds, the hub's **Connection Status** page shows the trust online.
+
+``up-onprem-trust`` also checks the running node and writes a report. A service that is still starting shows as a ❌ row,
+so once it has settled run the check again:
 
 .. code-block:: shell
 
    make check-onprem-trust KIT=<CODE>
 
-It checks, in this order:
+Keep the report, under ``build/checks/``, as the record of the install. Then continue at step 6 of
+:doc:`onboarding-a-trust`.
+
+.. _onprem-node-check:
+
+**************************
+What the node check covers
+**************************
+
+``make check-onprem-trust`` checks, in this order:
 
 - **The stack works.** Every service is running, the FL client sees its kit, the three APIs answer, OMOP and Orthanc
   hold data, Orthanc refuses a request without credentials, a study sent from Orthanc reaches XNAT and is converted,
@@ -509,20 +333,233 @@ HTML page that opens and prints with no internet access. A report is headed by w
 release and images the node runs, the hub, and the version of the checks) and closes with a **Not covered** list:
 what a pass of its rows does not show. Keep the report as the record of the install.
 
-The install has worked when trust-api's log shows its polls answered ``200 OK``
-(``docker logs -f flip-trust-trust-api-1``) and, within about 30 seconds, the hub's **Connection Status** page shows
-the trust online. Then continue at step 6 of :doc:`onboarding-a-trust`.
+.. _onprem-operator-access:
 
-.. tip::
+*************************
+Access the operator needs
+*************************
 
-   The checklist changes nothing, so you can run it at any time, even before the kit is in place.
+No FLIP command on this page runs ``sudo`` itself. The account that runs them needs four things:
+
+- **Access to Docker**: ``docker ps`` works, and the host is a swarm manager, as the init under `Swarm on loopback`_
+  makes it. Access to Docker is as powerful as root on the host, so granting it is the host owner's decision, not
+  FLIP's.
+- **Data directories owned by the user each container runs as.** There are two ways to arrange this; the next section
+  compares them.
+- **Read access to the checkout and the FL kit** (``FL_KIT_DIR``).
+- **The checkout to stay where it is** while the stack runs: the logging services read their configuration from its
+  ``trust/observability`` folder. A host the playbook provisioned uses a copy under ``/opt/flip/config/observability``
+  for as long as it matches the checkout, and ``OBSERVABILITY_CONFIG_DIR`` in the kit names any other folder.
+
+How to run the commands
+=======================
+
+It depends on the host:
+
+- **Provisioned by the Ansible playbook below.** The playbook creates the directories but deliberately does not add
+  the login user to the ``docker`` group. Run every command as ``sudo -E make …`` (``-E`` keeps your ``$HOME``, so
+  root's Docker reads your ``~/.docker/config.json``, which holds the containers' proxy setting behind a
+  :ref:`forward proxy <onprem-forward-proxy>`).
+- **Docker access but no** ``sudo`` (common in trusted research environments). Run the commands as yourself, with
+  ``FLIP_UID``/``FLIP_GID`` set to your ids or once the host owner has run ``prepare-host-dirs``.
+- **No Docker available to you.** Use the Helm chart (:doc:`deploy-flip-node-kubernetes`).
+
+Rootless Docker is untested and not supported: its container uids map to subordinate ids of your account, so
+``FLIP_UID`` would have to name container root, which has never been tested.
+
+Who owns the data directories
+=============================
+
+**Run the containers as yourself.** Set ``FLIP_UID`` and ``FLIP_GID`` in the kit to your own ids (``id -u`` and
+``id -g``). The directories you create are then already right, and nothing needs root. Use this where you have Docker
+but no ``sudo``. Two things to know:
+
+- Decide before the first install. A live site's data belongs to the ids it was installed with, so
+  ``make upgrade-onprem-trust`` refuses a kit that sets, changes or clears ``FLIP_UID`` afterwards.
+- XNAT's database is the exception. It starts as root and gives its directory to its own user (uid 70), so deleting that
+  directory later needs root, and so does a second install in the same place.
+
+**Keep the images' own users.** The host owner runs this once, as root. It creates every directory with its owner, gives
+the FL kit to the FL client's user, and deletes nothing, so it is safe to run again:
+
+.. code-block:: shell
+
+   make -C trust prepare-host-dirs KIT=<CODE> HUB=prod
+
+These are the users:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 12 48
+
+   * - Written by
+     - uid (default)
+     - Directory (kit file)
+   * - imaging-api, data-access-api, the FLARE client
+     - 1000
+     - ``BASE_IMAGES_DOWNLOAD_DIR``, ``COHORT_SNAPSHOT_STORAGE_DIR``
+   * - the FLARE client alone
+     - 1000
+     - ``FL_KIT_DIR/net-<N>/services/<slot>``: the kit itself. The client reads ``startup/client.key``, which
+       like the rest of the kit is readable by its owner alone, and writes ``local/`` and ``transfer/`` at
+       start, so the whole slot directory must be that uid's. ``prepare-host-dirs`` gives it to 1000, or
+       ``chown -R 1000:1000`` it yourself (Step 2); the playbook does it when it downloads the kit from S3, and
+       under ``FLIP_UID`` the kit you extracted is already yours.
+   * - the Flower SuperNode alone
+     - 49999
+     - ``FL_KIT_DIR/net-1``: ``certificates/`` and ``keys/supernode_credentials_<N>``, readable by their owner
+       alone. ``prepare-host-dirs`` gives the ``net-1`` directory to 49999, or ``chown -R 49999:49999`` it
+       yourself (Step 2); the playbook does it when it downloads the kit from S3, and under ``FLIP_UID`` the kit
+       you extracted is already yours.
+   * - xnat-web
+     - 1001
+     - ``XNAT_DATA_DIR``
+   * - Orthanc
+     - 999
+     - ``ORTHANC_STORAGE_DIR``
+   * - omop-db
+     - 999 (Postgres)
+     - ``OMOP_DATA_DIR``. omop-db starts as root and its entrypoint hands this directory to Postgres on first
+       boot, so leave its owner to that rather than setting it by hand. Under ``FLIP_UID`` it runs as you instead,
+       and the directory must already be yours.
+   * - Flower SuperNode
+     - gid 49999
+     - ``BASE_IMAGES_DOWNLOAD_DIR/net-<N>``, group-writable
+
+Where the data lives
+====================
+
+Set ``FLIP_DATA_ROOT`` in the kit to one absolute directory, used by this trust alone. Each of the five data stores gets
+a folder in it: ``omop``, ``orthanc``, ``xnat``, ``images`` and ``cohort-snapshots``. ``install-kit`` sets it to
+``/opt/flip/<CODE>-<hub>``. To keep the data on another disk, change it before the first start.
 
 .. warning::
 
-   ``up-onprem-trust`` is the first-install command and resets XNAT. On a trust whose XNAT already holds data it
-   stops before touching anything and names the upgrade command; ``RESET_XNAT=1`` is the deliberate wipe, for
-   example to repeat a first install that failed part-way. To change a running trust, use the rotate and
-   upgrade sections of :doc:`onboarding-a-trust`.
+   ``FLIP_DATA_ROOT`` moves no data. If you add it to a trust that is already running, each store restarts on an empty
+   folder. Either set each store's own setting to where its data is now, or stop the stack and move the data first. The
+   checklist's *Data root* row fails when a store would be left behind.
+
+To place one store somewhere else, use its own setting, which wins over the root: ``OMOP_DATA_DIR``,
+``ORTHANC_STORAGE_DIR``, ``XNAT_DATA_DIR``, ``BASE_IMAGES_DOWNLOAD_DIR`` (images) or ``COHORT_SNAPSHOT_STORAGE_DIR``.
+
+Without ``FLIP_DATA_ROOT``, set all five to absolute paths. The kit template's own values are relative, for development,
+and would put the data inside the checkout.
+
+.. _onprem-swarm-loopback:
+
+*****************
+Swarm on loopback
+*****************
+
+Only this host's XNAT uses the swarm: its Container Service creates each job as a swarm service through the local
+Docker socket, and no other host joins. So the swarm's ports stay on loopback:
+
+.. code-block:: shell
+
+   docker swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377
+
+Its manager port (2377/tcp) and its gossip port (7946/tcp and udp) then listen on ``127.0.0.1`` only. A plain
+``docker swarm init``, or ``--advertise-addr 127.0.0.1`` without ``--listen-addr``, leaves both open on every
+interface. The readiness checklist's *Docker swarm* row warns when either listens beyond loopback.
+
+No flag moves 4789/udp, the VXLAN port of the swarm's overlay networks: whenever it is open, the kernel binds it on
+every interface (``--data-path-addr 127.0.0.1`` included). FLIP's jobs use no overlay network, but **the host firewall
+must not admit 4789/udp from the network**. To see what the swarm listens on:
+
+.. code-block:: shell
+
+   ss -lntu | grep -E ':(2377|7946|4789)\b'
+
+Move a host that is already in a swarm
+======================================
+
+``docker swarm update`` cannot change where a swarm listens, so a host initialised the old way leaves the swarm and
+initialises it again. Leaving deletes everything the swarm holds: its services (a Container Service job still running is
+lost), its overlay networks (``ingress`` included), its secrets and its configs. Containers outside the swarm, bridge
+networks, volumes and images stay. Do it only:
+
+- on a trust at release v0.18.0 or later. Before that (FLIP#2356) XNAT itself ran as a swarm stack on an overlay
+  network, which leaving would remove: upgrade first (:doc:`/sys-admin/admin-upgrading-sites`);
+- when ``docker service ls`` lists nothing, so no job is running, and ``docker network ls --filter driver=overlay``
+  lists ``ingress`` alone;
+- on a swarm that is this host's alone (``docker info --format '{{.Swarm.Nodes}}'`` prints ``1``). A swarm shared with
+  other hosts must stay reachable by them: admit 2377/tcp and 7946/tcp+udp from those hosts only.
+
+.. code-block:: shell
+
+   docker swarm leave --force
+   docker swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377
+
+The new swarm starts from Docker's defaults. FLIP sets no other option when it creates one, but if the site's first
+init gave one (``--default-addr-pool``, ``--data-path-port``, ``--autolock``), give it again on the second line.
+
+Then run the readiness checklist again (``make onboard-onprem-trust KIT=<CODE>``): its *Docker swarm* row passes
+without a warning.
+
+.. _onprem-forward-proxy:
+
+**********************
+Behind a forward proxy
+**********************
+
+Where all outbound traffic goes through a proxy, as in most trusted research environments, four settings matter:
+
+- **Image pulls** use the Docker daemon's own proxy setting (a systemd drop-in). The host owner sets it.
+- **Containers** get no proxy unless you give them one. Without it, trust-api cannot reach the hub and a Flower
+  SuperNode cannot reach the FL server. Put it in your Docker client config, ``~/.docker/config.json``; Compose
+  passes it to every container it creates. ``noProxy`` must name the stack's own services, or their calls to each
+  other go to the proxy too. Add your site's internal domains to it.
+
+  .. code-block:: json
+
+     {
+       "proxies": {
+         "default": {
+           "httpProxy": "http://proxy.example.nhs.uk:3128",
+           "httpsProxy": "http://proxy.example.nhs.uk:3128",
+           "noProxy": "localhost,127.0.0.1,trust-api,data-access-api,imaging-api,orthanc,omop-db,xnat-web,loki"
+         }
+       }
+     }
+
+  Merge the ``proxies`` key into the file if it exists; containers created before the change keep their old
+  environment until they are recreated. The proxy must also allow the FL server's port (the kit's
+  ``FL_EDGE_PORT_OVERRIDE``, else ``FL_EDGE_PORT``, else ``FL_SERVER_PORT``) where it is not 443. The NVIDIA FLARE
+  client does not use the proxy, so a FLARE trust needs a firewall rule to that port instead.
+- **A proxy that inspects HTTPS** re-signs every response with a certificate from your organisation's own CA.
+  The host already trusts that CA. A container does not, so trust-api's calls to the hub fail with
+  ``CERTIFICATE_VERIFY_FAILED``. Set ``SITE_CA_BUNDLE`` in the kit to the absolute path of the host's CA bundle:
+  ``/etc/ssl/certs/ca-certificates.crt`` on Debian and Ubuntu, ``/etc/pki/tls/certs/ca-bundle.crt`` on RHEL.
+  trust-api, the one container that calls the hub, gets that file read-only and verifies the hub against it. You
+  create no certificate. On a running trust, ``make upgrade-onprem-trust KIT=<CODE>`` recreates trust-api with
+  the bundle. The FL connection is not covered and must stay exempt from inspection
+  (:ref:`deploy-trust-node-network`).
+- **Your shell** may export ``http_proxy`` too. Then ``curl http://127.0.0.1:<port>`` goes to the proxy, and a
+  published port seems not to answer. Use ``curl --noproxy '*' …``, or export ``NO_PROXY=localhost,127.0.0.1``
+  (and ``no_proxy``). The readiness checklist's loopback probe of trust-api bypasses the proxy; its hub and
+  registry probes go through it, as the containers will.
+
+*******************************
+Provision the host with Ansible
+*******************************
+
+*Who: whoever prepares the host.* Run this **on the trust host**, from the repo root of a FLIP checkout (it needs
+`uv <https://docs.astral.sh/uv/getting-started/installation/>`__):
+
+.. code-block:: shell
+
+   read -rsp 'Sudo password: ' ANSIBLE_BECOME_PASS && export ANSIBLE_BECOME_PASS
+   make -C deploy/aws provision-local-trust KIT=<CODE> HUB=<hub>
+
+It installs Docker and the base packages, creates the directories under ``/opt/flip``, pre-creates the FL kit tree
+under ``/opt/flip/fl-kit`` and copies the logging stack's config into place.
+
+.. note::
+
+   The target also reads the hub env file and downloads the FL participant kit from S3, so as shipped it suits a
+   host the FLIP team provisions. A trust operator without AWS access prepares the host to the prerequisites above
+   and gets the FL kit in the tarball instead. The :gh:`Ansible README <trust/deploy/ansible/README.md>` has the
+   details, including the FL slot the playbook pre-creates (``Trust_2`` by default).
 
 ***************
 Troubleshooting

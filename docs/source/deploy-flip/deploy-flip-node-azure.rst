@@ -15,6 +15,8 @@ commands, and is built entirely from code in ``trust/deploy/terraform/azure``.
 
 For a node on a Trust's own host, see :doc:`deploy-flip-node-on-prem`. To run the same trust as the
 ``flip-trust`` Helm chart on a one-node AKS cluster instead, see :doc:`deploy-flip-node-azure-aks`.
+This node runs Docker Compose, which suits pilots and test trusts. For a production trust we recommend Kubernetes,
+so use the AKS page (:ref:`why <onprem-kubernetes-recommended>`).
 
 .. contents:: On this page
    :local:

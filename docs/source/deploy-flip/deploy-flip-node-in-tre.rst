@@ -38,6 +38,10 @@ To install the node itself, treat it as a **Docker Compose host**:
    on-premise model remains the recommended approach where Trust infrastructure and
    governance permit it.
 
+   For production trusts in general we recommend Kubernetes (:ref:`why <onprem-kubernetes-recommended>`). In a TRE, choose it
+   only if the TRE offers a cluster with a direct route out. FLIP has not tested a Kubernetes node behind a forward
+   proxy, and the Helm chart has no setting for the certificate of a proxy that inspects HTTPS.
+
 TRE operator responsibilities
 =============================
 
@@ -271,7 +275,7 @@ with the Ansible playbook:
 - Docker Engine (>= 24.0) in swarm mode (XNAT's Container Service runs its jobs as swarm services), initialised on
   loopback (:ref:`onprem-swarm-loopback`), and Docker Compose (>= 2.40)
 - NVIDIA driver (>= 580) and the NVIDIA Container Toolkit, for GPU work
-- Python 3.13
+- ``uv``, and Python 3.11 or later, which ``uv`` installs where it can download it
 - PostgreSQL client libraries (``postgresql-client``)
 - Make
 
@@ -535,7 +539,7 @@ and one of them does nothing until you turn it on.
 
    It is not on by default, so a node that has never been configured for it is sending updates
    constrained only by the platform-side reduction. See
-   :doc:`../components/component-fl-nets` for the parameters and exact semantics.
+   :doc:`../components/component-fl-privacy` for the parameters and exact semantics.
 
 What these controls do not do
 -----------------------------
@@ -681,6 +685,4 @@ active training or evaluation jobs. TRE operators may wish to:
 - Use spot/preemptible GPU instances for evaluation jobs (which can be restarted) and
   reserved instances for training jobs (which benefit from continuity).
 
-The FLIP Docker Compose configuration separates GPU-dependent services (FL client) from
-non-GPU services (Trust API, data access API, XNAT), making it straightforward to run
-them on different compute tiers within the TRE.
+A Docker Compose node runs every service on one host, so the GPU has to be attached to that host.

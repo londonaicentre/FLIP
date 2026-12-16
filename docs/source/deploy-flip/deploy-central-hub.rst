@@ -15,6 +15,21 @@ runbook. To deploy a trust, see :doc:`deploy-trust-node`.
    :local:
    :depth: 1
 
+****************************
+A first deployment, in order
+****************************
+
+#. **Agree the network and the edge** with the platform team that runs your AWS estate:
+   :ref:`deploy-central-hub-aws-lza`.
+#. **Set up your workstation** (`Prerequisites`_) and check your AWS role (`Required IAM permissions`_).
+#. **Prepare the AWS account** and write the hub's environment file: :ref:`deploy-central-hub-aws-lza-account`.
+#. **Build the infrastructure and deploy the hub's services.** The edge and the hub each need values from the other, so
+   follow the order under "Two-phase edge handoff" and "Deploying" on :doc:`deploy-central-hub-aws-lza`.
+#. **Verify the email sender** (`Email setup`_).
+#. **Register the trusts** (:ref:`deploy-central-hub-register-trusts`).
+
+The other sections of this page are for a hub that is already running.
+
 ****************
 Deployment shape
 ****************
@@ -78,13 +93,9 @@ Prerequisites
    ``aws sso login --profile <profile>`` whenever the session expires.
 2. **Terraform >= 1.13.1** (or OpenTofu).
 3. **Python 3.13** with `UV <https://docs.astral.sh/uv/guides/install-python/>`_.
-4. **GitHub CLI** (``gh``), and a **GitHub Container Registry login** to pull the pre-built images. Create a GitHub
-   personal access token with the ``read:packages`` scope, then:
-
-   .. code-block:: shell
-
-      echo <GITHUB_PAT> | docker login ghcr.io -u <GITHUB_USERNAME> --password-stdin
-
+4. **GitHub CLI** (``gh``), signed in with ``gh auth login``. You need no login to the container registry: FLIP's images
+   are public, and the hub pulls them through the AWS account's own cache
+   (:ref:`deploy-central-hub-aws-lza-account`).
 5. **An environment file** in the project root for your environment (see the table below).
 6. **AWS profiles** in ``~/.aws/config`` named after each environment (see the table below). The Makefile refuses to
    run if the active profile does not match the chosen environment. Use short aliases that point at your SSO
@@ -360,93 +371,6 @@ SuperLink admits only the keys of the trusts taking part, so that SuperNode is n
    :gh:`fl-services/flower/README.md` — how a Flower hub adds SuperNode keys, and what the order of its steps
    protects.
 
-.. _deploy-central-hub-rotate-trust-keys:
-
-*************
-Rotating keys
-*************
-
-*Who: FLIP admin, with AWS access to the hub's account.* For a site on a Docker Compose host or Kubernetes, the
-trust's Trust Admin or a FLIP admin can do this from **Trust settings** on its My Trust page instead, with **Issue new
-keys** ("Later — issue new keys" on :doc:`onboarding-a-trust`). That route is always an immediate cutover, like ``REVOKE_OLD=1`` below, and also drops
-any key a command-line rotation had staged; the points under "Two more things to plan for" apply to both routes. From the command line, a trust's API key and
-trust-internal service key are reissued in place, without re-registering it:
-
-.. code-block:: shell
-
-   make -C deploy/aws rotate-trust-keys KIT=<CODE> HUB=<env>
-
-``KIT`` is required, and exactly one trust rotates per run. The trust keeps its id, its code and its FL kit slot,
-and the change is recorded as a ``ROTATED`` entry in the trust audit log. The new credentials are written into
-``trust/.env.<CODE>.<suffix>``.
-
-**By default the new key is staged, and the site stays online.** The hub accepts both the old and the new key until
-the trust first calls it with the new one, which happens as soon as its containers are recreated from the new kit.
-That call promotes the new key: the old one is refused from then on, and the audit log records ``KEY_PROMOTED``.
-If the new key is never used within ``TRUST_KEY_ROTATION_GRACE_DAYS`` (14 by default), the hub stops accepting it
-at the deadline, later clears it and records ``KEY_EXPIRED``. A site that never switched carries on with its old key.
-A site that installs the new kit *after* the deadline is refused, because the key in that kit was dropped: rotate
-again and deliver the newer kit. A kit lost in transit is recovered the same way: the new pending key replaces the
-lost one, and the site never stopped working.
-
-``TRUST_KEY_ROTATION_GRACE_DAYS`` is a flip-api setting with no Terraform passthrough, so a deployed hub always uses
-the 14-day default; only a local development hub reads it from ``.env.development``. The same holds for the other
-flip-api settings the env example lists as commented lines (upload size caps, presigned-URL lifetime, allowed file
-types, scan timings): a deployed hub runs the code defaults, except ``MAX_MODEL_FILE_BYTES``, which the ECS task
-definition fixes at 5,000,000,000 bytes. ``LOG_LEVEL``, ``NET_ENDPOINTS`` and ``DB_PORT`` in ``.env.<hub>`` are not
-read by a deployed hub either: it logs at ``INFO``, and Terraform sets the other two.
-
-**For a key known to be leaked, cut it off at once** with ``REVOKE_OLD=1``:
-
-.. code-block:: shell
-
-   make -C deploy/aws rotate-trust-keys KIT=<CODE> HUB=<env> REVOKE_OLD=1
-
-The hub then refuses the old key the moment the rotation commits, and the trust is offline until its containers are
-recreated from the new kit. Plan that as a short outage for the site.
-
-**Check that the old key is refused.** Once a staged rotation is promoted, or straight after ``REVOKE_OLD=1``, a call
-with the old key must get ``401``. Do not test with the *new* key while a rotation is staged: any authenticated call
-with it promotes it, and the site, still on the old key, is refused from then on.
-
-.. code-block:: shell
-
-   curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Authorization: <old TRUST_API_KEY>" \
-     https://<hub>/api/trust/heartbeat
-
-Two more things to plan for:
-
-- **The trust-internal service key rotates with it**, so every trust-internal container has to restart together, not
-  only ``trust-api``. Deliver the kit and recreate them in one step:
-
-  - AWS EC2 node: ``make -C trust/deploy/terraform/aws/ec2 upgrade KIT=<CODE> HUB=<env>``.
-  - On-prem: package the rotated kit and have the operator run their upgrade command:
-
-    .. code-block:: shell
-
-       make -C deploy/aws package-onprem-trust-kit KIT=<CODE> HUB=<env>
-
-  Do **not** use that root's ``deploy``: it is a first-install command that resets XNAT.
-
-  The hub never checks the trust-internal service key, so a site on a Docker Compose host can also rotate it on its
-  own, without the hub and without touching its API key:
-  ``make -C trust rotate-internal-service-key KIT=<CODE> HUB=<env>``, then recreate every container the same way.
-  This is for Compose only. A Helm, AKS or Snowflake site runs from a copy synced from the kit, and the hub
-  operator's copy of the kit still holds the old key, so the next kit delivered from it puts the old key back.
-  There, rotate both keys from the hub with ``rotate-trust-keys`` and re-sync the kit.
-- **XNAT credentials do not rotate with it.** Their passwords live in the same kit, but changing them has its own
-  caveat: Postgres applies ``XNAT_DATASOURCE_*`` only at the first initdb of the ``xnat-db`` volume, so a rotated value
-  must also be applied to the live database. See ``make generate-xnat-credentials FORCE=1`` and the
-  ``ALTER ROLE`` commands it prints.
-- **The FL kit does not rotate with it.** The trust keeps its slot, and with it the same NVFLARE client key or Flower
-  SuperNode key, which stays valid. If that key was exposed too, the only way to give the trust a new one today is
-  to delete the trust and register it again: the deletion retires the slot and the new registration takes one that
-  has never been issued. On Flower the old key can still connect to an idle SuperLink, though it is never sent a run. That also deletes the trust's records on the hub (:ref:`admin-backup-and-restore`), so
-  do it only for an FL key known to be exposed.
-
-Rotating a trust that has no FL kit slot fails rather than minting keys the trust could not use: reclaiming a slot
-is a separate operation.
-
 .. _deploy-central-hub-deploys:
 
 **********************************
@@ -489,11 +413,11 @@ hub moved to ARM64 has no ARM64 image and will not start. To deploy a feature
 branch, first build its images with ``gh workflow run <workflow>.yml --ref <branch>``, wait for the run to pass,
 then deploy its ``sha-`` tag.
 
-**If the deploy stops on a missing image** (a GHCR registry only), the build for that commit has not been published. The image builds only
-run for the services a merge touched, and the ``flip-api`` build waits for its tests, so right after a merge an image
-may be missing or still building. The message names the workflow: run it with ``gh workflow run`` as above, then
-deploy again. If the message reports a registry error rather than a missing image (an outage, or an authentication
-failure), do not trigger rebuilds.
+**If the deploy stops on a missing image** (a GHCR registry only), the build for that commit has not been published. The
+image builds only run for the services a merge touched, and the ``flip-api`` build waits for its tests, so right after a
+merge an image may be missing or still building. The message names the workflow: run it with ``gh workflow run`` as
+above, then deploy again. If the message reports a registry error rather than a missing image (an outage, or an
+authentication failure), do not trigger rebuilds.
 
 Rolling back
 ============
@@ -526,41 +450,101 @@ rolled away from so a later Terraform apply cannot bring it back.
    - ``make apply`` applies the saved plan. A plan made **before** a ``deploy-centralhub`` rolls the image back, so
      run ``make plan`` again after every deploy.
 
-**********************************************
-Upgrading across the payload-encryption change
-**********************************************
+.. _deploy-central-hub-rotate-trust-keys:
 
-Task payloads between the hub and its trusts are encrypted with AES-256-GCM. Releases before ``v0.7.0`` used
-AES-CBC, and the two formats are **not compatible**. A hub and every trust registered to it must upgrade together, in
-one maintenance window.
+*************
+Rotating keys
+*************
 
-*Who: FLIP admin (hub) and every trust operator*
+*Who: FLIP admin, with AWS access to the hub's account.* This gives a trust a new API key and a new trust-internal
+service key, without registering it again.
 
-1. **Pause FL activity** as in step 1 of :ref:`deploy-central-hub-deploys`: enable Deployment Mode and wait until
-   ``GET /fl/quiesce`` reports ``deployment_mode: true`` and ``fl_quiesced: true``.
-2. **Redeploy the hub and every trust** in the same window: ``deploy-centralhub`` for the hub (see
-   :ref:`deploy-central-hub-deploys`), and the upgrade command for each trust's platform (``upgrade-onprem-trust``,
-   ``upgrade-trust-k8s``, or an EC2 node's ``make upgrade``; see :ref:`admin-upgrading-sites`). Do not use a
-   first-install command (``up-onprem-trust``, an EC2 node's ``make deploy``) here: it resets XNAT.
-3. **Resume.** Disable Deployment Mode.
+**From the FLIP UI.** For a site on a Docker Compose host or Kubernetes, the trust's Trust Admin or a FLIP admin can
+click **Issue new keys** under **Trust settings** on its My Trust page ("Later — issue new keys" on
+:doc:`onboarding-a-trust`). The old key stops working at once, as with ``REVOKE_OLD=1`` below, and any key that a
+command-line rotation had staged is dropped.
 
-.. warning::
+**From the command line:**
 
-   Anything still encrypted in the old format when you upgrade fails afterwards. Step 1 prevents this. If it happens:
+.. code-block:: shell
 
-   - A task a trust collected before it upgraded stays ``IN_PROGRESS``. Reset it to ``PENDING``.
-   - A running FL job fails at the trust's imaging service once that trust upgrades.
+   make -C deploy/aws rotate-trust-keys KIT=<CODE> HUB=<env>
 
-.. important::
+``KIT`` is required, and exactly one trust rotates per run. The trust keeps its id, its code and its FL kit slot,
+and the change is recorded as a ``ROTATED`` entry in the trust audit log. The new credentials are written into
+``trust/.env.<CODE>.<suffix>``.
 
-   ``AES_KEY_BASE64`` must be identical on the hub and on every trust, and decode to exactly 32 bytes. On staging and
-   production, the hub's value is the one CI wrote into Secrets Manager, which may differ from your checked-out
-   ``.env.<hub>``. Recover the deployed value with ``deploy/aws/scripts/reconcile_ci_env.py`` before you
-   create or refresh trust kits.
+**By default the new key is staged, and the site stays online.** The hub accepts both the old and the new key until the
+trust first calls it with the new one, which happens as soon as its containers are recreated from the new kit. That call
+promotes the new key: the old one is refused from then on, and the audit log records ``KEY_PROMOTED``. If the new key is
+never used within 14 days, the hub stops accepting it, later clears it and records ``KEY_EXPIRED``. A site that never
+switched carries on with its old key. A site that installs the new kit *after* the deadline is refused, because the key
+in that kit was dropped: rotate again and deliver the newer kit. A kit lost in transit is recovered the same way: the
+new pending key replaces the lost one, and the site never stopped working.
 
-   A mismatched key fails closed: the trust reports every task as ``Invalid payload: failed authentication``, and
-   the trust's imaging and data-access services answer the FL client with a 400. A 500 from either is a different
-   fault (the key could not be loaded, for example), not a mismatch.
+**For a key known to be leaked, cut it off at once** with ``REVOKE_OLD=1``:
+
+.. code-block:: shell
+
+   make -C deploy/aws rotate-trust-keys KIT=<CODE> HUB=<env> REVOKE_OLD=1
+
+The hub then refuses the old key the moment the rotation commits, and the trust is offline until its containers are
+recreated from the new kit. Plan that as a short outage for the site.
+
+**Check that the old key is refused.** Once a staged rotation is promoted, or straight after ``REVOKE_OLD=1``, a call
+with the old key must get ``401``. Do not test with the *new* key while a rotation is staged: any authenticated call
+with it promotes it, and the site, still on the old key, is refused from then on.
+
+.. code-block:: shell
+
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Authorization: <old TRUST_API_KEY>" \
+     https://<hub>/api/trust/heartbeat
+
+More things to plan for, whichever way you rotate:
+
+- **The trust-internal service key rotates with it**, so every trust-internal container has to restart together, not
+  only ``trust-api``. Deliver the kit and recreate them in one step:
+
+  - AWS EC2 node: ``make -C trust/deploy/terraform/aws/ec2 upgrade KIT=<CODE> HUB=<env>``.
+  - On-prem: package the rotated kit and have the operator run their upgrade command:
+
+    .. code-block:: shell
+
+       make -C deploy/aws package-onprem-trust-kit KIT=<CODE> HUB=<env>
+
+  Do **not** use that root's ``deploy``: it is a first-install command that resets XNAT.
+
+  The hub never checks the trust-internal service key, so a site on a Docker Compose host can also rotate it on its
+  own, without the hub and without touching its API key:
+  ``make -C trust rotate-internal-service-key KIT=<CODE> HUB=<env>``, then recreate every container the same way.
+  This is for Compose only. A Helm, AKS or Snowflake site runs from a copy synced from the kit, and the hub
+  operator's copy of the kit still holds the old key, so the next kit delivered from it puts the old key back.
+  There, rotate both keys from the hub with ``rotate-trust-keys`` and re-sync the kit.
+- **XNAT credentials do not rotate with it.** Their passwords live in the same kit, but changing them has its own
+  caveat: Postgres applies ``XNAT_DATASOURCE_*`` only at the first initdb of the ``xnat-db`` volume, so a rotated value
+  must also be applied to the live database. See ``make generate-xnat-credentials FORCE=1`` and the
+  ``ALTER ROLE`` commands it prints.
+- **The FL kit does not rotate with it.** The trust keeps its slot, and with it the same NVFLARE client key or Flower
+  SuperNode key, which stays valid. If that key was exposed too, the only way to give the trust a new one today is to
+  delete the trust and register it again: the deletion retires the slot and the new registration takes one that has
+  never been issued. On Flower the old key can still connect to an idle SuperLink, though it is never sent a run. That
+  also deletes the trust's records on the hub (:ref:`admin-backup-and-restore`), so do it only for an FL key known to be
+  exposed.
+
+Rotating a trust that has no FL kit slot fails rather than minting keys the trust could not use: reclaiming a slot
+is a separate operation.
+
+*************************************
+Settings a deployed hub does not read
+*************************************
+
+Some settings in the example environment file apply to a local development hub only. In ``.env.<hub>`` they do nothing:
+
+- ``TRUST_KEY_ROTATION_GRACE_DAYS``, and the other flip-api settings the example lists as commented lines: upload size
+  caps, the lifetime of presigned URLs, allowed file types and scan timings. A deployed hub runs the defaults in the
+  code, except that its model-file limit (``MAX_MODEL_FILE_BYTES``) is fixed at 5,000,000,000 bytes.
+- ``LOG_LEVEL``: a deployed hub logs at ``INFO``.
+- ``NET_ENDPOINTS`` and ``DB_PORT``: Terraform sets them.
 
 ***********************
 Applying schema changes
@@ -582,23 +566,6 @@ the hub database in routine operation.
 
    For developers: every change to the hub's database models must ship an Alembic revision in the same PR, and CI
    fails otherwise. How to author and review one is in :gh:`flip-api/README.md`.
-
-**********************************
-FL image compatibility on upgrade
-**********************************
-
-The hub now **requires** FL clients to identify themselves when they report training metrics and logs. FL images built
-before this change do not, so the hub and the FL images (``flare-fl-base`` for FLARE, ``flower-fl-base`` for Flower)
-must be upgraded together.
-
-.. warning::
-
-   With an old FL image, training appears to complete but the metrics chart and logs stay empty: the hub rejects the
-   reports and the client ignores the rejection. Deploy the hub and bump the trust-side FL image tag in the same
-   maintenance window, and do not run training in between.
-
-The same release of the ``flip-utils`` package adds the trust-internal service key to the ``flip`` client calls (see
-:ref:`trust-internal-service-authentication`).
 
 ************
 Email setup
@@ -747,6 +714,55 @@ who has lost their **own** authenticator cannot use it.
 
 On a local development stack, sign-in uses Keycloak instead: clear the user's OTP credential in the Keycloak admin
 console (``http://localhost:8180/admin``).
+
+**********************************************
+Upgrading across the payload-encryption change
+**********************************************
+
+Task payloads between the hub and its trusts are encrypted with AES-256-GCM. Releases before ``v0.7.0`` used
+AES-CBC, and the two formats are **not compatible**. A hub and every trust registered to it must upgrade together, in
+one maintenance window.
+
+*Who: FLIP admin (hub) and every trust operator*
+
+1. **Pause FL activity** as in step 1 of :ref:`deploy-central-hub-deploys`: enable Deployment Mode and wait until
+   ``GET /fl/quiesce`` reports ``deployment_mode: true`` and ``fl_quiesced: true``.
+2. **Redeploy the hub and every trust** in the same window: ``deploy-centralhub`` for the hub (see
+   :ref:`deploy-central-hub-deploys`), and the upgrade command for each trust's platform (``upgrade-onprem-trust``,
+   ``upgrade-trust-k8s``, or an EC2 node's ``make upgrade``; see :ref:`admin-upgrading-sites`). Do not use a
+   first-install command (``up-onprem-trust``, an EC2 node's ``make deploy``) here: it resets XNAT.
+3. **Resume.** Disable Deployment Mode.
+
+.. warning::
+
+   Anything still encrypted in the old format when you upgrade fails afterwards. Step 1 prevents this. If it happens:
+
+   - A task a trust collected before it upgraded stays ``IN_PROGRESS``. Reset it to ``PENDING``.
+   - A running FL job fails at the trust's imaging service once that trust upgrades.
+
+.. important::
+
+   ``AES_KEY_BASE64`` must be identical on the hub and on every trust, and decode to exactly 32 bytes. On staging and
+   production, the hub's value is the one CI wrote into Secrets Manager, which may differ from your checked-out
+   ``.env.<hub>``. Recover the deployed value with ``deploy/aws/scripts/reconcile_ci_env.py`` before you
+   create or refresh trust kits.
+
+   A mismatched key fails closed: the trust reports every task as ``Invalid payload: failed authentication``, and
+   the trust's imaging and data-access services answer the FL client with a 400. A 500 from either is a different
+   fault (the key could not be loaded, for example), not a mismatch.
+
+**********************************
+FL image compatibility on upgrade
+**********************************
+
+The hub requires FL clients to identify themselves when they report training metrics and logs. Very old FL images do
+not, so upgrade the hub and the FL images (``flare-fl-base`` for FLARE, ``flower-fl-base`` for Flower) together.
+
+.. warning::
+
+   With an old FL image, training appears to complete but the metrics chart and logs stay empty: the hub rejects the
+   reports and the client ignores the rejection. Deploy the hub and bump the trust-side FL image tag in the same
+   maintenance window, and do not run training in between.
 
 .. _deploy-central-hub-migrating:
 

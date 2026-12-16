@@ -250,8 +250,9 @@ have been tested behind a deny-everything firewall, is on :ref:`deploy-trust-nod
   listed on :ref:`deploy-trust-node-network`. A trust with no route to the registries needs a mirror; see
   :doc:`deploy-flip-node-in-tre`.
 - ☐ **Optional: clinicians' access to the node's web pages.** For clinicians to open XNAT (its viewer and the links in
-  its emails included), Orthanc's UI or MONAI Label from their own machines, one rule inside the trust from their network to the node, on the ports
-  listed in :ref:`deploy-trust-node-internal-rules`. Internal only, never from the internet.
+  its emails included), Orthanc's UI or MONAI Label from their own machines, one rule inside the trust from their
+  network to the node, on the ports listed in :ref:`deploy-trust-node-internal-rules`. Internal only, never from the
+  internet.
 - ☐ **A secure channel to receive the kit.** The kit is a small file holding the trust's keys and must not travel by
   plain email.
 - ☐ **The FLIP team has the trust's outbound address.** The hub identifies a trust by its certificates and API key,
@@ -270,9 +271,9 @@ yours needs more. Settle them before the node is built:
   rule to the FL port instead, and a Kubernetes node behind a proxy has not been tested. A site with no internet
   route for this traffic needs a site-to-site VPN (:ref:`site-to-site-vpn`).
 - **Does the firewall classify traffic by application?** Palo Alto, Fortinet and Check Point devices do. A rule that
-  allows ``ssl`` only on its default port resets TLS on any other port, whatever the protocol: the TCP connection
-  opens, the TLS handshake starts, and the connection is reset with nothing read back. The production FL endpoint
-  also listens on 443 for this reason. The FL traffic is not gRPC: NVIDIA FLARE carries a WebSocket inside mutual TLS, and Flower
+  allows ``ssl`` only on its default port resets TLS on any other port, whatever the protocol: the TCP connection opens,
+  the TLS handshake starts, and the connection is reset with nothing read back. The production FL endpoint also listens
+  on 443 for this reason. The FL traffic is not gRPC: NVIDIA FLARE carries a WebSocket inside mutual TLS, and Flower
   carries HTTPS. A trust that dials another port needs the ``ssl`` application allowed on it, or an application
   override.
 - **Is outbound TLS decrypted?** Then the FL endpoint needs an exemption. The FL client accepts only the hub's
@@ -317,8 +318,9 @@ Hardware
 
 *Owner: IT infrastructure.*
 
-The common case is one Linux server inside the trust. Cloud, Kubernetes and TRE alternatives are listed after the
-checklist below, and compared under "Choose your platform" on :doc:`deploy-trust-node`. The governance and data
+One Linux server inside the trust is enough. For production we recommend running FLIP on Kubernetes, which can be a
+single-node k3s on that same server (:ref:`why <onprem-kubernetes-recommended>`). The alternatives, in the cloud or in a
+TRE, are listed after the checklist below and compared under :ref:`deploy-trust-node-platform`. The governance and data
 items are the same whichever the trust picks.
 
 How big the server must be depends on the kind of projects the trust wants to take part in, so decide that first:
