@@ -378,7 +378,9 @@ the admin manages them.
        from your trust's certificate authority. Without them the node makes a self-signed certificate under a
        CA of its own on first start, and browsers warn until that CA is installed on clinicians' machines: it
        is ``xnat-data/tls/ca.crt`` under the XNAT data directory. Set ``WEB_TLS_HOSTNAMES`` to the host's name
-       or address as clinicians type it (comma-separated), so the self-signed certificate covers it.
+       or address as clinicians type it (comma-separated), so the self-signed certificate covers it. After
+       renewing your own certificate, run ``make -C trust/xnat web-tls KIT=<CODE> HUB=<hub>`` (an upgrade does it
+       too): the node serves the new one within a few minutes, without a restart.
      - Recommended
    * - ``PACS_UI_PORT`` and ``PACS_UI_BIND_HOST``
      - Orthanc's web UI, over HTTPS under the same certificate as XNAT's. Published on the host's loopback unless

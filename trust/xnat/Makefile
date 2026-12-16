@@ -651,8 +651,9 @@ xnat-web-dirs:
 # tree's tls/, as tls.crt and tls.key, owned by web-proxy's uid. They are streamed through a throwaway
 # container, like xnat-web-dirs's, so a key only the operator can read still gets there, and a remote
 # Docker host too. With neither, nothing is copied: nginx/30-web-tls.sh makes a self-signed one on
-# web-proxy's first start and keeps it. Run before every start of the stack, so a renewed certificate
-# is picked up by the next upgrade.
+# web-proxy's first start and keeps it. Run before every start of the stack, so an upgrade brings a
+# renewed certificate, and by hand to bring one sooner: web-proxy reloads within a few minutes of the files
+# changing, without a restart (nginx/50-web-tls-reload.sh).
 web-tls:
 	$(require_kit)
 	@cert='$(subst ','"'"',$(WEB_TLS_CERT_FILE))'; key='$(subst ','"'"',$(WEB_TLS_KEY_FILE))'; \
