@@ -37,7 +37,7 @@ that this ADR would refuse on the way back in. That is deliberate, not an oversi
 - The two directions carry different trust. The exporter packages code that FLIP already ran, under
   an app that passed upload review and a training run; and it packages it *for inference elsewhere*,
   outside any trust enclave. The importer receives code from outside, to execute *inside* one.
-- The round trip is not closed anyway (see `flip-utils/CONTEXT.md`): the exporter
+- The round trip is not closed anyway (see *Terms* in `flip-utils/AGENTS.md`): the exporter
   writes **inference** bundles, the on-ramp consumes **training** bundles. A directory-form export
   cannot be fed to the on-ramp regardless of the `scripts/` rule, because it carries no
   `configs/train.json`.

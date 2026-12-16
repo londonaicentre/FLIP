@@ -312,6 +312,8 @@ number of selected Trusts).
 
    :doc:`/working-with-flip-apps/create-flip-app-from-flower` for worked examples of both files.
 
+.. _flip-package-calls:
+
 ****************************************************
 Data access and communication with external services
 ****************************************************

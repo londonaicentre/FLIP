@@ -45,6 +45,7 @@ Detail lives with the code it describes. This file keeps what is true across the
 | `deploy/AGENTS.md` | Compose layer and the multi-instance knobs (`FLIP_INSTANCE`, `MAIN_ENV_FILE`, `DB_PORT`), `HUB`, dev image sourcing, Docker networks and Swarm mode |
 | `deploy/aws/AGENTS.md` | Terraform, the CI plan/apply/drift flow, image tags and deploys |
 | `fl-services/AGENTS.md` | FL images, provisioning, `FL_*` env vars, `FL_API_KEY`, NVFLARE project studies |
+| `flip-utils/AGENTS.md` | The `flip` package: which modules are for app authors, the backend-extra and client/server rules, its release train, the PyPI README |
 | `fl-tutorials/AGENTS.md` | Tutorials and the shared dataset tooling, the no-download rule for FL apps |
 | `docs/AGENTS.md` | Sphinx docs index and build |
 | `.github/AGENTS.md` | Every workflow, the PR path gate, image builds, the release pipeline, pre-commit hooks, issue metadata |

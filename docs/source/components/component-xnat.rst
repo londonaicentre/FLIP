@@ -347,7 +347,7 @@ Reading the cohort and imaging in training
 ******************************************
 
 Training code reads the cohort and its imaging through these calls in the
-:gh:`flip-utils package <flip-utils/README.md>`:
+:ref:`flip package <flip-utils-package>`:
 
 ``get_dataframe(project_id: str, query: str) -> DataFrame``
     Returns the approved cohort's rows as a DataFrame, including the accession IDs for an imaging project. Takes the

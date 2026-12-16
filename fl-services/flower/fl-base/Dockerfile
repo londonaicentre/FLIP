@@ -27,8 +27,8 @@ RUN python -m pip check
 # Install flip-utils from the in-repo source (build context = repo root).
 # It is installed into flwr/base's own Python so the `flwr` CLI and the `flip`
 # package coexist. The `full` extra brings the ML deps Flower apps need
-# (torch/MONAI/etc.); flip-utils' readme points at docs/overview.rst and its
-# version at flip/__init__.py, so both are copied.
+# (torch/MONAI/etc.); flip-utils' readme is README.md and its
+# version is in flip/__init__.py, so both are copied.
 #
 # The ServerApp and ClientApps run in this environment: nothing installs an
 # app's dependencies at run time (FLIP#1418), and the install below is not
@@ -49,7 +49,6 @@ RUN python -m pip check
 # which only read it (flip-utils' hatchling backend builds in temp dirs, never
 # the source tree).
 COPY flip-utils/pyproject.toml flip-utils/uv.lock flip-utils/README.md /opt/flip-utils/
-COPY flip-utils/docs/ /opt/flip-utils/docs/
 COPY flip-utils/flip/ /opt/flip-utils/flip/
 # Dependencies come from flip-utils' uv.lock, hash-checked, as in the NVFLARE fl-base (#1801), so its
 # security floors reach this image through the lock. The `flower` extra, not `nvflare` (FLIP#1047): its flwr is

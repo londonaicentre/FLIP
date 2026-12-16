@@ -107,7 +107,7 @@ make -C flip-utils mypy        # type check only
 make -C flip-utils format      # apply ruff format (format-check: check only)
 ```
 
-See [`flip-utils/README.md`](../../flip-utils/README.md) for the FL package's tests, and
+See [`flip-utils/CONTRIBUTING.md`](../../flip-utils/CONTRIBUTING.md) for the FL package's tests, and
 [`fl-services/nvflare/README.md`](../../fl-services/nvflare/README.md) for provisioning FL networks.
 
 **Kubernetes chart testing**: The K8s Helm chart at `trust/deploy/helm/` can be tested with:

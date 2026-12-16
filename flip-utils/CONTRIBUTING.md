@@ -30,7 +30,7 @@ make unit-test        # ruff --fix, then mypy, then pytest with coverage
 
 `make unit-test` runs the lint + test pair the release workflow runs before publishing, plus the mypy gate that
 [`unit-tests.yml`](../.github/workflows/unit-tests.yml) applies on every push, so a green local run is a good
-predictor of both. See [`README.md`](README.md) for package structure, job types, and development mode.
+predictor of both. `make help` lists the other targets (`mypy`, `format`, `format-check`, `lint`).
 
 ## Versioning
 
@@ -140,13 +140,14 @@ for the platform-side view.
 
 ## Documentation
 
-[`docs/overview.rst`](docs/overview.rst) does double duty. It is the package's `readme` in
-[`pyproject.toml`](pyproject.toml), so it becomes the **PyPI project page** on publish, and it is `include`d verbatim
-by [`docs/source/working-with-flip-apps/flip-utils-package.rst`](../docs/source/working-with-flip-apps/flip-utils-package.rst),
-so it is also a page of the [FLIP documentation](https://londonaicentreflip.readthedocs.io/). Edit it once and both
-surfaces follow — but keep it readable in both, and keep it valid reStructuredText: `check-package-metadata.yml` runs
-`twine check --strict`, which fails the PR if the rendered long description is malformed.
+The package is documented in three places:
 
-Public API changes should also land in the root Sphinx docs, which autodoc this package directly —
-[`docs/source/conf.py`](../docs/source/conf.py) puts `flip-utils/` on `sys.path` and points the API docs at
-`flip-utils/flip`.
+| File | Readers | Keep it |
+| --- | --- | --- |
+| [`README.md`](README.md) | GitHub and the **PyPI project page** (the `readme` in [`pyproject.toml`](pyproject.toml)) | Short, for app authors, every link and image absolute: PyPI resolves no relative path. `check-package-metadata.yml` runs `twine check --strict` on it |
+| [`flip-utils-package.rst`](../docs/source/working-with-flip-apps/flip-utils-package.rst) | The docs site | The reference for app authors: install, the `FLIP` methods and where each may be called, the helpers, local development |
+| Docstrings | The generated [API reference](../docs/source/api-reference.rst) | Google style, with `Args`/`Returns`/`Raises` |
+
+How to write an app is in the two app guides under `docs/source/working-with-flip-apps/`, and each `flip.*` call is
+described in `docs/source/components/component-fl-jobs.rst`; link to them rather than repeat them. The diagram both
+show is drawn by `docs/scripts/figures.py` (`flip_app`).
