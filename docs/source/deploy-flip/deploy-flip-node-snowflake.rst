@@ -44,7 +44,8 @@ What you need
 
 - **A Snowflake account, Enterprise edition or above** (SPCS is not in Standard). The account's
   region is the node's region: clinical data never leaves it.
-- **``snow`` (the Snowflake CLI) and OpenTofu or Terraform** on the machine that deploys. ``snow`` is the
+- **``snow`` (the Snowflake CLI) and OpenTofu** on the machine that deploys. Terraform also works, if you keep its state
+  in a remote backend of your own (see `Infrastructure`_). ``snow`` is the
   only thing that talks to SPCS; Terraform only manages account and database objects.
 - **Docker**, to copy the images into the account's image repository.
 - **A trust code**, a short upper-case name (``GSTT``, ``SF1``) from which every object name is
@@ -106,6 +107,13 @@ Each root reads ``terraform.<env>.tfvars`` (``env`` follows ``HUB``: ``developme
 ``stag``, ``prod``), copied from the ``terraform.tfvars.example`` beside it. The tfvars and the
 state are gitignored. No target skips the confirmation prompt.
 
+**Choose where the state is kept, in each root.** It is never written in clear, so a root refuses to run until you do
+one of these:
+
+- With OpenTofu, copy ``encryption.tf.example`` to ``encryption.tf`` and export ``TF_VAR_state_passphrase``. The state
+  then stays on your machine, encrypted. Keep the passphrase: without it the state cannot be read.
+- Add a ``backend_override.tf`` that names a remote backend of your own.
+
 First generate the deploy user's key pair. Whoever will run the workload root keeps the private
 half; only the public half is an input:
 
@@ -143,7 +151,11 @@ The node itself
 The node lives in ``trust/deploy/snowflake``, beside ``helm/``. Add a ``snow`` connection for the
 deploy user (``snow connection add``, key-pair authentication, role ``FLIP_<CODE>_DEPLOY``) and name
 it in ``SNOW_CONNECTION``: every target that reaches Snowflake refuses to run without it, rather than
-fall back to a default. A first deployment runs, in this order:
+fall back to a default.
+
+``sync-kit`` also uploads the trust's FL kit, so unpack the kit on this machine first. Pass its folder, the one that
+holds ``net-1/``, as an absolute path in ``FL_KIT_DIR``; the default is the kit file's own ``FL_KIT_DIR``, then
+``/opt/flip/fl-kit``. A first deployment runs, in this order:
 
 .. code-block:: bash
 
@@ -164,7 +176,7 @@ and the rest of the lifecycle:
    make status         KIT=<CODE> HUB=<env>  # services and compute pools
    make suspend        KIT=<CODE> HUB=<env>  # suspend every service and pool: stop paying
    make up             KIT=<CODE> HUB=<env>  # ...and bring a suspended trust back
-   make down           KIT=<CODE> HUB=<env>  # drop every service (stages and volumes survive)
+   make down           KIT=<CODE> HUB=<env>  # drop every service, and XNAT's and Orthanc's databases
    make seed-orthanc   KIT=<CODE> HUB=<env>  # mocked PACS only: push the DICOM set on the SEED stage
    make smoke-cstore   KIT=<CODE> HUB=<env>  # a real C-STORE through the mocked PACS
 
@@ -199,7 +211,14 @@ no published image, build the image locally for ``linux/amd64``, tag it as GHCR 
 Connecting to a hub
 *******************
 
-A hubless node needs nothing here. To join a hub:
+A hubless node needs nothing here.
+
+.. important::
+
+   The hub must run Flower. On Snowflake the NVIDIA FLARE client does not start yet
+   (`FLIP#2092 <https://github.com/londonaicentre/FLIP/issues/2092>`__).
+
+To join a hub:
 
 1. The hub admin registers the trust and hands over the kit and the FL kit
    (:doc:`/deploy-flip/onboarding-a-trust`).
@@ -248,8 +267,13 @@ In this order, because a pool will not drop under a running service:
    make -C trust/deploy/terraform/snowflake-platform destroy HUB=<env>
    make -C trust/deploy/terraform/snowflake-identity destroy HUB=<env>
 
-Stages and block volumes hold the trust's images, the FL kit and XNAT's archive. ``make down`` and
-``make suspend`` leave them; ``destroy`` on the workload root removes them.
+What each step deletes:
+
+- ``make suspend`` deletes nothing. Use it, and not ``make down``, to stop paying and keep the node.
+- ``make down`` deletes the XNAT and Orthanc databases, whose volumes belong to their services. Snowflake keeps a
+  snapshot of each for a limited time, but FLIP has no command to restore one. The stages stay, with the trust's images,
+  the FL kit and XNAT's archive.
+- ``destroy`` on the workload root removes the stages too.
 
 ********************
 Network and security

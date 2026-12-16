@@ -164,7 +164,7 @@ Step 1 — Create the kit
 
    make new-trust TRUST_CODE=<CODE> TRUST_NAME="<trust name>" HUB=prod
 
-This writes ``trust/.env.<CODE>.prod`` with host defaults, placeholder local passwords and
+This writes ``trust/.env.<CODE>.prod`` with host defaults, random local passwords and
 ``<run-make-register-trust>`` placeholders for the values the hub manages.
 
 **************************************
@@ -178,8 +178,7 @@ Step 2 — Register the trust on the hub
    make -C deploy/aws register-trusts KIT=<CODE> HUB=prod
 
 This registers the trust with the hub and writes the trust's **credentials** into its kit file (API key, internal
-service key, FL slot and expected trust id), and mints any XNAT password the kit does not hold yet: the database
-and message-broker passwords, and XNAT's administrator and service account passwords.
+service key, FL slot and expected trust id), and mints the XNAT database and message-broker passwords.
 No hub redeploy is needed. It then fills the **hub-shared settings**, including the encryption key and the hub
 URL, from your local ``.env.prod``, and fails naming any setting missing there.
 
@@ -401,7 +400,8 @@ What the node's database expects
 - **Imaging projects** also need ``image_occurrence``, the table that ties a person to a study in the PACS by its
   ``accession_id``. It is the OHDSI medical-imaging extension, and the node creates it with the rest. A project on
   health-record data alone needs none of it.
-- **Every cohort query must return** ``person_id`` **or** ``accession_id``\ **.** The node counts distinct patients
+- **Every cohort query must return** ``person_id``\ **.** A query for an imaging project must also return
+  ``accession_id``, with one row for each study. The node counts distinct patients
   before it answers, and gives no answer below the trust's threshold (``COHORT_QUERY_THRESHOLD`` in the kit, 10 unless
   changed).
 

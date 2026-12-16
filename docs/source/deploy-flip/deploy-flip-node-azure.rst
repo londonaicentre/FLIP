@@ -95,10 +95,11 @@ address the node's traffic leaves from**, and tell them whenever it changes.
   outlives it.
 
 **What the Trust's firewall must allow, outbound only.** Everything in
-:ref:`deploy-trust-node-network`, plus two first-boot extras on the VM:
+:ref:`deploy-trust-node-network`, plus three first-boot extras on the VM:
 
 - ``github.com``: first boot clones FLIP at a pinned commit.
 - ``astral.sh`` and ``releases.astral.sh``: first boot installs uv.
+- ``galaxy.ansible.com`` and ``codeload.github.com``: first boot downloads the Ansible role that installs Docker.
 
 **What leaves the site.** Model updates during training, and aggregate results. Patient records,
 images and OMOP rows stay on the node.

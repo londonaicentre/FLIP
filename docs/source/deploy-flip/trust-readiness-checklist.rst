@@ -122,8 +122,9 @@ Governance and people
 - ☐ **A Trust Admin is named.** This person approves or declines each project staged at the trust, in the FLIP web
   application. They need a FLIP account; see :ref:`trust-admin-guide`.
 - ☐ **A trust operator is named.** Someone in IT who installs the node, keeps it running and runs the occasional
-  upgrade. Upgrades are never pushed to a trust; the operator runs them when the trust is ready
-  (:ref:`admin-upgrading-sites`).
+  upgrade. The hub never pushes an upgrade: the operator runs it when the trust is ready
+  (:ref:`admin-upgrading-sites`). A trust on Kubernetes can choose automatic upgrades instead
+  (:ref:`admin-trust-auto-upgrade`).
 - ☐ **Data protection is settled for the federated flow:** who is controller for each flow, the lawful basis for
   the research use (where confidential data is used without consent, the relevant support, for example CAG
   section 251) and a Data Protection Impact Assessment. These must be closed before the node handles patient
@@ -138,13 +139,11 @@ Governance and people
   reported as if it were empty. The hub cannot lower a trust's setting.
 - ☐ **The trust understands what leaves.** Approving a project also approves the release of the trained model to the
   research team, and a trained model is derived data whose disclosiveness the trust should consider.
-- ☐ **The trust knows which FL framework the network runs**, NVIDIA FLARE or Flower; the FLIP team says which. Three
+- ☐ **The trust knows which FL framework the network runs**, NVIDIA FLARE or Flower; the FLIP team says which. Two
   things differ on Flower and belong in the trust's assessment:
 
   - the privacy filter on model updates is applied only if the researcher's code enables it, where on FLARE it is
     always applied and a trust can enforce its own;
-  - a trust that declines a project still receives and runs that project's code, and its own services refuse the
-    code any data;
   - the working copy of images the FL client keeps is deleted after each run on FLARE, but on Flower only by the
     retention sweep, seven days after a study was last used (``IMAGE_CACHE_RETENTION_HOURS`` in the kit).
 
@@ -166,8 +165,9 @@ Model. A trust whose records are not in OMOP cannot answer any cohort query, so 
 
 Every trust:
 
-- ☐ **The trust's clinical records are in an OMOP database.** OMOP CDM version 5.4, in PostgreSQL. FLIP reads it
-  through a read-only account and writes nothing back. See :doc:`../components/component-omop-database`.
+- ☐ **The trust's clinical records are in an OMOP database.** OMOP CDM version 5.4, in PostgreSQL or in the trust's own
+  Snowflake account (:ref:`omop-snowflake-node`). FLIP reads it through a read-only account and writes nothing back. See
+  :doc:`../components/component-omop-database`.
 - ☐ **The conversion covers what researchers will ask for.** FLIP's own cohort queries use the person, condition,
   procedure, observation, visit and imaging tables. The more of the record and the more years the conversion
   covers, the more projects the trust can take part in. FLIP sets no minimum beyond the tables above.

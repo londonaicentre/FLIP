@@ -23,8 +23,9 @@ A first deployment, in order
    :ref:`deploy-central-hub-aws-lza`.
 #. **Set up your workstation** (`Prerequisites`_) and check your AWS role (`Required IAM permissions`_).
 #. **Prepare the AWS account** and write the hub's environment file: :ref:`deploy-central-hub-aws-lza-account`.
-#. **Build the infrastructure and deploy the hub's services.** The edge and the hub each need values from the other, so
-   follow the order under "Two-phase edge handoff" and "Deploying" on :doc:`deploy-central-hub-aws-lza`.
+#. **Build the infrastructure, with the FL network's kits.** The edge and the hub each need values from the other, and
+   the first apply needs the kits: follow "Two-phase edge handoff" and :ref:`deploy-central-hub-fl-kits`.
+#. **Deploy the hub's services** ("Deploying" on :doc:`deploy-central-hub-aws-lza`).
 #. **Verify the email sender** (`Email setup`_).
 #. **Register the trusts** (:ref:`deploy-central-hub-register-trusts`).
 
@@ -76,8 +77,9 @@ Cost Explorer reports for your account.
        the estate's sole workload.
 
 The platform layer's charges land on the platform team's accounts rather than the workload's, so agree with them how
-that cost is recharged. Staging costs about the same as production: nothing in the hub scales with the number of
-users.
+that cost is recharged. The figures predate the move of the hub's tasks to ARM64, which costs less. A staging hub left
+running costs about the same as production, and CI can stop it between deploys. Nothing in the hub scales with the
+number of users.
 
 .. note::
 
@@ -96,8 +98,10 @@ Prerequisites
 4. **GitHub CLI** (``gh``), signed in with ``gh auth login``. You need no login to the container registry: FLIP's images
    are public, and the hub pulls them through the AWS account's own cache
    (:ref:`deploy-central-hub-aws-lza-account`).
-5. **An environment file** in the project root for your environment (see the table below).
-6. **AWS profiles** in ``~/.aws/config`` named after each environment (see the table below). The Makefile refuses to
+5. **Node.js 24 or later, with npm 11.10 or later**, to build the web application, and ``jq``, which the deploy scripts
+   use.
+6. **An environment file** in the project root for your environment (see the table below).
+7. **AWS profiles** in ``~/.aws/config`` named after each environment (see the table below). The Makefile refuses to
    run if the active profile does not match the chosen environment. Use short aliases that point at your SSO
    accounts, one block per environment:
 
@@ -112,7 +116,7 @@ Prerequisites
 
    If your profile names differ, set ``STAG_AWS_PROFILE`` or ``PROD_AWS_PROFILE`` to them, in the env file or on the
    ``make`` command line.
-7. The **AWS Session Manager plugin**, for a shell on the hub's SSM bastion (``make bastion-shell``). The bastion has
+8. The **AWS Session Manager plugin**, for a shell on the hub's SSM bastion (``make bastion-shell``). The bastion has
    no SSH key pair. See "Remote Access via SSM Session Manager" in :gh:`deploy/aws/README.md`.
 
 **Choose the hub with** ``HUB``, which every target in ``deploy/aws`` requires:
@@ -190,11 +194,23 @@ the same ground:
      - The private DNS namespace the ECS tasks use to find each other
      - ``AWSCloudMapFullAccess``
    * - Systems Manager
-     - AMI lookups and the Parameter Store entries the ECS tasks read
+     - AMI lookups, the parameters handed to the edge, and each new trust's kit while it is registered
      - ``AmazonSSMFullAccess``
-   * - SES (optional)
-     - Email templates
+   * - SES
+     - The sender and domain identities, and the email templates
      - ``AmazonSESFullAccess``
+   * - S3
+     - The hub's buckets
+     - ``AmazonS3FullAccess``
+   * - Cognito
+     - The user pool
+     - ``AmazonCognitoPowerUser``
+   * - KMS
+     - The hub's encryption key
+     - ``AWSKeyManagementServicePowerUser``
+   * - ECR
+     - The lifecycle policy of the cached image repositories
+     - ``AmazonEC2ContainerRegistryFullAccess``
 
 The deployed hosts and services do not get these broad permissions; each runs with a scoped role:
 
@@ -208,7 +224,7 @@ policies. Creating network resources is denied there by design.
 Service authentication
 ***********************
 
-The hub uses two kinds of key and a per-job credential. See :doc:`/sys-admin` for full details.
+The hub uses three kinds of key and a per-job credential. See :doc:`/sys-admin` for full details.
 
 .. list-table::
    :header-rows: 1
@@ -221,6 +237,10 @@ The hub uses two kinds of key and a per-job credential. See :doc:`/sys-admin` fo
      - Each trust's calls to the hub. One key per trust.
      - Minted when you register the trust and written once into its kit file
        (``trust/.env.<CODE>.<hub>``). The hub keeps only a hash.
+   * - **FL API key**
+     - The hub API's calls to the FL API. One per hub.
+     - You make it, before the first apply: ``make -C flip-api generate-fl-api-key ENV_FILE=$PWD/.env.<hub>``, from the
+       repository root. Terraform stores it in Secrets Manager.
    * - **Job credential**
      - Calls from the FL server to the hub API about one model. One per FL job.
      - Minted by the hub when it dispatches the job. Nothing to configure.
@@ -554,8 +574,8 @@ Database migrations apply **automatically**. Every time a ``flip-api`` container
 up to date before serving traffic. If a migration fails, the container refuses to start rather than run against a
 schema it does not expect.
 
-- **Development**: ``make restart`` recreates the ``flip-api`` container (``deploy-flip-api-1``), which migrates on
-  boot.
+- **Development**: ``make restart-no-trust`` recreates the ``flip-api`` container (``deploy-flip-api-1``), which
+  migrates on boot.
 - **Staging and production**: a normal redeploy (:ref:`deploy-central-hub-deploys`) migrates before the new task
   serves traffic.
 
@@ -571,7 +591,7 @@ the hub database in routine operation.
 Email setup
 ************
 
-FLIP sends its own emails through Amazon SES. Before the first deploy:
+FLIP sends its own emails through Amazon SES. After the first ``make apply``:
 
 1. **Verify the sender identity.** Terraform creates the SES identity; click the link in the verification email sent
    to that address.
@@ -715,30 +735,11 @@ who has lost their **own** authenticator cannot use it.
 On a local development stack, sign-in uses Keycloak instead: clear the user's OTP credential in the Keycloak admin
 console (``http://localhost:8180/admin``).
 
-**********************************************
-Upgrading across the payload-encryption change
-**********************************************
+*****************************************
+The encryption key must match everywhere
+*****************************************
 
-Task payloads between the hub and its trusts are encrypted with AES-256-GCM. Releases before ``v0.7.0`` used
-AES-CBC, and the two formats are **not compatible**. A hub and every trust registered to it must upgrade together, in
-one maintenance window.
-
-*Who: FLIP admin (hub) and every trust operator*
-
-1. **Pause FL activity** as in step 1 of :ref:`deploy-central-hub-deploys`: enable Deployment Mode and wait until
-   ``GET /fl/quiesce`` reports ``deployment_mode: true`` and ``fl_quiesced: true``.
-2. **Redeploy the hub and every trust** in the same window: ``deploy-centralhub`` for the hub (see
-   :ref:`deploy-central-hub-deploys`), and the upgrade command for each trust's platform (``upgrade-onprem-trust``,
-   ``upgrade-trust-k8s``, or an EC2 node's ``make upgrade``; see :ref:`admin-upgrading-sites`). Do not use a
-   first-install command (``up-onprem-trust``, an EC2 node's ``make deploy``) here: it resets XNAT.
-3. **Resume.** Disable Deployment Mode.
-
-.. warning::
-
-   Anything still encrypted in the old format when you upgrade fails afterwards. Step 1 prevents this. If it happens:
-
-   - A task a trust collected before it upgraded stays ``IN_PROGRESS``. Reset it to ``PENDING``.
-   - A running FL job fails at the trust's imaging service once that trust upgrades.
+Task payloads between the hub and its trusts are encrypted with AES-256-GCM, under one key for the whole platform.
 
 .. important::
 
@@ -750,19 +751,6 @@ one maintenance window.
    A mismatched key fails closed: the trust reports every task as ``Invalid payload: failed authentication``, and
    the trust's imaging and data-access services answer the FL client with a 400. A 500 from either is a different
    fault (the key could not be loaded, for example), not a mismatch.
-
-**********************************
-FL image compatibility on upgrade
-**********************************
-
-The hub requires FL clients to identify themselves when they report training metrics and logs. Very old FL images do
-not, so upgrade the hub and the FL images (``flare-fl-base`` for FLARE, ``flower-fl-base`` for Flower) together.
-
-.. warning::
-
-   With an old FL image, training appears to complete but the metrics chart and logs stay empty: the hub rejects the
-   reports and the client ignores the rejection. Deploy the hub and bump the trust-side FL image tag in the same
-   maintenance window, and do not run training in between.
 
 .. _deploy-central-hub-migrating:
 

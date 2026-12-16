@@ -225,9 +225,9 @@ Trust data
 The node reads two systems. Both must already exist, and agree with each other, before you deploy. A trust with health
 records alone needs only the first.
 
-- An **OMOP database** (PostgreSQL) holding the trust's clinical data in the ``omop`` schema: OMOP CDM 5.4 plus the
-  MI-CDM imaging tables (``image_occurrence``, ``image_feature``). FLIP reads it through a read-only role and writes
-  nothing back.
+- An **OMOP database** (PostgreSQL, or the trust's own Snowflake: :ref:`omop-snowflake-node`) holding the trust's
+  clinical data in the ``omop`` schema: OMOP CDM 5.4 plus the MI-CDM imaging tables (``image_occurrence``,
+  ``image_feature``). FLIP reads it through a read-only role and writes nothing back.
 - A **PACS** that answers a study-level query by accession number. Agree the checklist in
   :doc:`../components/component-pacs` with your PACS manager.
 

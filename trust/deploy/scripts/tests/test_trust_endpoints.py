@@ -172,7 +172,7 @@ def test_the_docs_tables_name_exactly_the_files_hosts() -> None:
         _first_cells("deploy-flip-node-kubernetes.rst", "Extra network egress\n====================")
     )
     _assert(kubernetes == _hosts("kubernetes"), "the Kubernetes extras table", str(kubernetes ^ _hosts("kubernetes")))
-    azure = (DOCS / "deploy-flip-node-azure.rst").read_text().split("two first-boot extras on the VM:", 1)[1]
+    azure = (DOCS / "deploy-flip-node-azure.rst").read_text().split("three first-boot extras on the VM:", 1)[1]
     azure = _literals(azure.split("**What leaves the site.**", 1)[0])
     _assert(azure == _hosts("azure-vm"), "the Azure VM first-boot extras", str(azure ^ _hosts("azure-vm")))
 

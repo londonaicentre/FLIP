@@ -438,8 +438,9 @@ cannot be re-targeted at a different handler by rewriting the unauthenticated `t
 covered: the trust's own responses (cohort results, task outcomes) travel back to the hub as plain JSON under TLS
 only.
 
-Two operational consequences, both with the operator procedure in the manual's
-[Upgrading across the payload-encryption change](https://londonaicentreflip.readthedocs.io/en/latest/deploy-flip/deploy-central-hub.html#upgrading-across-the-payload-encryption-change):
+Two operational consequences. The manual's
+[The encryption key must match everywhere](https://londonaicentreflip.readthedocs.io/en/latest/deploy-flip/deploy-central-hub.html#the-encryption-key-must-match-everywhere)
+has how to recover the key a hub runs with:
 
 - **The key must be byte-identical on the hub and on every trust container that decrypts** (trust-api,
   imaging-api, data-access-api), and decode to exactly 32 bytes: every service refuses a shorter key at load rather

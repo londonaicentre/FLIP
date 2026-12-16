@@ -201,10 +201,10 @@ To connect your own PACS, set ``PACS_HOST``, ``PACS_AETITLE`` and ``PACS_QR_PORT
        before the trust first starts; unset, Docker picks one.
      - If needed
    * - ``FLIP_DATA_ROOT``
-     - One absolute directory, this trust's alone, for all five data stores (:ref:`onprem-operator-access`). In a
-       kit that came as a tarball, also comment out ``ORTHANC_STORAGE_DIR``, ``BASE_IMAGES_DOWNLOAD_DIR`` and
-       ``XNAT_DATA_DIR``: they carry development paths inside the checkout, and a store's own line wins over the
-       root. ``install-kit`` has already done both.
+     - One absolute directory, this trust's alone, for all five data stores (:ref:`onprem-operator-access`).
+       ``install-kit`` sets it; in a kit that came as a tarball, fill it in. A kit made by v0.18.0 or earlier also sets
+       ``ORTHANC_STORAGE_DIR``, ``BASE_IMAGES_DOWNLOAD_DIR`` and ``XNAT_DATA_DIR`` to folders inside the checkout:
+       comment those out, because a store's own line wins over the root.
      - Yes
    * - Other storage and bind-mount directories
      - Only to place one store somewhere else than under the root.
@@ -442,8 +442,8 @@ a folder in it: ``omop``, ``orthanc``, ``xnat``, ``images`` and ``cohort-snapsho
 To place one store somewhere else, use its own setting, which wins over the root: ``OMOP_DATA_DIR``,
 ``ORTHANC_STORAGE_DIR``, ``XNAT_DATA_DIR``, ``BASE_IMAGES_DOWNLOAD_DIR`` (images) or ``COHORT_SNAPSHOT_STORAGE_DIR``.
 
-Without ``FLIP_DATA_ROOT``, set all five to absolute paths. The kit template's own values are relative, for development,
-and would put the data inside the checkout.
+Without ``FLIP_DATA_ROOT``, set all five to absolute paths. A store left unset goes under ``/opt/flip``, in a folder
+that every trust on the host would share.
 
 .. _onprem-swarm-loopback:
 

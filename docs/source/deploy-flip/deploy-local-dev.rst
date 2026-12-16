@@ -58,7 +58,8 @@ Prerequisites
      * - Object store (files) and its console
        - 9000 and 9001
      * - The two Trusts
-       - Listed in ``trust/.env.GSTT.development.example`` and ``trust/.env.KCH.development.example``
+       - Listed in ``trust/.env.GSTT.development.example`` and ``trust/.env.KCH.development.example``,
+         plus 18042, 18044, 18105 and 18107
 
 `CONTRIBUTING.md <https://github.com/londonaicentre/FLIP/blob/develop/CONTRIBUTING.md#prerequisites>`__ has the minimum
 versions, and the extra tools you need to change FLIP's code.
@@ -334,7 +335,7 @@ folder of your checkout, laid out as a deployed Trust's is and ignored by git:
    trust/data/<CODE>/
    ├── omop/               the OMOP database
    ├── orthanc/            the mock PACS's studies
-   ├── xnat/               XNAT's archive and database
+   ├── xnat/               XNAT's archive, working folders and certificate
    ├── images/             the studies cached for training
    └── cohort-snapshots/   each approved project's cohort
 

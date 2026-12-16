@@ -159,6 +159,9 @@ Cluster
    * - Grafana
      - 1Gi
      - No
+   * - The web pages' certificate authority
+     - 64Mi
+     - Yes
 
 Every volume is ``ReadWriteOnce`` by default. On a **multi-node** cluster, see `Known limitations`_.
 
@@ -441,8 +444,9 @@ This runs, in order:
    chart's ``values.yaml``, ``values-secrets.yaml`` and the override, in that order. It then waits for the core
    workloads to roll out and runs the ``xnat-init`` job (see the wait budget below).
 #. **Keys.** Patches the kit's per-trust keys into the release Secret and restarts trust-api, imaging-api and
-   data-access-api. This runs even if the install step failed, so trust-api never polls with a stale key; the
-   command still exits with the install's status.
+   data-access-api. An FL client whose service key changed restarts too, which ends its running job. This runs even if
+   the install step failed, so trust-api never polls with a stale key; the command still exits with the install's
+   status.
 
 To check a host before deploying, run the preflight alone:
 ``make -C trust/deploy/helm preflight KIT=<CODE> HUB=<env>``.
@@ -500,7 +504,8 @@ neither implies the other.
 ``smoke-cstore``
    Sends a real DICOM C-STORE from Orthanc to XNAT and checks XNAT received it. It needs an Orthanc that already
    holds an instance (``trustData.seed.orthanc: true``). Exit 0 is a pass and 1 a failure. An **inconclusive** result
-   prints a yellow warning but still exits 0: re-run it with the PACS idle before trusting the path.
+   prints a yellow warning but still exits 0: re-run it with the PACS idle before trusting the path. With
+   ``pacs.storeSenders`` set it is skipped, and exits 0.
 
 .. important::
 
@@ -645,9 +650,9 @@ HUB=<env>``, then re-run Step 4. The chart README's "Trust governance policy" se
 OMOP in your own Snowflake account
 ==================================
 
-A site whose OMOP is in Snowflake sets ``OMOP_BACKEND=snowflake`` and the ``SNOWFLAKE_*`` lines in the kit file.
-The next ``deploy-trust-k8s`` or ``upgrade-trust-k8s`` then installs the service user's private key as a Secret,
-points the Data Access API at the account and runs no OMOP database in the cluster. What your Snowflake
+A site whose OMOP is in Snowflake sets ``OMOP_BACKEND=snowflake`` and the ``SNOWFLAKE_*`` lines in the kit file. The
+next ``deploy-trust-k8s`` or ``upgrade-trust-k8s`` then installs the service user's private key or access token as a
+Secret, points the Data Access API at the account and runs no OMOP database in the cluster. What your Snowflake
 administrator provides first, and what changes on the node, is in :ref:`omop-snowflake-node`.
 
 Connect a real PACS
@@ -809,6 +814,9 @@ A check that needs sample data the release does not load passes as *skipped*, wi
 - With only ``trustData.seed.orthanc`` off (the chart default): ``orthanc seeded``, ``xnat c-store`` and
   ``dcm2niix conversion`` skip while Orthanc holds no study. If it holds studies anyway, loaded another way, the
   self-test sends one to XNAT and converts one series, as a cohort pull would.
+- With OMOP in Snowflake, ``omop seeded`` skips.
+- With ``pacs.storeSenders`` set, ``xnat c-store`` and ``dcm2niix conversion`` skip: XNAT then refuses a study sent by
+  the trust's own Orthanc.
 - ``dcm2niix conversion`` also skips when Orthanc holds no CR, CT, MR or PET series, for example only DX chest
   X-rays: XNAT's Container Service does not convert those (X-ray projects read DICOM, with conversion off).
 
@@ -838,8 +846,10 @@ upgrade by hand, check out the new release tag, then:
 
    make -C trust/deploy/helm upgrade-trust-k8s KIT=<CODE> HUB=<env> [TAG=vX.Y.Z] [KUBE_CONTEXT=<ctx>]
 
-``TAG`` defaults to the release the hub runs. The command pins it in your kit, regenerates the override and Secret
-from the kit, and runs ``helm upgrade``. Volumes survive and the API deployments roll onto the new images.
+``TAG`` defaults to the release the hub runs. The command pins it in your kit, regenerates the override, updates the
+trust's keys in the Secret, and runs ``helm upgrade``. Volumes survive and the API deployments roll onto the new images.
+In a new checkout, run ``make -C trust/deploy/helm sync-kit KIT=<CODE> HUB=<env>`` first: the upgrade needs the override
+file it writes.
 
 When the admin refreshes your kit's hub-shared settings, see "Later — rotate hub-shared settings" on
 :doc:`onboarding-a-trust`.
@@ -900,22 +910,26 @@ what is installed: ``make -C trust/deploy/helm list``.
    the usual ``Delete`` reclaim policy: Orthanc's PACS store, XNAT's archive, the shared images volume, Grafana and
    data-access-api's approved-cohort store. Back these up first if the data matters.
 
-What survives is the namespace, the FL kit staged on the node, and the StatefulSet volumes of the OMOP database,
-XNAT database and Loki. A later deploy therefore comes back with the OMOP and XNAT databases but an empty PACS and
-an empty XNAT archive, so the XNAT database points at files that no longer exist. Delete those StatefulSet volume
-claims yourself for a clean slate.
+What survives is the namespace, the FL kit staged on the node, the web pages' certificate authority (so clinicians need
+not trust a new one), and the StatefulSet volumes of the OMOP database, XNAT database and Loki. A later deploy therefore
+comes back with the OMOP and XNAT databases but an empty PACS and an empty XNAT archive, so the XNAT database points at
+files that no longer exist. Delete those StatefulSet volume claims yourself for a clean slate.
 
-Two Secrets also survive, because FLIP applies them with ``kubectl`` rather than through the release. Delete them when
+These Secrets also survive, because FLIP applies them with ``kubectl`` rather than through the release. Delete them when
 the trust leaves FLIP:
 
 - ``trust-release-flip-trust-fl-kit``, when the kit is held in a Secret (``flClient.kit.source=secret``): the FL
   kit, with the trust's FL private key.
 - ``trust-release-flip-trust-secrets``, on a trust with automatic upgrades: every password of the node and its hub
   API key.
+- ``trust-release-flip-trust-snowflake-key`` or ``trust-release-flip-trust-snowflake-pat``, on a trust whose OMOP is in
+  Snowflake: the service user's private key or access token.
 
 .. code-block:: shell
 
-   kubectl delete secret -n flip-trust trust-release-flip-trust-fl-kit trust-release-flip-trust-secrets
+   kubectl delete secret -n flip-trust --ignore-not-found \
+     trust-release-flip-trust-fl-kit trust-release-flip-trust-secrets \
+     trust-release-flip-trust-snowflake-key trust-release-flip-trust-snowflake-pat
 
 ***************
 Troubleshooting
