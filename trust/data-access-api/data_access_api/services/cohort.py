@@ -18,8 +18,7 @@ from typing import Any
 import pandas as pd
 import sqlglot
 from fastapi import HTTPException
-from pandas.errors import DatabaseError as PandasDatabaseError
-from sqlalchemy import bindparam, text
+from sqlalchemy import Engine, bindparam, text
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.sql.elements import TextClause
 from sqlglot import exp
@@ -812,6 +811,27 @@ def _check_emitted(stmt: exp.Expression, emitted: str, backend: OmopBackend) -> 
         raise _invalid_query(refusal)
 
 
+def _read_frame(query: str | TextClause, engine: Engine, params: Mapping[str, Any] | None = None) -> pd.DataFrame:
+    """Run a query once and build its frame as ``pd.read_sql_query`` would, with integer person ids exact.
+
+    pandas turns an integer column holding a NULL into float64, which rounds ids beyond 2**53. Such a
+    ``person_id`` column keeps the driver's own values instead: Python ints, and None for the NULLs.
+    Every other column has the dtype pandas gives it.
+    """
+    with engine.connect() as connection:
+        result = connection.exec_driver_sql(query) if isinstance(query, str) else connection.execute(query, params)
+        columns = list(result.keys())
+        rows = [tuple(row) for row in result]
+    df = pd.DataFrame.from_records(rows, columns=columns, coerce_float=True)
+    for position, column in enumerate(columns):
+        # Any case: Snowflake's names are still upper case here. By position: a name can repeat.
+        if column.lower() == SUBJECT_ID_COLUMN and df.dtypes.iloc[position] == "float64":
+            ids = [row[position] for row in rows]
+            if all(value is None or isinstance(value, int) for value in ids):
+                df.isetitem(position, pd.Series(ids, dtype=object))
+    return df
+
+
 def get_records(
     query: str | TextClause,
     params: Mapping[str, Any] | None = None,
@@ -865,9 +885,7 @@ def get_records(
         # Therefore, we need to validate the query is safe, e.g. only SELECT queries, and does not contain sensitive
         # data.
         # TODO check if we can check column types -- could be used to exclude primary keys, foreign keys, etc.
-        # read_sql_query, not read_sql: given a string, read_sql first asks the catalog whether it
-        # names a table, a second statement on the server for every cohort query.
-        df = pd.read_sql_query(query, engine, params=params)
+        df = _read_frame(query, engine, params=params)
         # Fold result column names to the canonical lower case BEFORE anything downstream sees
         # the frame, including the cache. Postgres lower-folds unquoted identifiers, Snowflake
         # upper-folds them, and every consumer indexes in lower case — ``routers/cohort.py``'s
@@ -893,20 +911,8 @@ def get_records(
     # call path, and binding the diagnostic to one driver is exactly what made these
     # degrade to an opaque 500 on any other (FLIP#13).
     #
-    # Pandas 3.x wraps SQLAlchemy errors in pandas.errors.DatabaseError (a subclass
-    # of OSError, not SQLAlchemyError) with the original SQLAlchemy exception as
-    # __cause__. We unwrap the cause here so the diagnostic path still works when
-    # pd.read_sql_query is used directly.
-    #
     # Every raise below is ``from None``: the driver exception's text (message, statement and
     # bound parameters) must not travel with the HTTPException into a traceback a caller logs.
-    except PandasDatabaseError as e:
-        cause = e.__cause__
-        if isinstance(cause, DBAPIError):
-            raise _database_error(backend, cause.orig, query) from None
-        logger.error(f"Pandas database error ({_error_class(cause)})")
-        raise HTTPException(status_code=500, detail="internal_error") from None
-
     except DBAPIError as e:
         raise _database_error(backend, e.orig, query) from None
 
@@ -1220,7 +1226,7 @@ def get_sex_distribution(df: pd.DataFrame) -> dict:
     if "person_id" not in df.columns:
         return {"name": "Sex Distribution", "results": []}
 
-    person_ids = [int(pid) for pid in df["person_id"].unique()]
+    person_ids = _cohort_person_ids(df)
 
     sex_counts_database_query = _omop_sql("""
     SELECT sex, COUNT(*) AS count
@@ -1259,7 +1265,7 @@ def get_age_distribution(df: pd.DataFrame) -> dict:
     if "person_id" not in df.columns:
         return {"name": "Age Distribution", "results": []}
 
-    person_ids = [int(pid) for pid in df["person_id"].unique()]
+    person_ids = _cohort_person_ids(df)
 
     # year_of_birth is the birth field the CDM requires; birth_datetime is optional, and a trust may
     # not have the column. The year alone reads one too high until the birthday, which a ten-year

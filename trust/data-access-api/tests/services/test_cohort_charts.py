@@ -74,7 +74,7 @@ def _executed_sql(mock_read_sql) -> str:
 
 
 @pytest.mark.parametrize(("compute", "name", "value_column"), ALL_CHARTS)
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_chart_shapes_the_query_result_as_a_named_series(mock_read_sql, compute, name, value_column):
     """Every label is a string, every count an int, in the query's order."""
     mock_read_sql.return_value = pd.DataFrame({value_column: [2024, "B"], "count": [12.0, 10]})
@@ -85,7 +85,7 @@ def test_chart_shapes_the_query_result_as_a_named_series(mock_read_sql, compute,
 
 
 @pytest.mark.parametrize(("compute", "name", "value_column"), ALL_CHARTS)
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_chart_reads_no_source_value(mock_read_sql, compute, name, value_column):
     """Labels come from standard concepts only. A ``*_source_value`` is free text a site typed in."""
     mock_read_sql.return_value = pd.DataFrame({value_column: [], "count": []})
@@ -96,7 +96,7 @@ def test_chart_reads_no_source_value(mock_read_sql, compute, name, value_column)
 
 
 @pytest.mark.parametrize(("compute", "name", "value_column"), IMAGING_CHARTS)
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_imaging_chart_binds_the_distinct_accession_ids(mock_read_sql, compute, name, value_column):
     mock_read_sql.return_value = pd.DataFrame({value_column: [], "count": []})
 
@@ -107,7 +107,7 @@ def test_imaging_chart_binds_the_distinct_accession_ids(mock_read_sql, compute, 
 
 
 @pytest.mark.parametrize(("compute", "name", "value_column"), PERSON_CHARTS)
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_person_chart_binds_the_distinct_person_ids(mock_read_sql, compute, name, value_column):
     mock_read_sql.return_value = pd.DataFrame({value_column: [], "count": []})
 
@@ -117,7 +117,7 @@ def test_person_chart_binds_the_distinct_person_ids(mock_read_sql, compute, name
 
 
 @pytest.mark.parametrize(("compute", "name", "value_column"), IMAGING_CHARTS)
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_imaging_chart_is_empty_without_accession_ids(mock_read_sql, compute, name, value_column):
     """A tabular cohort, or one whose accession ids are all null, has no studies: no query is run."""
     for df in (pd.DataFrame({"person_id": range(30)}), pd.DataFrame({"accession_id": [None, float("nan")]})):
@@ -126,14 +126,14 @@ def test_imaging_chart_is_empty_without_accession_ids(mock_read_sql, compute, na
 
 
 @pytest.mark.parametrize(("compute", "name", "value_column"), PERSON_CHARTS)
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_person_chart_is_empty_without_person_ids(mock_read_sql, compute, name, value_column):
     assert compute(pd.DataFrame({"accession_id": ["ACC1"]})) == {"name": name, "results": []}
     mock_read_sql.assert_not_called()
 
 
 @pytest.mark.parametrize(("compute", "name", "value_column"), ALL_CHARTS)
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_chart_reports_an_unexpected_result_shape_as_no_results(mock_read_sql, compute, name, value_column, caplog):
     mock_read_sql.return_value = pd.DataFrame({"unexpected": [1]})
 
@@ -146,7 +146,7 @@ def test_chart_reports_an_unexpected_result_shape_as_no_results(mock_read_sql, c
 
 @pytest.mark.parametrize(("compute", "name", "value_column"), ALL_CHARTS)
 @pytest.mark.parametrize("dialect", ["postgres", "snowflake"])
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_chart_sql_parses_on_both_backends(mock_read_sql, compute, name, value_column, dialect):
     """This SQL is not transpiled, so it must be written in the subset both backends share."""
     mock_read_sql.return_value = pd.DataFrame({value_column: [], "count": []})
@@ -158,7 +158,7 @@ def test_chart_sql_parses_on_both_backends(mock_read_sql, compute, name, value_c
     sqlglot.parse_one(sql, read=dialect)
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_body_site_counts_studies_and_labels_a_missing_site_not_recorded(mock_read_sql):
     mock_read_sql.return_value = pd.DataFrame({"body_site": [], "count": []})
 
@@ -173,7 +173,7 @@ def test_body_site_counts_studies_and_labels_a_missing_site_not_recorded(mock_re
     assert "LEFT JOIN omop.concept" in sql
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_study_year_buckets_by_year_only(mock_read_sql):
     mock_read_sql.return_value = pd.DataFrame({"study_year": [2023, 2024], "count": [10, 20]})
 
@@ -185,7 +185,7 @@ def test_study_year_buckets_by_year_only(mock_read_sql):
     assert [item["value"] for item in result["results"]] == ["2023", "2024"]
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_study_year_labels_a_study_with_no_date_not_recorded(mock_read_sql):
     """The year is text by the time it leaves the SQL: a NULL year in an integer column would turn
     the whole column to floats in pandas, and the chart would read 2024.0 and nan."""
@@ -202,7 +202,7 @@ def test_study_year_labels_a_study_with_no_date_not_recorded(mock_read_sql):
     assert [item["value"] for item in result["results"]] == ["2023", "2024", NOT_RECORDED_LABEL]
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_studies_per_patient_counts_patients_into_wide_bands(mock_read_sql):
     mock_read_sql.return_value = pd.DataFrame({"studies_band": [], "count": []})
 
@@ -214,7 +214,7 @@ def test_studies_per_patient_counts_patients_into_wide_bands(mock_read_sql):
         assert band in sql
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_ethnicity_reads_the_race_concept(mock_read_sql):
     """UK conversions map ethnic group to race_concept_id; ethnicity_concept_id is the US Hispanic flag."""
     mock_read_sql.return_value = pd.DataFrame({"ethnicity": [], "count": []})
@@ -227,7 +227,7 @@ def test_ethnicity_reads_the_race_concept(mock_read_sql):
     assert mock_read_sql.call_args.kwargs["params"]["not_recorded"] == NOT_RECORDED_LABEL
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_condition_rolls_up_to_body_system_categories(mock_read_sql):
     """Conditions are counted per patient under the direct children of the SNOMED grouper, which
     is found by its SNOMED code (bound, not interpolated) rather than a vocabulary-release id."""
@@ -283,7 +283,7 @@ def _query_input() -> CohortQueryInput:
 
 
 def _lookups(overrides: dict[str, pd.DataFrame]):
-    """A read_sql_query stand-in answering each fixed lookup by a marker in its SQL."""
+    """A ``_read_frame`` stand-in answering each fixed lookup by a marker in its SQL."""
 
     def answer(query, *args, **kwargs):
         sql = str(query)
@@ -301,7 +301,7 @@ def _series(stats, name):
     return next(item["results"] for item in stats.data if item["name"] == name)
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_statistics_folds_small_ethnic_groups_into_other_held_to_the_floor(mock_read_sql):
     mock_read_sql.side_effect = _lookups(
         {"race_concept_id": pd.DataFrame({"ethnicity": ["White", "Asian", "Black", "Mixed"], "count": [12, 6, 5, 7]})}
@@ -313,7 +313,7 @@ def test_get_statistics_folds_small_ethnic_groups_into_other_held_to_the_floor(m
     assert _series(stats, ETHNICITY_SERIES) == [{"value": "White", "count": 12}, {"value": OTHER_LABEL, "count": 18}]
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_statistics_hides_a_small_ethnic_group_from_subtraction(mock_read_sql):
     """The sex chart counts all 20 patients, so ``White: 12`` alone would say 8 have another group.
 
@@ -335,7 +335,7 @@ def test_get_statistics_hides_a_small_ethnic_group_from_subtraction(mock_read_sq
     assert sum(item["count"] for item in ethnicity) == sum(item["count"] for item in _series(stats, "Sex Distribution"))
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_statistics_drops_small_condition_categories_and_keeps_the_top_ones(mock_read_sql):
     categories = [f"Disorder {i}" for i in range(TOP_CONDITION_CATEGORIES + 3)]
     counts = [10 + i for i in range(TOP_CONDITION_CATEGORIES + 3)]
@@ -353,7 +353,7 @@ def test_get_statistics_drops_small_condition_categories_and_keeps_the_top_ones(
     assert OTHER_LABEL not in {item["value"] for item in conditions}
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_statistics_folds_small_imaging_buckets_into_other(mock_read_sql):
     mock_read_sql.side_effect = _lookups(
         {
@@ -381,7 +381,7 @@ def test_get_statistics_folds_small_imaging_buckets_into_other(mock_read_sql):
         ("get_studies_per_patient_distribution", pd.DataFrame({"accession_id": [f"A{i}" for i in range(30)]})),
     ],
 )
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_statistics_reports_a_failed_chart_empty_without_its_message(mock_read_sql, failing, df, caplog):
     """A failed lookup empties that chart only, and the log names the class, never the message."""
     mock_read_sql.side_effect = _lookups({})

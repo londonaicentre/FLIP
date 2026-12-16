@@ -19,7 +19,8 @@ from data_access_api.config import get_settings
 from data_access_api.main import app
 from data_access_api.routers.cohort import _BELOW_THRESHOLD_DETAIL
 from data_access_api.services import cohort_rows
-from tests.conftest import AUTH_HEADERS, FL_CLIENT_HEADERS
+from data_access_api.services.cohort import _read_frame
+from tests.conftest import AUTH_HEADERS, FL_CLIENT_HEADERS, engine_returning
 
 client = TestClient(app)
 
@@ -105,6 +106,20 @@ def test_after_approval_nothing_queries_omop(omop):
         assert accessions().json() == {"accession_ids": list(omop.rows["accession_id"])}
 
     assert (omop.cohort_queries, omop.lookups) == (0, 0)
+
+
+@pytest.mark.parametrize("first_id", [1234567890123456789, 12345678901234567891], ids=["bigint", "above-int64"])
+def test_a_null_person_id_costs_no_approved_patient_their_rows(omop, record, first_id):
+    """Approved without a NULL, read again with one: each id still matches, and is served exactly."""
+    ids = [first_id + i for i in range(12)]
+    omop.rows["person_id"] = ids
+    approve()
+    age(record, 10.1)
+    rows = [*zip(ids, omop.rows["accession_id"]), (None, "A00")]
+    omop.rows = _read_frame("SELECT", engine_returning(["person_id", "accession_id"], rows))
+
+    assert train().json()["person_id"] == [*ids, None]
+    assert train().json()["person_id"] == [*ids, None], "the saved copy"
 
 
 def test_rows_are_read_again_once_after_the_interval_and_only_lose_people(omop, record):

@@ -364,7 +364,7 @@ def _driver_error(pg_cls, message):
     ],
     ids=["undefined-table", "undefined-column", "invalid-text", "division-by-zero"],
 )
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_receive_cohort_query_database_error_text_stays_in_the_database(
     mock_read_sql, caplog, pg_cls, message, expected_status, expected_detail
 ):
@@ -449,7 +449,7 @@ def test_receive_cohort_query_a_non_numeric_person_id_is_not_quoted_in_the_log(m
     ],
     ids=["function", "two-statements", "not-a-select", "schema", "type", "limit", "unparseable"],
 )
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_a_validation_refusal_is_marked_and_says_why(mock_read_sql, query, reason):
     """The reason is made from the submitted text before anything runs, so it is for the submitter."""
     response = client.post("/cohort", json={**sample_query_input, "query": query}, headers=AUTH_HEADERS)
@@ -472,7 +472,7 @@ def test_a_validation_refusal_is_marked_and_says_why(mock_read_sql, query, reaso
     ],
     ids=["undefined-table", "undefined-table-named", "undefined-column", "invalid-text"],
 )
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_a_database_error_is_never_marked_as_a_validation_refusal(mock_read_sql, pg_cls, message):
     """Even the 400 that names a missing table: the name came back from the database."""
     mock_read_sql.side_effect = _driver_error(pg_cls, message)

@@ -17,7 +17,6 @@ import pandas as pd
 import pytest
 import sqlglot
 from fastapi import HTTPException
-from pandas.errors import DatabaseError as PandasDatabaseError
 from psycopg2 import errors as pg_errors
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
@@ -37,6 +36,7 @@ from data_access_api.services.cohort import (
     REFUSAL_HEADER,
     UNCOUNTABLE_SUBJECTS_DETAIL,
     _check_emitted,
+    _read_frame,
     count_distinct_subjects,
     get_age_distribution,
     get_modality_distribution,
@@ -50,6 +50,7 @@ from data_access_api.services.cohort import (
     validate_query,
 )
 from data_access_api.services.query_cache import clear_cache
+from tests.conftest import engine_returning
 from tests.db.test_backend import make_snowflake
 
 
@@ -85,7 +86,7 @@ def mock_df_below_threshold():
     )
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_statistics(mock_read_sql, mock_df):
     """
     Test the get_statistics function.
@@ -111,7 +112,7 @@ def test_get_statistics(mock_read_sql, mock_df):
     assert stats.suppressed is False
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_statistics_below_threshold(mock_read_sql, mock_df_below_threshold):
     """Below-threshold returns ``record_count=0`` with empty data.
 
@@ -139,7 +140,7 @@ def test_get_statistics_below_threshold(mock_read_sql, mock_df_below_threshold):
     assert stats.suppressed is True
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_statistics_fails_global_threshold(mock_read_sql):
     """Record count above caller threshold but below the configured threshold also returns 0.
 
@@ -173,7 +174,7 @@ def test_get_statistics_fails_global_threshold(mock_read_sql):
     assert stats.suppressed is True
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_statistics_genuine_zero_is_suppressed(mock_read_sql):
     """Privacy regression: a genuine zero match is suppressed IDENTICALLY to a small
     below-threshold count (``record_count=0``, ``suppressed=True``). Distinguishing the two
@@ -196,7 +197,7 @@ def test_get_statistics_genuine_zero_is_suppressed(mock_read_sql):
     assert stats.suppressed is True
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_records_use_cache_false_bypasses_a_poisoned_cache(mock_read_sql):
     """Snapshot creation must freeze LIVE OMOP: a cached frame (e.g. from the statistics
     run at submission) is skipped when use_cache=False, and the fresh read replaces it."""
@@ -219,7 +220,7 @@ def test_get_records_use_cache_false_bypasses_a_poisoned_cache(mock_read_sql):
     pd.testing.assert_frame_equal(get_cached_result(query), fresh)
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_records_serves_cache_by_default(mock_read_sql):
     """Default behaviour is unchanged: a cached frame short-circuits the database read."""
     import pandas as pd
@@ -244,14 +245,9 @@ def _pg(cls, msg):
     return err
 
 
-def _dbapi_error(orig, *, pandas_wrapped=False):
-    """The DBAPIError SQLAlchemy raises for ``orig``; pandas 3.x wraps it in its own DatabaseError."""
-    err = DBAPIError("statement", "params", orig)
-    if not pandas_wrapped:
-        return err
-    pandas_err = PandasDatabaseError(f"Execution failed on sql '...': {err}")
-    pandas_err.__cause__ = err
-    return pandas_err
+def _dbapi_error(orig):
+    """The DBAPIError SQLAlchemy raises for ``orig``."""
+    return DBAPIError("statement", "params", orig)
 
 
 @pytest.mark.parametrize(
@@ -272,7 +268,7 @@ def _dbapi_error(orig, *, pandas_wrapped=False):
     ],
     ids=["table", "column"],
 )
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_records_undefined_identifier_error(mock_read_sql, pg_cls, message, query, expected):
     """An UndefinedTable / UndefinedColumn error names the missing identifier."""
     mock_read_sql.side_effect = _dbapi_error(_pg(pg_cls, message))
@@ -281,7 +277,7 @@ def test_get_records_undefined_identifier_error(mock_read_sql, pg_cls, message, 
         get_records(query)
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_records_other_dbapi_error(mock_read_sql):
     """
     Test get_records with other DBAPIError (not UndefinedTable or UndefinedColumn).
@@ -306,7 +302,7 @@ def test_get_records_other_dbapi_error(mock_read_sql):
     assert "some database error" not in str(exc_info.value.detail)
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_records_sqlalchemy_error(mock_read_sql):
     """SQLAlchemy errors collapse to ``internal_error`` — the raw text
     (which can include connection strings, pool internals) is not returned.
@@ -322,7 +318,7 @@ def test_get_records_sqlalchemy_error(mock_read_sql):
     assert "SQLAlchemy connection error" not in str(exc_info.value.detail)
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_records_generic_exception(mock_read_sql):
     """Any other exception collapses to ``internal_error`` — defence in depth
     against a future code path that lets a row value bubble up via ``str(e)``.
@@ -347,7 +343,7 @@ def test_get_records_generic_exception(mock_read_sql):
 )
 @pytest.mark.parametrize("extracted", [None, "unknown"])
 @patch("data_access_api.db.backend.extract_missing_identifier")
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_records_undefined_identifier_with_extraction_failure(
     mock_read_sql, mock_extract, extracted, pg_cls, query, expected
 ):
@@ -365,7 +361,6 @@ def test_get_records_undefined_identifier_with_extraction_failure(
 _ROW_MARKER = "ROWMARK7"
 
 
-@pytest.mark.parametrize("pandas_wrapped", [False, True], ids=["sqlalchemy", "pandas"])
 @pytest.mark.parametrize(
     ("pg_cls", "message", "expected_status", "expected_detail"),
     [
@@ -380,9 +375,9 @@ _ROW_MARKER = "ROWMARK7"
     ],
     ids=["undefined-table", "undefined-column", "invalid-text"],
 )
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_records_keeps_driver_text_out_of_the_response_and_the_log(
-    mock_read_sql, caplog, pg_cls, message, expected_status, expected_detail, pandas_wrapped
+    mock_read_sql, caplog, pg_cls, message, expected_status, expected_detail
 ):
     """A name or value the driver reports that the query does not reference is never repeated.
 
@@ -390,7 +385,7 @@ def test_get_records_keeps_driver_text_out_of_the_response_and_the_log(
     come from the data. The log line carries the error class, and the exception that reaches the
     caller no longer chains to the driver error, so a traceback logged later cannot print it.
     """
-    mock_read_sql.side_effect = _dbapi_error(_pg(pg_cls, message), pandas_wrapped=pandas_wrapped)
+    mock_read_sql.side_effect = _dbapi_error(_pg(pg_cls, message))
 
     with caplog.at_level("DEBUG"), pytest.raises(HTTPException) as exc_info:
         get_records(f'SELECT person_id, person_source_value AS "{_ROW_MARKER}" FROM omop.person')
@@ -408,11 +403,10 @@ def test_get_records_keeps_driver_text_out_of_the_response_and_the_log(
     [
         SQLAlchemyError(f"connection lost while reading {_ROW_MARKER}"),
         ValueError(f"could not convert {_ROW_MARKER}"),
-        PandasDatabaseError(f"Execution failed on sql: {_ROW_MARKER}"),
     ],
-    ids=["sqlalchemy", "generic", "pandas-without-cause"],
+    ids=["sqlalchemy", "generic"],
 )
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_records_logs_the_class_of_any_other_failure(mock_read_sql, caplog, error):
     """Errors that are not driver errors are logged by class too; their text can hold the same values."""
     mock_read_sql.side_effect = error
@@ -425,7 +419,7 @@ def test_get_records_logs_the_class_of_any_other_failure(mock_read_sql, caplog, 
     assert _ROW_MARKER not in caplog.text
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_records_logs_the_sqlstate_when_the_driver_reports_one(mock_read_sql, caplog):
     """The SQLSTATE is a fixed code, so an operator can still tell a bad cast from a timeout."""
 
@@ -459,7 +453,7 @@ def test_get_records_logs_the_sqlstate_when_the_driver_reports_one(mock_read_sql
     ],
     ids=["alias-and-literal", "column-as-table", "table-as-column", "longer-name"],
 )
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_records_echoes_a_name_only_where_the_query_references_it(mock_read_sql, pg_cls, message, query):
     """Appearing somewhere in the query text is not enough: it must be a reference of that kind."""
     mock_read_sql.side_effect = _dbapi_error(_pg(pg_cls, message))
@@ -471,7 +465,7 @@ def test_get_records_echoes_a_name_only_where_the_query_references_it(mock_read_
     assert exc_info.value.detail in {"The table does not exist.", "The column does not exist."}
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_records_does_not_echo_a_name_for_the_services_own_sql(mock_read_sql):
     """FLIP's own statistics SQL is not the submitter's: nothing about it is echoed."""
     mock_read_sql.side_effect = _dbapi_error(_pg(pg_errors.UndefinedTable, 'relation "omop.person" does not exist'))
@@ -480,66 +474,6 @@ def test_get_records_does_not_echo_a_name_for_the_services_own_sql(mock_read_sql
         get_records(text("SELECT 1 FROM omop.person"))
 
     assert exc_info.value.detail == "The table does not exist."
-
-
-@pytest.mark.parametrize(
-    ("pg_cls", "message", "query"),
-    [
-        (
-            pg_errors.UndefinedTable,
-            'relation "omop.does_not_exist" does not exist',
-            "SELECT * FROM omop.does_not_exist",
-        ),
-        (pg_errors.UndefinedColumn, 'column "missing_col" does not exist', "SELECT missing_col FROM omop.person"),
-    ],
-    ids=["table", "column"],
-)
-@patch("pandas.read_sql_query")
-def test_get_records_pandas_wraps_undefined_identifier(mock_read_sql, pg_cls, message, query):
-    """pandas 3.x wraps SQLAlchemy errors in pandas.errors.DatabaseError.
-
-    When pd.read_sql_query raises a PandasDatabaseError whose __cause__ is a
-    DBAPIError for an UndefinedTable (or UndefinedColumn), get_records must unwrap
-    the chain and return HTTP 400 with the identifier name — not a generic 500
-    internal_error. This is a regression test for the pandas 3.x wrapping
-    behaviour introduced alongside the starlette >=1.0.1 bump.
-    """
-    mock_read_sql.side_effect = _dbapi_error(_pg(pg_cls, message), pandas_wrapped=True)
-
-    with pytest.raises(HTTPException) as exc_info:
-        get_records(query)
-    assert exc_info.value.status_code == 400
-    assert "does not exist" in exc_info.value.detail.lower()
-
-
-@patch("pandas.read_sql_query")
-def test_get_records_pandas_wraps_generic_dbapi_error(mock_read_sql):
-    """pandas 3.x wrapping of a generic DBAPIError surfaces as HTTP 500 query_failed."""
-    mock_pg_error = Exception("connection timeout")
-
-    mock_dbapi_error = DBAPIError("statement", "params", mock_pg_error)
-    mock_dbapi_error.orig = mock_pg_error
-
-    pandas_err = PandasDatabaseError(f"Execution failed on sql '...': {mock_dbapi_error}")
-    pandas_err.__cause__ = mock_dbapi_error
-    mock_read_sql.side_effect = pandas_err
-
-    with pytest.raises(HTTPException) as exc_info:
-        get_records("SELECT * FROM omop.person")
-    assert exc_info.value.detail == "query_failed"
-    assert "connection timeout" not in str(exc_info.value.detail)
-
-
-@patch("pandas.read_sql_query")
-def test_get_records_pandas_error_without_dbapi_cause(mock_read_sql):
-    """A PandasDatabaseError whose __cause__ is not a DBAPIError collapses to internal_error."""
-    pandas_err = PandasDatabaseError("Execution failed: some low-level driver error")
-    pandas_err.__cause__ = ValueError("unexpected driver error")
-    mock_read_sql.side_effect = pandas_err
-
-    with pytest.raises(HTTPException) as exc_info:
-        get_records("SELECT * FROM omop.person")
-    assert exc_info.value.detail == "internal_error"
 
 
 # Execution: only what was validated reaches the server.
@@ -557,7 +491,7 @@ def test_get_records_pandas_error_without_dbapi_cause(mock_read_sql):
     ],
     ids=["stacked-set-commit", "stacked-select", "not-a-select", "temp-table", "outside-omop", "escape-string"],
 )
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_records_executes_nothing_the_server_would_read_as_more_than_one_select(mock_read_sql, query):
     """Checked at the point of execution, with PostgreSQL's parser, whoever built the string."""
     with pytest.raises(HTTPException) as exc_info:
@@ -567,7 +501,7 @@ def test_get_records_executes_nothing_the_server_would_read_as_more_than_one_sel
     mock_read_sql.assert_not_called()
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_records_sends_cohort_sql_without_a_parameter_collection(mock_read_sql):
     """Given one, the driver formats the text: a ``%`` in a literal would be read as a parameter."""
     mock_read_sql.return_value = pd.DataFrame({"person_id": [1]})
@@ -603,6 +537,60 @@ def test_cohort_sql_reaches_the_driver_as_one_argument():
     assert seen == [query]
     assert df.iloc[0].tolist() == ["100%", "%(x)s", "%s"]
     backend.reject_statement.assert_called_once_with(query)
+
+
+@pytest.mark.parametrize("column", ["person_id", "PERSON_ID"], ids=["postgres", "snowflake"])
+@pytest.mark.parametrize("person_id", [1234567890123456789, 12345678901234567891], ids=["bigint", "above-int64"])
+def test_a_large_person_id_stays_exact_beside_a_null(person_id, column):
+    """As float64 the two neighbouring ids would be one person, and neither the true one."""
+    rows = [(person_id, "a"), (person_id + 1, "b"), (None, "c")]
+    backend = make_snowflake() if column.isupper() else get_backend()
+    with (
+        patch("data_access_api.services.cohort.get_engine", return_value=engine_returning([column, "label"], rows)),
+        patch("data_access_api.services.cohort.get_backend", return_value=backend),
+    ):
+        df = get_records("SELECT person_id, label FROM omop.person")
+        cached = get_records("SELECT person_id, label FROM omop.person")
+
+    for frame in (df, cached):
+        assert frame["person_id"].tolist() == [person_id, person_id + 1, None]
+        assert count_distinct_subjects(frame) == 2
+
+
+def test_only_a_person_id_holding_a_null_differs_from_the_pandas_frame():
+    """Every other column, and a person_id without a NULL, has the dtype ``pd.read_sql_query`` gives it."""
+    engine = create_engine("sqlite://")
+    rows = "SELECT 1 AS person_id, 1 AS n, 1.5 AS f, 'a' AS s, 1 AS whole, NULL AS empty"
+    with_null = f"{rows} UNION ALL SELECT NULL, NULL, NULL, NULL, 2, NULL"
+
+    pd.testing.assert_frame_equal(_read_frame(rows, engine), pd.read_sql_query(rows, engine))
+    df, pandas_df = _read_frame(with_null, engine), pd.read_sql_query(with_null, engine)
+    assert df["person_id"].tolist() == [1, None]
+    assert pandas_df["n"].dtype == "float64"
+    pd.testing.assert_frame_equal(df.drop(columns="person_id"), pandas_df.drop(columns="person_id"))
+
+
+def test_a_repeated_person_id_column_is_exact_in_each_copy():
+    """``SELECT *`` over a join can return the column twice."""
+    person_id = 1234567890123456789
+
+    df = _read_frame("SELECT", engine_returning(["person_id"] * 2, [(person_id, None), (None, person_id)]))
+
+    assert df.iloc[:, 0].tolist() == [person_id, None]
+    assert df.iloc[:, 1].tolist() == [None, person_id]
+
+
+@pytest.mark.parametrize("chart", [get_age_distribution, get_sex_distribution])
+@pytest.mark.parametrize("dtype", ["float64", object])
+@patch("data_access_api.services.cohort.get_records")
+def test_a_null_person_id_does_not_blank_a_chart(mock_get_records, chart, dtype):
+    """The other patients are still looked up."""
+    mock_get_records.return_value = pd.DataFrame({"age_group": [40], "sex": ["F"], "count": [2]})
+
+    result = chart(pd.DataFrame({"person_id": pd.Series([1, None, 2], dtype=dtype)}))
+
+    assert mock_get_records.call_args.kwargs["params"] == {"person_ids": [1, 2]}
+    assert [row["count"] for row in result["results"]] == [2]
 
 
 # Tests for validate_query
@@ -1839,7 +1827,7 @@ def test_make_other_category_emits_other_once_the_folded_total_clears_the_thresh
 # Additional integration tests for get_statistics with the new helper functions
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_statistics_no_person_id_column(mock_read_sql):
     """
     Test get_statistics when DataFrame has no person_id column (should return empty age/sex distributions).
@@ -1896,7 +1884,7 @@ def test_get_statistics_no_person_id_column(mock_read_sql):
     ]
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_statistics_with_person_id_column(mock_read_sql):
     """
     Test get_statistics when DataFrame has person_id column.
@@ -1988,7 +1976,7 @@ def test_get_statistics_with_person_id_column(mock_read_sql):
     assert mock_read_sql.call_count >= 2
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_statistics_with_person_id_and_low_count_categories(mock_read_sql):
     """
     Test get_statistics when age/sex distributions have low-count categories.
@@ -2066,7 +2054,7 @@ def test_get_statistics_with_person_id_and_low_count_categories(mock_read_sql):
 # ---------------------------------------------------------------------------
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_count_distinct_subjects_counts_people_not_rows(mock_read_sql):
     """Thirty studies belonging to three people are three subjects, not thirty."""
     df = pd.DataFrame({"person_id": [1, 2, 3] * 10, "accession_id": [f"id_{i}" for i in range(30)]})
@@ -2076,7 +2064,7 @@ def test_count_distinct_subjects_counts_people_not_rows(mock_read_sql):
     mock_read_sql.assert_not_called()
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_count_distinct_subjects_resolves_accessions_through_image_occurrence(mock_read_sql):
     """Without person_id, an imaging cohort is counted through omop.image_occurrence."""
     mock_read_sql.return_value = pd.DataFrame({"subject_count": [4]})
@@ -2091,7 +2079,7 @@ def test_count_distinct_subjects_resolves_accessions_through_image_occurrence(mo
     assert mock_read_sql.call_args.kwargs["params"]["accession_ids"] == [f"id_{i}" for i in range(20)]
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_count_distinct_subjects_deduplicates_accessions_before_binding(mock_read_sql):
     """Duplicate accession numbers are one study, so they are collapsed before the lookup (#1123)."""
     mock_read_sql.return_value = pd.DataFrame({"subject_count": [1]})
@@ -2106,7 +2094,7 @@ def test_count_distinct_subjects_returns_none_when_cohort_exposes_neither():
     assert count_distinct_subjects(pd.DataFrame({"age": range(30)})) is None
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_count_distinct_subjects_unresolved_accessions_count_nothing(mock_read_sql):
     """Accession numbers belonging to no imaging study contribute no subject — fail closed."""
     mock_read_sql.return_value = pd.DataFrame({"subject_count": [0]})
@@ -2114,7 +2102,7 @@ def test_count_distinct_subjects_unresolved_accessions_count_nothing(mock_read_s
     assert count_distinct_subjects(pd.DataFrame({"accession_id": ["not-an-accession"]})) == 0
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_count_distinct_subjects_survives_an_unexpected_result_shape(mock_read_sql):
     """An unexpected shape fails closed instead of raising a KeyError the routes would 500 on."""
     mock_read_sql.return_value = pd.DataFrame({"something_else": [7]})
@@ -2122,7 +2110,7 @@ def test_count_distinct_subjects_survives_an_unexpected_result_shape(mock_read_s
     assert count_distinct_subjects(pd.DataFrame({"accession_id": ["ACC1"]})) == 0
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_count_distinct_subjects_is_cached_per_cohort_not_per_query_text(mock_read_sql):
     """Every accession lookup is the same SQL text with a different bound list, and the result goes
     through the query cache. The cache must key on the bound list too, or the second cohort to be
@@ -2143,7 +2131,7 @@ def test_count_distinct_subjects_is_cached_per_cohort_not_per_query_text(mock_re
     assert mock_read_sql.call_count == 2
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_statistics_suppresses_many_studies_from_few_patients(mock_read_sql):
     """Thirty studies from three patients is below a floor of ten, however many rows it is."""
     mock_read_sql.return_value = pd.DataFrame({"subject_count": [3]})
@@ -2163,7 +2151,7 @@ def test_get_statistics_suppresses_many_studies_from_few_patients(mock_read_sql)
     assert stats.data == []
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_statistics_suppresses_a_cohort_whose_subjects_cannot_be_counted(mock_read_sql):
     """An unestablished subject count is not a safe one, so it suppresses like a small one."""
     df = pd.DataFrame({"age": range(50)})
@@ -2181,7 +2169,7 @@ def test_get_statistics_suppresses_a_cohort_whose_subjects_cannot_be_counted(moc
     assert stats.record_count == 0
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_count_distinct_subjects_never_exceeds_the_row_count(mock_read_sql):
     """Three accession numbers resolving to twelve people count as three.
 
@@ -2223,7 +2211,7 @@ def test_get_statistics_suppresses_when_the_subject_count_cannot_be_taken(mock_c
     assert result.data == []
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 @patch("data_access_api.services.cohort.get_modality_distribution", side_effect=RuntimeError("connection reset"))
 def test_get_statistics_reports_no_modalities_when_the_lookup_fails(mock_modality, mock_read_sql):
     """A failed modality lookup empties the chart instead of failing a cohort already answered."""
@@ -2243,7 +2231,7 @@ def test_get_statistics_reports_no_modalities_when_the_lookup_fails(mock_modalit
     assert modality["results"] == []
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_modality_distribution_logs_an_unexpected_result_shape(mock_read_sql, caplog):
     """An unlabelled result is reported as no modalities *and* leaves an operator a trail."""
     mock_read_sql.return_value = pd.DataFrame({"unexpected": [1]})
@@ -2260,7 +2248,7 @@ def test_get_modality_distribution_logs_an_unexpected_result_shape(mock_read_sql
 # ---------------------------------------------------------------------------
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_modality_distribution_breaks_studies_down_by_modality(mock_read_sql):
     """The cohort's accession numbers are resolved to their studies' modalities."""
     mock_read_sql.return_value = pd.DataFrame({"modality": ["CT", "MR"], "count": [12, 8]})
@@ -2281,7 +2269,7 @@ def test_get_modality_distribution_breaks_studies_down_by_modality(mock_read_sql
     assert mock_read_sql.call_args.kwargs["params"]["accession_ids"] == [f"ACC{i}" for i in range(20)]
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_modality_distribution_counts_studies_not_people(mock_read_sql):
     """Modality is a property of a study, so the query counts distinct accessions.
 
@@ -2298,7 +2286,7 @@ def test_get_modality_distribution_counts_studies_not_people(mock_read_sql):
     assert "image_occurrence_id" not in sql
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_modality_distribution_is_empty_without_accession_ids(mock_read_sql):
     """A tabular cohort has no studies to describe, so the chart is empty and costs no query."""
     result = get_modality_distribution(pd.DataFrame({"person_id": range(30), "age": range(30)}))
@@ -2307,7 +2295,7 @@ def test_get_modality_distribution_is_empty_without_accession_ids(mock_read_sql)
     mock_read_sql.assert_not_called()
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_modality_distribution_is_empty_when_every_accession_id_is_null(mock_read_sql):
     """The column being projected is not enough: with no accession numbers in it there is nothing to
     look up, and an empty ``IN`` list must never reach the database."""
@@ -2317,7 +2305,7 @@ def test_get_modality_distribution_is_empty_when_every_accession_id_is_null(mock
     mock_read_sql.assert_not_called()
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_modality_distribution_binds_each_accession_id_once_and_skips_nulls(mock_read_sql):
     """Duplicates collapse and nulls drop before the lookup, so the bound list is the cohort's
     distinct studies (a duplicate accession would otherwise not double a count, but a null in the
@@ -2329,7 +2317,7 @@ def test_get_modality_distribution_binds_each_accession_id_once_and_skips_nulls(
     assert mock_read_sql.call_args.kwargs["params"]["accession_ids"] == ["ACC1", "ACC2"]
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_get_modality_distribution_survives_an_unexpected_result_shape(mock_read_sql):
     """An unexpected shape yields an empty chart rather than raising into the statistics path."""
     mock_read_sql.return_value = pd.DataFrame({"something_else": [1]})
@@ -2342,7 +2330,7 @@ def test_get_modality_distribution_survives_an_unexpected_result_shape(mock_read
 # ---------------------------------------------------------------------------
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_keep_imaging_accessions_drops_values_that_are_not_imaging_accessions(mock_read_sql):
     """Only values omop.image_occurrence knows survive, in cohort order and with duplicates kept."""
     mock_read_sql.return_value = pd.DataFrame({"accession_id": ["ACC2", "ACC1"]})
@@ -2357,14 +2345,14 @@ def test_keep_imaging_accessions_drops_values_that_are_not_imaging_accessions(mo
     assert mock_read_sql.call_args.kwargs["params"]["accession_ids"] == ["ACC1", "1|1950", "ACC2"]
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_keep_imaging_accessions_releases_nothing_on_an_unexpected_shape(mock_read_sql):
     mock_read_sql.return_value = pd.DataFrame({"something_else": ["ACC1"]})
 
     assert keep_imaging_accessions(pd.DataFrame({"accession_id": ["ACC1"]})).empty
 
 
-@patch("pandas.read_sql_query")
+@patch("data_access_api.services.cohort._read_frame")
 def test_keep_imaging_accessions_skips_the_lookup_for_an_empty_cohort(mock_read_sql):
     assert keep_imaging_accessions(pd.DataFrame({"accession_id": []})).empty
     mock_read_sql.assert_not_called()
