@@ -144,7 +144,7 @@ def test_the_general_table_gives_each_rows_port_and_when() -> None:
     """Each docs row that names literal hosts states the file's port and when for them."""
     when = {"Always": "always", "First install": "first-install", "Provisioning and updates": "provisioning"}
     by_host = {host: e for e in trust_endpoints.load() if not e.platform for host in e.hosts}
-    rows = _rows("deploy-trust-node.rst", "Network requirements\n====================")
+    rows = _rows("deploy-trust-node.rst", "Network requirements\n********************")
     checked = 0
     for row in rows:
         hosts = _literals(row[0]) - KIT_EXAMPLES
@@ -161,7 +161,7 @@ def test_the_general_table_gives_each_rows_port_and_when() -> None:
 
 def test_the_docs_tables_name_exactly_the_files_hosts() -> None:
     general = (
-        _literals(_first_cells("deploy-trust-node.rst", "Network requirements\n====================")) - KIT_EXAMPLES
+        _literals(_first_cells("deploy-trust-node.rst", "Network requirements\n********************")) - KIT_EXAMPLES
     )
     _assert(
         general == _hosts(""),
