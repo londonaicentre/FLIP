@@ -51,7 +51,8 @@ elif command == "get-caller-identity":
 elif command == "assume-role":
     if not state["may_assume"]:
         sys.exit("An error occurred (AccessDenied) when calling the AssumeRole operation")
-    keys = {"AccessKeyId": "stub", "SecretAccessKey": "stub", "SessionToken": "editor-session"}  # pragma: allowlist secret
+    keys = {"AccessKeyId": "stub", "SessionToken": "editor-session"}
+    keys["SecretAccessKey"] = "stub"  # pragma: allowlist secret
     print(json.dumps({"Credentials": keys}))
 elif command == "describe-managed-prefix-lists":
     print(json.dumps({"PrefixLists": state["lists"]}))
