@@ -124,7 +124,7 @@ make demo-video DEMO_ARGS="--app <name> --fl-backend flower"
 Segmentation tutorials add the same `--data-enrichment-cwd/-cmd` pair the e2e smoke uses, plus
 `--publish-segmentations` for the DICOM-SEG overlay beat (copy the spleen invocation in
 `flip-api/AGENTS.md`, "Demo Video Recorder"). The segments assume a *training* job (create model →
-initiate training → live metrics → download); an `evaluation` tutorial needs a look at segments
+run job → live metrics → download); an `evaluation` tutorial needs a look at segments
 4–5 before it can be recorded faithfully — say so rather than record a misleading video. A tutorial on access-controlled data gets no
 video either: a recording would show derived values. Output lands in the gitignored
 `flip-api/demo-video/flip-demo-<app>.mp4`; it is not committed. The maintainers publish the

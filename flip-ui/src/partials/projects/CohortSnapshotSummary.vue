@@ -63,7 +63,7 @@
                         freezing
                     </span>
                     <span class="text-gray-500 dark:text-gray-300">
-                        Cohort not frozen yet — training at this trust will be refused until it is
+                        Cohort not frozen yet — jobs at this trust will be refused until it is
                     </span>
                 </template>
                 <template v-else>
@@ -74,7 +74,7 @@
                         not frozen
                     </span>
                     <span class="text-red-700 dark:text-red-300" data-test="cohort-snapshot-failed-text">
-                        Cohort not frozen — training at this trust will be refused
+                        Cohort not frozen — jobs at this trust will be refused
                     </span>
                     <span
                         v-if="snapshot.error"

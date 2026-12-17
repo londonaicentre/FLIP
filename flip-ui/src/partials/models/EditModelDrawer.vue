@@ -66,7 +66,7 @@
                                 <AiAlert
                                     v-if="!modelPending"
                                     variant="info"
-                                    text="Training for this model started so you can no longer edit model details."
+                                    text="This model's job has started so you can no longer edit model details."
                                     :rounded="false"
                                     :bordered="false"
                                 />
@@ -153,7 +153,7 @@
             >
                 <template #confirmation>
                     <div class="my-4 space-y-2">
-                        <strong>Training for this model will be stopped. This can not be undone.</strong>
+                        <strong>This model's job will be stopped. This can not be undone.</strong>
                         <p>Your username will be recorded against this action.</p>
                         <p>
                             To delete this model, enter

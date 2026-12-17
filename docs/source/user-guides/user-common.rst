@@ -17,7 +17,7 @@ What you can do depends on your role (see :ref:`rbac-roles`). Each user has one 
 - ``researcher`` — everything described in these pages, on the projects you own. On a project someone else owns and
   added you to, you add and train models; its owner edits it, runs its cohort query and stages it.
 - ``viewer`` — read-only access to the projects you are assigned to. You cannot create projects, run queries, upload
-  files or start training.
+  files or run jobs.
 - ``admin`` — everything a researcher can do, plus un-staging projects and approving projects at every Trust that has
   no Trust Admin (see :ref:`admin-project-and-user-management` and the wider :ref:`sys-admin` section).
 
@@ -35,7 +35,7 @@ life is:
 2. Stage it for approval; each Trust approves or declines: :ref:`stage-project`.
 3. Add any labels your model needs that are not in OMOP: :doc:`user-data-enrichment`.
 4. Create a model and upload its files: :doc:`user-models`.
-5. Start training, follow it and download the results: :doc:`user-training`.
+5. Run the model's job, follow it and download the results: :doc:`user-training`.
 
 FLIP supports two FL frameworks, :term:`NVIDIA FLARE` and the :term:`Flower Framework`. Write your app for the
 framework your FLIP deployment runs (see :ref:`choosing-an-fl-framework`). The file requirements and job types for

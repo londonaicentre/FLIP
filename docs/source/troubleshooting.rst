@@ -70,7 +70,7 @@ Three checks narrow most problems down to one component:
    - :doc:`deploy-flip/deploy-local-dev` — the local development stack
    - :ref:`deploy-trust-node-network` — the network a trust host needs
    - :doc:`deploy-flip/deploy-flip-node-kubernetes` — the short list for a Kubernetes deployment
-   - :ref:`enrichment-troubleshooting` — label upload before training
+   - :ref:`enrichment-troubleshooting` — label upload before running a job
    - :doc:`components/component-logging-stack` — Grafana and Loki
 
 All symptoms, by page:

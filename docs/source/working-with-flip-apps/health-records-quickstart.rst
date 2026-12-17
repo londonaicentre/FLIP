@@ -94,7 +94,7 @@ Sign in at ``http://localhost:<UI_PORT>`` and follow :doc:`../user-guides/gettin
   features and the label.
 - Upload the tutorial's ``app_files/`` (NVIDIA FLARE) or ``app/`` folder (Flower) as the model files, with job type
   ``standard``. There is no data enrichment, but you still switch on **Data ready** to confirm the data is ready
-  before you start training.
+  before you run the job.
 
 **********
 Where next

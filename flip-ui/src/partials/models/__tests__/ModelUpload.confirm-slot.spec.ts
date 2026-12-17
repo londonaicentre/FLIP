@@ -55,7 +55,7 @@ describe("ModelUpload delete-confirm slot", () => {
 
         expect(html).toContain("data-test=\"confirm-modal-stub\"");
         expect(html).toContain("Are you sure you wish to delete");
-        expect(html).toContain("This file will not be available as part of model training");
+        expect(html).toContain("This file will not be available to the model's job");
     });
 
     it("escapes file names in the confirmation slot", async () => {

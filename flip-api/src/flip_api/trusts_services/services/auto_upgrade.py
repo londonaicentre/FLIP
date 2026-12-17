@@ -334,7 +334,7 @@ def record_status(trust_id: UUID, report: UpgradeStatusInput, db: Session) -> Up
         if lease_active(trust, now) and trust.upgrade_lease_release != report.release:
             raise HTTPException(status.HTTP_409_CONFLICT, "Another upgrade holds the lease.")
         if is_busy(trust.id, db):
-            raise HTTPException(status.HTTP_409_CONFLICT, "A training job that uses this trust is running.")
+            raise HTTPException(status.HTTP_409_CONFLICT, "A job that uses this trust is running.")
         # The agent re-posts STARTING every LEASE_RENEW_EVERY_S to extend its lease; only the first
         # claim for a release is news to anyone.
         renewal = lease_active(trust, now) and trust.upgrade_lease_release == report.release

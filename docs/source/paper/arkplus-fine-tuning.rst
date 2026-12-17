@@ -244,7 +244,7 @@ on the server and sends it to the clients at round 0, so it is never part of the
 5. Start training
 =================
 
-#. On the model page, click **Initiate Training**.
+#. On the model page, click **Run Job**.
 #. The platform packages your app, deploys it to each selected trust and starts the rounds.
 #. Follow progress in the FLIP UI. The status moves through **Model Queued** → **Model Prepared** → **Running** →
    **Results Uploaded**.

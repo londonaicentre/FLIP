@@ -508,7 +508,7 @@ describe("pages/project/[projectId]/model/[modelId]", () => {
         expect(wrapper.text()).toContain("P");
     });
 
-    it("clicking Initiate Training while ready fires the Training form's submit", async () => {
+    it("clicking Run Job while ready fires the Training form's submit", async () => {
         resolveModelConfigStateMock.mockResolvedValue({
             changed: true,
             configStatus: FileUploadStatus.COMPLETED,
@@ -543,7 +543,7 @@ describe("pages/project/[projectId]/model/[modelId]", () => {
         expect(initiateTrainingSpy).toHaveBeenCalled();
     });
 
-    it("shows TrainingActionsMenu instead of Initiate Training once status leaves PENDING", async () => {
+    it("shows TrainingActionsMenu instead of Run Job once status leaves PENDING", async () => {
         mockSwrvData.value = makeModel(
             [{
                 name: "config.json",
@@ -743,7 +743,7 @@ describe("pages/project/[projectId]/model/[modelId]", () => {
             expect(label.text()).toBe("Edit Model");
         });
 
-        it("hides the Initiate Training label below lg and keeps an aria-label", async () => {
+        it("hides the Run Job label below lg and keeps an aria-label", async () => {
             mockSwrvData.value = makeModel(
                 [
                     {
@@ -763,10 +763,10 @@ describe("pages/project/[projectId]/model/[modelId]", () => {
 
             const btn = wrapper.find("[data-test='initiate-training-btn']");
             expect(btn.exists()).toBe(true);
-            expect(btn.attributes("aria-label")).toBe("Initiate Training");
+            expect(btn.attributes("aria-label")).toBe("Run Job");
             const label = btn.find(labelSelector);
             expect(label.exists()).toBe(true);
-            expect(label.text()).toBe("Initiate Training");
+            expect(label.text()).toBe("Run Job");
         });
     });
 });
@@ -903,7 +903,7 @@ describe("pages/project/[projectId]/model/[modelId] — header actions follow th
         expect(wrapper.find("[data-test='edit-model-btn']").exists()).toBe(true);
     });
 
-    it("Initiate Training stays with the Prepare stage", async () => {
+    it("Run Job stays with the Prepare stage", async () => {
         mockSwrvData.value = makeModel([], { status: "PENDING" });
         const wrapper = await mountPage();
 
@@ -913,7 +913,7 @@ describe("pages/project/[projectId]/model/[modelId] — header actions follow th
 });
 
 
-describe("pages/project/[projectId]/model/[modelId] — Initiate Training needs complete run options", () => {
+describe("pages/project/[projectId]/model/[modelId] — Run Job needs complete run options", () => {
     // A model that is otherwise ready: PENDING, every required file COMPLETED, a
     // query present. Only the run options decide the button from here.
     async function mountReadyModel(configError: string | null = null) {

@@ -184,7 +184,7 @@ def why_job_is_dead(
         if job.started is not None and now - job.started > prepare_timeout:
             minutes = int(prepare_timeout.total_seconds() // 60)
             return (
-                f"Training never reached the FL server on {job.net_name}: "
+                f"The job never reached the FL server on {job.net_name}: "
                 f"it was still being prepared after {minutes} minutes."
             )
         return None

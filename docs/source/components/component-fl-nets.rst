@@ -7,7 +7,7 @@ FL nets
 
 FLIP runs federated learning on :term:`NVIDIA FLARE` or the :term:`Flower Framework`, deployed as a set of
 **nets**. A net is one FL API and one FL server on the Central Hub, plus one FL client at every participating
-Trust. The hub's scheduler hands each queued training job to a free net.
+Trust. The hub's scheduler hands each queued job to a free net.
 
 This page is for engineers deploying or operating FLIP. It covers what a net is made of, how a job reaches one,
 and what holds a job back. Two companion pages cover the rest:
@@ -96,7 +96,7 @@ claims one when it registers with the hub. The slot name is what appears in FL l
 How a job reaches a net
 =======================
 
-Starting training on a model creates a **job** in the hub's queue. On each scheduler tick the Central Hub API:
+Clicking **Run Job** on a model creates a **job** in the hub's queue. On each scheduler tick the Central Hub API:
 
 #. frees any net whose job has finished or been deleted;
 #. stops here if **deployment mode** is on (see `Deployment mode (quiescing the nets)`_);
@@ -196,7 +196,7 @@ runtime does not schedule jobs by GPU.
 On FLARE, a job states how many GPUs it needs at each Trust (``num_of_gpus`` in its ``meta.json``; see
 :ref:`fl-nvflare-meta-json`). The count is taken from the first of these that is set:
 
-#. an override the researcher sets when starting training;
+#. an override the researcher sets when starting the job;
 #. the job's own ``meta.json``;
 #. the FL API's default, ``JOB_RESOURCE_SPEC_NUM_GPUS`` (0 unless the deployment changes it).
 
@@ -209,7 +209,7 @@ If a Trust cannot provide the GPUs, FLARE holds the job and retries with a growi
 refusal appears in the model's activity feed, against the Trust that could not provide the resources:
 
 - while FLARE keeps trying: *Waiting for resources · this trust cannot provide 1 GPU · try 2 of 10*;
-- on the last try: *Training could not start · … · FLARE gave up after 10 tries*. The model then turns
+- on the last try: *The job could not start · … · FLARE gave up after 10 tries*. The model then turns
   ``ERROR`` and the net is freed. This final update is retried for about a minute until the hub accepts it; if
   the hub is unreachable for longer, the job watchdog fails the model once FLARE lists the job as failed.
 

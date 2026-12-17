@@ -158,6 +158,6 @@ their own.
 
 **Fix.**
 
-- For a model stuck at *Running*, click **Stop Training** on its page (:ref:`user-training`). The new FL
-  server knows no such run, so this frees the net. Then start training again.
+- For a model stuck at *Running*, click **Stop Job** on its page (:ref:`user-training`). The new FL
+  server knows no such run, so this frees the net. Then run the job again.
 - If a trust does not reconnect, see :ref:`ts-fl-target-unreachable`.

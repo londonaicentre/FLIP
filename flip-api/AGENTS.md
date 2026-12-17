@@ -108,7 +108,7 @@ or fl-api change) without re-creating the project and re-pulling DICOM (~6 min/b
 
 **Smoking the spleen segmentation app requires a data-enrichment step (it needs labels).** *Data enrichment*
 is the platform stage where a model developer adds whatever an app needs on top of the pulled imaging data in
-XNAT (`docs/source/user-guides/user-data-enrichment.rst` — a project cannot start training until enrichment is
+XNAT (`docs/source/user-guides/user-data-enrichment.rst` — a project cannot start a job until enrichment is
 confirmed complete, even when nothing was added).
 
 **Which supervised apps need it:** only those whose labels are **not in OMOP**. A segmentation mask is a 3D

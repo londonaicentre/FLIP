@@ -67,14 +67,14 @@
                             v-if="!isViewer && isTrainingPending() && activeTab === 'prepare'"
                             primary
                             data-test="initiate-training-btn"
-                            aria-label="Initiate Training"
-                            tooltip="Initiate Training"
+                            aria-label="Run Job"
+                            tooltip="Run Job"
                             :disabled="!readyToTrain || !trainingRef?.optionsComplete"
                             :loading="trainingRef?.isSubmitting ?? false"
                             @click="trainingRef?.initiateTraining()"
                         >
                             <icon-ph-play-fill class="lg:mr-2" />
-                            <span class="hidden lg:inline">Initiate Training</span>
+                            <span class="hidden lg:inline">Run Job</span>
                         </AiButton>
                         <TrainingActionsMenu
                             v-if="!isViewer && !isTrainingPending() && activeTab === 'run'"
@@ -108,7 +108,7 @@
                         :close="false"
                         class="mb-4"
                     >
-                        {{ configError }}. Training stays disabled until a corrected config.json is uploaded.
+                        {{ configError }}. Run Job stays disabled until a corrected config.json is uploaded.
                     </AiAlert>
 
                     <div class="flex flex-col flex-1 min-h-0 gap-4 lg:flex-row lg:gap-4">
@@ -228,7 +228,7 @@ const jobTypes = ref<JobTypesResponse>({});
 const currentJobType = ref<JobType>(DEFAULT_JOB_TYPE);
 const resolvedConfigFileStatus = ref<FileUploadStatus | null>(null);
 const requiredFiles = ref<string[]>([]);
-// Set when the uploaded config.json cannot be read: its job type is unknown, so training waits for a
+// Set when the uploaded config.json cannot be read: its job type is unknown, so the job waits for a
 // corrected file rather than running the default job type.
 const configError = ref<string | null>(null);
 // Set when the job-types map could not be loaded. The required-files list is per-backend, so
@@ -244,7 +244,7 @@ const modelUpdating = ref(false);
  * Loads the job-types map and seeds the default required-files list from it.
  *
  * On failure everything derived from the map is reset, which leaves the watcher below unable to
- * advance `allFilesUploaded` — so training stays disabled while `jobTypesError` explains why.
+ * advance `allFilesUploaded` — so Run Job stays disabled while `jobTypesError` explains why.
  */
 const loadJobTypes = async () => {
     jobTypesLoading.value = true;

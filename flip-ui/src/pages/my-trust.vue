@@ -426,7 +426,7 @@ const saveAutoUpgrade = async (settings: IAutoUpgradeSettings) => {
         Snackbar.success({
             title: "Automatic upgrades saved",
             text: settings.enabled
-                ? `${trustName.value} will upgrade itself to the hub's release when no training is running on it.`
+                ? `${trustName.value} will upgrade itself to the hub's release when no job is running on it.`
                 : `${trustName.value} will not upgrade itself. An operator upgrades it by hand.`
         });
         await refreshAutoUpgrade();

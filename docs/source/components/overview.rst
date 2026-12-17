@@ -18,7 +18,7 @@ Architecture
 FLIP has two parts:
 
 1. The **Central Hub**, a cloud-hosted web application. Researchers define projects there, query the Trusts' data
-   for a suitable cohort, start training and download results. The hub also runs the federated learning (FL)
+   for a suitable cohort, run jobs and download results. The hub also runs the federated learning (FL)
    servers that combine the Trusts' model updates into one consensus model.
 2. A **FLIP node**, also called the *secure enclave*, at each Trust. It runs inside the Trust's network, next to
    the Trust's imaging archive, its :term:`OMOP` database and its GPUs. Training and evaluation happen there, on the
@@ -57,7 +57,7 @@ Components
    * - :doc:`FL nets <component-fl-nets>`
      - Hub and Trust
      - Federated learning on :term:`NVIDIA FLARE` or :term:`Flower Framework`. Each net is an FL API and an FL
-       server on the hub plus one FL client at each Trust. The hub's scheduler gives each queued training job to a
+       server on the hub plus one FL client at each Trust. The hub's scheduler gives each queued job to a
        free net.
    * - :doc:`Trust APIs <component-trust-apis>`
      - Trust

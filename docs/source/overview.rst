@@ -36,7 +36,7 @@ The two halves of FLIP
 ======================
 
 **The Central Hub** is the cloud-hosted web application researchers use. They create projects, query cohorts,
-upload model code, start training and download results there. The hub also runs the federated learning servers that
+upload model code, run jobs and download results there. The hub also runs the federated learning servers that
 combine each round of model updates. See :doc:`components/component-central-hub`.
 
 **The FLIP node**, also called the *secure enclave*, runs inside each participating Trust's firewall, on the Trust's
@@ -97,7 +97,7 @@ Who does what
      - Responsibilities
    * - Researcher (model developer)
      - Creates projects, writes the cohort query, stages the project, adds labels in XNAT where needed, uploads the
-       model code, starts training and downloads results. See :doc:`user-guides`.
+       model code, runs jobs and downloads results. See :doc:`user-guides`.
    * - :term:`Trust Admin`
      - Approves or declines the projects staged at their own Trust. See :ref:`trust-admin-guide`.
    * - FLIP admin

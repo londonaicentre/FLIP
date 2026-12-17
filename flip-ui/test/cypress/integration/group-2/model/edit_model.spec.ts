@@ -105,7 +105,7 @@ describe.skip("edit model", () => {
         it("user is unable to edit model which has begun training", () => {
             cy.getBySel("edit-model-btn").click();
 
-            cy.contains("This training has been started so you can no longer edit model details.").should("be.visible");
+            cy.contains("This model's job has started so you can no longer edit model details.").should("be.visible");
 
             cy.getBySel("model-name").should("be.disabled");
             cy.getBySel("model-description").should("be.disabled");

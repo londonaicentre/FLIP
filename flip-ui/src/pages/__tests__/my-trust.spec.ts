@@ -675,7 +675,7 @@ describe("My Trust", () => {
             expect(wrapper.find("[data-test='auto-upgrade-current']").text()).toBe("v1.2.0");
             expect(wrapper.find("[data-test='auto-upgrade-target']").text()).toBe("v1.3.0");
             expect(wrapper.find("[data-test='auto-upgrade-status']").attributes("data-state")).toBe("pending");
-            expect(wrapper.find("[data-test='auto-upgrade-blockers']").text()).toContain("training job");
+            expect(wrapper.find("[data-test='auto-upgrade-blockers']").text()).toContain("A job that uses this Trust is running");
         });
 
         it("names who last changed the setting, and says when it was FLIP support (FLIP#2177)", async () => {
@@ -735,6 +735,19 @@ describe("My Trust", () => {
 
             expect(wrapper.find("[data-test='auto-upgrade-status']").attributes("data-state")).toBe("behind");
             expect(wrapper.find("[data-test='auto-upgrade-blockers']").exists()).toBe(false);
+        });
+
+        it("says an upgrade under way holds new jobs back", async () => {
+            autoUpgradeRef.value = autoUpgrade({
+                state: "IN_PROGRESS",
+                blockers: []
+            });
+            const wrapper = mountPage();
+            await nextTick();
+
+            const status = wrapper.find("[data-test='auto-upgrade-status']");
+            expect(status.attributes("data-state")).toBe("in-progress");
+            expect(status.text()).toContain("Upgrading to v1.3.0. New jobs wait until it finishes.");
         });
 
         it("says there is nothing to compare when the hub or the Trust names no release (FLIP#2173)", async () => {

@@ -31,7 +31,7 @@ A strip under the title shows your Trust at a glance:
   the side panel the Connection Status page also opens: the health, version and response time of each service. The
   federated-learning client has a row for each of the hub's FL networks, such as ``fl-client (net-1)``, with its
   backend (NVIDIA FLARE or Flower). It has no health check of its own, so its status is what that network's FL server
-  sees: *Healthy* while your Trust's client is connected, *Down* when it is not. A training job can go to any of the
+  sees: *Healthy* while your Trust's client is connected, *Down* when it is not. A job can go to any of the
   networks, so a *Down* row means your Trust cannot take part in jobs sent to that network until its client
   reconnects, and your Trust shows as *Degraded* here and on the Connection Status page until then.
 - **Awaiting your decision** — how many projects wait for you, and when the oldest was staged.
@@ -47,7 +47,7 @@ The gear at the top right opens **Trust settings**. A dot on it means something 
 failed upgrade, or a Trust behind the hub that will not upgrade itself.
 
 - **Trust kit** — download the kit your Trust's node is installed from, or issue it new keys. See `Your Trust's kit`_.
-- **Automatic upgrades** — the switch that lets a Kubernetes Trust upgrade itself to the hub's release when no training is running on it, with an optional maintenance window. It names who last changed it; a change marked *FLIP support* was made by a FLIP admin helping your Trust. See :ref:`admin-trust-auto-upgrade`.
+- **Automatic upgrades** — the switch that lets a Kubernetes Trust upgrade itself to the hub's release when no job is running on it, with an optional maintenance window. It names who last changed it; a change marked *FLIP support* was made by a FLIP admin helping your Trust. See :ref:`admin-trust-auto-upgrade`.
 
 Deciding on a project
 =====================

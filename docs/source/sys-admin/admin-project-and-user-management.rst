@@ -61,7 +61,7 @@ To hand a trust's decisions to the trust, or back to the hub, see :ref:`assignin
 
 .. warning::
 
-   Model developers cannot start training at a trust that has not approved the project, whether it declined or has
+   Model developers cannot run jobs at a trust that has not approved the project, whether it declined or has
    not decided yet.
 
 To record decisions:
@@ -298,7 +298,7 @@ It also pauses federated training, so the Central Hub can be redeployed without 
   is turned off.
 - A training run already under way finishes normally; its results upload and final status are unaffected. Only new
   jobs are held.
-- Requests to start training are refused with ``503 Service Unavailable``.
+- Requests to start a job are refused with ``503 Service Unavailable``.
 
 Before any planned hub redeploy, including one while training is running:
 

@@ -92,7 +92,7 @@ the two tutorials above add a matching ``ClientApp``.
    the training settings.
 
    FLARE's ``meta.json`` GPU request has no Flower counterpart: Flower does not schedule jobs by GPU. A GPU request
-   made when you initiate training is recorded in the model's activity feed but not enforced, and each SuperNode uses
+   made when you run the job is recorded in the model's activity feed but not enforced, and each SuperNode uses
    whatever GPUs its host provides.
 
 .. important::
@@ -671,7 +671,7 @@ Submitting the app to FLIP
 
 Once your app runs locally (see the next section), upload it on the model page of the FLIP UI, as you would a FLARE
 app. FLIP checks that the required files for the job type are present (they differ from a FLARE app's — see
-:ref:`fl-required-files`), bundles them with the template, and then lets you click **Initiate Training**.
+:ref:`fl-required-files`), bundles them with the template, and then lets you click **Run Job**.
 
 When you submit, FLIP:
 

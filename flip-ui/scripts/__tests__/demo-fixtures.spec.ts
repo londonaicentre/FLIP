@@ -161,7 +161,7 @@ function rawFiles(): Record<string, Json> {
         },
         "m1_logs.json": [{
             modelId: MODEL_ID,
-            log: `Selected trusts for training: ${PROD_B.name}, ${PROD_A.name}`
+            log: `Selected trusts for the job: ${PROD_B.name}, ${PROD_A.name}`
         }],
         "m1_metrics.json": [{
             yLabel: "TRAIN_LOSS",
@@ -194,15 +194,15 @@ describe("scrubFiles", () => {
             [kch.id, kch.name, kch.code]
         ]);
         expect(out["m1_metrics.json"][0].metrics.map((s: Json) => s.seriesLabel).sort()).toEqual(["GSTT", "KCH"]);
-        expect(out["m1_logs.json"][0].log).toBe(`Selected trusts for training: ${kch.name}, ${gstt.name}`);
+        expect(out["m1_logs.json"][0].log).toBe(`Selected trusts for the job: ${kch.name}, ${gstt.name}`);
     });
 
     it("rewrites any FL net named in free text onto the demo world's one net", () => {
         const files = rawFiles();
-        files["m1_logs.json"].push({ ...files["m1_logs.json"][0], log: "Model training assigned to 'net-2'" });
+        files["m1_logs.json"].push({ ...files["m1_logs.json"][0], log: "Job assigned to 'net-2'" });
         const logs = (scrubFiles(files, TRUST_MAP) as Record<string, Json>)["m1_logs.json"];
 
-        expect(logs.at(-1).log).toBe(`Model training assigned to '${ROSTER.net}'`);
+        expect(logs.at(-1).log).toBe(`Job assigned to '${ROSTER.net}'`);
     });
 
     it("drops a non-participant from every list and map, including suppressed and errored trusts", () => {
@@ -320,7 +320,7 @@ describe("assertClean", () => {
         ["a captured trust id", { t: PROD_A.id }, /f43abcd0/],
         ["a captured id the re-keying missed", { projectId: PROJECT_ID }, /2b837f54-8052-4bfa-b75b-c05f036e6086 is not a roster or demo id/],
         ["an id that is v8 but not a demo id's variant", { id: "11111111-2222-8333-c444-555555555555" }, /is not a roster or demo id/],
-        ["an FL net other than the demo world's", { log: "Model training assigned to 'net-2'" }, /FL net net-2/]
+        ["an FL net other than the demo world's", { log: "Job assigned to 'net-2'" }, /FL net net-2/]
     ])("refuses %s", (_label, payload, message) => {
         expect(() => assertClean(payload, "t", [PROD_A.id])).toThrow(message);
     });
@@ -332,7 +332,7 @@ describe("assertClean", () => {
             id: demoId(PROJECT_ID),
             trust: ROSTER.sites[0].id,
             user: ROSTER.user.id,
-            log: `Model training assigned to '${ROSTER.net}'`
+            log: `Job assigned to '${ROSTER.net}'`
         }, "t")).not.toThrow();
     });
 });

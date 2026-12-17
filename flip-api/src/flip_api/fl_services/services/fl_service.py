@@ -1086,7 +1086,7 @@ def bundle_nvflare_application(model_id: UUID, job_type: str = DEFAULT_JOB_TYPE)
         raise ModelFilesError(
             "No config.json found in the scanned model files. config.json is a required file for every "
             "nvflare job type — it declares the job_type that selects the base application. Upload it "
-            "and let the scan complete, then start training again."
+            "and let the scan complete, then run the job again."
         )
     # We download the file
     try:
@@ -1304,7 +1304,7 @@ def bundle_flower_application(model_id: UUID, job_type: str = DEFAULT_JOB_TYPE) 
         raise ModelFilesError(
             "No config.json found in the scanned model files. config.json is a required file for every "
             "flower job type — it declares the job_type that selects the base application. Upload it "
-            "and let the scan complete, then start training again."
+            "and let the scan complete, then run the job again."
         )
     # We download the file
     try:
@@ -1713,7 +1713,7 @@ def abort_model_training(model_id: UUID, session: Session) -> None:
         )
         # A finished or failed model (as when its project is deleted) had nothing queued to abort.
         if any(status in (JobStatus.QUEUED, JobStatus.IN_PROGRESS) for status in removed):
-            add_log(model_id, "Training job aborted before start; training slot released.", session)
+            add_log(model_id, "Job aborted before start; FL net released.", session)
         return
 
     # The job runs in its project's NVFLARE study, and the FL API sees it only through that study's session.

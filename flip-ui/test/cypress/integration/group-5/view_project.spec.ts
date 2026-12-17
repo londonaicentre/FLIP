@@ -45,7 +45,7 @@ const deleteProject = (statusCode: number) => {
     cy.getBySel("edit-project-btn").click();
     cy.getBySel("delete-project-btn").click();
 
-    cy.contains("Any active training jobs performed on the models within the project will be stopped.")
+    cy.contains("Any active jobs run on the models within the project will be stopped.")
         .should("be.visible");
 
     cy.getBySel("confirmation-input")

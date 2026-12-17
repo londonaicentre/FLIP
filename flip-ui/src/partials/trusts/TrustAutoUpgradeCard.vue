@@ -212,7 +212,7 @@ const noAgent = computed(() => !props.autoUpgrade.agentSeen);
 // A switch that is already on stays usable, so it can be switched off.
 const unavailable = computed(() => noAgent.value && !draft.enabled);
 const summary = computed(() => {
-    if (draft.enabled) return "On. This Trust moves to the hub's release by itself when no training is running on it.";
+    if (draft.enabled) return "On. This Trust moves to the hub's release by itself when no job is running on it.";
     if (noAgent.value) return "Not available. This Trust has no upgrade agent, so an operator upgrades it by hand.";
 
     return "Off. An operator upgrades this Trust by hand.";
@@ -267,7 +267,7 @@ const windowError = computed(() => {
 });
 
 const BLOCKER_TEXT: Record<AutoUpgradeBlocker, string> = {
-    JOBS_RUNNING: "A training job that uses this Trust is running. The upgrade waits for it to finish.",
+    JOBS_RUNNING: "A job that uses this Trust is running. The upgrade waits for it to finish.",
     OUTSIDE_WINDOW: "It is outside the maintenance window. The upgrade starts when the window opens.",
     SITE_UNHEALTHY: "This Trust is not healthy, so the upgrade is holding off until it is. See the status above.",
     AGENT_OFFLINE: "The upgrade agent in the Trust's cluster has not checked in recently."
@@ -305,7 +305,7 @@ const statusView = computed<IStatusView>(() => {
         key: "in-progress",
         icon: "↻",
         classes: AMBER,
-        text: `Upgrading to ${a.targetRelease ?? "the hub's release"}. New training jobs wait until it finishes.`
+        text: `Upgrading to ${a.targetRelease ?? "the hub's release"}. New jobs wait until it finishes.`
     };
     if (state === "NO_TARGET") return {
         key: "no-target",

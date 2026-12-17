@@ -85,7 +85,7 @@ def initiate_training(
     if has_active_fl_job(model_id, db):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Model ID: {model_id} already has a training job queued or running. Stop it before starting again.",
+            detail=f"Model ID: {model_id} already has a job queued or running. Stop it before starting again.",
         )
 
     trusts = db.exec(select(Trust).where(col(Trust.id).in_(payload.trust_ids))).all()
@@ -117,7 +117,7 @@ def initiate_training(
         # One typed row per queue movement: this emits the new job's initial
         # position ("Model Queued (n)").
         log_queue_positions(db)
-        add_log(model_id, f"Selected trusts for training: {', '.join(t.name for t in trusts)}", db)
+        add_log(model_id, f"Selected trusts for the job: {', '.join(t.name for t in trusts)}", db)
         if payload.resources is not None:
             add_log(model_id, f"GPU request per trust set for this run: {payload.resources.describe()}", db)
 

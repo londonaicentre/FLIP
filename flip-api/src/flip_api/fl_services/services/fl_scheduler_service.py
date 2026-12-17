@@ -706,7 +706,7 @@ def _retire_job_with_unapproved_trusts(job: FLJob, scheduler_id: UUID, session: 
         update_model_status(job.model_id, ModelStatus.ERROR, session)
     add_log(
         job.model_id,
-        "Training could not start: the selected trusts are not approved for this model.",
+        "The job could not start: the selected trusts are not approved for this model.",
         session,
         success=False,
     )
@@ -846,7 +846,7 @@ def offline_trusts_message(trust_names: list[str], net_name: str, fl_backend: FL
         if fl_backend == FLBackend.NVFLARE
         else "Flower starts the job once as many trusts are connected as were selected."
     )
-    return f"Not connected to '{net_name}' when training was submitted: {', '.join(trust_names)}. {waits}"
+    return f"Not connected to '{net_name}' when the job was submitted: {', '.join(trust_names)}. {waits}"
 
 
 def _stop_submitted_run(model_id: UUID, fl_job_id: UUID, endpoint: str | None, session: Session) -> bool:
@@ -978,7 +978,7 @@ def prepare_and_start_training(model_id: UUID, fl_job_id: UUID, trust_ids: list[
             fl_backend=fl_backend,
         )
 
-        add_log(model_id, f"Model training assigned to '{net_details.name}'", session)
+        add_log(model_id, f"Job assigned to '{net_details.name}'", session)
         if offline_slots:
             offline = session.exec(
                 select(Trust.name)
@@ -1026,7 +1026,7 @@ def prepare_and_start_training(model_id: UUID, fl_job_id: UUID, trust_ids: list[
         elif isinstance(e, ResearcherFacingError):
             error_message = str(e)
         else:
-            error_message = f"Training could not be started; the platform team has the details (job {fl_job_id})."
+            error_message = f"The job could not be started; the platform team has the details (job {fl_job_id})."
         remove_job(fl_job_id, session)
         add_log(model_id, error_message, session, success=False)
         update_model_status(model_id, ModelStatus.ERROR, session)

@@ -220,7 +220,7 @@ def test_a_hub_that_never_accepts_it_is_given_up_on_with_the_way_to_free_the_net
 def test_a_last_try_that_names_no_site_still_says_why_the_model_failed(flip, reporter):
     """With nothing checked there is no site to name; the model must not fail with an empty activity feed.
 
-    Left without ``requested``, the hub renders the row as "Training could not start · FLARE gave up after 5
+    Left without ``requested``, the hub renders the row as "The job could not start · FLARE gave up after 5
     tries"; an empty ``requested`` would read "this trust did not confirm its resources", naming no trust.
     """
     fl_ctx = _fl_ctx(_meta(schedule_count=4), {}, {}, max_schedule_count=5)

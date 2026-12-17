@@ -2214,9 +2214,7 @@ def test_abort_model_training_queued_job_notes_the_abort(mock_add_log, model_id,
 
     fl_service.abort_model_training(model_id, fake_session)
 
-    mock_add_log.assert_called_once_with(
-        model_id, "Training job aborted before start; training slot released.", fake_session
-    )
+    mock_add_log.assert_called_once_with(model_id, "Job aborted before start; FL net released.", fake_session)
     abort_mocks.abort.assert_not_called()
 
 
