@@ -14,7 +14,7 @@ dependencies = [
     "pydicom>=3.0.1",
     "requests>=2.32.5",
     "sqlglot>=28.6.0",
-    "torch>=2.6.0",
+    "torch>=2.6.0,<2.16",  # MONAI (1.6.2) uses torch.jit.interface, which 2.16 removed
     "tqdm>=4.67.3",
 ]
 
