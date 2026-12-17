@@ -131,11 +131,10 @@ NOT_APPLICABLE = {
             "PACS_ADDITIONAL "
             "PACS_AVAILABILITY_DAYS PACS_AVAILABILITY_START PACS_AVAILABILITY_END PACS_THREADS "
             "PACS_UTILIZATION_PERCENT DQR_MAX_PACS_REQUEST_ATTEMPTS DQR_RETRY_WAIT_SECONDS POLL_INTERVAL_SECONDS "
-            "TRUST_LOG_LEVEL FL_LOG_LEVEL NUM_AVAILABLE_GPUS MEMORY_PER_GPU_IN_GIB " + MONAI_LABEL
+            "TRUST_LOG_LEVEL FL_LOG_LEVEL NUM_AVAILABLE_GPUS MEMORY_PER_GPU_IN_GIB NIFTI_TO_SEG " + MONAI_LABEL
         ),
         **SPCS_SETS_THE_HOST,
         "Snowflake only: the hub's external access integration": "HUB_EGRESS",
-        "Compose only for now: the converter pod's route to XNAT on Kubernetes is unchecked (#1945)": "NIFTI_TO_SEG",
         "Helm reads webProxy.tls from the site's values file, not the kit (#2549)": WEB_TLS,
         "not wired (#2047 H10)": "COHORT_REMOVAL_GRACE_HOURS COHORT_RECONCILE_MINUTES IMAGE_CACHE_RETENTION_HOURS",
         "not wired (#2316, Compose only so far)": "SITE_CA_BUNDLE",

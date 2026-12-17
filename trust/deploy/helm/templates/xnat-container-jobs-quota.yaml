@@ -9,7 +9,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Caps how many dcm2niix Jobs run at once: they are the namespace's only BestEffort pods
+# Caps how many Container Service Jobs (dcm2niix, export_mask, nifti_to_seg) run at once: they are
+# the namespace's only BestEffort pods
 # (FLIP#1448; README "Container Service jobs").
 {{- $max := (.Values.xnat.containerService | default dict).maxConcurrentJobs }}
 {{- if and .Values.xnat.enabled $max }}

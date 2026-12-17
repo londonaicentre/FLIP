@@ -273,8 +273,9 @@ labels), with a memory and CPU limit on the container. A job's uploads come from
 (`flip_data_<hub project id>`, a Member of that project alone; see imaging-api's "Two XNAT identities"), so the
 command holds that account's rights there. Its version tag lives in the Dockerfile's `NIFTI_TO_SEG_VERSION`, held to
 [`xnat/config/nifti_to_seg_command.json`](xnat/config/nifti_to_seg_command.json) by
-`tests/test_nifti_to_seg_image_pin.py`. Not yet on Kubernetes trusts: there the Container Service runs the command as a
-pod, which needs its own route to XNAT's REST API checked first.
+`tests/test_nifti_to_seg_image_pin.py`. On Kubernetes the chart's `xnat-init` Job registers it when
+`xnat.niftiToSeg.enabled` is true, and its pods have no memory or CPU limit (the chart README, "Container Service
+jobs").
 
 The tool images are rebuilt on every green `Trust - XNAT CI` run, but their version tag is
 republished only when the image's own directory changed: the workflow tags each published build

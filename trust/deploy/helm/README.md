@@ -523,11 +523,23 @@ Chart-specific notes (the full operational guide, including the stock-viewer qui
   probe allows 30).
 - The chart's XNAT image already carries the `ohif-viewer` plugin, as every FLIP XNAT does, so
   there is no extra plugin step.
-- **No `export_mask` converter here.** The compose trust registers a container-service command
-  that turns saved DICOM-SEG assessors into the NIfTI that FL training consumes
-  (`trust/xnat/xnat/config/configure-export-mask.sh`, run from `xnat-configure`); the chart's
-  `xnat-init-job` has no equivalent. So on Kubernetes the annotation UI works but masks are
-  not auto-converted, unlike the compose trust, which has both the viewer and the converter.
+- **Saved masks become NIfTI.** With `monailabel.enabled`, the `xnat-init` Job also registers XNAT's
+  `export_mask` command (`trust/xnat/xnat/config/configure-export-mask.sh`, as `xnat-configure` does on
+  Compose), which adds to each DICOM-SEG saved in the viewer the NIfTI that FL training reads. The next
+  deploy registers it on a trust that is already up. Setting `monailabel.enabled` back to `false` leaves the
+  command and its subscription in XNAT: delete them there to stop the conversions.
+
+### FL job masks in the OHIF viewer (optional)
+
+`xnat.niftiToSeg.enabled: true` (the kit's `NIFTI_TO_SEG` on Compose, which the chart does not read) makes
+`xnat-init` register XNAT's `nifti_to_seg` command: the NIfTI masks an FL job stores with `flip.add_mask` become
+DICOM-SEG ROI collections the viewer draws ([trust/xnat/README.md](../../xnat/README.md)). Off by default. Turning
+it off again leaves the command and its subscription in XNAT, as above.
+
+Both converters run as Container Service jobs, under the cap described in
+[Container Service jobs](#container-service-jobs-dcm2niix). Unlike dcm2niix they call XNAT's REST API, at
+`http://xnat-web:8080`: the chart's network policies admit them, as they do every pod in the namespace that does not
+run training code.
 
 ### External Service Override
 
@@ -964,6 +976,11 @@ Watch a pull convert with `kubectl describe resourcequota -n <ns>` (pods used ag
 and `kubectl get jobs -n <ns>`. One conversion takes seconds plus a pod start, so the default of 4
 converts a 300-study cohort in tens of minutes on one node. Raise the cap on a larger node pool to
 convert faster.
+
+The optional mask converters, `export_mask` (with `monailabel.enabled`) and `nifti_to_seg` (with
+`xnat.niftiToSeg.enabled`), are registered the same way, without resource settings, and share the cap. So
+`nifti_to_seg` has no memory limit here, unlike on Compose: it refuses oversized masks itself, and a BestEffort pod
+is the first the node kills when memory runs out.
 
 The quota counts *every* BestEffort pod in the namespace. No pod of this chart is one
 (`tests/templates/test_container_jobs_quota.py` renders them all), but a pod someone starts here

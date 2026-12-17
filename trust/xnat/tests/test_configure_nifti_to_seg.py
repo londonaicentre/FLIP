@@ -27,6 +27,7 @@ import pytest
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "xnat" / "config"
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = CONFIG_DIR / "configure-nifti-to-seg.sh"
+COMMAND = CONFIG_DIR / "nifti_to_seg_command.json"
 PREFIX = "Convert FL job masks to DICOM-SEG"
 RESOURCE_EVENT = "org.nrg.xnat.eventservice.events.ResourceEvent"
 
@@ -38,6 +39,7 @@ method = args[args.index("-X") + 1] if "-X" in args else "GET"
 if method == "GET" and "/xapi/commands?name=" in url:
     body = "[]"
 elif method == "POST" and url.endswith("/xapi/commands"):
+    open(os.environ["STUB_COMMAND"], "w").write(args[args.index("-d") + 1])
     body = "3"
 elif method == "GET" and url.endswith("/xapi/commands/3"):
     body = json.dumps({"id": 3, "xnat": [{"id": 7, "name": "nifti_to_seg-resource"}]})
@@ -81,11 +83,13 @@ def _run(tmp_path: Path, subscriptions: list[dict], **env_overrides) -> tuple[su
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "STUB_SUBSCRIPTIONS": str(state),
         "STUB_POSTED": str(posted),
+        "STUB_COMMAND": str(tmp_path / "command.json"),
         "XNAT_ADMIN_USER": "admin",
         "XNAT_ADMIN_PASSWORD": "test-password",  # pragma: allowlist secret
         "XNAT_JOB_NETWORK": "host",
         **env_overrides,
     }
+    env = {k: v for k, v in env.items() if v is not None}
     result = subprocess.run(["bash", str(SCRIPT)], cwd=CONFIG_DIR, env=env, capture_output=True, text=True, timeout=60)
     bodies = [json.loads(line) for line in posted.read_text().splitlines()] if posted.exists() else []
     return result, bodies
@@ -134,3 +138,40 @@ def test_a_subscription_that_would_never_fire_fails_the_bring_up(tmp_path: Path,
     result, _ = _run(tmp_path, broken)
     assert result.returncode != 0
     assert "ERROR" in result.stderr
+
+
+# Set to None, a variable is left out of the script's environment.
+KUBERNETES = {"XNAT_CS_BACKEND": "kubernetes", "XNAT_JOB_NETWORK": None}
+
+
+def test_on_docker_the_command_joins_the_job_network_and_is_otherwise_the_file(tmp_path: Path) -> None:
+    result, _ = _run(tmp_path, [_subscription("UPDATED")])
+    assert result.returncode == 0, result.stdout + result.stderr
+    registered = json.loads((tmp_path / "command.json").read_text())
+    assert registered == {**json.loads(COMMAND.read_text()), "network": "host"}
+
+
+def test_on_kubernetes_the_command_names_no_network_and_reserves_nothing(tmp_path: Path) -> None:
+    """The pod is on the cluster network already, and is BestEffort so the chart's job cap counts it (FLIP#1448)."""
+    result, _ = _run(tmp_path, [_subscription("UPDATED")], **KUBERNETES)
+    assert result.returncode == 0, result.stdout + result.stderr
+    dropped = ("network", "reserve-memory", "limit-memory", "limit-cpu")
+    expected = {k: v for k, v in json.loads(COMMAND.read_text()).items() if k not in dropped}
+    assert json.loads((tmp_path / "command.json").read_text()) == expected
+
+
+@pytest.mark.parametrize(
+    ("env", "message"),
+    [
+        ({"XNAT_JOB_NETWORK": None}, "XNAT_JOB_NETWORK is not set"),
+        ({"XNAT_CS_BACKEND": "swarm"}, "XNAT_CS_BACKEND must be docker or kubernetes"),
+    ],
+    ids=["docker-without-a-network", "unknown-backend"],
+)
+def test_a_missing_network_or_unknown_backend_stops_before_xnat_is_touched(
+    tmp_path: Path, env: dict, message: str
+) -> None:
+    result, _ = _run(tmp_path, [_subscription("UPDATED")], **env)
+    assert result.returncode != 0
+    assert message in result.stderr
+    assert "Checking if" not in result.stdout

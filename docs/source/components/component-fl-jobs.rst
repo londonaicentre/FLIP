@@ -358,8 +358,9 @@ round) return the local copy after a small check with XNAT, which downloads agai
    ``[code, scheme, meaning]``, such as SNOMED CT), ``color`` (``[r, g, b]``) and ``algorithm``. It writes them
    as ``labels.json`` beside the mask and uploads both to the scan's ``NIFTI_SEG`` resource
    (``flip.constants.MASK_RESOURCE``), the labels last. On a trust whose XNAT runs ``nifti_to_seg``
-   (``NIFTI_TO_SEG=true`` in its kit file), that resource becomes a DICOM-SEG ROI collection the XNAT OHIF
-   viewer draws. One mask per scan; the worked example is the TotalSegmentator inference tutorial.
+   (``NIFTI_TO_SEG=true`` in its kit file, ``xnat.niftiToSeg.enabled`` in the Helm chart), that resource becomes
+   a DICOM-SEG ROI collection the XNAT OHIF viewer draws. One mask per scan; the worked example is the
+   TotalSegmentator inference tutorial.
 
 **Communication with the Central Hub** (from the FL server only; FL clients hold no hub credential, so a trainer
 publishes its metrics with FLARE's ``SummaryWriter`` or in its Flower reply, and the server forwards them):
