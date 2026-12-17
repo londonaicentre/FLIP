@@ -26,8 +26,9 @@ ARG TOTALSEG_TASKS="total"
 ARG TOTALSEG_WEIGHTS_SHA256=61836a548422fea4f49bdd33985f316ecd53e18f2ad9fc08a8f342ff18e819f9
 ENV TOTALSEG_HOME_DIR=/opt/totalsegmentator
 
-# CPU torch: this stage only downloads, and it is thrown away.
-RUN pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu "totalsegmentator==${TOTALSEG_VERSION}"
+# CPU torch: this stage only downloads, and it is thrown away. Below 2.16, as in flip-utils.
+RUN pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu \
+    "totalsegmentator==${TOTALSEG_VERSION}" "torch<2.16"
 
 # config.json is written first, so TotalSegmentator keeps it: its own would carry a random id and
 # usage statistics on, and a job at a trust must not report to a third party. A download is tried
