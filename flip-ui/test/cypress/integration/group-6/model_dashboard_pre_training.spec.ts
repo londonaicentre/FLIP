@@ -73,7 +73,7 @@ describe("Model Dashboard - Pre Training", () => {
         // still missing, and the Model Files card shows a placeholder for each.
         cy.getBySel("required-files-summary").should("be.visible").and("contain", "Missing");
         cy.getBySel("required-file-placeholder").should("have.length.greaterThan", 0);
-        cy.contains("Complete the following to initiate training.").should("be.visible");
+        cy.contains("Complete the following to run the job.").should("be.visible");
         cy.getBySel("initiate-training-btn").should("be.disabled");
 
         cy.getBySel("data-enrichment-btn").click();
@@ -110,7 +110,7 @@ describe("Model Dashboard - Pre Training", () => {
         cy.getBySel("trust-selection-0").click();
         cy.getBySel("trust-selection-1").click();
 
-        // The page disables Initiate Training until the run options are
+        // The page disables Run Job until the run options are
         // complete, rather than letting the click bounce off the schema.
         cy.getBySel("initiate-training-btn").should("be.disabled");
 

@@ -166,7 +166,7 @@ class IInitiateTrainingInputPayload(BaseModel):
 
     trust_ids: list[UUID] = Field(
         min_length=1,
-        description="IDs of trusts to participate in training. Must be non-empty and unique.",
+        description="IDs of trusts to participate in the job. Must be non-empty and unique.",
     )
 
     resources: IJobResources | None = Field(

@@ -48,7 +48,7 @@ Glossary
 
     FL net
       One federation unit in FLIP: an FL API and an FL server on the Central Hub, plus one FL client at each
-      participating trust. The hub's scheduler assigns each queued training job to a free net. See
+      participating trust. The hub's scheduler assigns each queued job to a free net. See
       :ref:`flip-fl-nets`.
 
     Flower

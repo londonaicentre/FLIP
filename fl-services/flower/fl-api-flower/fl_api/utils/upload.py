@@ -114,7 +114,7 @@ def upload_application(model_id: str, body: UploadAppRequest, upload_dir: Path) 
     if not body.trusts:
         logger.error(f"Upload request for model {model_id} names no participating trusts")
         raise ResearcherRefusal(
-            "No participating trusts in the upload request: a run needs at least one trust to train on."
+            "No participating trusts in the upload request: a run needs at least one trust to run on."
         )
 
     # model_id is the Central Hub model UUID (validated as a UUID by the endpoint); it names

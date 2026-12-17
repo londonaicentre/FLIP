@@ -80,7 +80,7 @@ describe("EditProjectDrawer delete-confirmation slot", () => {
 
         const html = wrapper.html();
 
-        expect(html).toContain("Any active training jobs");
+        expect(html).toContain("Any active jobs");
         expect(html).toContain("Your username will be recorded against this action");
         expect(html).toContain("To delete this project, enter");
     });

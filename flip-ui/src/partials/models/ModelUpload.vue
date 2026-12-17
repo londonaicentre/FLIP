@@ -126,7 +126,7 @@
                                                 class="text-amber-600 dark:text-amber-400 animate-pulse"
                                                 data-test="file-upload-status-scanning"
                                                 aria-label="Checking file"
-                                                title="Being checked before it can be used for training. Model checkpoints and other pickle files are also scanned for unsafe content."
+                                                title="Being checked before it can be used in a job. Model checkpoints and other pickle files are also scanned for unsafe content."
                                             />
                                             <icon-ph-file-duotone v-else-if="row.file.status === FileUploadStatus.COMPLETED" data-test="file-upload-status-completed" aria-label="Ready" />
                                             <icon-ph-virus-duotone
@@ -207,7 +207,7 @@
     >
         <template #confirmation>
             Are you sure you wish to delete <code class="font-black">{{ fileToDelete }}</code>?
-            This file will not be available as part of model training.
+            This file will not be available to the model's job.
         </template>
     </AiConfirmModal>
 </template>

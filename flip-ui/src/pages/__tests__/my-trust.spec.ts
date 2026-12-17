@@ -675,7 +675,7 @@ describe("My Trust", () => {
             expect(wrapper.find("[data-test='auto-upgrade-current']").text()).toBe("v1.2.0");
             expect(wrapper.find("[data-test='auto-upgrade-target']").text()).toBe("v1.3.0");
             expect(wrapper.find("[data-test='auto-upgrade-status']").attributes("data-state")).toBe("pending");
-            expect(wrapper.find("[data-test='auto-upgrade-blockers']").text()).toContain("training job");
+            expect(wrapper.find("[data-test='auto-upgrade-blockers']").text()).toContain("A job that uses this Trust is running");
         });
 
         it("names who last changed the setting, and says when it was FLIP support (FLIP#2177)", async () => {

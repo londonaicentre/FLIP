@@ -278,7 +278,7 @@ app reads them differently; the page below covers drawing, saving and reading th
 Confirming enrichment is complete
 **********************************
 
-FLIP will not start training until you confirm this stage is finished. The confirmation is your declaration that the
+FLIP will not start a job until you confirm this stage is finished. The confirmation is your declaration that the
 data is ready; the platform cannot check it for you.
 
 1. Open the model from the project page.

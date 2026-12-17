@@ -17,7 +17,7 @@
     "trustName": null,
     "trustCode": null,
     "globalRound": null,
-    "log": "Selected trusts for training: King's College Hospital, Guy's and St Thomas' Trust"
+    "log": "Selected trusts for the job: King's College Hospital, Guy's and St Thomas' Trust"
   },
   {
     "id": "73160b22-60a7-8ad5-8f06-39b4cbe481c3",
@@ -27,7 +27,7 @@
     "trustName": null,
     "trustCode": null,
     "globalRound": null,
-    "log": "Model training assigned to 'net-1'"
+    "log": "Job assigned to 'net-1'"
   },
   {
     "id": "9d34970c-ce9e-89bc-ae2c-c9e6f6625d6f",

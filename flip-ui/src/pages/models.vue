@@ -270,7 +270,7 @@
                                         data-test="model-trusts-empty"
                                         class="text-sm text-gray-500 dark:text-gray-300"
                                     >
-                                        Trusts assigned when training starts
+                                        Trusts assigned when the job starts
                                     </p>
                                 </div>
                                 <!-- Status -->
@@ -348,7 +348,7 @@
                                         data-test="model-trusts-empty-mobile"
                                         class="text-note text-gray-500 dark:text-gray-300"
                                     >
-                                        Trusts assigned when training starts
+                                        Trusts assigned when the job starts
                                     </span>
                                 </div>
                             </div>
@@ -427,9 +427,9 @@ import { TRUST_CHIP_CLASS, TRUST_CHIP_PLAIN_PADDING, trustChipLabel } from "@/ut
 
 const pageSize = 20;
 
-const ESTATE_SUBTITLE = "The federated training queue across every project you can access.";
+const ESTATE_SUBTITLE = "The federated job queue across every project you can access.";
 const SCOPED_SUBTITLE =
-    "The federated training queue for this project. Clear the project filter to see the whole estate.";
+    "The federated job queue for this project. Clear the project filter to see the whole estate.";
 
 const route = useRoute();
 const router = useRouter();

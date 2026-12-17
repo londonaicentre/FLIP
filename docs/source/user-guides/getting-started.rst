@@ -136,13 +136,13 @@ is checked before it can be used.
 
    :ref:`create-model`, :ref:`model-files` and :ref:`training-configuration`.
 
-***********************
-Step 7 — Start training
-***********************
+**********************
+Step 7 — Run the job
+**********************
 
 On the model page, switch on **Dataset enriched** (**Data ready** in a project without imaging), choose the
-participating Trusts and click **Initiate Training**. You must confirm enrichment even when your data needed none. FLIP
-queues the model until a training net is free, then trains it at every selected Trust.
+participating Trusts and click **Run Job**. You must confirm enrichment even when your data needed none. FLIP
+queues the model until a net is free, then runs its job at every selected Trust.
 
 .. seealso::
 

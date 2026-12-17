@@ -223,13 +223,13 @@ Job start
 
 *Who: researcher*
 
-Training starts once the images are in place and the code is uploaded. FLIP sends the same code to each participating
+The job starts once the images are in place and the code is uploaded. FLIP sends the same code to each participating
 trust, where it runs next to the data.
 
 .. figure:: assets/workflow/job-start.svg
    :align: center
    :target: _images/job-start.svg
-   :alt: A sequence diagram. The researcher confirms the dataset is enriched and starts training. The hub queues the job
+   :alt: A sequence diagram. The researcher confirms the dataset is enriched and runs the job. The hub queues it
          until an FL net is free, then submits it to that net's FL server, which sends the app to each FL client over
          the client's own TLS connection. The FL client fetches its cohort rows from data-access-api and each study
          through imaging-api, which downloads it from XNAT; derived files can go back to the XNAT project through
@@ -238,9 +238,9 @@ trust, where it runs next to the data.
    Job start.
 
 **1.** On the model page, the researcher switches on **Dataset enriched** (**Data ready** in a project without
-imaging; required even when no enrichment was needed), picks the participating trusts and starts training.
+imaging; required even when no enrichment was needed), picks the participating trusts and clicks **Run Job**.
 
-**2.** FLIP queues the job until one of its training networks (*FL nets*) is free.
+**2.** FLIP queues the job until one of its FL networks (*FL nets*) is free.
 
 **3–4.** The hub combines the uploaded code with FLIP's app template and hands it to the FL server of the free net.
 Each picked trust's FL client is already connected out to that server and receives the code over that connection;

@@ -146,10 +146,10 @@ def test_offline_trusts_message_says_what_each_backend_does(mock_settings):
     nvflare = fl_scheduler_service.offline_trusts_message(["GSTT", "KCH"], "net-1", FLBackend.NVFLARE)
     flower = fl_scheduler_service.offline_trusts_message(["GSTT"], "net-2", FLBackend.FLOWER)
 
-    assert nvflare.startswith("Not connected to 'net-1' when training was submitted: GSTT, KCH. FLARE starts")
+    assert nvflare.startswith("Not connected to 'net-1' when the job was submitted: GSTT, KCH. FLARE starts")
     assert "within 90 minutes, the model fails" in nvflare
     assert flower == (
-        "Not connected to 'net-2' when training was submitted: GSTT. "
+        "Not connected to 'net-2' when the job was submitted: GSTT. "
         "Flower starts the job once as many trusts are connected as were selected."
     )
 
@@ -184,7 +184,7 @@ def test_prepare_and_start_training_failure(fake_session, model_id, fl_job_id):
         mock_status.assert_called_once_with(model_id, ModelStatus.ERROR, fake_session)
         mock_log.assert_called_once_with(
             model_id,
-            f"Training could not be started; the platform team has the details (job {fl_job_id}).",
+            f"The job could not be started; the platform team has the details (job {fl_job_id}).",
             fake_session,
             success=False,
         )
@@ -484,7 +484,7 @@ def test_prepare_and_start_training_genuine_net_not_found_still_errors(fake_sess
     mock_remove.assert_called_once_with(fl_job_id, fake_session)
     mock_log.assert_called_once_with(
         model_id,
-        f"Training could not be started; the platform team has the details (job {fl_job_id}).",
+        f"The job could not be started; the platform team has the details (job {fl_job_id}).",
         fake_session,
         success=False,
     )

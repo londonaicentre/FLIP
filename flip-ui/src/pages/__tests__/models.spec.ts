@@ -235,7 +235,7 @@ describe("Models Page", () => {
 
         expect(wrapper.findAll("[data-test='model-trust-chip']")).toHaveLength(0);
         expect(wrapper.find("[data-test='model-trusts-empty']").exists()).toBe(true);
-        expect(wrapper.find("[data-test='model-trusts-empty']").text().toLowerCase()).toContain("training");
+        expect(wrapper.find("[data-test='model-trusts-empty']").text()).toBe("Trusts assigned when the job starts");
     });
 
     test("renders a human-readable status label", async () => {

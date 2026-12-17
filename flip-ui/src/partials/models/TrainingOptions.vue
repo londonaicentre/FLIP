@@ -15,7 +15,7 @@
     <div class="px-6 pb-4 space-y-8 divide-y divide-gray-200 dark:divide-dark-border sm:space-y-5">
         <div>
             <p class="max-w-2xl mt-1 text-sm text-gray-500 dark:text-gray-300">
-                Complete the following to initiate training.
+                Complete the following to run the job.
             </p>
         </div>
         <div class="mt-6 space-y-6 divide-y sm:mt-5 sm:space-y-5 divide dark:divide-dark-border">
@@ -51,8 +51,9 @@
                     {{ hasImaging ? "Dataset enriched" : "Data ready" }}
                     <div class="mr-2 text-sm text-gray-500 dark:text-gray-300">
                         {{ hasImaging
-                            ? "Confirm your dataset has been enriched as required before training"
-                            : "This project has no imaging to enrich. Confirm your data is ready before training" }}
+                            ? "Confirm your dataset has been enriched as required before running the job"
+                            : "This project has no imaging to enrich. Confirm your data is ready before running the job"
+                        }}
                     </div>
                 </label>
                 <div class="mt-1 text-right sm:mt-0 sm:col-span-1">
@@ -72,7 +73,7 @@
                 <label class="block space-y-2 text-sm font-medium text-gray-700 dark:text-gray-300 sm:col-span-2 sm:mt-px sm:pt-2">
                     Participating Trusts
                     <div class="mr-2 text-sm text-gray-500 dark:text-gray-300">
-                        A minimum of 1 Trust must be selected for training
+                        A minimum of 1 Trust must be selected for the job
                     </div>
                 </label>
                 <div class="sm:col-span-3">

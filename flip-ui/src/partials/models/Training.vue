@@ -36,7 +36,7 @@
                 :action-text="jobTypesLoading ? undefined : 'Retry'"
                 @action="emits('retryJobTypes')"
             >
-                We could not load the list of files this model requires, so training stays disabled.
+                We could not load the list of files this model requires, so Run Job stays disabled.
                 <template v-if="jobTypesLoading">
                     Retrying&hellip;
                 </template>
@@ -156,10 +156,10 @@ const schema = object().shape({
             ?
             array()
                 .of(string().required())
-                .min(1, "You must select a minimum of one trust for training.")
-                .required("You must select a minimum of one trust for training.")
+                .min(1, "You must select a minimum of one trust for the job.")
+                .required("You must select a minimum of one trust for the job.")
             :
-            string().required("You must select a minimum of one trust for training."))),
+            string().required("You must select a minimum of one trust for the job."))),
     // Only checked once the researcher overrides the job's own GPU request (FLIP#70). The caps are the
     // hub's sanity limits, not a trust's capacity, which the FL server's scheduler decides.
     gpu_override: string().nullable(),
@@ -184,7 +184,7 @@ const formSubmitting = ref(false);
 const formRef = ref<{ $el?: HTMLFormElement; values?: Record<string, unknown> } | null>(null);
 
 // Dispatching a run without a trust, or without confirming the dataset, is a
-// submit that can only fail validation. The page disables its Initiate Training
+// submit that can only fail validation. The page disables its Run Job
 // button on this rather than letting the click bounce off the schema.
 // `trust_ids` holds an array of ids, or a bare id when a single trust is picked.
 const optionsComplete = computed(() => {
@@ -284,8 +284,8 @@ const initTraining = async (formData: unknown): Promise<void> => {
     }
     catch {
         Snackbar.error({
-            title: "There was an error starting training.",
-            text: "We have been unable to start training for this model. Please try again later."
+            title: "There was an error starting the job.",
+            text: "We have been unable to start the job for this model. Please try again later."
         });
     }
     finally {

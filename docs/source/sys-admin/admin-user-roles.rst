@@ -50,9 +50,9 @@ Researchers
      - What a researcher can do
    * - One they **own**
      - Edit the project, stage it for approval at chosen trusts, create cohort queries, create models, upload the
-       models' files and start training.
+       models' files and run jobs.
    * - One they are a **member** of
-     - Contribute their own models: create them, upload their files and start training. They cannot edit, stage or
+     - Contribute their own models: create them, upload their files and run jobs. They cannot edit, stage or
        delete the project, or change other researchers' models.
 
 Viewers
@@ -60,7 +60,7 @@ Viewers
 
 Viewers can see project details, cohort query results, model metrics and training results. They cannot download
 model results or model files, create or edit projects, run or save cohort queries, create or edit models, upload
-model files or start training.
+model files or run jobs.
 
 Viewers hold no permissions of their own. Their access comes from **project membership**: being added to a project by
 its owner or an admin.

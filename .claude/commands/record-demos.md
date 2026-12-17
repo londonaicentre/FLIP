@@ -51,7 +51,7 @@ command below on the host where the stack runs.
    (`make -C trust seed-trusts PROJECTS="cxr_project prostate_project"`), `XNAT_USER` / `XNAT_PASS` exported, and a
    Flower hub: the tutorial exists for Flower only, so record it in the Flower round. Set `FL_BACKEND=flower` in the
    hub's env file, not only in the shell: `make restart-no-trust` recreates flip-api from that file, and a hub left on
-   NVFLARE greys out *Initiate Training* in segment 4.
+   NVFLARE greys out *Run Job* in segment 4.
 
 **Steps:**
 

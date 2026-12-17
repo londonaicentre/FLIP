@@ -79,16 +79,16 @@ function mountMenu(status: ModelStatusEnum = ModelStatusEnum.RUNNING) {
 const labelSelector = "span.hidden.lg\\:inline";
 
 describe("TrainingActionsMenu responsive button labels", () => {
-    it("hides the Stop Training label below lg and keeps title + aria-label", () => {
+    it("hides the Stop Job label below lg and keeps title + aria-label", () => {
         const wrapper = mountMenu();
 
         const btn = wrapper.find("[data-test=stop-training-btn]");
         expect(btn.exists()).toBe(true);
-        expect(btn.attributes("aria-label")).toBe("Stop Training");
-        expect(btn.attributes("title")).toBe("Stop Training");
+        expect(btn.attributes("aria-label")).toBe("Stop Job");
+        expect(btn.attributes("title")).toBe("Stop Job");
         const label = btn.find(labelSelector);
         expect(label.exists()).toBe(true);
-        expect(label.text()).toBe("Stop Training");
+        expect(label.text()).toBe("Stop Job");
     });
 
     it("hides the Download Results label below lg and keeps an aria-label", () => {
@@ -145,17 +145,17 @@ describe("TrainingActionsMenu abort vs stop affordance", () => {
     it.each([
         ["PREPARED", ModelStatusEnum.PREPARED],
         ["RUNNING", ModelStatusEnum.RUNNING]
-    ])("keeps the enabled Stop Training affordance at %s", (_name, status) => {
+    ])("keeps the enabled Stop Job affordance at %s", (_name, status) => {
         const wrapper = mountMenu(status);
 
         const btn = wrapper.find("[data-test=stop-training-btn]");
         expect(btn.attributes("disabled")).toBeUndefined();
-        expect(btn.attributes("title")).toBe("Stop Training");
-        expect(btn.find(labelSelector).text()).toBe("Stop Training");
+        expect(btn.attributes("title")).toBe("Stop Job");
+        expect(btn.find(labelSelector).text()).toBe("Stop Job");
 
         const modal = wrapper.findComponent(AiConfirmModal);
-        expect(modal.props("confirmationText")).toBe("Are you sure you want to stop training this model?");
-        expect(modal.props("continueButtonText")).toBe("Stop Training");
+        expect(modal.props("confirmationText")).toBe("Are you sure you want to stop this job?");
+        expect(modal.props("continueButtonText")).toBe("Stop Job");
     });
 
     it.each([
@@ -184,7 +184,7 @@ describe("TrainingActionsMenu abort vs stop affordance", () => {
 
     it.each([
         ["the pre-running abort (INITIATED)", ModelStatusEnum.INITIATED, "Failed to abort job"],
-        ["stopping a running model (RUNNING)", ModelStatusEnum.RUNNING, "Failed to stop training"]
+        ["stopping a running model (RUNNING)", ModelStatusEnum.RUNNING, "Failed to stop job"]
     ])("reports the failure of %s as its own message", async (_name, status, text) => {
         // Each row must see its own snackbar call, not the previous row's.
         mockSnackbarError.mockClear();

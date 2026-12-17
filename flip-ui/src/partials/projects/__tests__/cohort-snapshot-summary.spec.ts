@@ -167,7 +167,7 @@ describe("CohortSnapshotSummary", () => {
         const row = wrapper.find("[data-test='cohort-snapshot-row']");
         expect(row.attributes("data-status")).toBe("pending");
         expect(wrapper.find("[data-test='cohort-snapshot-pending']").exists()).toBe(true);
-        expect(row.text()).toContain("training at this trust will be refused until it is");
+        expect(row.text()).toContain("jobs at this trust will be refused until it is");
         expect(wrapper.find("[data-test='cohort-snapshot-count']").exists()).toBe(false);
         expect(wrapper.find("[data-test='cohort-snapshot-tabular']").exists()).toBe(false);
     });
@@ -185,7 +185,7 @@ describe("CohortSnapshotSummary", () => {
 
         expect(wrapper.find("[data-test='cohort-snapshot-failed']").exists()).toBe(true);
         expect(wrapper.find("[data-test='cohort-snapshot-failed-text']").text())
-            .toBe("Cohort not frozen — training at this trust will be refused");
+            .toBe("Cohort not frozen — jobs at this trust will be refused");
         expect(wrapper.find("[data-test='cohort-snapshot-error']").text()).toContain("disclosure threshold");
         expect(wrapper.find("[data-test='cohort-snapshot-count']").exists()).toBe(false);
     });

@@ -765,7 +765,7 @@ def workflow_job_start() -> Svg:
             ],
             {"hub": "Central Hub", "trust": "Each participating trust"},
             [
-                ("R", "Hub", "Confirm dataset enriched, start training"),
+                ("R", "Hub", "Confirm dataset enriched, run the job"),
                 ("Hub", "Hub", "Queue until an FL net is free"),
                 ("Hub", "S", "Submit job (uploaded code + FLIP template)"),
                 ("S", "C", "Send the app over the client's own connection"),
@@ -850,8 +850,8 @@ def upgrade_hourly_check() -> Svg:
         760,
         1100,
         "What the upgrade agent decides at each hourly check, with the switch on: it upgrades only a "
-        "healthy Trust that is behind the hub, inside its maintenance window and with no training "
-        "job running, and reports success or stops on a failure",
+        "healthy Trust that is behind the hub, inside its maintenance window and with no job "
+        "running, and reports success or stops on a failure",
     )
     f = Flow(s)
     X, R = 230, 590
@@ -865,7 +865,7 @@ def upgrade_hourly_check() -> Svg:
     f.node("X", R, ys[3], ["Report 'not healthy'", "and wait"], "wait", "term", w=230)
     f.node("D", X, ys[4], ["Inside the", "maintenance window?"], "ask", "dia", w=290, h=90)
     f.node("W1", R, ys[4], "Wait for the next check", "wait", "term", w=230)
-    f.node("E", X, ys[5], ["A training job that uses", "this Trust is running?"], "ask", "dia", w=330, h=100)
+    f.node("E", X, ys[5], ["A job that uses this", "Trust is running?"], "ask", "dia", w=330, h=100)
     f.node("W2", R, ys[5], "Wait for the next check", "wait", "term", w=230)
     f.node("G", X, ys[6], ["Claim the upgrade", "and run helm upgrade"], "step", "box", w=230)
     f.node("H", X, ys[7], ["Healthy on the", "new release?"], "ask", "dia", w=250, h=90)
@@ -1186,7 +1186,7 @@ def architecture() -> Svg:
     s.path([(300, 274), (300, 368)])
     s.box(220, 470, 160, 44, "FL server", CHARCOAL)
     s.path([(300, 414), (300, 468)])
-    s.lines(220, 545, ["one FL API and FL server", "per training net"], 11.5, MUTED)
+    s.lines(220, 545, ["one FL API and FL server", "per FL net"], 11.5, MUTED)
 
     # Trust
     s.zone(560, 40, 730, 560, NAVY, "Trust's network", sub="nothing connects in")

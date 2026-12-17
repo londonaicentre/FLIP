@@ -122,7 +122,7 @@ Only the project owner or a user with the ``admin`` role can delete a project. Y
 
 .. warning::
 
-   Deleting a project deletes any training runs in progress; they can no longer be reached.
+   Deleting a project deletes any jobs in progress; they can no longer be reached.
 
 What happens to imaging already pulled to the Trusts:
 

@@ -179,7 +179,7 @@ describe("TrainingOptions trust selection", () => {
     });
 
     it("surfaces the trust_ids validation error when present", () => {
-        const message = "You must select a minimum of one trust for training.";
+        const message = "You must select a minimum of one trust for the job.";
         const wrapper = mountTrainingOptions(trusts, { errors: { trust_ids: message } });
 
         expect(wrapper.text()).toContain(message);
@@ -216,7 +216,7 @@ function switchLabel(wrapper: ReturnType<typeof mountTrainingOptions>) {
 describe("TrainingOptions enrichment copy", () => {
     it("asks to confirm dataset enrichment for an imaging project", () => {
         const wrapper = mountTrainingOptions([], { hasImaging: true });
-        expect(wrapper.text()).toContain("Confirm your dataset has been enriched as required before training");
+        expect(wrapper.text()).toContain("Confirm your dataset has been enriched as required before running the job");
         expect(switchLabel(wrapper)).toEqual({
             enabled: "Dataset Enriched",
             disabled: "Dataset Not Enriched"
@@ -225,7 +225,7 @@ describe("TrainingOptions enrichment copy", () => {
 
     it("keeps the imaging copy when the hub omits has_imaging (a hub predating the flag)", () => {
         const wrapper = mountTrainingOptions([]);
-        expect(wrapper.text()).toContain("Confirm your dataset has been enriched as required before training");
+        expect(wrapper.text()).toContain("Confirm your dataset has been enriched as required before running the job");
     });
 
     it("explains there is no imaging to enrich for a tabular-only project", () => {

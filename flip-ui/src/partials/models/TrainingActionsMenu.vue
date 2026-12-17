@@ -76,21 +76,21 @@ const canDownloadResults = computed(() => props.status === ModelStatusEnum.RESUL
 
 // While the model is still queued (INITIATED — before the fl-server reports PREPARED) the same
 // stop endpoint aborts the job before it runs: it is dequeued and its net released, so the
-// action reads "Abort job" rather than "Stop Training". PENDING never renders this menu (page
+// action reads "Abort job" rather than "Stop Job". PENDING never renders this menu (page
 // gate). "Pre-running", not "pre-training": the ML term "pretraining" means something else.
 const isPreRunning = computed(() => props.status === ModelStatusEnum.INITIATED);
 
-// Only while queued or training; every terminal status hides the action.
+// Only while queued or running; every terminal status hides the action.
 const canStopTraining = computed(() =>
     props.status >= ModelStatusEnum.INITIATED && props.status < ModelStatusEnum.RESULTS_UPLOADED
 );
 
-const stopActionLabel = computed(() => (isPreRunning.value ? "Abort job" : "Stop Training"));
+const stopActionLabel = computed(() => (isPreRunning.value ? "Abort job" : "Stop Job"));
 
 const stopConfirmationText = computed(() => (isPreRunning.value
-    ? "This model has not started training yet. Are you sure you want to abort this job? "
-      + "It will be removed from the queue and its training slot will be released."
-    : "Are you sure you want to stop training this model?"));
+    ? "This job has not started running yet. Are you sure you want to abort it? "
+      + "It will be removed from the queue and its FL net will be released."
+    : "Are you sure you want to stop this job?"));
 
 const modelId = route.params["modelId"].toString();
 
@@ -102,7 +102,7 @@ const stopTrainingAction = async () => {
     catch {
         Snackbar.error({
             title: "Something went wrong!",
-            text: isPreRunning.value ? "Failed to abort job" : "Failed to stop training"
+            text: isPreRunning.value ? "Failed to abort job" : "Failed to stop job"
         });
     }
     finally {

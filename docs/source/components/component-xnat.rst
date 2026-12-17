@@ -8,7 +8,7 @@ XNAT
 trust node, holding the imaging retrieved from the trust's :doc:`PACS <component-pacs>` for that trust's approved
 projects. The `XNAT wiki <https://wiki.xnat.org/documentation/how-to-use-xnat>`_ documents XNAT itself.
 
-This page is for model developers, who use the XNAT UI to check and enrich data before training, and for engineers
+This page is for model developers, who use the XNAT UI to check and enrich data before running a job, and for engineers
 who need to know how FLIP configures XNAT: retrieval, anonymisation, DICOM-to-NIfTI conversion and the download calls
 training code uses.
 
@@ -19,7 +19,7 @@ training code uses.
 2. The trust picks up the task and creates the XNAT project. The project's users become its members, with XNAT
    accounts created where needed, and the hub emails each of them (see :ref:`receiving-xnat-credentials`).
 3. XNAT retrieves the cohort's imaging from the trust's PACS.
-4. Model developers prepare and enrich the data in XNAT before training.
+4. Model developers prepare and enrich the data in XNAT before running a job.
 
 A project created with **Includes imaging data** turned off never reaches XNAT: no XNAT project, conversion trigger
 or PACS retrieval is created at any trust.

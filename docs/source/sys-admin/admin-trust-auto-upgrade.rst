@@ -54,7 +54,7 @@ The short version
    * - Switch
      - What happens when the hub moves to a new release
    * - **On**
-     - The Trust waits until no training job that uses it is running (and, if you set one, until the maintenance
+     - The Trust waits until no job that uses it is running (and, if you set one, until the maintenance
        window opens), then upgrades itself to **the release the hub runs**. It reports the outcome on My Trust.
    * - **Off**
      - Nothing. My Trust shows that the Trust is behind the hub, and an operator upgrades it by hand, as before.
@@ -63,7 +63,7 @@ Three rules hold in both states:
 
 - **A Trust never goes ahead of its hub.** The target is always the release the hub reports, never "the latest on
   GitHub". A Trust cannot be upgraded past a hub that has not moved yet.
-- **A running training job is never interrupted.** The agent only starts when no job that involves this Trust is
+- **A running job is never interrupted.** The agent only starts when no job that involves this Trust is
   running. If the Trust is busy it waits and tries again on the next hourly check.
 - **Only forward, only to a stable release.** The target is a stable ``vX.Y.Z`` (on the staging channel, also a
   staging candidate; see `Staging candidates`_), and the agent refuses a target older than what the Trust already
@@ -141,7 +141,7 @@ the maintenance window and whether a job is running.
 **4–5.** If everything lines up, the agent *claims* the upgrade. The claim is what closes the gap between "no job is
 running now" and "the scheduler sends one a second later": while it is held, the hub sends no new job to this Trust,
 and it refuses the claim if a job arrived in between. A claim that is never finished (the agent died) expires by
-itself after about two hours, so a dead agent cannot lock the Trust out of training.
+itself after about two hours, so a dead agent cannot lock the Trust out of jobs.
 
 **6–7.** The agent pulls the published chart for the target release and runs ``helm upgrade
 --reset-then-reuse-values``: the new release's defaults apply, the Trust's live values are kept on top, and the image
@@ -169,13 +169,13 @@ The Trust upgrades at the first hourly check at which it is idle.
    :align: center
    :width: 320px
 
-   Switch on. The hub is on v1.3.0, the Trust still on v1.2.0, and a training job is running: the upgrade waits for it.
+   Switch on. The hub is on v1.3.0, the Trust still on v1.2.0, and a job is running: the upgrade waits for it.
 
 .. figure:: ../assets/auto-upgrade/hourly-check.svg
    :align: center
    :alt: A flowchart of the hourly check. If the switch is off, or the Trust is already on the hub's release, the agent
          does nothing. If the Trust is not healthy it reports that and waits. Outside the maintenance window, or while a
-         training job uses the Trust, it waits for the next check. Otherwise it claims the upgrade and runs helm
+         job uses the Trust, it waits for the next check. Otherwise it claims the upgrade and runs helm
          upgrade, then reports success if the Trust is healthy on the new release, or stops and reports failure.
 
    What the agent decides at each hourly check (switch on).
@@ -307,7 +307,7 @@ agent CronJob, so it uses the same image, identity and rules, and prints its log
 
 The dry run prints the decision, for example ``SKIP: a job holds this trust`` or
 ``UPGRADE: v1.2.0 -> v1.3.0``. Without it the check claims the upgrade and applies it exactly as the hourly one
-would, so a running training job or a closed maintenance window still holds it back.
+would, so a running job or a closed maintenance window still holds it back.
 
 Off
 ===
@@ -360,7 +360,7 @@ two version boxes show what the Trust runs and what the hub runs. The line under
      - A newer release exists and the switch is off. For a Trust with no upgrade agent the card says only that an
        operator upgrades it by hand.
    * - **Upgrading**
-     - The agent holds the upgrade. No new training job is sent to this Trust until it finishes.
+     - The agent holds the upgrade. No new job is sent to this Trust until it finishes.
    * - **Failed**
      - The last attempt failed. See below.
 
@@ -478,7 +478,7 @@ Questions
 *********
 
 **My Trust says an upgrade has been waiting for weeks.**
-   A training job that uses the Trust has been running at every check. Automatic upgrades never interrupt a job.
+   A job that uses the Trust has been running at every check. Automatic upgrades never interrupt a job.
    Agree a gap with the researchers, or upgrade it by hand in a maintenance window.
 
 **The card says the Trust is not healthy.**

@@ -250,7 +250,7 @@ Some further keys are used by FLIP's FLARE components but are **not validated**:
 **Any other key is passed through untouched** for your code to read at run time, such as ``LEARNING_RATE`` or
 ``VAL_SPLIT`` in the tutorials. These are neither validated nor defaulted, so a misspelled key is simply absent.
 
-``FLIP_MODEL_ID`` is written by the platform: when training starts, the FL API sets it to the hub's model id,
+``FLIP_MODEL_ID`` is written by the platform: when a job starts, the FL API sets it to the hub's model id,
 replacing any value you set.
 
 .. _fl-nvflare-meta-json:
@@ -276,7 +276,7 @@ would for ``nvflare job submit``. FLIP keeps two keys and writes the rest from t
    - A block naming a site is refused, because a job cannot know the Trusts' site names. So is
      ``mem_per_gpu_in_GiB``, which FLARE's portable block does not accept.
 
-   A researcher can override the GPU count for one run when starting training (see the
+   A researcher can override the GPU count for one run when starting the job (see the
    :ref:`user guide <initiate-training>`). FLIP's templates ship an empty ``resource_spec``.
 
 **custom_props**
@@ -286,7 +286,7 @@ would for ``nvflare job submit``. FLIP keeps two keys and writes the rest from t
 **name**, **deploy_map**, **min_clients**, **mandatory_clients**
    Written by FLIP from the run: the job is named after the model, and every selected Trust must take part.
 
-**Any other key fails the job** when training starts, including ``launcher_spec``, ``study`` and ``scope``. These
+**Any other key fails the job** when it starts, including ``launcher_spec``, ``study`` and ``scope``. These
 choose how a Trust runs the job (its container image, data and privacy scope), which is the Trust's decision. A
 Kubernetes Trust that runs jobs in their own pods also refuses, itself, a job carrying a Kubernetes launch block for
 that Trust.

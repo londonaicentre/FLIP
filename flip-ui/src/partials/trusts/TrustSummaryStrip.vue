@@ -151,7 +151,7 @@ const releaseNote = computed(() => {
         case "PENDING":
             if (!a.enabled) return "Behind the hub · upgrade by hand";
 
-            return a.blockers.includes("JOBS_RUNNING") ? "Upgrade waits for training to end" : "Upgrade waiting";
+            return a.blockers.includes("JOBS_RUNNING") ? "Upgrade waits for jobs to end" : "Upgrade waiting";
         case "IN_PROGRESS":
             return "Upgrading now";
         case "FAILED":

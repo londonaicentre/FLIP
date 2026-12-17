@@ -18,7 +18,7 @@ Models and files
 .. admonition:: Before you start
    :class: note
 
-   The project must be approved before you can create models and start training (see :ref:`project-approval`).
+   The project must be approved before you can create models and run jobs (see :ref:`project-approval`).
 
 A project can hold several **models**. Each model is one FL app: the code and configuration you upload, which FLIP
 then trains across the participating Trusts.
@@ -48,7 +48,7 @@ Create a model
 Edit a model
 ************
 
-You can edit a model until its training starts.
+You can edit a model until its job starts.
 
 1. Open the model from the project page.
 2. Click **Edit Model**.
@@ -101,7 +101,7 @@ as federated averaging or evaluation), and on the platform's FL backend.
 
 - The app declares its job type with the ``job_type`` key in ``config.json``. Without the key, the job type is
   ``standard``.
-- ``config.json`` itself is required for every job type on both backends. A model without one cannot start training.
+- ``config.json`` itself is required for every job type on both backends. A model without one cannot start a job.
 
 **You do not need to look this up.** The model page tells you:
 

@@ -533,7 +533,7 @@ describe("ConnectionStatus", () => {
         }
         expect(byTrust.get(fixture[0].name)?.label).toBe("Pending");
         expect(byTrust.get(fixture[0].name)?.title).toContain("outside the maintenance window");
-        expect(byTrust.get(fixture[0].name)?.title).toContain("a training job is running");
+        expect(byTrust.get(fixture[0].name)?.title).toContain("a job is running");
         expect(byTrust.get(fixture[1].name)?.label).toBe("Behind (manual)");
         expect(byTrust.get(fixture[1].name)?.title).toContain("upgraded by hand");
     });

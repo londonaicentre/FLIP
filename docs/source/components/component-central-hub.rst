@@ -130,7 +130,7 @@ summary runs once a day at a fixed time.
      - What it does
    * - FL job pickup
      - 1
-     - Assigns the oldest queued training job to a free net, bundles it and submits it (see
+     - Assigns the oldest queued job to a free net, bundles it and submits it (see
        :ref:`flip-fl-nets`). Skipped while deployment mode is on.
    * - FL job watchdog
      - 1

@@ -183,7 +183,7 @@ def test_scheduler_failure_feed_allowlist(net, caplog, failure, safe_message):
         fl_scheduler_service.prepare_and_start_training(model_id, job_id, [uuid4()], session)
 
     assert caught.value is failure
-    message = safe_message or f"Training could not be started; the platform team has the details (job {job_id})."
+    message = safe_message or f"The job could not be started; the platform team has the details (job {job_id})."
     assert_failure_in_feed(session, model_id, message)
     record = next(r for r in caplog.records if r.msg == "Failed to start training for model %s (job %s)")
     assert record.exc_info[1] is failure

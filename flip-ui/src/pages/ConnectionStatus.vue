@@ -916,7 +916,7 @@ const upgradeLabel = (view: IAutoUpgrade): string => (isManual(view) ? "Behind (
 const upgradeClass = (view: IAutoUpgrade): string => (isManual(view) ? MANUAL_CLASSES : UPGRADE_CLASSES[view.state]);
 
 const BLOCKER_SHORT: Record<AutoUpgradeBlocker, string> = {
-    JOBS_RUNNING: "a training job is running",
+    JOBS_RUNNING: "a job is running",
     OUTSIDE_WINDOW: "outside the maintenance window",
     SITE_UNHEALTHY: "the site is not healthy",
     AGENT_OFFLINE: "the agent has not checked in"

@@ -2,7 +2,7 @@
   {
     "globalRound": null,
     "id": "899f04e7-d346-86f0-8b94-4532b0cc8406",
-    "log": "Model training assigned to 'net-1'",
+    "log": "Job assigned to 'net-1'",
     "logDate": "2026-11-02T13:13:57.128959",
     "modelId": "86bb7e7b-e97d-8a34-995e-a1bb8763fe2d",
     "success": true,
@@ -42,7 +42,7 @@
   {
     "globalRound": null,
     "id": "82775373-0579-8fec-9bc4-5f897b11d7b7",
-    "log": "Selected trusts for training: Guy's and St Thomas' Trust, King's College Hospital",
+    "log": "Selected trusts for the job: Guy's and St Thomas' Trust, King's College Hospital",
     "logDate": "2026-11-02T13:12:55.780848",
     "modelId": "86bb7e7b-e97d-8a34-995e-a1bb8763fe2d",
     "success": true,

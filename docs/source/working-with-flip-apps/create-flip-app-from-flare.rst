@@ -116,7 +116,7 @@ template and your uploaded files; an uploaded ``job.py`` is ignored.
    ``meta.json`` is optional. Upload one to declare the job's GPUs, for example
    ``{"resource_spec": {"@default": {"num_of_gpus": 1}}}``. FLIP keeps its ``resource_spec`` and ``custom_props`` and
    writes the rest. A ``meta.json`` carrying anything beyond what :ref:`fl-nvflare-meta-json` lists (a
-   ``launcher_spec``, a per-site ``resource_spec`` block, …) fails at **Initiate Training**.
+   ``launcher_spec``, a per-site ``resource_spec`` block, …) fails at **Run Job**.
 
 .. note::
 
@@ -573,7 +573,7 @@ training changes it**, and report that metric on the returned ``FLModel``:
 
 - Set ``BEST_MODEL_METRIC_MINIMIZE`` to ``true`` for loss-like metrics.
 - Selection skips round 0, when no aggregated model exists yet, so it needs ``GLOBAL_ROUNDS >= 2``. FLIP checks this
-  at **Initiate Training**, not at upload: your files upload and scan cleanly, and then the job is refused with an
+  at **Run Job**, not at upload: your files upload and scan cleanly, and then the job is refused with an
   error naming the two keys.
 - The final aggregated model is not re-evaluated for selection, so "best" means the best of the intermediate global
   models.
@@ -587,7 +587,7 @@ Submitting the app to FLIP
 Once your app runs locally (see the next section), upload the contents of ``app_files/`` on the model page of the
 FLIP UI. FLIP checks that the required files for the job type are present (``trainer.py``, ``models.py`` and
 ``config.json`` for ``standard`` — see :ref:`fl-required-files`), bundles them with the template, and then lets
-you click **Initiate Training**.
+you click **Run Job**.
 
 When you submit, FLIP:
 
@@ -764,7 +764,7 @@ Common pitfalls
 - **Expecting** ``GLOBAL_ROUNDS`` **to reach your code.** The platform consumes it; your trainer reads
   ``LOCAL_ROUNDS``. A ``GLOBAL_ROUNDS`` outside 1–1000 is silently discarded and the run falls back to a **single**
   round — check it if training finishes suspiciously early.
-- ``BEST_MODEL_METRIC`` **with one round.** Selection skips round 0, so FLIP refuses the job at Initiate Training
+- ``BEST_MODEL_METRIC`` **with one round.** Selection skips round 0, so FLIP refuses the job at Run Job
   (after your files have uploaded cleanly). Use ``GLOBAL_ROUNDS >= 2``, or drop the key.
 - **Missing** ``ResourceType`` **or labels.** If a Trust lacks the requested resource type for an accession,
   ``StudyFetcher.fetch`` returns ``None`` — skip that accession. If *no* accession yields a sample, raise an error that
@@ -772,4 +772,4 @@ Common pitfalls
 - **Uploading FLARE config files.** ``config_fed_server.json``, ``config_fed_client.json`` and ``job.py`` are
   ignored on the platform; the template's copies are used. Only the files in ``app_files/`` matter. The exception is
   ``meta.json``: an uploaded one declares the job's resources, and one carrying anything beyond what :ref:`FLARE meta.json <fl-nvflare-meta-json>` lists (a ``launcher_spec``, a per-site ``resource_spec`` block, …) fails at
-  Initiate Training.
+  Run Job.

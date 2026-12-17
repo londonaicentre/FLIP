@@ -148,7 +148,7 @@ describe("TrustSummaryStrip (FLIP#2182)", () => {
         it.each([
             [upgrade("UP_TO_DATE"), "On the hub's release"],
             [upgrade("SUCCEEDED"), "On the hub's release"],
-            [upgrade("PENDING", { blockers: ["JOBS_RUNNING"] }), "Upgrade waits for training to end"],
+            [upgrade("PENDING", { blockers: ["JOBS_RUNNING"] }), "Upgrade waits for jobs to end"],
             [upgrade("PENDING", { blockers: ["OUTSIDE_WINDOW"] }), "Upgrade waiting"],
             [upgrade("PENDING", { enabled: false }), "Behind the hub · upgrade by hand"],
             [upgrade("IN_PROGRESS"), "Upgrading now"],

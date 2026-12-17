@@ -120,7 +120,7 @@ def render_log(row: FLLogs) -> str:
             return f"Lost contact with this trust in round {row.global_round}"
         # Before the first round the usual cause is a job that never started at the trust.
         return (
-            "Lost contact with this trust before training started · if it runs each job in its own pod, "
+            "Lost contact with this trust before the job started · if it runs each job in its own pod, "
             "the pod may not have got the CPU, memory or GPU it asked for in time"
         )
 
@@ -146,7 +146,7 @@ def _render_waiting_for_resources(details: dict[str, Any]) -> str:
         str: the display text.
     """
     final = details.get("final") is True
-    parts = ["Training could not start" if final else "Waiting for resources"]
+    parts = ["The job could not start" if final else "Waiting for resources"]
 
     requested = details.get("requested")
     if isinstance(requested, dict):

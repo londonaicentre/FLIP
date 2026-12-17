@@ -22,7 +22,7 @@
                             FL nets
                         </h2>
                         <p class="max-w-8xl mt-2 mb-0 text-gray-500 dark:text-gray-300">
-                            Each NET represents an environment where a model can train. No training requests can be
+                            Each NET represents an environment where a job can run. No job can be
                             sent to a Trust if they are OFFLINE.
                         </p>
                     </div>

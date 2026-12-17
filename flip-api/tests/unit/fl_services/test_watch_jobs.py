@@ -125,7 +125,7 @@ def test_a_job_never_submitted_after_the_timeout_is_dead():
 
     reason = why_job_is_dead(job, None, NOW, PREPARE_TIMEOUT)
 
-    assert reason == "Training never reached the FL server on net-1: it was still being prepared after 30 minutes."
+    assert reason == "The job never reached the FL server on net-1: it was still being prepared after 30 minutes."
 
 
 # --- A Flower job's limits grow with its trusts (#2162) ---

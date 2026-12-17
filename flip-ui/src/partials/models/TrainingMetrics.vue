@@ -41,7 +41,7 @@
                 v-if="view === 'single'"
                 v-model="activeChartId"
                 data-test="metrics-plot-select"
-                aria-label="Training plot"
+                aria-label="Metrics plot"
                 class="flex-1 min-w-0 px-2 py-1.5 sm:hidden rounded-lg border text-note font-semibold
                        bg-white dark:bg-dark-canvas border-gray-200 dark:border-dark-border
                        text-gray-700 dark:text-gray-300"
@@ -54,7 +54,7 @@
             <div
                 v-if="view === 'single'"
                 role="tablist"
-                aria-label="Training plots"
+                aria-label="Metrics plots"
                 class="hidden sm:flex items-center flex-1 min-w-0 gap-1 overflow-x-auto"
             >
                 <button

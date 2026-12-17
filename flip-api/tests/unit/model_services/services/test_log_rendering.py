@@ -136,7 +136,7 @@ class TestRenderLog:
         before = render_log(_row(event_type=FLLogEvent.CLIENT_LOST.value))
 
         assert mid_run == "Lost contact with this trust in round 3"
-        assert before.startswith("Lost contact with this trust before training started · ")
+        assert before.startswith("Lost contact with this trust before the job started · ")
         assert "CPU, memory or GPU" in before
 
     def test_a_trust_that_came_back_says_so(self):
@@ -162,7 +162,7 @@ class TestRenderLog:
         )
         assert (
             render_log(row)
-            == "Training could not start · this trust cannot provide 2 GPUs · FLARE gave up after 10 tries"
+            == "The job could not start · this trust cannot provide 2 GPUs · FLARE gave up after 10 tries"
         )
 
     @pytest.mark.parametrize("requested", [{}, {"num_of_gpus": 0}, {"num_of_gpus": 0, "num_of_cpus": 4}])
@@ -180,7 +180,7 @@ class TestRenderLog:
             event_type=FLLogEvent.JOB_WAITING_FOR_RESOURCES.value,
             details={"attempt": 10, "max_attempts": 10, "final": True},
         )
-        assert render_log(row) == "Training could not start · FLARE gave up after 10 tries"
+        assert render_log(row) == "The job could not start · FLARE gave up after 10 tries"
 
     @pytest.mark.parametrize(
         "details",

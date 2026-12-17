@@ -11,24 +11,24 @@
 
 .. _user-training:
 
-######################
-Training and results
-######################
+##########################
+Running jobs and results
+##########################
 
-FLIP trains your model at several Trusts at once, using :term:`NVIDIA FLARE` or the :term:`Flower Framework`: each Trust
-trains and tests locally, and the Central Hub aggregates the results. This page covers starting and stopping a run,
-following it, and downloading what it produces.
+FLIP runs your model's job (training, evaluation, inference or another job type) at several Trusts at once, using
+:term:`NVIDIA FLARE` or the :term:`Flower Framework`: each Trust runs it on its own data, and the Central Hub aggregates
+the results. This page covers starting and stopping a job, following it, and downloading what it produces.
 
 .. contents:: On this page
    :local:
    :depth: 1
 
-*************************
-How training is scheduled
-*************************
+**********************
+How jobs are scheduled
+**********************
 
-Training runs on **nets**. Each net is an FL server on the Central Hub plus an FL client at each Trust. When you start
-training, a scheduler puts the model in a queue and hands it to the next free net, so you do not need to think about
+Jobs run on **nets**. Each net is an FL server on the Central Hub plus an FL client at each Trust. When you run a job,
+a scheduler puts the model in a queue and hands it to the next free net, so you do not need to think about
 GPU capacity or other users' jobs.
 
 While a model waits, its status shows its place in the queue, for example ``Model Queued (2)``; position 1 starts next.
@@ -41,23 +41,23 @@ time the model moves up.
 
 .. _initiate-training:
 
-*****************
-Initiate training
-*****************
+*********
+Run a job
+*********
 
 Before you start, the model's required files must all be uploaded and checked (see :ref:`model-files`).
 
 .. important::
 
    If your model trains on labels that are **not** in :term:`OMOP`, such as segmentation masks or other image-derived
-   annotations, upload them into each Trust's XNAT **before** you confirm enrichment below. Otherwise training starts
+   annotations, upload them into each Trust's XNAT **before** you confirm enrichment below. Otherwise the job starts
    and then fails with no usable samples. Labels that are in OMOP, such as a lab result or a coded report finding, need
    no upload: select them as a column in your cohort query. See :ref:`data-enrichment` for both routes.
 
 1. Open the model from the project page.
 2. On the right-hand side, switch on **Dataset enriched** (**Data ready** in a project without imaging). You must
    confirm this even if your data needed no enrichment.
-3. Under **Participating Trusts**, switch on each Trust the model should train at. Select at least one.
+3. Under **Participating Trusts**, switch on each Trust the job should run at. Select at least one.
 4. Optionally, switch on **GPUs per trust** to set how many GPUs this run needs at every selected Trust.
 
    - Left off, the run uses the GPUs your job's ``meta.json`` declares, or the platform default if it declares none.
@@ -65,12 +65,12 @@ Before you start, the model's required files must all be uploaded and checked (s
      never lowered to fit.
    - On a Flower deployment the request is recorded but not enforced.
 
-5. Click **Initiate Training**.
+5. Click **Run Job**.
 
-Once training starts, the model page switches from the **Prepare** tab to the **Run** tab:
+Once the job starts, the model page switches from the **Prepare** tab to the **Run** tab:
 
 - **Run** has the stop and download buttons at the top, and a **Live activity** feed that lists each step with a
-  timestamp (queuing, net assignment, training in progress, training complete).
+  timestamp (queuing, net assignment, each round, completion).
 - **Prepare** keeps a progress bar of the stages.
 
 If a **Live activity** message says the platform team has the details, copy the job reference it gives and send it to
@@ -80,31 +80,31 @@ the platform team. They use it to find the matching error in the Central Hub log
    :width: 600
    :align: center
 
-   Initiating model training.
+   Running a model's job.
 
-*************
-Stop training
-*************
+**********
+Stop a job
+**********
 
-The stop button appears at the top of the **Run** tab while the model is queued or training. Once training has ended it
-disappears. While the model is still queued (status *Model Queued*), the button reads **Abort job** instead of
-**Stop Training**.
+The stop button appears at the top of the **Run** tab while the model's job is queued or running. Once the job has ended
+it disappears. While the model is still queued (status *Model Queued*), the button reads **Abort job** instead of
+**Stop Job**.
 
-1. Click **Stop Training** (or **Abort job**).
+1. Click **Stop Job** (or **Abort job**).
 2. Confirm.
 
-The progress bar on the **Prepare** tab shows the stage at which training stopped.
+The progress bar on the **Prepare** tab shows the stage at which the job stopped.
 
 .. figure:: ../assets/generated/gifs/flip/stop-training.gif
    :width: 600
    :align: center
 
-   Stopping model training.
+   Stopping a model's job.
 
 Aborting a queued job removes it from the queue, marks the model as *Stopped* and frees its net for the next job
 straight away.
 
-A stopped model produces no results, so **Download Results** stays disabled. It cannot be started again; to train
+A stopped model produces no results, so **Download Results** stays disabled. It cannot be started again; to run the job
 again, create a new model.
 
 .. _view-results:
@@ -113,7 +113,7 @@ again, create a new model.
 View results
 ************
 
-**Download Results**, at the top of the model's **Run** tab, becomes available once training has finished and its
+**Download Results**, at the top of the model's **Run** tab, becomes available once the job has finished and its
 results have been uploaded.
 
 1. Click **Download Results**.
@@ -123,7 +123,7 @@ results have been uploaded.
    :width: 600
    :align: center
 
-   Downloading model training results.
+   Downloading a job's results.
 
 .. _training-metrics:
 
@@ -131,7 +131,7 @@ results have been uploaded.
 Metrics
 *******
 
-The model page shows graphs of the metrics your app reports, such as loss or average score, during and after training.
+The model page shows graphs of the metrics your app reports, such as loss or average score, during and after the job.
 Hover over a graph to see the values.
 
 .. figure:: ../assets/generated/gifs/flip/metrics.gif
@@ -167,7 +167,7 @@ PACS/DICOM link. Its state follows from those reports:
      - Everything else.
 
 The list can also be shown as a radial topology. The **Services** column has one status dot per container. Hub
-administrators also see a **Jobs** column, which counts the training jobs each Trust is taking part in across every
+administrators also see a **Jobs** column, which counts the jobs each Trust is taking part in across every
 project: those in progress and those queued behind them. Administrators also see a **Projects** column with the number
 of projects staged on each Trust, which likewise counts every project. Click a Trust's row to open a drawer listing each container's
 status, running version and probe response time, which tells you *why* a Trust is degraded without access to its

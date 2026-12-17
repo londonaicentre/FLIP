@@ -49,7 +49,7 @@ def stop_training(
     if not can_modify_model(user_id, model_id, db):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"User with ID: {user_id} is not allowed to modify this model and cannot stop training",
+            detail=f"User with ID: {user_id} is not allowed to modify this model and cannot stop its job",
         )
 
     try:

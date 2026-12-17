@@ -146,7 +146,7 @@ function mountTraining(options: MountOpts = {}) {
 }
 
 describe("Training viewer-aware rendering", () => {
-    // The Initiate Training button lives on the model page wrapper
+    // The Run Job button lives on the model page wrapper
     // (pages/project/[projectId]/model/[modelId]/index.vue), not on the
     // Training partial. The viewer-hide rule there is covered by the
     // page's own spec. Only the actions-menu visibility is asserted here.
@@ -571,7 +571,7 @@ describe("Training reads the real vee-validate form", () => {
     });
 
     it("still blocks a submit that bypasses the disabled button: the schema is the real gate", async () => {
-        // The page disables Initiate Training on optionsComplete, but the form is
+        // The page disables Run Job on optionsComplete, but the form is
         // natively submittable (Enter key, or optionsComplete drifting from the
         // schema). This drives the exposed submit path with a missing trust and
         // pins that the schema itself rejects it and its message reaches the user.
@@ -589,7 +589,7 @@ describe("Training reads the real vee-validate form", () => {
 
         // yup validation resolves on a macrotask, so poll rather than flush.
         await vi.waitFor(() => {
-            expect(wrapper.text()).toContain("You must select a minimum of one trust for training.");
+            expect(wrapper.text()).toContain("You must select a minimum of one trust for the job.");
         });
         expect(vi.mocked(initialiseTraining)).not.toHaveBeenCalled();
     });
