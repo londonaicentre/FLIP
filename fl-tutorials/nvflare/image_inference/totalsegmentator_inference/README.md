@@ -136,8 +136,9 @@ At a trust, `flip.add_mask` stores each mask on the scan it was predicted from, 
 TotalSegmentator's own maps). The masks never leave the trust.
 
 - **The OHIF viewer can draw them.** XNAT's viewer shows DICOM segmentations, not NIfTI masks. On a trust that sets
-  `NIFTI_TO_SEG=true` in its kit file, XNAT's `nifti_to_seg` command (`trust/xnat/nifti-to-seg/`) turns each mask into
-  a DICOM-SEG ROI collection on the session. Import it from the viewer's Masks panel, which lists it by the mask's
+  `NIFTI_TO_SEG=true` in its kit file (`xnat.niftiToSeg.enabled` in the Helm chart), XNAT's `nifti_to_seg`
+  command (`trust/xnat/nifti-to-seg/`) turns each mask into a DICOM-SEG ROI collection on the session. Import it
+  from the viewer's Masks panel, which lists it by the mask's
   file name, as `NIFTI_SEG pred_<image>.nii.gz`; on the session page in XNAT it is the assessor labelled
   `<session>_NIFTI_SEG_<scan>`.
 - **A second run on the same project does not replace them.** FLIP's imaging service refuses a file name the resource

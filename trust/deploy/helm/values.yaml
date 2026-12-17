@@ -853,8 +853,13 @@ xnat:
     pin: ""
   initJob:
     enabled: true
-  # How many dcm2niix conversions (BestEffort pods, one Job per archived scan) run at once; the
-  # rest wait for a slot. null removes the cap. Why: README "Container Service jobs" (FLIP#1448).
+  # Registers XNAT's nifti_to_seg command: masks an FL job stores with flip.add_mask become DICOM-SEG
+  # ROI collections the OHIF viewer draws. The kit's NIFTI_TO_SEG on Compose (FLIP#1945).
+  niftiToSeg:
+    enabled: false
+  # How many Container Service jobs (BestEffort pods: dcm2niix, one Job per archived scan, and the two
+  # mask converters) run at once; the rest wait for a slot. null removes the cap. Why: README
+  # "Container Service jobs" (FLIP#1448).
   containerService:
     maxConcurrentJobs: 4
   web:
@@ -1074,7 +1079,8 @@ webProxy:
 # Off by default: needs an NVIDIA GPU node and pulls a ~10.4GB image. Mirrors the compose
 # overlay (trust/deploy/compose/compose_trust.*.monailabel.yml); operational caveats — the
 # browser-reachable URL, the unauthenticated API, the stock-viewer quirks — are documented
-# in trust/README.md#monai-label-optional.
+# in trust/README.md#monai-label-optional. Enabling it also registers XNAT's export_mask command,
+# which turns each mask saved in the viewer into NIfTI.
 monailabel:
   enabled: false
   image:

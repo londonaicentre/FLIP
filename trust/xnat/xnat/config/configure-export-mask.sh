@@ -26,32 +26,29 @@ source "$(dirname "${BASH_SOURCE[0]}")/xnat-lib.sh"
 # thread on MONAI Label + OHIF, where the missing DICOM-SEG -> NIfTI step is the open problem.
 #
 # Run ONLY on trusts that enable MONAI Label — `make xnat-configure` gates this on
-# MONAI_LABEL=true (see xnat-configure-export-mask in trust/xnat/Makefile). Without MONAI Label
-# nobody is annotating in the viewer, so registering the converter command and a site-wide
-# subscription would be pure blast radius. Turning MONAI Label on later requires re-running
-# `make xnat-configure`.
+# MONAI_LABEL=true (see xnat-configure-export-mask in trust/xnat/Makefile), the chart's xnat-init
+# Job on monailabel.enabled. Without MONAI Label nobody is annotating in the viewer, so registering
+# the converter command and a site-wide subscription would be pure blast radius. Turning MONAI Label
+# on later requires re-running `make xnat-configure`; the chart's Job runs on every deploy.
 #
-# Must run AFTER configure-dcm2niix.sh, which registers the Docker backend and verifies the
-# socket proxy. The subscription created here is deliberately site-wide: a DICOM-SEG can be
+# Must run AFTER configure-dcm2niix.sh, which registers the Container Service backend and checks it
+# answers. The subscription created here is deliberately site-wide: a DICOM-SEG can be
 # created in any project by anyone using the OHIF viewer, and there is no per-project opt-in
 # for it (unlike dcm2niix's dicom_to_nifti flag).
 #
 # Required environment variables:
 #   XNAT_ADMIN_USER     - XNAT admin username
 #   XNAT_ADMIN_PASSWORD - XNAT admin password (must match what configure-xnat.sh set)
-#   XNAT_JOB_NETWORK    - Docker network the launched container joins; it must reach xnat-web
+#   XNAT_CS_BACKEND     - docker (default, Compose) or kubernetes (the chart)
+#   XNAT_JOB_NETWORK    - docker: the network the launched container joins; it must reach xnat-web
 #                         (at XNAT_HOST, from XNAT's processingUrl), because the converter
 #                         talks to the XNAT REST API. `host` on a Compose trust (FLIP#2356).
 
-XNAT_URL="http://xnat-web:8080" # internal to Docker network
+XNAT_URL="http://xnat-web:8080" # internal to the Docker network or the cluster
 EXPORT_MASK_NAME="export_mask"
 EXPORT_MASK_SUBSCRIPTION_NAME="Convert exported OHIF masks to NIfTI"
 
-if [[ -z "${XNAT_JOB_NETWORK:-}" ]]; then
-  echo "ERROR: XNAT_JOB_NETWORK is not set. The export_mask container would start with no" >&2
-  echo "       route to xnat-web and every conversion would fail at upload time." >&2
-  exit 1
-fi
+EXPORT_MASK_COMMAND=$(converter_command export_mask_command.json)
 
 # xnat_curl (xnat-lib.sh) as the admin, which every call here is.
 admin_curl() { xnat_curl -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" "$@"; }
@@ -67,11 +64,8 @@ if [[ -n "$COMMAND_ID" ]]; then
   admin_curl -X DELETE "$XNAT_URL/xapi/commands/$COMMAND_ID" >/dev/null
 fi
 
-# Pin the launched container to the network that reaches xnat-web. The JSON ships a placeholder
-# rather than a name because the deploy decides it (docker-compose-stack.yml).
-echo "Adding $EXPORT_MASK_NAME command on network $XNAT_JOB_NETWORK..."
-CMD_ID=$(jq --arg network "$XNAT_JOB_NETWORK" '.network = $network' export_mask_command.json \
-  | admin_curl -X POST "$XNAT_URL/xapi/commands" -H "Content-Type: application/json" -d @-)
+echo "Adding $EXPORT_MASK_NAME command..."
+CMD_ID=$(admin_curl -X POST "$XNAT_URL/xapi/commands" -H "Content-Type: application/json" -d "$EXPORT_MASK_COMMAND")
 
 # POST /xapi/commands returns the new command's numeric id as a bare JSON number (see the
 # longer note in configure-dcm2niix.sh), so guard on that rather than re-GETting by name.

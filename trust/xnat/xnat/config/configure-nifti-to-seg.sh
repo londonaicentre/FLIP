@@ -20,7 +20,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/xnat-lib.sh"
 
 # Registers the nifti_to_seg container-service command and its event subscription (FLIP#1945).
 # Run only on trusts that set NIFTI_TO_SEG=true: `make xnat-configure` gates it (xnat-configure-nifti-to-seg
-# in trust/xnat/Makefile).
+# in trust/xnat/Makefile). On Kubernetes the chart's xnat-init Job gates it on xnat.niftiToSeg.enabled.
 #
 # An FL job (an `inference` job, say) stores its masks on a scan with flip.add_mask, as NIfTI,
 # which the XNAT OHIF viewer cannot draw. This command turns them into a DICOM-SEG ROI collection on
@@ -33,17 +33,18 @@ source "$(dirname "${BASH_SOURCE[0]}")/xnat-lib.sh"
 # caused the event (act-as-event-user), not as the admin running this script: imaging-api's service account
 # for a job's upload, the person themselves for a hand upload.
 #
-# Must run AFTER configure-dcm2niix.sh, which registers the Docker backend and verifies the
-# socket proxy.
+# Must run AFTER configure-dcm2niix.sh, which registers the Container Service backend and checks it
+# answers.
 #
 # Required environment variables:
 #   XNAT_ADMIN_USER     - XNAT admin username
 #   XNAT_ADMIN_PASSWORD - XNAT admin password (must match what configure-xnat.sh set)
-#   XNAT_JOB_NETWORK    - Docker network the launched container joins; it must reach xnat-web
+#   XNAT_CS_BACKEND     - docker (default, Compose) or kubernetes (the chart)
+#   XNAT_JOB_NETWORK    - docker: the network the launched container joins; it must reach xnat-web
 #                         (at XNAT_HOST, from XNAT's processingUrl), because the converter
 #                         talks to the XNAT REST API. `host` on a Compose trust (FLIP#2356).
 
-XNAT_URL="http://xnat-web:8080" # internal to Docker network
+XNAT_URL="http://xnat-web:8080" # internal to the Docker network or the cluster
 NIFTI_TO_SEG_NAME="nifti_to_seg"
 # The resource flip.add_mask stores masks in: flip-utils' MASK_RESOURCE (held equal by
 # trust/xnat/tests/test_configure_nifti_to_seg.py).
@@ -51,11 +52,7 @@ NIFTI_TO_SEG_RESOURCE="NIFTI_SEG"
 SUBSCRIPTION_PREFIX="Convert FL job masks to DICOM-SEG"
 STATUSES="UPDATED"
 
-if [[ -z "${XNAT_JOB_NETWORK:-}" ]]; then
-  echo "ERROR: XNAT_JOB_NETWORK is not set. The nifti_to_seg container would start with no" >&2
-  echo "       route to xnat-web and every conversion would fail." >&2
-  exit 1
-fi
+NIFTI_TO_SEG_COMMAND=$(converter_command nifti_to_seg_command.json)
 
 # xnat_curl (xnat-lib.sh) as the admin, which every call here is.
 admin_curl() { xnat_curl -u "${XNAT_ADMIN_USER}:${XNAT_ADMIN_PASSWORD}" "$@"; }
@@ -71,9 +68,8 @@ if [[ -n "$COMMAND_ID" ]]; then
   admin_curl -X DELETE "$XNAT_URL/xapi/commands/$COMMAND_ID" >/dev/null
 fi
 
-echo "Adding $NIFTI_TO_SEG_NAME command on network $XNAT_JOB_NETWORK..."
-CMD_ID=$(jq --arg network "$XNAT_JOB_NETWORK" '.network = $network' nifti_to_seg_command.json \
-  | admin_curl -X POST "$XNAT_URL/xapi/commands" -H "Content-Type: application/json" -d @-)
+echo "Adding $NIFTI_TO_SEG_NAME command..."
+CMD_ID=$(admin_curl -X POST "$XNAT_URL/xapi/commands" -H "Content-Type: application/json" -d "$NIFTI_TO_SEG_COMMAND")
 require_numeric_id "XNAT returned the $NIFTI_TO_SEG_NAME command" "$CMD_ID"
 
 WRAPPER_NAME=$(jq -r '.xnat[0].name // empty' nifti_to_seg_command.json)
