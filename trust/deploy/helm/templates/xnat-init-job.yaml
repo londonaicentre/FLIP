@@ -40,8 +40,8 @@ spec:
       # The waits therefore run one after another: this container's readiness wait (600-1200s) and
       # plugin gate (600-1200s), then configure-dcm2niix's readiness wait (900s), 35 to 55 minutes in
       # all. The converter registrations after it add no wait. `make deploy` passes
-      # `--timeout $(HELM_TIMEOUT)` (45m by default, trust/deploy/helm/Makefile), which bounds the hook. A budget raised here past HELM_TIMEOUT needs HELM_TIMEOUT raised with it:
-      # Helm stops waiting first and marks the release failed while this Job runs on (there is no
+      # `--timeout $(HELM_TIMEOUT)` (45m by default, trust/deploy/helm/Makefile), which bounds the hook.
+      # A budget raised here past HELM_TIMEOUT needs HELM_TIMEOUT raised with it: Helm stops waiting first and marks the release failed while this Job runs on (there is no
       # activeDeadlineSeconds), and the failure names helm rather than the wait that expired (FLIP#1228).
       initContainers:
         - name: configure-xnat-web
