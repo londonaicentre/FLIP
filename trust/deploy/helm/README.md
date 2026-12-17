@@ -869,7 +869,8 @@ Prerequisites and trade-offs:
   take is `Unschedulable` and fails at once, which is what a `nodeSelector` aimed at a pool at zero reports.
 - **A job pod holds only its own project's studies**, by `jobPods.images`. In every mode imaging-api keeps the
   whole cache, bounded by `IMAGE_CACHE_RETENTION_HOURS`, and `flip.add_resource`'s files are sent in the
-  request: training code writes them in the job pod's `IMAGES_DIR`, a scratch `emptyDir` of its own.
+  request: training code writes them under `<IMAGES_DIR>/<NET_ID>/upload`, in a scratch `emptyDir` of the job
+  pod's own, mounted at the net's folder.
   - `project` (the default) is NVFLARE's own way to give a job pod its data, a mount set by its study: the
     project's entry mounts `<net>/<project>`, the project's folder of imaging-api's cache, read-only, at
     the path imaging-api returns. Nothing is copied into the pod, and the job cannot change or delete what
