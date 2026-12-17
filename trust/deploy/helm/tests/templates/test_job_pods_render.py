@@ -210,11 +210,25 @@ def test_the_template_never_mounts_images_and_streams():
         [job] = _job_pod(_enabled(*extra))["spec"]["containers"]
 
         assert _env(job)["IMAGES_TRANSPORT"]["value"] == "stream"
-        # Its IMAGES_DIR is a scratch folder of its own, for the files add_resource uploads (FLIP#1049).
+        # Its net's folder is a scratch one of its own, for the files add_resource uploads (FLIP#1049).
         assert job["volumeMounts"] == [
             {"name": "dshm", "mountPath": "/dev/shm"},
-            {"name": "images-scratch", "mountPath": "/app/data/images"},
+            {"name": "images-scratch", "mountPath": "/app/data/images/net-1"},
         ]
+
+
+@pytest.mark.parametrize("images", ["project", "stream", "archive"])
+def test_the_job_can_write_its_uploads_beside_its_projects_mount(images):
+    """``flip.add_resource`` and ``add_mask`` write under ``<IMAGES_DIR>/<NET_ID>/upload``, and a project's study
+    mounts ``<IMAGES_DIR>/<NET_ID>/<project>`` (FLIP#2641). The runtime creates the missing parents of a mount point
+    as root, so the net's folder must be the emptyDir itself, which any user may write to, never a folder in it."""
+    docs = _enabled("--set", f"{JOB_PODS}.images={images}", "--set", "flClient.netId=net-2")
+    client_env = _one(docs, "ConfigMap", "-fl-client")["data"]
+    pod = yaml.safe_load(_one(docs, "ConfigMap", "-fl-job-pod-net-2")["data"]["job-pod.yaml"])
+    [job] = pod["spec"]["containers"]
+
+    [scratch] = [m for m in job["volumeMounts"] if m["name"] == "images-scratch"]
+    assert scratch == {"name": "images-scratch", "mountPath": f"{client_env['IMAGES_DIR']}/{client_env['NET_ID']}"}
 
 
 def test_by_default_a_job_pod_declares_the_shared_images_volume_for_its_study_to_mount():
@@ -252,7 +266,7 @@ def test_an_archive_job_pod_template_carries_nothing_of_xnats():
     assert _env(job)["IMAGES_TRANSPORT"]["value"] == "stream"
     assert job["volumeMounts"] == [
         {"name": "dshm", "mountPath": "/dev/shm"},
-        {"name": "images-scratch", "mountPath": "/app/data/images"},
+        {"name": "images-scratch", "mountPath": "/app/data/images/net-1"},
     ]
     assert [v["name"] for v in pod["spec"]["volumes"]] == ["dshm", "images-scratch"]
     # A tabular or streaming job runs on any node, xnat-web up or not.
