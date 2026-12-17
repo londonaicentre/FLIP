@@ -87,6 +87,7 @@ flower = [
 # TotalSegmentator, with the nnU-Net and SimpleITK it runs on, and matplotlib (FLIP#1945). Installed on
 # top of `full` by the FLARE client image only: the server never predicts, so fl-base does not carry it.
 segmentation = [
+    "torch>=2.15.0,<2.16",  # the same limit as `full`, for an install of this extra alone
     "totalsegmentator>=2.18.0",
 ]
 # Full dependencies for running FL jobs (includes ML frameworks); no FL backend, add one of the above.
@@ -110,6 +111,7 @@ full = [
     "timm>=1.0.0",
     # Pin torch>=2.15,<2.16 so the FLARE and Flower images run the same torch. Its cu132 build
     # needs NVIDIA driver >=580 (verified on a TITAN RTX with 580.196, FLIP#1836).
+    # 2.16 removed torch.jit.interface, without which MONAI 1.6.2 cannot be imported.
     "torch>=2.15.0,<2.16",
     # torchvision MUST be a direct dep, kept in lock-step with torch (0.29.2 <-> 2.15).
     # timm pulls it in transitively, but [tool.uv.sources] index pins only apply to
