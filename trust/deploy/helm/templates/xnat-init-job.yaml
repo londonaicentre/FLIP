@@ -38,11 +38,13 @@ spec:
       # first on a slow host.
       #
       # The waits therefore run one after another: this container's readiness wait (600-1200s) and
-      # plugin gate (600-1200s), then configure-dcm2niix's readiness wait (900s), 35 to 55 minutes in
-      # all. `make deploy` passes `--timeout $(HELM_TIMEOUT)` (45m by default, trust/deploy/helm/Makefile),
-      # which bounds the hook. A budget raised here past HELM_TIMEOUT needs HELM_TIMEOUT raised with it:
-      # Helm stops waiting first and marks the release failed while this Job runs on (there is no
-      # activeDeadlineSeconds), and the failure names helm rather than the wait that expired (FLIP#1228).
+      # plugin gate (600-1200s), then configure-dcm2niix's readiness wait (900s), 35 to 55 minutes
+      # in all. The converter registrations after it add no wait. `make deploy` passes `--timeout
+      # $(HELM_TIMEOUT)` (45m by default, trust/deploy/helm/Makefile), which bounds the hook. A
+      # budget raised here past HELM_TIMEOUT needs HELM_TIMEOUT raised with it: Helm stops waiting
+      # first and marks the release failed while this Job runs on (there is no
+      # activeDeadlineSeconds), and the failure names helm rather than the wait that expired
+      # (FLIP#1228).
       initContainers:
         - name: configure-xnat-web
           # Runs the same configure-xnat.sh the Compose deployment runs, from the same image that
@@ -151,6 +153,10 @@ spec:
         # configure-xnat-web above runs configure-xnat.sh (FLIP#993). It updates the command in
         # place, so every project's trigger keeps its wrapper id (FLIP#1451).
         #
+        # Then the optional converters, as `make xnat-configure` runs them on Compose: export_mask with
+        # MONAI Label, nifti_to_seg with xnat.niftiToSeg (FLIP#2637). Their pods call XNAT's REST API at
+        # its siteUrl, the XNAT_URL configure-xnat.sh was given above.
+        #
         # The image, and with it the script, follows xnat.web.image (and xnat.image.pin, the kit's
         # XNAT_TAG).
         - name: configure-dcm2niix
@@ -163,6 +169,12 @@ spec:
               set -euo pipefail
               cd /data/xnat/config
               bash configure-dcm2niix.sh
+              {{- if .Values.monailabel.enabled }}
+              bash configure-export-mask.sh
+              {{- end }}
+              {{- if .Values.xnat.niftiToSeg.enabled }}
+              bash configure-nifti-to-seg.sh
+              {{- end }}
           env:
             - name: XNAT_URL
               value: "http://xnat-web:8080"

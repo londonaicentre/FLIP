@@ -493,7 +493,8 @@ the session automatically. Nothing upstream does this step.
 
 Two things to know:
 
-- **It is registered only when `MONAI_LABEL=true`.** `make xnat-configure` gates it (see
+- **It is registered only when `MONAI_LABEL=true`** (on Kubernetes, `monailabel.enabled`, by the chart's
+  `xnat-init` Job on every deploy). `make xnat-configure` gates it (see
   `xnat-configure-export-mask` in `trust/xnat/Makefile`), so a trust without MONAI Label gets
   neither the converter command nor the subscription. **If you enable MONAI Label on a trust
   that was already up, re-run `xnat-configure`** — otherwise the annotation UI works but masks
@@ -505,8 +506,9 @@ Two things to know:
   slot number.
 - **The converter is FLIP-built:** `ghcr.io/londonaicentre/xnat-export-mask:<version>`, from
   [`xnat/export-mask/`](xnat/export-mask/), pinned by an immutable version tag in
-  `export_mask_command.json`. It runs on the trust network with the XNAT credentials the
-  container service injects, reads the assessor's DICOM-SEG, resamples the mask onto the
+  `export_mask_command.json`. It runs on the host network (on Kubernetes, as a pod beside xnat-web)
+  with the XNAT credentials the container service injects, reads the assessor's DICOM-SEG, resamples
+  the mask onto the
   session's NIfTI scan when there is exactly one, and uploads the `.nii.gz` into the
   assessor's `SEG` resource. Like `xnat-dcm2niix`, the GHCR package must be **public**
   (see [xnat/README.md](xnat/README.md#operator-action-the-ghcr-packages-must-be-public)).

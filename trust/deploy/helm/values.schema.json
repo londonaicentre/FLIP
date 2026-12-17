@@ -475,6 +475,16 @@
       "additionalProperties": true,
       "properties": {
         "enabled": { "type": "boolean" },
+        "niftiToSeg": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Register XNAT's nifti_to_seg command, which turns the masks an FL job stores into DICOM-SEG ROI collections (FLIP#2637)"
+            }
+          }
+        },
         "containerService": {
           "type": "object",
           "additionalProperties": false,
@@ -482,7 +492,7 @@
             "maxConcurrentJobs": {
               "type": ["integer", "null"],
               "minimum": 1,
-              "description": "How many Container Service jobs (dcm2niix, BestEffort pods) run at once in the namespace, enforced by a ResourceQuota (FLIP#1448). null removes the cap"
+              "description": "How many Container Service jobs (dcm2niix, export_mask, nifti_to_seg: BestEffort pods) run at once in the namespace, enforced by a ResourceQuota (FLIP#1448). null removes the cap"
             }
           }
         },

@@ -114,3 +114,26 @@ require_numeric_id() {  # require_numeric_id <what XNAT returned> <id>
   echo "ERROR: $1 with id '$2'" >&2
   exit 1
 }
+
+# Prints a converter command file (export_mask, nifti_to_seg) as this deployment's Container Service runs it.
+# Both converters call XNAT's REST API at XNAT_HOST (XNAT's processingUrl, else its siteUrl), so a Docker
+# container has to join a network that reaches it. A Kubernetes pod is on the cluster network already, and
+# loses its resource keys as dcm2niix does, so it counts against the chart's cap on jobs (FLIP#1448).
+# usage: converter_command <command file>
+converter_command() {
+  case "${XNAT_CS_BACKEND:-docker}" in
+    docker)
+      if [[ -z "${XNAT_JOB_NETWORK:-}" ]]; then
+        echo "ERROR: XNAT_JOB_NETWORK is not set. The container of $1 would start with no" >&2
+        echo "       route to xnat-web and every conversion would fail." >&2
+        exit 1
+      fi
+      jq -c --arg network "$XNAT_JOB_NETWORK" '.network = $network' "$1"
+      ;;
+    kubernetes) jq -c 'del(.network, ."reserve-memory", ."limit-memory", ."limit-cpu")' "$1" ;;
+    *)
+      echo "ERROR: XNAT_CS_BACKEND must be docker or kubernetes, not '$XNAT_CS_BACKEND'" >&2
+      exit 1
+      ;;
+  esac
+}

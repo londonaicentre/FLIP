@@ -210,7 +210,7 @@ def test_the_init_job_delegates_dcm2niix_to_configure_dcm2niix() -> None:
     text = XNAT_INIT_JOB.read_text()
     start = text.index("        - name: configure-dcm2niix\n")
     container = "\n".join(
-        line for line in text[start : text.index("{{- end }}", start)].splitlines() if not line.strip().startswith("#")
+        line for line in text[start : text.rindex("{{- end }}")].splitlines() if not line.strip().startswith("#")
     )
 
     assert "cd /data/xnat/config" in container
