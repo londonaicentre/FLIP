@@ -67,7 +67,7 @@ A hotfix from `main` at v0.19.0 with the commits of two PRs (#2642, #2638). Chec
 - [x] `make -C trust/deploy/helm lint template`: 1 chart linted, 0 failed (Helm 4.2.4)
 - [x] XNAT suite — `make -C trust/xnat/tests test`: 695 passed, 27 skipped (the skipped tests need Docker)
 - [x] Script, kit and workflow suites (`scripts/tests`, `trust/deploy/scripts/tests`, `tests`, `.github/tests`): all 62 files passed
-- [ ] **Pending:** both fixes together on the Kubernetes staging trust, with a real inference job whose masks reach XNAT and become DICOM-SEG
+- [x] Both fixes together on a Kubernetes staging trust upgraded from v0.19.0 to `v0.19.1-rc.1`: `e2e_smoke_totalsegmentator_inference` on NVIDIA FLARE, the tutorial app unchanged, on a GPU. 21 of 21 public CTs segmented, `masks_saved` 21, and all 21 masks became DICOM-SEG in XNAT
 
 Each fix was also tried alone, from its own PR's branch, on a throwaway kind cluster, not a full FLIP stack: what ran is in #2642 and #2638.
 
