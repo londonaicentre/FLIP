@@ -284,6 +284,7 @@ def check_swarm() -> Check:
                 hints=[
                     "Only this host's XNAT uses the swarm, through the Docker socket. With no Container Service job"
                     f" running (docker service ls lists none), re-create it: docker swarm leave --force && {SWARM_INIT}"
+                    " && sudo systemctl restart docker (leaving can break container name lookups until Docker restarts)"
                     " — 'Swarm on loopback' in the on-prem deployment guide says what leaving removes.",
                     "A swarm shared with other hosts must stay reachable by them: admit 2377/tcp and 7946/tcp+udp"
                     " from those hosts only.",

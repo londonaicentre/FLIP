@@ -494,6 +494,18 @@ networks, volumes and images stay. Do it only:
 
    docker swarm leave --force
    docker swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377
+   sudo systemctl restart docker
+
+Leaving the swarm can break Docker's embedded DNS for the whole host, bridge networks included: every container name
+then fails to resolve, so trust-api cannot reach data-access-api and cohort queries fail until the Docker daemon
+restarts. Restarting a container does not mend it; the daemon restart on the third line does. It stops every container
+on the host for a few seconds, and those with a restart policy, as FLIP's have, come back by themselves. So plan the
+move as a short outage, then check that names resolve inside trust-api (the container name depends on the Compose
+project):
+
+.. code-block:: shell
+
+   docker exec <project>-trust-api-1 getent hosts data-access-api omop-db imaging-api xnat-web
 
 The new swarm starts from Docker's defaults. FLIP sets no other option when it creates one, but if the site's first
 init gave one (``--default-addr-pool``, ``--data-path-port``, ``--autolock``), give it again on the second line.
