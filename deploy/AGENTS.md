@@ -76,7 +76,9 @@ swarm from another host, so it is initialised on loopback: 2377/tcp and 7946/tcp
 where `--advertise-addr 127.0.0.1` alone still leaves both on every interface. 4789/udp (VXLAN), whenever open, is on
 every interface whatever the flags, so the host firewall must not admit it. An existing host at v0.18.0 or later moves
 with `docker swarm leave --force` and the init below, once `docker service ls` lists no job; leaving also drops the
-swarm's overlay networks, secrets and configs, none of which a trust uses since FLIP#2356 (FLIP#2506).
+swarm's overlay networks, secrets and configs, none of which a trust uses since FLIP#2356 (FLIP#2506). Leaving can
+also break Docker's embedded DNS host-wide, bridge networks included, until the daemon restarts: follow the move with
+`sudo systemctl restart docker` (FLIP#2635).
 
 ```bash
 docker swarm init --advertise-addr 127.0.0.1 --listen-addr 127.0.0.1:2377  # Once per host, for XNAT's Container Service (a development `make up` runs it when inactive)
