@@ -737,6 +737,19 @@ describe("My Trust", () => {
             expect(wrapper.find("[data-test='auto-upgrade-blockers']").exists()).toBe(false);
         });
 
+        it("says an upgrade under way holds new jobs back", async () => {
+            autoUpgradeRef.value = autoUpgrade({
+                state: "IN_PROGRESS",
+                blockers: []
+            });
+            const wrapper = mountPage();
+            await nextTick();
+
+            const status = wrapper.find("[data-test='auto-upgrade-status']");
+            expect(status.attributes("data-state")).toBe("in-progress");
+            expect(status.text()).toContain("Upgrading to v1.3.0. New jobs wait until it finishes.");
+        });
+
         it("says there is nothing to compare when the hub or the Trust names no release (FLIP#2173)", async () => {
             for (const [view, key] of [
                 [{
