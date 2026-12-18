@@ -1435,29 +1435,35 @@ class BuildFl(unittest.TestCase):
 
 
 class E2eSmokeQuery(unittest.TestCase):
-    """`make e2e_smoke` picks the x-ray query from HUB: a trust without the OMOP vocabulary (FLIP#1390)
-    gets the vocabulary-free copy. dry_run always passes HUB=prod, so the dev-stack cases override it."""
+    """`make e2e_smoke` picks the x-ray query from HUB: dev and staging (whose trusts can lack the
+    licensed OMOP vocabulary, #2633) get the vocabulary-free copy (FLIP#1390), and prod keeps query.sql."""
 
-    def query_file(self, *extra: str) -> str:
-        out = dry_run("e2e_smoke", *extra, subdir=".")
-        match = re.search(r'--query-file "([^"]+)"', out)
-        assert match, out
+    def query_file(self, *extra: str, hub: str = "prod", subdir: str = ".") -> str:
+        result = run_target("e2e_smoke", *extra, subdir=subdir, hub=hub, dry=True)
+        assert result.returncode == 0, f"make -n e2e_smoke failed:\n{result.stdout}\n{result.stderr}"
+        match = re.search(r'--query-file "([^"]+)"', result.stdout)
+        assert match, result.stdout
         return match[1]
 
-    def test_the_canonical_query_stays_the_default(self):
+    def test_the_canonical_query_stays_the_default_on_prod(self):
         for backend in ("nvflare", "flower"):
-            assert self.query_file(f"FL_BACKEND={backend}").endswith("/query.sql"), backend
+            assert self.query_file(f"FL_BACKEND={backend}", hub="prod").endswith("/query.sql"), backend
 
-    def test_a_dev_stack_picks_the_sibling_query_on_both_backends(self):
-        for backend in ("nvflare", "flower"):
-            path = self.query_file(f"FL_BACKEND={backend}", "HUB=")
-            assert path.endswith("/query_novocab.sql"), (backend, path)
-            # The scratch copy holds Makefiles only; the file must exist where the path points in the repo.
-            rel = path.split("/fl-tutorials/", 1)[1]
-            assert (REPO / "fl-tutorials" / rel).is_file(), (backend, rel)
+    def test_dev_and_staging_pick_the_sibling_query_on_both_backends(self):
+        for hub in ("", "stag"):
+            for subdir in (".", "flip-api"):
+                for backend in ("nvflare", "flower"):
+                    with self.subTest(hub=hub, subdir=subdir, backend=backend):
+                        path = self.query_file(f"FL_BACKEND={backend}", hub=hub, subdir=subdir)
+                        assert path.endswith("/query_novocab.sql"), (hub, subdir, backend, path)
+                        # The scratch copy holds Makefiles only; the file must exist where the path points in the repo.
+                        rel = path.split("/fl-tutorials/", 1)[1]
+                        assert (REPO / "fl-tutorials" / rel).is_file(), (backend, rel)
 
     def test_an_explicit_query_file_still_wins(self):
-        assert self.query_file("HUB=", "QUERY_FILE=/tmp/mine.sql") == "/tmp/mine.sql"
+        for hub in ("", "stag", "prod"):
+            with self.subTest(hub=hub):
+                assert self.query_file("QUERY_FILE=/tmp/mine.sql", hub=hub) == "/tmp/mine.sql"
 
 
 class E2eSmokeSpleenBackend(unittest.TestCase):

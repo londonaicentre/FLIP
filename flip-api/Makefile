@@ -157,12 +157,13 @@ demo_video: ## Record the end-to-end demo video against the running stack (DEMO_
 # silently dropped enrichment and died at the zero-pairs guard minutes later.
 # TARGET_ARGS is the same idea for any other flag a variant target must pin (e.g. --no-imaging).
 FL_BACKEND ?= nvflare
-# A development stack (HUB unset) smokes the vocabulary-free copy of the cohort query: its trusts
-# carry only the DICOM vocabulary unless the licensed core vocabulary was loaded by hand, as does a
-# Helm trust deployed with NO_VOCAB_LOAD=1 (FLIP#1390), and query.sql looks every concept up in
-# omop.concept, so its joins return nothing and staging refuses the project. Where the vocabulary is
-# loaded the two return the same rows. A deployed hub (HUB set) smokes query.sql.
-XRAY_QUERY_NAME := $(if $(strip $(HUB)),query.sql,query_novocab.sql)
+# Development (HUB unset) and staging (HUB=stag) smoke the vocabulary-free copy of the cohort query:
+# the dev trusts and two of the three staging trusts carry only the DICOM extension vocabulary unless
+# the licensed core vocabulary was loaded by hand, as does a Helm trust deployed with NO_VOCAB_LOAD=1
+# (FLIP#1390). query.sql looks every concept up in omop.concept, so its joins return nothing and the
+# cohort fails with HTTP 400. Where the core vocabulary is loaded the two return the same rows.
+# Production (HUB=prod) keeps query.sql; an explicit QUERY_FILE= still wins for any HUB.
+XRAY_QUERY_NAME := $(if $(filter prod,$(HUB)),query.sql,query_novocab.sql)
 ifeq ($(FL_BACKEND),flower)
 MODEL_FILES_DIR ?= ../fl-tutorials/flower/image_classification/xray_classification/app
 QUERY_FILE ?= ../fl-tutorials/flower/image_classification/xray_classification/$(XRAY_QUERY_NAME)
