@@ -33,7 +33,7 @@ import AiSnackbar from "@/components/AiSnackbar/AiSnackbar.vue";
 import useThemeColorMeta from "@/composables/useThemeColorMeta";
 
 import DemoBanner from "./demo/DemoBanner.vue";
-import { getHealth } from "./services/health-service";
+import { getHealth, type IHealthResponse } from "./services/health-service";
 import { getSiteDetails } from "./services/site-service";
 import { getTrustStatuses, type ITrustResponse } from "./services/trust-service";
 import { useAuthStore } from "./store/auth";
@@ -66,9 +66,15 @@ onMounted(replayPostSignOutNotice);
 // login page logs a 401 per endpoint (FLIP#702).
 const signedIn = computed(() => !!authStore.user);
 
-const { data: health } = useSWRV(
+// A failed poll keeps the last health status, so one error does not freeze Connection Status. It does not reject:
+// swrv stops polling a key while its last fetch is in error, and the status would then stay stale until a reload.
+const { data: health } = useSWRV<IHealthResponse[]>(
     () => (signedIn.value ? "/trust/health" : null),
-    getHealth,
+    (url: string): Promise<IHealthResponse[]> => getHealth(url).catch((error: unknown) => {
+        console.warn("Could not refresh trust health; keeping the last status", error);
+
+        return health.value ?? [];
+    }),
     {
         refreshInterval: 5_000,
         dedupingInterval: 5_000,
