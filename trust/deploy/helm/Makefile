@@ -653,7 +653,7 @@ upgrade-trust-k8s: ## Move a deployed trust to a release tag (data-safe helm upg
 	@# SKIP_GPU_CHECK=1 skips it.
 	@uv run --no-config $(REPO_ROOT)/trust/deploy/scripts/gpu_driver.py --kube $(if $(KUBE_CONTEXT),--kube-context $(KUBE_CONTEXT)) \
 	  --namespace $(NAMESPACE) --release $(RELEASE_NAME) --helm $(HELM_BIN) $(if $(filter 1 true,$(SKIP_GPU_CHECK)),--skip)
-	uv run --no-config $(REPO_ROOT)/trust/deploy/scripts/site_upgrade.py plan --kit-file $(KIT_FILE) $(if $(TAG),--tag $(TAG)) $(if $(FL_TAG),--fl-tag $(FL_TAG)) $(if $(FORCE),--force) $(if $(YES),--yes) $(if $(ALLOW_CHECKOUT_DRIFT),--allow-checkout-drift)
+	uv run --no-config $(REPO_ROOT)/trust/deploy/scripts/site_upgrade.py plan --kit-file $(KIT_FILE) $(if $(TAG),--tag $(TAG)) $(if $(FL_TAG),--fl-tag $(FL_TAG)) $(if $(FORCE),--force) $(if $(YES),--yes) $(if $(ALLOW_CHECKOUT_DRIFT),--allow-checkout-drift) $(if $(AUTO_UPGRADE_ON),--auto-upgrade)
 	$(MAKE) _upgrade-trust-k8s-apply KIT=$(KIT) HUB=$(HUB)
 
 # Phase 2: regenerate the override from the kit the resolver just pinned — that is how

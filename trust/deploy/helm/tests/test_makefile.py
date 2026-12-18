@@ -48,6 +48,39 @@ def test_upgrade_reads_the_kit_for_its_environment(hub, suffix):
     assert _kit_file(hub).endswith(f"/trust/.env.ABC.{suffix}")
 
 
+@pytest.mark.parametrize(
+    ("kit_line", "extra_args", "expect_flag"),
+    [
+        ("", [], False),
+        ("K8S_AUTO_UPGRADE=false", [], False),
+        ("K8S_AUTO_UPGRADE=true", [], True),
+        ("", ["AUTO_UPGRADE=1"], True),
+    ],
+)
+def test_upgrade_passes_auto_upgrade_to_site_upgrade_only_when_enabled(tmp_path, kit_line, extra_args, expect_flag):
+    kit = _kit(tmp_path, kit_line)
+    out = subprocess.run(
+        [
+            "make",
+            "-n",
+            "-C",
+            str(CHART_DIR),
+            "upgrade-trust-k8s",
+            "KIT=ABC",
+            "HUB=stag",
+            "TAG=sha-cdf2908",
+            f"KIT_FILE={kit}",
+            *extra_args,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    ).stdout
+    line = next(row for row in out.splitlines() if "site_upgrade.py plan" in row)
+    assert ("--auto-upgrade" in line) is expect_flag, line
+
+
 def test_deploy_trust_k8s_regenerates_the_override_from_the_kit_first():
     """Redeploying the file an earlier sync-kit left behind shipped a stale governance document,
     and a document edit never reached the pods (FLIP#1259)."""
