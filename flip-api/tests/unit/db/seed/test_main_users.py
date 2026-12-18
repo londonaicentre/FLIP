@@ -13,17 +13,27 @@
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
+import httpx
 import pytest
+from pydantic import SecretStr
 from sqlmodel import Session
 
 from flip_api.auth.identity import (
     IdentityProvider,
     IdentityProviderError,
+    IdentityProviderUnavailable,
     InvalidIdentifierError,
     UserNotFoundError,
 )
+from flip_api.auth.identity.keycloak import KeycloakIdentityProvider
 from flip_api.db.models.user_models import RoleRef, UserProfile, UserRole
-from flip_api.db.seed.main_users import MAIN_USER_PROFILES, ensure_user_and_role, seed_main_users
+from flip_api.db.seed import main_users
+from flip_api.db.seed.main_users import (
+    MAIN_USER_PROFILES,
+    _ensure_user_and_role_resilient,
+    ensure_user_and_role,
+    seed_main_users,
+)
 from flip_api.domain.schemas.users import CognitoUser
 from flip_api.utils.constants import (
     ADMIN_EMAIL_1,
@@ -295,3 +305,135 @@ def test_ensure_user_and_role_updates_existing_profile_when_seed_fields_drift(mo
     assert existing_profile.organisation == "New Org"
     mock_session.add.assert_called_once_with(existing_profile)
     mock_session.commit.assert_called_once()
+
+
+def test_ensure_user_and_role_resilient_retries_unavailable_until_recovered(mock_session, idp):
+    """A slow first Keycloak answer raises IdentityProviderUnavailable; retrying grants the role."""
+    with (
+        patch("flip_api.db.seed.main_users.ensure_user_and_role") as mock_ensure,
+        patch("flip_api.db.seed.main_users.time.sleep") as mock_sleep,
+        patch("flip_api.db.seed.main_users.logger") as mock_logger,
+    ):
+        mock_ensure.side_effect = [
+            IdentityProviderUnavailable("Keycloak did not answer at http://keycloak:8080"),
+            IdentityProviderUnavailable("Keycloak did not answer at http://keycloak:8080"),
+            None,
+        ]
+        _ensure_user_and_role_resilient(
+            idp,
+            ADMIN_EMAIL_1,
+            RoleRef.ADMIN,
+            mock_session,
+            *MAIN_USER_PROFILES[ADMIN_EMAIL_1],
+        )
+
+    assert mock_ensure.call_count == 3
+    assert mock_sleep.call_count == 2
+    mock_sleep.assert_called_with(main_users.SEED_UNAVAILABLE_RETRY_SECONDS)
+    mock_logger.warning.assert_not_called()
+
+
+def test_ensure_user_and_role_resilient_skips_after_exhausting_unavailable_retries(mock_session, idp):
+    """If Keycloak never answers after every retry, log the skip warning without crashing boot."""
+    with (
+        patch("flip_api.db.seed.main_users.ensure_user_and_role") as mock_ensure,
+        patch("flip_api.db.seed.main_users.time.sleep") as mock_sleep,
+        patch("flip_api.db.seed.main_users.logger") as mock_logger,
+    ):
+        mock_ensure.side_effect = IdentityProviderUnavailable("Keycloak did not answer at http://keycloak:8080")
+        _ensure_user_and_role_resilient(
+            idp,
+            ADMIN_EMAIL_1,
+            RoleRef.ADMIN,
+            mock_session,
+            *MAIN_USER_PROFILES[ADMIN_EMAIL_1],
+        )
+
+    expected_attempts = main_users.SEED_UNAVAILABLE_RETRIES + 1
+    assert mock_ensure.call_count == expected_attempts
+    assert mock_sleep.call_count == main_users.SEED_UNAVAILABLE_RETRIES
+    mock_logger.warning.assert_called_once()
+
+
+def test_ensure_user_and_role_resilient_does_not_retry_non_transient_errors(mock_session, idp):
+    """Non-unavailable provider errors are skipped immediately; invalid identifiers still raise."""
+    with (
+        patch("flip_api.db.seed.main_users.ensure_user_and_role") as mock_ensure,
+        patch("flip_api.db.seed.main_users.time.sleep") as mock_sleep,
+        patch("flip_api.db.seed.main_users.logger") as mock_logger,
+    ):
+        mock_ensure.side_effect = IdentityProviderError("unexpected status 500")
+        _ensure_user_and_role_resilient(
+            idp,
+            ADMIN_EMAIL_1,
+            RoleRef.ADMIN,
+            mock_session,
+            *MAIN_USER_PROFILES[ADMIN_EMAIL_1],
+        )
+        assert mock_ensure.call_count == 1
+        mock_sleep.assert_not_called()
+        mock_logger.warning.assert_called_once()
+
+        mock_ensure.reset_mock()
+        mock_ensure.side_effect = InvalidIdentifierError("not a valid identifier")
+        with pytest.raises(InvalidIdentifierError):
+            _ensure_user_and_role_resilient(
+                idp,
+                ADMIN_EMAIL_1,
+                RoleRef.ADMIN,
+                mock_session,
+                *MAIN_USER_PROFILES[ADMIN_EMAIL_1],
+            )
+        assert mock_ensure.call_count == 1
+        mock_sleep.assert_not_called()
+
+
+def test_seed_main_users_with_slow_first_keycloak_answer_still_grants_admin_role():
+    """End-to-end through KeycloakIdentityProvider: a ReadTimeout on ADMIN_EMAIL_1 recovers on retry."""
+    admin_id = uuid4()
+    admin_lookups = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal admin_lookups
+        if request.url.path == "/realms/flip/protocol/openid-connect/token":
+            return httpx.Response(200, json={"access_token": "admin-tok", "expires_in": 300})
+        if request.url.path == "/admin/realms/flip/users":
+            if request.url.params.get("email") == ADMIN_EMAIL_1:
+                admin_lookups += 1
+                if admin_lookups == 1:
+                    raise httpx.ReadTimeout("timed out", request=request)
+                return httpx.Response(
+                    200,
+                    json=[{"id": str(admin_id), "username": ADMIN_EMAIL_1, "email": ADMIN_EMAIL_1, "enabled": True}],
+                )
+            return httpx.Response(200, json=[])
+        return httpx.Response(404)
+
+    settings = MagicMock()
+    settings.ENV = "development"
+    settings.KEYCLOAK_URL = "http://keycloak:8080"
+    settings.KEYCLOAK_PUBLIC_URL = "http://localhost:8180"
+    settings.KEYCLOAK_REALM = "flip"
+    settings.KEYCLOAK_CLIENT_ID = "flip-ui"
+    settings.KEYCLOAK_AUDIENCE = "flip-api"
+    settings.KEYCLOAK_ADMIN_CLIENT_ID = "flip-api-admin"
+    settings.KEYCLOAK_ADMIN_CLIENT_SECRET = SecretStr("dev-secret")
+    settings.ADMIN_USER_PASSWORD = SecretStr("dev-pass")  # pragma: allowlist secret
+
+    provider = KeycloakIdentityProvider(settings, transport=httpx.MockTransport(handler))
+    mock_session = MagicMock(spec=Session)
+    mock_session.get.return_value = None
+    mock_session.exec.return_value.first.return_value = None
+
+    with (
+        patch("flip_api.db.seed.main_users.build_identity_provider", return_value=provider),
+        patch("flip_api.db.seed.main_users.time.sleep") as mock_sleep,
+    ):
+        seed_main_users(mock_session)
+
+    assert admin_lookups == 2
+    mock_sleep.assert_called_once_with(main_users.SEED_UNAVAILABLE_RETRY_SECONDS)
+    added = [call.args[0] for call in mock_session.add.call_args_list]
+    assert any(
+        isinstance(row, UserRole) and row.user_id == admin_id and row.role_id == RoleRef.ADMIN.value for row in added
+    )

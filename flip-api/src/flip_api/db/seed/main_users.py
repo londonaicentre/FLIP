@@ -10,11 +10,14 @@
 # limitations under the License.
 #
 
+import time
+
 from sqlmodel import Session, col, select
 
 from flip_api.auth.identity import (
     IdentityProvider,
     IdentityProviderError,
+    IdentityProviderUnavailable,
     InvalidIdentifierError,
     UserNotFoundError,
     build_identity_provider,
@@ -118,6 +121,10 @@ def ensure_user_and_role(
     session.commit()
 
 
+SEED_UNAVAILABLE_RETRIES = 4
+SEED_UNAVAILABLE_RETRY_SECONDS = 3.0
+
+
 def _ensure_user_and_role_resilient(
     idp: IdentityProvider,
     email: str,
@@ -146,18 +153,38 @@ def _ensure_user_and_role_resilient(
         name (str): The user's seeded display name.
         organisation (str): The user's seeded organisation.
     """
-    try:
-        ensure_user_and_role(idp, email, role_ref, session, name, organisation)
-    except InvalidIdentifierError:
-        raise
-    except IdentityProviderError as exc:
-        logger.warning(
-            "Skipping seed for %s with role %s due to an identity-provider read failure (%s); "
-            "platform will boot without this grant — investigate if it persists.",
-            email,
-            role_ref.name,
-            exc,
-        )
+    last_error: IdentityProviderError | None = None
+    for attempt in range(SEED_UNAVAILABLE_RETRIES + 1):
+        try:
+            ensure_user_and_role(idp, email, role_ref, session, name, organisation)
+            return
+        except InvalidIdentifierError:
+            raise
+        except IdentityProviderUnavailable as exc:
+            last_error = exc
+            if attempt < SEED_UNAVAILABLE_RETRIES:
+                logger.info(
+                    "Identity provider unavailable while seeding %s (%s); retrying in %.1fs (%d/%d).",
+                    email,
+                    exc,
+                    SEED_UNAVAILABLE_RETRY_SECONDS,
+                    attempt + 1,
+                    SEED_UNAVAILABLE_RETRIES,
+                )
+                time.sleep(SEED_UNAVAILABLE_RETRY_SECONDS)
+                continue
+            break
+        except IdentityProviderError as exc:
+            last_error = exc
+            break
+
+    logger.warning(
+        "Skipping seed for %s with role %s due to an identity-provider read failure (%s); "
+        "platform will boot without this grant — investigate if it persists.",
+        email,
+        role_ref.name,
+        last_error,
+    )
 
 
 def seed_main_users(session: Session) -> None:
