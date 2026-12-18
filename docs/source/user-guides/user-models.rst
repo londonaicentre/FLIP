@@ -176,14 +176,20 @@ How files are checked
 Every upload waits in a staging area until it has been checked. Until then it cannot be used for training and is never
 sent to a Trust.
 
-- Files that carry Python pickle data (``.pt``, ``.pth``, ``.pkl``), including model checkpoints, are
-  **checked before they are accepted**, because unpickling one in full runs whatever it contains. A file passes only if
-  it holds what ``torch.load(weights_only=True)`` can read: tensors, numbers, strings and plain containers such as the
-  ``state_dict`` of a model or an optimizer. A file that pickles anything else (a whole model object, NumPy arrays or
-  your own classes) fails, even if it is harmless: save the ``state_dict`` instead, or use ``.safetensors``. Load
-  checkpoints with ``weights_only=True`` in your code as well. A TorchScript file (``torch.jit.save``) with one of those
-  extensions fails, because loading it runs the program it carries: upload the weights (``state_dict``) instead. A file
-  that fails is marked with a red virus icon and deleted from storage. Delete the entry and upload a corrected file.
+- Non-text uploads are **checked by content before they are accepted**, regardless of filename extension:
+
+  - ``.safetensors`` files must match the safetensors container format (an 8-byte little-endian header length within
+    the file, a JSON object header with valid tensor offsets, and no embedded archive or TorchScript payload).
+  - Files carrying Python pickle data (such as ``.pt``, ``.pth``, ``.pkl``, or any pickle/zip/tar stream under another
+    extension) pass only if they hold what ``torch.load(weights_only=True)`` can read: tensors, numbers, strings and
+    plain containers such as the ``state_dict`` of a model or an optimizer. Anything else (a whole model object, NumPy
+    arrays or custom classes) fails, even if harmless: save the ``state_dict`` instead, or use ``.safetensors``. Load
+    checkpoints with ``weights_only=True`` in your code as well.
+  - A TorchScript archive or flatbuffer (``torch.jit.save``) fails under any extension, because loading it runs the
+    program it carries: upload the weights (``state_dict``) instead.
+
+  A file that fails is marked with a red virus icon and deleted from storage. Delete the entry and upload a corrected
+  file.
 - Python files are checked for file type, then released and run as they are at every participating Trust (see the
   warning below).
 
