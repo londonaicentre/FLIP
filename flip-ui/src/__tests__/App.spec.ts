@@ -16,6 +16,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useAuthStore } from "@/store/auth";
+import { useHealthcheckStore } from "@/store/healthcheck";
 import { useTrustStore } from "@/store/trusts";
 
 import App from "../App.vue";
@@ -151,6 +152,55 @@ describe("App hub polling (FLIP#702)", () => {
         await vi.advanceTimersByTimeAsync(120_000);
 
         expect(useTrustStore().trusts).toEqual(later);
+        wrapper.unmount();
+    });
+
+    it("keeps the last trust health in the store when a poll fails", async () => {
+        const health = [{
+            trustId: "t1",
+            trustName: "Trust_1",
+            online: true
+        }];
+        getHealth.mockResolvedValueOnce(health).mockRejectedValue(new Error("Request failed with status code 500"));
+        const wrapper = mountApp();
+        useAuthStore().user = user;
+        await flushPromises();
+        expect(useHealthcheckStore().trustHealth).toEqual(health);
+
+        await vi.advanceTimersByTimeAsync(5_000);
+
+        expect(getHealth).toHaveBeenCalledTimes(2);
+        expect(useHealthcheckStore().trustHealth).toEqual(health);
+        wrapper.unmount();
+    });
+
+    it("keeps polling trust health through failures, and takes the next status that arrives", async () => {
+        const later = [{
+            trustId: "t1",
+            trustName: "Trust_1",
+            online: false
+        }, {
+            trustId: "t2",
+            trustName: "Trust_2",
+            online: true
+        }];
+        getHealth.mockResolvedValueOnce([{
+            trustId: "t1",
+            trustName: "Trust_1",
+            online: true
+        }])
+            .mockRejectedValueOnce(new Error("Request failed with status code 502"))
+            .mockRejectedValueOnce(new Error("Request failed with status code 502"))
+            .mockRejectedValueOnce(new Error("Request failed with status code 502"))
+            .mockRejectedValueOnce(new Error("Request failed with status code 502"))
+            .mockResolvedValue(later);
+        const wrapper = mountApp();
+        useAuthStore().user = user;
+        await flushPromises();
+
+        await vi.advanceTimersByTimeAsync(120_000);
+
+        expect(useHealthcheckStore().trustHealth).toEqual(later);
         wrapper.unmount();
     });
 });
