@@ -53,12 +53,13 @@ def _researcher_refusal(response: httpx.Response) -> str | None:
     return None
 
 
-def fl_api_error_message(error: httpx.HTTPStatusError) -> str:
+def fl_api_error_message(error: httpx.HTTPStatusError, *, stopping: bool = False) -> str:
     """Format an FL API failure for the activity feed without exposing internal details."""
+    verb = "refused to stop the job" if stopping else "refused the job"
     refusal = _researcher_refusal(error.response)
     if refusal:
-        return f"The FL server refused the job: {refusal}"
-    return f"The FL server refused the job (HTTP {error.response.status_code})."
+        return f"The FL server {verb}: {refusal}"
+    return f"The FL server {verb} (HTTP {error.response.status_code})."
 
 
 def _optional(**kwargs: Any) -> dict[str, Any]:
