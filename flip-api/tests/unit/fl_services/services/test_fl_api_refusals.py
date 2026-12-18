@@ -195,7 +195,7 @@ def test_scheduler_failure_feed_allowlist(net, caplog, failure, safe_message):
 
 
 @pytest.mark.parametrize("failed_path", ["/list_jobs", "/abort_job"])
-@pytest.mark.parametrize("status_code", [400, 500])
+@pytest.mark.parametrize("status_code", [400, 500, 503])
 def test_abort_refusal_reaches_feed_and_router_stays_sanitized(net, failed_path, status_code):
     model_id = uuid4()
     session = MagicMock()
@@ -239,9 +239,9 @@ def test_abort_refusal_reaches_feed_and_router_stays_sanitized(net, failed_path,
     assert upstream_error.request.url.path.startswith(failed_path)
     assert refusal not in str(upstream_error)
     message = (
-        f"The FL server refused the job: {refusal}"
+        f"The FL server refused to stop the job: {refusal}"
         if status_code == 400
-        else "The FL server refused the job (HTTP 500)."
+        else f"The FL server refused to stop the job (HTTP {status_code})."
     )
     assert_failure_in_feed(session, model_id, message)
     logged.assert_any_call("FL API request failed: %s", upstream_error)

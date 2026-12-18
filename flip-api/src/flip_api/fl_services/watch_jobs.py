@@ -15,7 +15,7 @@
 A job's server-side process reports its own terminal status (RESULTS_UPLOADED, ERROR, ...) to the hub. If that
 process dies first, nothing does: the model stays RUNNING and its net BUSY. This compares every job the hub believes
 is running with its net's FL API and fails the ones the backend has ended or lost. It also aborts again the runs an
-earlier abort failed on, and frees their nets once they have ended (#2553).
+earlier abort failed on, and once they have ended sets their models to STOPPED and frees their nets (#2553, #2596).
 """
 
 from collections import defaultdict
@@ -254,6 +254,39 @@ def _fail_job(job: WatchedJob, reason: str, session: Session) -> bool:
     return True
 
 
+def _stop_ended_job(job: WatchedJob, session: Session) -> bool:
+    """Set the model of an ended stopped job to STOPPED and free the job's net (#2596).
+
+    When a researcher's Stop dequeues the job (``JobStatus.DELETED``) before the abort HTTP call fails, the route
+    answers 502 and leaves the model RUNNING while the run may still be live. Once the backend no longer lists the
+    run as alive, the model must become STOPPED unless it has already reached a terminal status or been started
+    again with a newer ``FLJob``.
+
+    The model status is committed before freeing the net: if the status write fails, the net stays BUSY with the
+    DELETED job so ``find_unaborted_jobs`` retries on the next tick rather than stranding the model in RUNNING.
+
+    Args:
+        job (WatchedJob): The ended DELETED job still holding its net.
+        session (Session): The database session.
+
+    Returns:
+        bool: True if the model was set to STOPPED, False if only the net was released.
+    """
+    model = session.exec(select(Model).where(Model.id == job.model_id).with_for_update()).first()
+    if model is not None and model.status in RUNNING_MODEL_STATUSES:
+        newest_job_id = session.exec(
+            select(FLJob.id).where(FLJob.model_id == job.model_id).order_by(col(FLJob.created).desc()).limit(1)
+        ).first()
+        if newest_job_id == job.job_id:
+            update_model_status(job.model_id, ModelStatus.STOPPED, session)
+            release_net_for_job(job.job_id, session)
+            add_log(job.model_id, "The job for this model has been stopped.", session, success=False)
+            return True
+    session.rollback()
+    release_net_for_job(job.job_id, session)
+    return False
+
+
 def _abort_if_still_held(job: WatchedJob, backend_jobs: list[IJobMetaData] | None) -> bool:
     """Abort a job its backend still holds, running or waiting to start (FLIP#1133). A failed abort is logged.
 
@@ -322,7 +355,11 @@ class JobWatchdog:
             listed = backend_jobs[job.net_endpoint]
             # An aborted job's net is freed on a later tick, once the backend lists the job as ended.
             if listed is not None and not _abort_if_still_held(job, listed):
-                release_net_for_job(job.job_id, session)
+                try:
+                    _stop_ended_job(job, session)
+                except Exception:
+                    logger.exception({"message": "Could not settle an ended stopped FL job", "model": job.model_id})
+                    session.rollback()
 
         failed: list[UUID] = []
         looked_dead: dict[UUID, int] = {}

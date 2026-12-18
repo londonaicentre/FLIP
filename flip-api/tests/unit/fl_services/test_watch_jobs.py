@@ -21,7 +21,7 @@ import pytest
 
 from flip_api.config import Settings
 from flip_api.domain.interfaces.fl import IJobMetaData
-from flip_api.domain.schemas.status import FLJobStatus
+from flip_api.domain.schemas.status import FLJobStatus, ModelStatus
 from flip_api.domain.schemas.types import FLBackend
 from flip_api.fl_services import watch_jobs
 from flip_api.fl_services.services import fl_service
@@ -418,3 +418,84 @@ def test_an_unaborted_job_keeps_its_net_while_the_fl_api_cannot_say(unaborted):
 
     unaborted.abort.assert_not_called()
     unaborted.release.assert_not_called()
+
+
+def _ended_stop_session(model_status: ModelStatus | None, newest_job_id):
+    session = MagicMock()
+    model = None if model_status is None else SimpleNamespace(status=model_status)
+    model_result = MagicMock()
+    model_result.first.return_value = model
+    newest_result = MagicMock()
+    newest_result.first.return_value = newest_job_id
+    session.exec.side_effect = [model_result, newest_result]
+    return session
+
+
+@pytest.mark.parametrize("status", [ModelStatus.INITIATED, ModelStatus.PREPARED, ModelStatus.RUNNING])
+@pytest.mark.parametrize("listed", [_listed(FLJobStatus.STOPPED), []], ids=["ended", "not-listed"])
+def test_an_ended_stopped_job_sets_a_still_running_model_to_stopped(unaborted, status, listed):
+    unaborted.list_jobs.return_value = listed
+    session = _ended_stop_session(status, unaborted.job.job_id)
+
+    with (
+        patch("flip_api.fl_services.watch_jobs.update_model_status") as update_status,
+        patch("flip_api.fl_services.watch_jobs.add_log") as add_log,
+    ):
+        JobWatchdog(strikes=3, prepare_timeout=PREPARE_TIMEOUT).tick(session, NOW)
+
+    update_status.assert_called_once_with(unaborted.job.model_id, ModelStatus.STOPPED, session)
+    unaborted.release.assert_called_once_with(unaborted.job.job_id, session)
+    add_log.assert_called_once_with(
+        unaborted.job.model_id, "The job for this model has been stopped.", session, success=False
+    )
+
+
+def test_an_ended_stopped_job_leaves_a_requeued_model_alone(unaborted):
+    unaborted.list_jobs.return_value = _listed(FLJobStatus.STOPPED)
+    session = _ended_stop_session(ModelStatus.INITIATED, uuid4())
+
+    with (
+        patch("flip_api.fl_services.watch_jobs.update_model_status") as update_status,
+        patch("flip_api.fl_services.watch_jobs.add_log") as add_log,
+    ):
+        JobWatchdog(strikes=3, prepare_timeout=PREPARE_TIMEOUT).tick(session, NOW)
+
+    update_status.assert_not_called()
+    add_log.assert_not_called()
+    session.rollback.assert_called_once()
+    unaborted.release.assert_called_once_with(unaborted.job.job_id, session)
+
+
+@pytest.mark.parametrize(
+    "status",
+    [None, ModelStatus.STOPPED, ModelStatus.ERROR, ModelStatus.RESULTS_UPLOADED],
+    ids=["missing", "stopped", "error", "results-uploaded"],
+)
+def test_an_ended_stopped_job_does_not_overwrite_a_terminal_model(unaborted, status):
+    unaborted.list_jobs.return_value = _listed(FLJobStatus.STOPPED)
+    session = _ended_stop_session(status, unaborted.job.job_id)
+
+    with (
+        patch("flip_api.fl_services.watch_jobs.update_model_status") as update_status,
+        patch("flip_api.fl_services.watch_jobs.add_log") as add_log,
+    ):
+        JobWatchdog(strikes=3, prepare_timeout=PREPARE_TIMEOUT).tick(session, NOW)
+
+    update_status.assert_not_called()
+    add_log.assert_not_called()
+    session.rollback.assert_called_once()
+    unaborted.release.assert_called_once_with(unaborted.job.job_id, session)
+
+
+def test_one_ended_stopped_job_error_does_not_stop_settling_others(unaborted):
+    other = _job(fl_backend_job_id="run-2")
+    unaborted.find_unaborted = [unaborted.job, other]
+    unaborted.list_jobs.return_value = _listed(FLJobStatus.STOPPED) + _listed(FLJobStatus.STOPPED, job_id="run-2")
+    session = MagicMock()
+    session.exec.side_effect = [RuntimeError("database hiccup"), MagicMock(first=MagicMock(return_value=None))]
+
+    with patch("flip_api.fl_services.watch_jobs.find_unaborted_jobs", return_value=[unaborted.job, other]):
+        JobWatchdog(strikes=3, prepare_timeout=PREPARE_TIMEOUT).tick(session, NOW)
+
+    assert session.rollback.call_count == 2
+    unaborted.release.assert_called_once_with(other.job_id, session)

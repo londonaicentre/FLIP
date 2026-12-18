@@ -1606,12 +1606,18 @@ def extract_current_job_data(
     return current_job_data[0]
 
 
-def record_fl_api_failure(model_id: UUID, error: httpx.HTTPStatusError, session: Session) -> None:
+def record_fl_api_failure(
+    model_id: UUID,
+    error: httpx.HTTPStatusError,
+    session: Session,
+    *,
+    stopping: bool = False,
+) -> None:
     """Log an FL API failure and add its researcher-facing message to the activity feed."""
     from flip_api.model_services.services.model_service import add_log
 
     logger.exception("FL API request failed: %s", error)
-    add_log(model_id, fl_api_error_message(error), session, success=False)
+    add_log(model_id, fl_api_error_message(error, stopping=stopping), session, success=False)
 
 
 def _run_may_be_live(model_id: UUID, session: Session) -> bool:
@@ -1733,7 +1739,7 @@ def abort_model_training(model_id: UUID, session: Session) -> None:
         # is not caught here, and raises for any job.
         if _run_may_be_live(model_id, session):
             if isinstance(error, httpx.HTTPStatusError):
-                record_fl_api_failure(model_id, error, session)
+                record_fl_api_failure(model_id, error, session, stopping=True)
             raise
         # The job has ended and its run with it; the net is free, though still pinned to the job.
         # There is nothing the server could be asked to abort, so not reaching it fails nothing.
@@ -1758,7 +1764,7 @@ def abort_model_training(model_id: UUID, session: Session) -> None:
     try:
         response = abort_job(net_endpoint, fl_backend_job_id, study=study)
     except httpx.HTTPStatusError as error:
-        record_fl_api_failure(model_id, error, session)
+        record_fl_api_failure(model_id, error, session, stopping=True)
         raise
 
     logger.info(f"Abort job response: {response}")

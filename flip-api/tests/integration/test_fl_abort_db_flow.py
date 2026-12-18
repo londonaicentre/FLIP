@@ -579,8 +579,41 @@ def test_the_watchdog_frees_a_held_net_once_its_run_has_ended(session, scheduled
 
     session.expire_all()
     scheduler = session.get(FLScheduler, ctx["scheduler"].id)
+    model = session.get(Model, ctx["model"].id)
+    logs = session.exec(select(FLLogs).where(FLLogs.model_id == ctx["model"].id)).all()
     assert scheduler is not None
     assert (scheduler.status, scheduler.job_id) == (NetStatus.AVAILABLE, None)
+    assert model is not None
+    assert model.status == ModelStatus.STOPPED
+    assert any(log.log == "The job for this model has been stopped." and log.success is False for log in logs)
+
+
+def test_the_watchdog_leaves_a_requeued_model_running_when_an_earlier_stopped_run_ends(
+    session, scheduled_pre_running_job
+):
+    """If the model was queued again before its earlier stopped run finished, settling that run only frees its net."""
+    ctx = scheduled_pre_running_job
+    _prepare_with_a_stop_mid_submit(session, ctx, abort_error=httpx.ReadTimeout("slow"))
+    session.add(
+        FLJob(model_id=ctx["model"].id, status=JobStatus.QUEUED, created=datetime.utcnow() + timedelta(seconds=1))
+    )
+    ctx["model"].status = ModelStatus.INITIATED
+    session.commit()
+    watchdog = JobWatchdog(strikes=3, prepare_timeout=timedelta(minutes=30))
+    watch = "flip_api.fl_services.watch_jobs"
+
+    with patch(f"{watch}.list_backend_jobs", return_value=[IJobMetaData(job_id="backend-job-id", status="STOPPED")]):
+        watchdog.tick(session, datetime.utcnow())
+
+    session.expire_all()
+    scheduler = session.get(FLScheduler, ctx["scheduler"].id)
+    model = session.get(Model, ctx["model"].id)
+    logs = session.exec(select(FLLogs).where(FLLogs.model_id == ctx["model"].id)).all()
+    assert scheduler is not None
+    assert (scheduler.status, scheduler.job_id) == (NetStatus.AVAILABLE, None)
+    assert model is not None
+    assert model.status == ModelStatus.INITIATED
+    assert all(log.log != "The job for this model has been stopped." for log in logs)
 
 
 def test_abort_stopped_model_ignores_late_results_upload(session, scheduled_pre_running_job):
