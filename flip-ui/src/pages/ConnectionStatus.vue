@@ -856,7 +856,7 @@ type ViewMode = "list" | "radial";
 const viewMode = ref<ViewMode>("list");
 const hoverTrustId = ref<string | null>(null);
 
-const { data: trusts } = useTrustStatuses();
+const { data: trusts, mutate: refreshTrusts } = useTrustStatuses();
 // The FL nets card's poll (same key): each trust's fl-client per net, as that net's FL server sees it, which
 // deriveTrust turns into its dots and, when one is down, a Degraded state (FLIP#2182).
 const { data: flNets } = useFLStatus();
@@ -1349,8 +1349,10 @@ const hoveredTrust = computed<IRenderedTrust | null>(
 );
 
 // The new trust's first kit is downloaded from My Trust's settings panel (FLIP#2182), so take the admin there.
+// Force a revalidation of the shared trust-status key immediately so newly created trusts don't wait on the poll.
 const onTrustCreated = async (newTrust: ICreatedTrust) => {
     showAddTrustModal.value = false;
+    void refreshTrusts();
     await router.push({
         path: "/my-trust",
         query: {

@@ -42,6 +42,8 @@ const mockUpgradeFleet = ref<unknown[] | undefined>(undefined);
 // The FL nets card's poll, which the table's fl-client dots share (FLIP#2182).
 const mockFlStatus = ref<unknown[] | undefined>(undefined);
 
+const mockTrustsMutate = vi.hoisted(() => vi.fn());
+
 vi.mock("swrv", () => ({
     default: (...args: unknown[]) => {
         swrvCalls.push(args);
@@ -55,7 +57,7 @@ vi.mock("swrv", () => ({
 
         return {
             data,
-            mutate: vi.fn(),
+            mutate: key === "trust-connection-status" ? mockTrustsMutate : vi.fn(),
             error: ref(null)
         };
     }
@@ -922,6 +924,32 @@ describe("ConnectionStatus", () => {
 
         await addModal.vm.$emit("close-modal");
         expect(addModal.props("dialog")).toBe(false);
+    });
+
+    it("refreshes the shared trust-status poll cache when a new trust is created (FLIP#2539)", async () => {
+        mockTrustsMutate.mockReset();
+        mockSwrvData.value = fixture;
+        const wrapper = mountPage();
+
+        const addModal = wrapper.findComponent({ name: "AddTrustModal" });
+        await addModal.vm.$emit("on-success", {
+            id: "nt4",
+            name: "Fourth Trust",
+            code: "FT4",
+            region: "London",
+            created_at: "2026-11-10T00:00:00.000Z",
+            fl_kit_slot: "Trust_4",
+            fl_kit_slot_number: 4
+        });
+
+        expect(mockTrustsMutate).toHaveBeenCalledTimes(1);
+        expect(mockRouterPush).toHaveBeenCalledWith({
+            path: "/my-trust",
+            query: {
+                trust: "nt4",
+                settings: "1"
+            }
+        });
     });
 
     it("sets hoverTrustId on radial mouseenter and clears it on mouseleave", async () => {
