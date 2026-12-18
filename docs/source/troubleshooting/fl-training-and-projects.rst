@@ -240,5 +240,7 @@ NVIDIA FLARE does not compare the node's clock with the server's, so a node whos
 
 **Fix.** Run the node check of a node joined to its hub, which compares the node's clock with the hub's in its *clock
 matches hub* row (:ref:`deploy-trust-node-checks`): ``make check-onprem-trust`` on a Compose node, ``make check-node``
-on an EC2 node, and on Kubernetes the self-test with ``HUB_CHECK=1``. If the row fails or warns, repair time
+on an EC2 node, and on Kubernetes the self-test with ``HUB_CHECK=1``. On a Compose host, ``make onboard-onprem-trust``
+also checks the host clock against the hub's ``/health`` ``Date`` header on its *Clock matches hub* row before bring-up.
+If the row fails or warns, repair time
 synchronisation on the node: ``timedatectl`` shows ``System clock synchronized: yes`` when it works.

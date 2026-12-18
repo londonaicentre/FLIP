@@ -80,7 +80,8 @@ a re-run.
   Hub-shared block, kit credentials, `FL_KIT_DIR` contents, OMOP/Orthanc data dirs, the data root
   (`FLIP_DATA_ROOT` would leave a store's data behind, or is shared with another kit — FLIP#2113), GPU
   capacity (`NUM_AVAILABLE_GPUS` vs. what the host actually exposes), and — probed outbound from
-  the operator's account (FLIP#1726) — the hub API's `/health`, a TCP connect to the FL endpoint
+  the operator's account (FLIP#1726) — the hub API's `/health` (and the host's clock skew against its
+  `Date` header using the verdict shared with `node_checks.py`, FLIP#2473), a TCP connect to the FL endpoint
   the client dials, and the image registries. Each check renders ✅ / ❌ /
   ⏳ (pending on an earlier check) and exits non-zero if anything fails, so an operator gets
   concrete diagnostics instead of a cryptic compose or pydantic failure deeper in the stack.

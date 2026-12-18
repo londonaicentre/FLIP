@@ -429,6 +429,66 @@ def check_declared_reachable(node: Node, backend: str, fl_enabled: bool) -> Chec
     return passed(name, ", ".join(found) + " answered")
 
 
+def clock_offset_range(*, before: float, after: float, date_header: str, age_header: str = "") -> tuple[float, float]:
+    """Return `(least, most)` clock offset bounds in seconds relative to the hub's HTTP ``Date`` header."""
+    if not date_header or not date_header.strip():
+        raise ValueError("missing Date header")
+    date = parsedate_to_datetime(date_header)
+    # An asctime Date carries no zone; HTTP dates are all GMT.
+    date = date if date.tzinfo else date.replace(tzinfo=timezone.utc)
+    # A cache that served the answer says in Age how long ago the hub made it.
+    hub_clock = date.timestamp() + int(age_header.strip() or 0)
+    return before - hub_clock - CLOCK_DATE_LAG, after - hub_clock
+
+
+def clock_verdict(
+    least: float,
+    most: float,
+    *,
+    name: str = "clock matches hub",
+    subject: str = "node",
+) -> Check:
+    """Judge a `(least, most)` clock offset range against the Flower skew limits."""
+    hints = (
+        f"Synchronise the {subject}'s clock (chrony or systemd-timesyncd, with a time server the {subject} can reach). "
+        f'On the {subject}, `timedatectl` says "System clock synchronized: yes" when it is',
+    )
+    reading = f"{(least + most) / 2:+.1f} s (±{(most - least) / 2:.1f} s) from the hub's clock"
+    if least > CLOCK_AHEAD_LIMIT:
+        return Check(
+            name,
+            trust_checks.Status.FAIL,
+            f"the {subject}'s clock is {least:.1f} to {most:.1f} s ahead of the hub's. A Flower hub refuses a trust "
+            f"more than {CLOCK_AHEAD_LIMIT} s ahead and does not tell it why: its FL client only logs that it is "
+            "waiting for the SuperLink",
+            hints=hints,
+        )
+    if -most > CLOCK_BEHIND_LIMIT:
+        return Check(
+            name,
+            trust_checks.Status.FAIL,
+            f"the {subject}'s clock is {-most:.1f} to {-least:.1f} s behind the hub's. A Flower hub refuses a trust "
+            f"more than {CLOCK_BEHIND_LIMIT} s behind and does not tell it why",
+            hints=hints,
+        )
+    if most > CLOCK_AHEAD_LIMIT:
+        return Check(
+            name,
+            trust_checks.Status.WARN,
+            f"{reading}: it may be more than the {CLOCK_AHEAD_LIMIT} s ahead a Flower hub allows",
+            hints=hints,
+        )
+    if -(least + most) / 2 > CLOCK_BEHIND_WARN:
+        return Check(
+            name,
+            trust_checks.Status.WARN,
+            f"{reading}: behind by more than {CLOCK_BEHIND_WARN} s, so nothing is keeping the {subject}'s clock. A "
+            f"Flower hub refuses a trust more than {CLOCK_BEHIND_LIMIT} s behind",
+            hints=hints,
+        )
+    return passed(name, reading)
+
+
 def check_clock(node: Node) -> Check:
     """The node's clock agrees with the hub's, read from the Date header of the hub's /health (FLIP#2466).
 
@@ -449,55 +509,20 @@ def check_clock(node: Node) -> Check:
     ok, out = node.exec(api, f"python3 -c {shlex.quote(CLOCK)}", stdin=url)
     try:
         read = json.loads(out.strip().splitlines()[-1]) if ok else {}
-        date = parsedate_to_datetime(read["date"])
-        # An asctime Date carries no zone; HTTP dates are all GMT.
-        date = date if date.tzinfo else date.replace(tzinfo=timezone.utc)
-        # A cache that served the answer says in Age how long ago the hub made it.
-        hub_clock = date.timestamp() + int(read["age"] or 0)
-        least, most = read["before"] - hub_clock - CLOCK_DATE_LAG, read["after"] - hub_clock
+        raw_date = read["date"]
+        raw_age = read["age"]
+        least, most = clock_offset_range(
+            before=read["before"],
+            after=read["after"],
+            date_header=raw_date if isinstance(raw_date, str) else "",
+            age_header=str(raw_age or ""),
+        )
     except (json.JSONDecodeError, IndexError, KeyError, TypeError, ValueError) as error:
         # The reason is the last thing the container said (a Python traceback's last line), not kubectl's own trailer.
         lines = [line for line in out.splitlines() if line.strip() and not line.startswith("command terminated")]
         said = lines[-1].strip()[-200:] if lines else "no answer"
         raise RuntimeError(f"could not read the hub's clock from {api} at {url}: {said}") from error
-    hints = (
-        "Synchronise the node's clock (chrony or systemd-timesyncd, with a time server the node can reach). On the "
-        'node, `timedatectl` says "System clock synchronized: yes" when it is',
-    )
-    reading = f"{(least + most) / 2:+.1f} s (±{(most - least) / 2:.1f} s) from the hub's clock"
-    if least > CLOCK_AHEAD_LIMIT:
-        return Check(
-            name,
-            trust_checks.Status.FAIL,
-            f"the node's clock is {least:.1f} to {most:.1f} s ahead of the hub's. A Flower hub refuses a trust more "
-            f"than {CLOCK_AHEAD_LIMIT} s ahead and does not tell it why: its FL client only logs that it is waiting "
-            "for the SuperLink",
-            hints=hints,
-        )
-    if -most > CLOCK_BEHIND_LIMIT:
-        return Check(
-            name,
-            trust_checks.Status.FAIL,
-            f"the node's clock is {-most:.1f} to {-least:.1f} s behind the hub's. A Flower hub refuses a trust more "
-            f"than {CLOCK_BEHIND_LIMIT} s behind and does not tell it why",
-            hints=hints,
-        )
-    if most > CLOCK_AHEAD_LIMIT:
-        return Check(
-            name,
-            trust_checks.Status.WARN,
-            f"{reading}: it may be more than the {CLOCK_AHEAD_LIMIT} s ahead a Flower hub allows",
-            hints=hints,
-        )
-    if -(least + most) / 2 > CLOCK_BEHIND_WARN:
-        return Check(
-            name,
-            trust_checks.Status.WARN,
-            f"{reading}: behind by more than {CLOCK_BEHIND_WARN} s, so nothing is keeping the node's clock. A Flower "
-            f"hub refuses a trust more than {CLOCK_BEHIND_LIMIT} s behind",
-            hints=hints,
-        )
-    return passed(name, reading)
+    return clock_verdict(least, most, name=name, subject="node")
 
 
 def check_undeclared_blocked(node: Node, fl_enabled: bool) -> Check:
