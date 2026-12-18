@@ -13,10 +13,14 @@
 
 import { createTestingPinia } from "@pinia/testing";
 import { flushPromises, mount } from "@vue/test-utils";
+import { setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick, ref } from "vue";
 
+import TrustKitSection from "@/partials/connection/TrustKitSection.vue";
+import type { ICreatedTrust } from "@/services/admin-trusts-service";
 import type { IAutoUpgrade, ITrustDecision } from "@/services/trust-service";
+import { useTrustStore } from "@/store/trusts";
 
 import MyTrustPage from "../my-trust.vue";
 
@@ -1060,5 +1064,91 @@ describe("hub support (FLIP#2177)", () => {
 
         expect(requestedKeys).toContain("/trust/dta/decisions");
         expect(requestedKeys.some(k => k?.includes("/auto-upgrade"))).toBe(false);
+    });
+
+    it("shows a newly created trust in the picker and TrustKitSection immediately without a reload (FLIP#2539)", async () => {
+        const created: ICreatedTrust = {
+            id: "nt4",
+            name: "Fourth Trust",
+            code: "FT4",
+            region: "London",
+            created_at: "2026-11-10T00:00:00.000Z",
+            fl_kit_slot: "Trust_4",
+            fl_kit_slot_number: 4
+        };
+        const pinia = createTestingPinia({
+            createSpy: vi.fn,
+            stubActions: false,
+            initialState: {
+                auth: {
+                    user: {
+                        email: "admin@example.com",
+                        permissions: [...HUB_ADMIN, "CanAccessAdminPanel"],
+                        trust_admin_of: null
+                    }
+                }
+            }
+        });
+        setActivePinia(pinia);
+        useTrustStore().addCreatedTrust(created);
+
+        // Cached trust poll from Connection Status still only lists Decision Trust A.
+        kitStatusRef.value = {
+            keys_issued: false,
+            fl_backend: "nvflare",
+            fl_kit_slot: "Trust_4",
+            download_count: 0,
+            last_download: null,
+            update_available: false
+        };
+        routerState.query = {
+            trust: "nt4",
+            settings: "1"
+        };
+
+        const otherStubs = Object.fromEntries(Object.entries(stubs).filter(([key]) => key !== "TrustKitSection"));
+        const wrapper = mount(MyTrustPage, {
+            global: {
+                plugins: [pinia],
+                directives: { tooltip: () => undefined },
+                stubs: {
+                    ...otherStubs,
+                    AiButton: {
+                        props: ["disabled", "tooltip"],
+                        inheritAttrs: false,
+                        template: "<button v-bind=\"$attrs\" :disabled=\"disabled\"><slot /></button>"
+                    },
+                    AiConfirmModal: true,
+                    TrustKitModal: true,
+                    "font-awesome-icon": true
+                }
+            }
+        });
+        await flushPromises();
+
+        expect(wrapper.find("h1").text()).toBe("Fourth Trust");
+        const picker = wrapper.find<HTMLSelectElement>("[data-test='trust-picker']");
+        expect(picker.element.value).toBe("nt4");
+        expect(picker.findAll("option").map(o => o.attributes("value"))).toContain("nt4");
+        expect(wrapper.findComponent(TrustKitSection).exists()).toBe(true);
+        expect(wrapper.find("[data-test='kit-status']").text()).toBe("NVIDIA FLARE kit, slot Trust_4 · Not yet downloaded");
+        expect(wrapper.find("[data-test='kit-download-btn']").text()).toContain("Download kit");
+
+        // Once the background poll includes the created trust, the picker does not duplicate it.
+        trustsRef.value = [
+            ...(trustsRef.value ?? []),
+            {
+                id: "nt4",
+                name: "Fourth Trust",
+                code: "FT4",
+                region: "London",
+                last_heartbeat: null,
+                project_count: 0,
+                services: {},
+                services_updated_at: null
+            }
+        ];
+        await nextTick();
+        expect(picker.findAll("option").filter(o => o.attributes("value") === "nt4")).toHaveLength(1);
     });
 });

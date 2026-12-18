@@ -16,19 +16,53 @@
 
 import { defineStore } from "pinia";
 
-import { ITrustResponse } from "@/services/trust-service";
+import type { ICreatedTrust } from "@/services/admin-trusts-service";
+import type { ITrustResponse } from "@/services/trust-service";
 
 type TrustState = {
     trusts: ITrustResponse[];
+    createdTrusts: ITrustResponse[];
 };
+
+const toTrustResponse = (trust: ICreatedTrust): ITrustResponse => ({
+    id: trust.id,
+    name: trust.name,
+    code: trust.code,
+    region: trust.region ?? null,
+    last_heartbeat: null,
+    project_count: 0,
+    services: {},
+    services_updated_at: null
+});
 
 export const useTrustStore = defineStore("trust", {
     state: (): TrustState => {
-        return { trusts: [] };
+        return {
+            trusts: [],
+            createdTrusts: []
+        };
     },
     actions: {
         setTrusts(trusts: ITrustResponse[]) {
-            this.trusts = trusts;
+            const polledIds = new Set(trusts.map(t => t.id));
+            this.createdTrusts = this.createdTrusts.filter(t => !polledIds.has(t.id));
+            this.trusts = [
+                ...trusts,
+                ...this.createdTrusts
+            ];
+        },
+        addCreatedTrust(trust: ICreatedTrust) {
+            const entry = toTrustResponse(trust);
+            this.createdTrusts = [
+                ...this.createdTrusts.filter(t => t.id !== entry.id),
+                entry
+            ];
+            if (!this.trusts.some(t => t.id === entry.id)) {
+                this.trusts = [
+                    ...this.trusts,
+                    entry
+                ];
+            }
         }
     }
 });

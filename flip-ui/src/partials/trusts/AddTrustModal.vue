@@ -129,6 +129,7 @@ import AiInput from "@/components/AiInput/AiInput.vue";
 import { addTrustSchema } from "@/partials/trusts/addTrustSchema";
 import { createAdminTrust, ICreatedTrust } from "@/services/admin-trusts-service";
 import { useErrorStore } from "@/store/error";
+import { useTrustStore } from "@/store/trusts";
 import { extractErrorDetail } from "@/utils/api-errors";
 import { Snackbar } from "@/utils/snackbar";
 
@@ -144,6 +145,7 @@ const emit = defineEmits<{
 }>();
 
 const errorStore = useErrorStore();
+const trustStore = useTrustStore();
 const isSubmitting = ref(false);
 
 const { resetForm, validate } = useForm<{ name: string; code: string; region: string }>(
@@ -169,6 +171,7 @@ const submitAction = async () => {
             code: code.value.value.trim(),
             region: region.value.value?.trim() || undefined
         });
+        trustStore.addCreatedTrust(created);
         Snackbar.success({
             title: "Trust created",
             text: `${created.name} has been registered. Download its kit from the Trust settings that open next.`

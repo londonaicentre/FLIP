@@ -248,12 +248,14 @@ import {     clearAutoUpgradeFailure,
     ITrustKitStatus,
     updateAutoUpgrade } from "@/services/trust-service";
 import { useAuthStore } from "@/store/auth";
+import { useTrustStore } from "@/store/trusts";
 import { extractErrorDetail } from "@/utils/api-errors";
 import { deriveTrust } from "@/utils/connection-health";
 import { Snackbar } from "@/utils/snackbar";
 import { closedWithoutDecision } from "@/utils/trust-decisions";
 
 const authStore = useAuthStore();
+const trustStore = useTrustStore();
 const route = useRoute();
 const trustAdminOf = computed(() => authStore.trustAdminOf);
 const { isAdmin, canReadAllDecisions, canManageAllUpgrades, canSupportTrusts: canSupport } = usePermissions();
@@ -267,8 +269,16 @@ const { data: trusts } = useTrustStatuses();
 const hubVersion = useHubVersion();
 
 // The trust on show: one a hub admin picked (or Add Trust sent them to, ?trust=), else the caller's own, else the
-// first listed.
-const trustOptions = computed(() => trusts.value ?? []);
+// first listed. Include trusts just created locally before the shared poll refreshes.
+const trustOptions = computed(() => {
+    const polled = trusts.value ?? [];
+    const seen = new Set(polled.map(t => t.id));
+
+    return [
+        ...polled,
+        ...trustStore.createdTrusts.filter(t => !seen.has(t.id))
+    ];
+});
 const fromQuery = typeof route.query.trust === "string" && canSupport.value ? route.query.trust : null;
 const picked = ref<string | null>(fromQuery);
 const selectedId = computed<string | null>({

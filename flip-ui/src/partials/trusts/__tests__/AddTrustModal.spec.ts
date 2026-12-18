@@ -13,11 +13,13 @@
 
 import { createTestingPinia } from "@pinia/testing";
 import { mount } from "@vue/test-utils";
+import { createPinia, setActivePinia } from "pinia";
 import { describe, expect, it, vi } from "vitest";
 
 import AddTrustModal from "@/partials/trusts/AddTrustModal.vue";
 import { addTrustSchema } from "@/partials/trusts/addTrustSchema";
-import { createAdminTrust } from "@/services/admin-trusts-service";
+import { createAdminTrust, type ICreatedTrust } from "@/services/admin-trusts-service";
+import { useTrustStore } from "@/store/trusts";
 import { Snackbar } from "@/utils/snackbar";
 
 vi.mock("@/services/admin-trusts-service", () => ({ createAdminTrust: vi.fn() }));
@@ -174,5 +176,84 @@ describe("AddTrustModal rendering", () => {
         expect(confirm?.className).not.toContain("w-full");
         expect(cancel?.className).not.toContain("w-full");
         expect(cancel?.className).not.toContain("mt-2");
+    });
+
+    it("records the created trust in the trust store so My Trust sees it before the next poll (FLIP#2539)", async () => {
+        const created: ICreatedTrust = {
+            id: "nt4",
+            name: "Fourth Trust",
+            code: "FT4",
+            region: "London",
+            created_at: "2026-11-10T00:00:00.000Z",
+            fl_kit_slot: "Trust_4",
+            fl_kit_slot_number: 4
+        };
+        vi.mocked(createAdminTrust).mockResolvedValueOnce(created);
+        const wrapper = mountModal();
+        const trustStore = useTrustStore();
+
+        await wrapper.find("[data-test=trust-name-field]").setValue("Fourth Trust");
+        await wrapper.find("[data-test=trust-code-field]").setValue("FT4");
+        await wrapper.find("[data-test=trust-region-field]").setValue("London");
+        await wrapper.find("[data-test=confirm-create-trust-btn]").trigger("click");
+
+        await vi.waitFor(() => {
+            expect(trustStore.addCreatedTrust).toHaveBeenCalledWith(created);
+            expect(wrapper.emitted("onSuccess")).toEqual([[created]]);
+        });
+    });
+
+    it("keeps a created trust in the store until a polled trust list includes it", () => {
+        setActivePinia(createPinia());
+        const trustStore = useTrustStore();
+        const created: ICreatedTrust = {
+            id: "nt4",
+            name: "Fourth Trust",
+            code: "FT4",
+            region: "London",
+            created_at: "2026-11-10T00:00:00.000Z",
+            fl_kit_slot: "Trust_4",
+            fl_kit_slot_number: 4
+        };
+
+        trustStore.addCreatedTrust(created);
+        expect(trustStore.createdTrusts.map(t => t.id)).toEqual(["nt4"]);
+        expect(trustStore.trusts.map(t => t.id)).toContain("nt4");
+
+        // A stale poll before backend catch-up keeps the newly created trust available.
+        trustStore.setTrusts([
+            {
+                id: "t1",
+                name: "Trust One",
+                code: "T1",
+                region: null,
+                last_heartbeat: null,
+                project_count: 0
+            }
+        ]);
+        expect(trustStore.createdTrusts.map(t => t.id)).toEqual(["nt4"]);
+        expect(trustStore.trusts.map(t => t.id)).toEqual(["t1", "nt4"]);
+
+        // Once the polled list contains the trust, createdTrusts clears it without duplicating.
+        trustStore.setTrusts([
+            {
+                id: "t1",
+                name: "Trust One",
+                code: "T1",
+                region: null,
+                last_heartbeat: null,
+                project_count: 0
+            },
+            {
+                id: "nt4",
+                name: "Fourth Trust",
+                code: "FT4",
+                region: "London",
+                last_heartbeat: null,
+                project_count: 0
+            }
+        ]);
+        expect(trustStore.createdTrusts).toEqual([]);
+        expect(trustStore.trusts.map(t => t.id)).toEqual(["t1", "nt4"]);
     });
 });
