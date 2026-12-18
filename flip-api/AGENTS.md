@@ -241,16 +241,21 @@ A command-line `ENRICHMENT_ARGS` replaces the target's default label upload, and
 once, so its `$$FLIP_PROJECT_ID` survives (the `$`-escaping note above). `--stop-after-enrichment` in
 `EXTRA_ARGS` stops after the labels, to check the data path without training.
 
-**A trust without the OMOP vocabulary (FLIP#1390).** A Helm trust deployed with `NO_VOCAB_LOAD=1` (the AKS path)
-holds the x-ray data but only a sliver of `omop.concept`, so the x-ray tutorial's `query.sql` — which names the
-Yes/No answers, the modality and the anatomy through concept joins — returns no rows and staging fails with
-"returned no cohort records". `make e2e_smoke` with `HUB` unset runs the sibling `query_novocab.sql` instead: the same
-studies and findings, with the two answer concepts named inline (`fl-tutorials/tests/test_xray_no_vocab_query.py`
-runs both against one synthetic OMOP database and fails if they disagree). A test-trust switch only; an explicit
-`QUERY_FILE` still wins, and the spleen and EHR variants pin their own queries. With `HUB` set (a deployed hub)
-such a trust needs it passed by hand:
-`QUERY_FILE=fl-tutorials/nvflare/image_classification/xray_classification/query_novocab.sql` (Flower:
-`fl-tutorials/flower/image_classification/xray_classification/query_novocab.sql`).
+**A trust without the OMOP vocabulary (FLIP#1390, #2633).** A Helm trust deployed with `NO_VOCAB_LOAD=1` (the AKS path),
+or a trust without the licensed SNOMED core vocabulary (dev trusts, and two of the three staging trusts), holds the
+x-ray data and the DICOM extension vocabulary only, so the x-ray tutorial's `query.sql` — which looks up concepts in
+`omop.concept` — returns no rows and the cohort fails with HTTP 400 ("returned no cohort records"). Defaults for
+`make e2e_smoke` therefore track `HUB`:
+
+- `HUB` unset (local dev) and `HUB=stag`: defaults to `query_novocab.sql` (the same studies and findings, with the
+  two answer concepts named inline; `fl-tutorials/tests/test_xray_no_vocab_query.py` runs both against one synthetic
+  OMOP database and fails if they disagree).
+- `HUB=prod`: defaults to `query.sql`. To smoke a vocabulary-free trust on `HUB=prod`, pass it explicitly:
+  `QUERY_FILE=fl-tutorials/nvflare/image_classification/xray_classification/query_novocab.sql` (Flower:
+  `fl-tutorials/flower/image_classification/xray_classification/query_novocab.sql`).
+- Variant targets (`e2e_smoke_spleen`, `e2e_smoke_spleen_evaluation`, `e2e_smoke_totalsegmentator_inference`,
+  `e2e_smoke_prostate`, `e2e_smoke_ehr`, `e2e_smoke_causal`) always pin their own tutorial queries, and an explicit
+  `QUERY_FILE` always wins on any target.
 
 **Tabular-only projects (no imaging stage — FLIP#1071).** A project created with "Includes imaging data"
 off (`has_imaging=false`, creation-time and immutable like `dicom_to_nifti`) is approved without the
@@ -299,7 +304,7 @@ make e2e_smoke                                  # defaults track FL_BACKEND (def
 make e2e_smoke FL_BACKEND=flower
 make e2e_smoke EXTRA_ARGS="--project-id <UUID>" # reuse an approved project, skip the ~6 min re-pull
 make e2e_smoke EXTRA_ARGS="--no-imaging"        # tabular-only project (has_imaging=false, FLIP#1071)
-make e2e_smoke EXTRA_ARGS="--trusts <CODE>"  # HUB unset: vocabulary-free query_novocab.sql, so a Helm NO_VOCAB_LOAD=1 trust works
+make e2e_smoke EXTRA_ARGS="--trusts <CODE>"  # HUB unset or HUB=stag: vocabulary-free query_novocab.sql, so a Helm NO_VOCAB_LOAD=1 or DICOM-only trust works
 ```
 
 The spleen and prostate tutorials additionally need a **data-enrichment** step (label upload to XNAT)
