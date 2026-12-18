@@ -60,7 +60,7 @@ target before ``plan`` will take it: the Azure VM node's ``flip-node upgrade`` (
 Usage:
     uv run --no-config trust/deploy/scripts/site_upgrade.py plan --kit-file trust/.env.<CODE>.<env> \\
         [--tag vX.Y.Z] [--fl-tag vX.Y.Z] [--force] [--yes] [--hub-url URL] [--dry-run] \\
-        [--allow-checkout-drift]
+        [--allow-checkout-drift] [--auto-upgrade]
     uv run --no-config trust/deploy/scripts/site_upgrade.py resolve --kit-file trust/.env.<CODE>.<env> \\
         [--hub-url URL]
 
@@ -373,13 +373,21 @@ def _offer_newer_release(target: str, source: str, hub_url: str, can_ask: bool) 
     return EXIT_NOT_CONFIRMED
 
 
-def site_images(kit: dict[str, str], tag: str, fl_tag: str | None = None) -> list[str]:
+def _runs_upgrade_agent(kit: dict[str, str], auto_upgrade: bool = False) -> bool:
+    """Whether this site runs the in-cluster Helm auto-upgrade agent (FLIP#1644, #2632)."""
+    return auto_upgrade or kit.get("K8S_AUTO_UPGRADE", "").strip().lower() in {"1", "true", "yes"}
+
+
+def site_images(kit: dict[str, str], tag: str, fl_tag: str | None = None, *, auto_upgrade: bool = False) -> list[str]:
     """Every image reference the site would pull once the kit pins ``tag`` (FL client at ``fl_tag``)."""
     refs = [f"{_SITE_REGISTRY}{name}:{(pin and kit.get(pin)) or tag}" for name, pin in _SITE_IMAGE_PINS.items()]
     # The optional MONAI Label overlay (compose_trust.prod.monailabel.yml) pulls at DOCKER_TAG
     # too, but only on a kit that turns it on — the same exact-"true" test as trust/Makefile.
     if kit.get("MONAI_LABEL", "").strip() == "true":
         refs.append(f"{_SITE_REGISTRY}monailabel:{tag}")
+    # Helm sites with auto-upgrade on run trust-upgrade-agent as a CronJob (trust/deploy/helm/values.yaml).
+    if _runs_upgrade_agent(kit, auto_upgrade):
+        refs.append(f"{_SITE_REGISTRY}trust-upgrade-agent:{tag}")
     fl_client = _FL_CLIENT_IMAGE.get(kit.get("FL_BACKEND") or "nvflare", _FL_CLIENT_IMAGE["nvflare"])
     return [*refs, f"{_SITE_REGISTRY}{fl_client}:{fl_tag or tag}"]
 
@@ -425,13 +433,15 @@ def manifest_exists(ref: str, timeout: float = _MANIFEST_TIMEOUT_SECONDS) -> boo
     raise RegistryUnavailable(f"{ref}: docker manifest inspect exited {result.returncode}: {detail}")
 
 
-def missing_images(kit: dict[str, str], tag: str, fl_tag: str | None = None) -> list[str]:
+def missing_images(
+    kit: dict[str, str], tag: str, fl_tag: str | None = None, *, auto_upgrade: bool = False
+) -> list[str]:
     """The site's image references that the registry does not serve at ``tag`` / ``fl_tag``.
 
     Raises:
         RegistryUnavailable: Propagated from :func:`manifest_exists`.
     """
-    return [ref for ref in site_images(kit, tag, fl_tag) if not manifest_exists(ref)]
+    return [ref for ref in site_images(kit, tag, fl_tag, auto_upgrade=auto_upgrade) if not manifest_exists(ref)]
 
 
 class CheckoutUnknown(Exception):
@@ -640,7 +650,7 @@ def plan(args: argparse.Namespace) -> int:
         print("   ⚠️  docker CLI not found — skipping the registry check; the pull will report a missing image")
     else:
         try:
-            missing = missing_images(kit, target, fl_tag)
+            missing = missing_images(kit, target, fl_tag, auto_upgrade=args.auto_upgrade)
         except RegistryUnavailable as e:
             print(f"❌ Could not ask the registry whether {target} is published:")
             print(f"     {e}")
@@ -661,7 +671,7 @@ def plan(args: argparse.Namespace) -> int:
             print("   XNAT_TAG pins all three XNAT images, whose builds no longer share sha- tags;")
             print("   set XNAT_TAG=vX.Y.Z (or stag/prod), published for all three, on a sha- move.")
             return EXIT_MISSING_IMAGES
-        print(f"   ✓ all {len(site_images(kit, target, fl_tag))} images are published")
+        print(f"   ✓ all {len(site_images(kit, target, fl_tag, auto_upgrade=args.auto_upgrade))} images are published")
 
     if args.dry_run:
         print("   (dry run — kit not modified)")
@@ -723,6 +733,11 @@ def main() -> None:
         "--allow-checkout-drift",
         action="store_true",
         help="proceed when this checkout is not at the target release tag (testing a branch)",
+    )
+    p.add_argument(
+        "--auto-upgrade",
+        action="store_true",
+        help="check trust-upgrade-agent too (Helm AUTO_UPGRADE=1)",
     )
     r = sub.add_parser("resolve", help="print the release the hub runs, for a checkout to move to before plan")
     r.add_argument("--kit-file", required=True, help="trust/.env.<CODE>.<env>")

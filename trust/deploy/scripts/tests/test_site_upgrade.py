@@ -286,6 +286,24 @@ class SiteImages(unittest.TestCase):
         names = {ref.rsplit("/", 1)[1] for ref in su.site_images({"MONAI_LABEL": "true"}, "v0.6.1")}
         assert "monailabel:v0.6.1" in names
 
+    def test_upgrade_agent_is_checked_only_on_a_helm_auto_upgrade_site(self):
+        for kit in ({}, {"K8S_AUTO_UPGRADE": ""}, {"K8S_AUTO_UPGRADE": "false"}):
+            with self.subTest(kit=kit):
+                assert not any("/trust-upgrade-agent:" in ref for ref in su.site_images(kit, "v0.6.1"))
+        for kit, auto_upgrade in (
+            ({"K8S_AUTO_UPGRADE": "true"}, False),
+            ({"K8S_AUTO_UPGRADE": "yes"}, False),
+            ({"K8S_AUTO_UPGRADE": "1"}, False),
+            ({}, True),
+        ):
+            with self.subTest(kit=kit, auto_upgrade=auto_upgrade):
+                names = {
+                    ref.rsplit("/", 1)[1]
+                    for ref in su.site_images(kit, "sha-cdf2908", "sha-03fdb61", auto_upgrade=auto_upgrade)
+                }
+                assert "trust-upgrade-agent:sha-cdf2908" in names
+                assert "flare-fl-client:sha-03fdb61" in names
+
     def test_ghcr_is_checked_whatever_the_kit_registry(self):
         """A deployed site pulls from GHCR, so an older kit's hub registry (an LZA ECR cache) is not asked."""
         refs = su.site_images({"DOCKER_REGISTRY": "111122223333.dkr.ecr.eu-west-2.amazonaws.com/ghcr/x/"}, "v0.6.1")
@@ -703,6 +721,58 @@ class Plan(_PlanHarness):
             assert "skipping the registry check" in out
             assert "DOCKER_TAG=v0.6.0" in kit.read_text()
         self.missing_images.assert_not_called()
+
+
+class PlanUpgradeAgentPreflight(unittest.TestCase):
+    """Real missing_images() against a mocked registry probe for #2632."""
+
+    def _run_with_missing_agent(self, kit_extra: str = "", *argv: str) -> tuple[int, str, list[str], str]:
+        inspected: list[str] = []
+
+        def probe(ref: str, timeout: float = 0) -> bool:
+            inspected.append(ref)
+            return "/trust-upgrade-agent:" not in ref
+
+        with tempfile.TemporaryDirectory() as tmp:
+            kit = _write_kit(Path(tmp))
+            if kit_extra:
+                kit.write_text(kit.read_text() + kit_extra)
+            out = io.StringIO()
+            with (
+                mock.patch.object(su.shutil, "which", return_value="/usr/bin/docker"),
+                mock.patch.object(su, "manifest_exists", side_effect=probe),
+                mock.patch.object(su, "checkout_tags", return_value=None),
+                mock.patch.object(su, "fetch_releases", return_value=[]),
+                mock.patch.object(sys, "stdout", out),
+                mock.patch.object(
+                    sys,
+                    "argv",
+                    ["site_upgrade.py", "plan", "--kit-file", str(kit), "--tag", "sha-cdf2908", "--yes", *argv],
+                ),
+            ):
+                try:
+                    su.main()
+                    code = 0
+                except SystemExit as e:
+                    code = int(e.code or 0)
+            return code, out.getvalue(), inspected, kit.read_text()
+
+    def test_plan_refuses_a_sha_target_missing_trust_upgrade_agent_when_auto_upgrade_is_enabled(self):
+        for kit_extra, argv in (("K8S_AUTO_UPGRADE=true\n", ()), ("", ("--auto-upgrade",))):
+            with self.subTest(kit_extra=kit_extra, argv=argv):
+                code, out, inspected, kit_text = self._run_with_missing_agent(kit_extra, *argv)
+                assert code == su.EXIT_MISSING_IMAGES, out
+                assert "ghcr.io/londonaicentre/trust-upgrade-agent:sha-cdf2908" in out
+                assert "ghcr.io/londonaicentre/trust-upgrade-agent:sha-cdf2908" in inspected
+                assert "DOCKER_TAG=sha-badcff1" in kit_text
+
+    def test_plan_skips_trust_upgrade_agent_on_compose_and_non_auto_upgrade_helm_sites(self):
+        for kit_extra in ("", "K8S_AUTO_UPGRADE=false\n"):
+            with self.subTest(kit_extra=kit_extra):
+                code, out, inspected, kit_text = self._run_with_missing_agent(kit_extra)
+                assert code == 0, out
+                assert not any("/trust-upgrade-agent:" in ref for ref in inspected), inspected
+                assert "DOCKER_TAG=sha-cdf2908" in kit_text
 
 
 class PlanNewerRelease(_PlanHarness):
