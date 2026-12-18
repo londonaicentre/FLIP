@@ -68,8 +68,10 @@ Any other outcome is a non-zero exit, deliberately with no verdict to parse.
 
 import json
 import logging
+import os
 import pickle
 import resource
+import struct
 import sys
 import tarfile
 import zipfile
@@ -80,6 +82,10 @@ from typing import IO
 # values only make a failure legible in the logs.
 EXIT_USAGE = 2
 EXIT_SCAN_ERROR = 3
+
+# Spec bound from safetensors (`MAX_HEADER_SIZE`) so a spoofed length never allocates arbitrarily.
+_MAX_SAFETENSORS_HEADER_BYTES = 100 * 1024 * 1024
+_STRICT_PICKLE_SUFFIXES = (".pt", ".pth", ".pkl", ".pickle")
 
 
 def _apply_limits(address_space_bytes: int, cpu_seconds: int) -> None:
@@ -380,6 +386,83 @@ def _load_zip_members(path: str) -> None:
                     _load_one(stream)
 
 
+def _safetensors_refusal(path: str) -> str | None:
+    """Verify a ``.safetensors`` upload's container format and header layout.
+
+    Rejects disguised zip/tar archives (including polyglots with trailing EOCD),
+    invalid or out-of-bounds header lengths, non-JSON/non-object headers, and
+    invalid tensor ``data_offsets``.
+    """
+    if zipfile.is_zipfile(path):
+        return "zip archive disguised as safetensors"
+    if tarfile.is_tarfile(path):
+        return "tar archive disguised as safetensors"
+    try:
+        with open(path, "rb") as fh:
+            file_size = os.fstat(fh.fileno()).st_size
+            if file_size < 8:
+                return "invalid safetensors: truncated header length"
+            header_len = struct.unpack("<Q", fh.read(8))[0]
+            if header_len == 0:
+                return "invalid safetensors: empty header"
+            if header_len > _MAX_SAFETENSORS_HEADER_BYTES:
+                return "invalid safetensors: header exceeds size limit"
+            if 8 + header_len > file_size:
+                return "invalid safetensors: header length runs past EOF"
+            header_bytes = fh.read(header_len)
+    except OSError as exc:
+        return f"invalid safetensors: {type(exc).__name__}"
+
+    if not header_bytes.startswith(b"{"):
+        return "invalid safetensors: header does not start with a JSON object"
+    try:
+        header = json.loads(header_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return f"invalid safetensors: non-JSON header ({type(exc).__name__})"
+    if not isinstance(header, dict):
+        return "invalid safetensors: header must be a JSON object"
+
+    data_len = file_size - 8 - header_len
+    for key, value in header.items():
+        if key == "__metadata__":
+            if not isinstance(value, dict) or not all(
+                isinstance(k, str) and isinstance(v, str) for k, v in value.items()
+            ):
+                return "invalid safetensors: __metadata__ must map strings to strings"
+            continue
+        if not isinstance(value, dict):
+            return f"invalid safetensors: tensor entry {key!r} is not an object"
+        dtype = value.get("dtype")
+        shape = value.get("shape")
+        offsets = value.get("data_offsets")
+        if not isinstance(dtype, str) or not dtype:
+            return f"invalid safetensors: tensor {key!r} has missing dtype"
+        if not isinstance(shape, list) or not all(type(dim) is int and dim >= 0 for dim in shape):
+            return f"invalid safetensors: tensor {key!r} has invalid shape"
+        if (
+            not isinstance(offsets, list)
+            or len(offsets) != 2
+            or not all(type(pos) is int for pos in offsets)
+            or not (0 <= offsets[0] <= offsets[1] <= data_len)
+        ):
+            return f"invalid safetensors: tensor {key!r} has out-of-range data_offsets"
+    return None
+
+
+def _looks_like_pickle_or_archive(path: str) -> bool:
+    """Return whether ``path`` opens as a known archive container or binary pickle/numpy header."""
+    if zipfile.is_zipfile(path) or tarfile.is_tarfile(path):
+        return True
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(16)
+    except OSError:
+        return False
+    return head.startswith((b"PK\x03\x04", b"PK\x05\x06", b"7z\xbc\xaf'\x1c", b"\x93NUMPY")) or (
+        len(head) >= 2 and head[0] == 0x80 and 2 <= head[1] <= 5
+    )
+
+
 def main(argv: list[str]) -> int:
     """Scan one file and print its raw picklescan counters as JSON.
 
@@ -415,23 +498,37 @@ def main(argv: list[str]) -> int:
     exhaustion = _watch_for_swallowed_exhaustion()
 
     unreadable: Exception | None = None
+    lower_path = path.lower()
+    is_safetensors = lower_path.endswith(".safetensors")
+    strict_pickle = lower_path.endswith(_STRICT_PICKLE_SUFFIXES)
+    looks_like_binary_pickle = False
     try:
         torchscript = _is_torchscript(path)
         refused = None
+        result = None
         if not torchscript:
-            try:
-                refused = _refusal(path)
-            except Exception as e:
-                # Still scanned: a stream that names a dangerous global before it breaks is malicious, not broken.
-                unreadable = e
-        result = None if torchscript or refused else scan_file_path(path)
+            if is_safetensors:
+                refused = _safetensors_refusal(path)
+            else:
+                looks_like_binary_pickle = False if strict_pickle else _looks_like_pickle_or_archive(path)
+                try:
+                    refused = _refusal(path)
+                except Exception as e:
+                    # Still scanned: a stream that names a dangerous global before it breaks is malicious, not broken.
+                    unreadable = e
+                should_scan = refused is None and (strict_pickle or looks_like_binary_pickle or unreadable is None)
+                result = scan_file_path(path) if should_scan else None
     except Exception as e:
         # Deliberately broad, and deliberately not re-raised: a traceback on
         # stderr says nothing the parent can use, and under a hit address-space
         # limit even formatting one can fail. The exit code is the signal.
         print(f"picklescan failed: {type(e).__name__}", file=sys.stderr)
         return EXIT_SCAN_ERROR
-    if unreadable is not None and not (result and (result.issues_count or result.infected_files)):
+    if (
+        unreadable is not None
+        and (strict_pickle or looks_like_binary_pickle)
+        and not (result and (result.issues_count or result.infected_files))
+    ):
         print(f"the unpickler could not read it: {type(unreadable).__name__}", file=sys.stderr)
         return EXIT_SCAN_ERROR
     if exhaustion.hit:
