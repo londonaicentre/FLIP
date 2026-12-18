@@ -55,6 +55,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -64,6 +65,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import node_checks  # noqa: E402 — shares the hub clock verdict with the running node checks
 import site_upgrade  # noqa: E402 — resolves a CI-deployed hub's sha build to this checkout's release
 import trust_checks  # noqa: E402 — the result type and report every trust check shares
 import trust_endpoints  # noqa: E402 — the one list of what a trust node connects out to
@@ -444,6 +446,41 @@ def probe_hub_health(hub_url: str, timeout: float = PROBE_TIMEOUT_SECONDS) -> tu
         return None, _failure_reason(error)
 
 
+def probe_hub_clock(
+    hub_url: str,
+    timeout: float = PROBE_TIMEOUT_SECONDS,
+) -> tuple[tuple[float, float] | None, str | None]:
+    """`(least, most)` host offset range vs the hub's ``Date`` header, else `(None, reason)`."""
+    request = urllib.request.Request(f"{hub_url.rstrip('/')}/health", headers={"Accept": "application/json"})
+    try:
+        before = time.time()
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 — host proxy applies
+            raw_body = response.read().decode() or "{}"
+            after = time.time()
+            date_header = response.headers.get("Date", "")
+            age_header = response.headers.get("Age", "")
+    except (urllib.error.URLError, OSError) as error:
+        return None, _failure_reason(error)
+
+    try:
+        body = json.loads(raw_body)
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        return None, "answered, but not with the health JSON — is CENTRAL_HUB_API_URL the API URL (ending /api)?"
+
+    try:
+        span = node_checks.clock_offset_range(
+            before=before,
+            after=after,
+            date_header=date_header,
+            age_header=age_header,
+        )
+    except (TypeError, ValueError) as error:
+        return None, str(error)
+    return span, None
+
+
 def check_hub_reachable(kit_vars: dict[str, str], kit_present: bool) -> Check:
     label = "Hub API reachable"
     hub_url = kit_vars.get("CENTRAL_HUB_API_URL", "")
@@ -461,6 +498,25 @@ def check_hub_reachable(kit_vars: dict[str, str], kit_present: bool) -> Check:
             f"Ask the network team to allow it outbound from this host — {EGRESS_DOC}.",
         ],
     )
+
+
+def check_clock_matches_hub(
+    kit_vars: dict[str, str],
+    kit_present: bool,
+    *,
+    hub_failure: str | None = None,
+) -> Check:
+    """Compare the host's clock against the hub's ``/health`` ``Date`` header using ``node_checks``' verdict."""
+    label = "Clock matches hub"
+    hub_url = kit_vars.get("CENTRAL_HUB_API_URL", "")
+    if not (kit_present and is_filled(hub_url)):
+        return Check(label, Status.PENDING, "pending — needs CENTRAL_HUB_API_URL in the kit file")
+    if hub_failure is not None:
+        return Check(label, Status.PENDING, f"pending — Hub API did not answer ({hub_failure})")
+    span, failure = probe_hub_clock(hub_url)
+    if failure is not None or span is None:
+        return Check(label, Status.FAIL, f"could not read the hub's clock at {hub_url}/health: {failure}")
+    return node_checks.clock_verdict(span[0], span[1], name=label, subject="host")
 
 
 def fl_endpoint(kit_vars: dict[str, str]) -> tuple[str, int, str] | None:
@@ -1617,6 +1673,10 @@ _DATA_DIRS = (
 )
 LIMITS: dict[str, tuple[str, ...]] = {
     "Hub API reachable": (_FROM_THIS_HOST,),
+    "Clock matches hub": (
+        _FROM_THIS_HOST,
+        "The hub's clock was read from the HTTP Date header of /health (whole-second resolution).",
+    ),
     "FL endpoint reachable": (
         _FROM_THIS_HOST,
         "The FL endpoint was asked for a TCP connection only: a proxy that re-signs TLS breaks the FL client and "
@@ -1661,6 +1721,7 @@ def run_checks(kit: str, repo_root: Path, kit_file: Path | None = None) -> list[
         partial(check_hub_shared, kit_vars, kit_present),
         partial(check_hub_shared_current, kit_vars, kit_present),
         partial(check_hub_reachable, kit_vars, kit_present),
+        partial(check_clock_matches_hub, kit_vars, kit_present),
         partial(check_fl_endpoint_reachable, kit_vars, kit_present),
         partial(check_registries_reachable),
         partial(check_kit_credentials, kit_vars, kit_present, kit, kit_path),
@@ -1690,11 +1751,17 @@ def run_checks(kit: str, repo_root: Path, kit_file: Path | None = None) -> list[
         partial(check_container_uid, kit_vars, kit_present, kit_path, kit),
     ]
     checks: list[Check] = []
+    hub_failure: str | None = None
     for row in rows:
+        if row.func is check_clock_matches_hub and hub_failure is not None:
+            row = partial(check_clock_matches_hub, *row.args, hub_failure=hub_failure)
         try:
-            checks.append(row())
+            result = row()
         except Exception as error:  # noqa: BLE001 — one row that raises is that row's ERROR; the rest still report
-            checks.append(trust_checks.could_not_run(row.func.__name__.removeprefix("check_").replace("_", " "), error))
+            result = trust_checks.could_not_run(row.func.__name__.removeprefix("check_").replace("_", " "), error)
+        checks.append(result)
+        if row.func is check_hub_reachable and result.status in (Status.FAIL, Status.ERROR):
+            hub_failure = result.detail.partition(": ")[2] or result.detail
     return checks
 
 

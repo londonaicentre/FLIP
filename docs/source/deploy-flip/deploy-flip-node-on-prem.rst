@@ -272,8 +272,33 @@ Then run the checklist. It changes nothing, so you can run it as often as you li
 
    make onboard-onprem-trust KIT=<CODE>
 
-It prints a ✅ or ❌ for each thing the node needs: the kit, Docker, the passwords, the FL files, the GPUs, and whether
-this host can reach the hub. Fix every ❌ row, then start the stack:
+It prints a ✅ or ❌ for each thing the node needs. Fix every ❌ row, then start the stack:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 72
+
+   * - Row
+     - What the checklist verifies
+   * - OS & Docker swarm
+     - Host OS support and an active swarm whose manager/gossip listeners stay on loopback
+   * - Kit & hub-shared values
+     - Kit file presence, required hub-shared keys, and key/release currency against ``trust-api`` (once up)
+   * - Hub API reachable
+     - ``GET <CENTRAL_HUB_API_URL>/health`` answers through the host's proxy settings
+   * - Clock matches hub
+     - Host clock compared with the ``Date`` header of the hub's ``/health`` answer (:ref:`ts-fl-clock-ahead`):
+       fails above 5 s ahead or 305 s behind, and warns near the 5 s limit or more than 60 s behind
+   * - FL endpoint & registries
+     - Outbound TCP connectivity to the FL endpoint and container image registries
+   * - Kit credentials & identity
+     - Kit credentials populated, ``EXPECTED_TRUST_ID`` set, and FL kit folder readable by the client uid
+   * - GPUs & policies
+     - ``NUM_AVAILABLE_GPUS`` consistency with host GPUs, site privacy policy, and governance document
+   * - Security & logging choices
+     - Rotated trust-local passwords, quiet container log level, DICOM sender list, and sample-data setting
+   * - Data folders & user
+     - Existing/creatable data paths under ``FLIP_DATA_ROOT`` and consistent ``FLIP_UID`` / ``FLIP_GID``
 
 .. code-block:: shell
 

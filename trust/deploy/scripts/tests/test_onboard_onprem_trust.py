@@ -888,8 +888,12 @@ def test_35_the_checklist_carries_the_three_rows_and_gates_on_the_hub() -> None:
         ):
             checks = mod.run_checks("SITE", root, kit_file)
     labels = [check.name for check in checks]
-    for label in ("Hub API reachable", "FL endpoint reachable", "Image registries reachable"):
+    for label in ("Hub API reachable", "Clock matches hub", "FL endpoint reachable", "Image registries reachable"):
         _assert(label in labels, f"row present: {label}")
+    _assert(
+        labels.index("Clock matches hub") == labels.index("Hub API reachable") + 1,
+        "Clock matches hub follows Hub API reachable",
+    )
     hub = next(check for check in checks if check.name == "Hub API reachable")
     _assert(hub.status == mod.Status.FAIL, "unreachable hub is a FAIL (blocks --gate)", str(hub))
     registries = next(check for check in checks if check.name == "Image registries reachable")
@@ -1638,6 +1642,132 @@ def test_59_standalone_ready_also_names_the_upgrade() -> None:
     _assert("reset XNAT" in footer, "says why", footer)
 
 
+def test_71_clock_matches_hub_shares_verdict_and_probes_via_host() -> None:
+    """Clock matches hub delegates its verdict to node_checks and reads /health Date through the host proxy (#2473)."""
+    print("▶ Clock matches hub shares node_checks verdict and probes /health Date via host proxy")
+    import http.server
+    import threading
+    import time
+    from email.utils import formatdate
+
+    no_url = mod.check_clock_matches_hub({}, False)
+    _assert(no_url.name == "Clock matches hub" and no_url.status == mod.Status.PENDING, "missing kit -> PENDING")
+    skipped_hub = mod.check_clock_matches_hub(
+        {"CENTRAL_HUB_API_URL": "https://hub.example/api"},
+        True,
+        hub_failure="timed out",
+    )
+    _assert(
+        skipped_hub.status == mod.Status.PENDING and "timed out" in skipped_hub.detail,
+        "prior hub failure -> PENDING without duplicate timeout",
+        str(skipped_hub),
+    )
+
+    kit = {"CENTRAL_HUB_API_URL": "https://hub.example/api"}
+    for span, expected_status, expected_text in (
+        ((6.0, 8.2), mod.Status.FAIL, "5 s ahead"),
+        ((-311.1, -308.9), mod.Status.FAIL, "305 s behind"),
+        ((3.4, 5.6), mod.Status.WARN, "may be more than the 5 s ahead"),
+        ((-61.2, -59.0), mod.Status.WARN, "behind by more than 60 s"),
+        ((-1.1, 1.1), mod.Status.PASS, "from the hub's clock"),
+    ):
+        with (
+            mock.patch.object(mod, "probe_hub_clock", return_value=(span, None)),
+            mock.patch.object(mod.node_checks, "clock_verdict", wraps=mod.node_checks.clock_verdict) as verdict_spy,
+        ):
+            check = mod.check_clock_matches_hub(kit, True)
+        _assert(
+            check.status == expected_status and expected_text in check.detail,
+            f"span {span} -> {expected_status.name}",
+            str(check),
+        )
+        _assert(verdict_spy.call_count == 1, "delegates verdict to node_checks.clock_verdict")
+
+    # Bad Date header or unreachable /health fails cleanly.
+    with mock.patch.object(mod, "probe_hub_clock", return_value=(None, "missing Date header")):
+        bad = mod.check_clock_matches_hub(kit, True)
+    _assert(bad.status == mod.Status.FAIL and "missing Date header" in bad.detail, "unreadable Date -> FAIL")
+
+    # Real loopback HTTP server: 20 s stale Date -> FAIL (host ahead); Age=20 compensates back to PASS; proxy applies.
+    class HubHandler(http.server.BaseHTTPRequestHandler):
+        skew = -20.0
+        age = "0"
+        send_date = True
+
+        def send_header(self, keyword: str, value: str) -> None:
+            if keyword.lower() == "date" and not self.send_date:
+                return
+            super().send_header(keyword, value)
+
+        def date_time_string(self, timestamp=None) -> str:
+            return formatdate(time.time() + self.skew, usegmt=True)
+
+        def do_GET(self) -> None:  # noqa: N802 — http.server's name
+            body = b'{"status": "ok"}' if self.path == "/api/health" else b""
+            self.send_response(200 if body else 404)
+            if self.age:
+                self.send_header("Age", self.age)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args) -> None:
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), HubHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        hub_url = f"http://127.0.0.1:{server.server_address[1]}/api"
+        with mock.patch.dict(os.environ, {"http_proxy": "", "https_proxy": "", "HTTP_PROXY": "", "HTTPS_PROXY": ""}):
+            ahead = mod.check_clock_matches_hub({"CENTRAL_HUB_API_URL": hub_url}, True)
+            _assert(
+                ahead.status == mod.Status.FAIL and "ahead of the hub's" in ahead.detail,
+                "20s skewed Date -> FAIL",
+                str(ahead),
+            )
+
+            HubHandler.age = "20"
+            compensated = mod.check_clock_matches_hub({"CENTRAL_HUB_API_URL": hub_url}, True)
+            _assert(compensated.status == mod.Status.PASS, "Age header compensates cached Date", str(compensated))
+
+        # Unlike loopback trust-api, the hub clock probe uses host proxy settings rather than ProxyHandler({}).
+        # Clear CPython's cached _opener singleton so the patched os.environ proxy vars are read cleanly.
+        proxied_paths: list[str] = []
+
+        class ProxyHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802 — http.server's name
+                proxied_paths.append(self.path)
+                body = b'{"status": "ok"}'
+                self.send_response(200)
+                self.send_header("Date", formatdate(time.time(), usegmt=True))
+                self.send_header("Age", "0")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args) -> None:
+                pass
+
+        proxy = http.server.HTTPServer(("127.0.0.1", 0), ProxyHandler)
+        threading.Thread(target=proxy.serve_forever, daemon=True).start()
+        try:
+            proxy_url = f"http://127.0.0.1:{proxy.server_address[1]}"
+            with (
+                mock.patch.dict(os.environ, {"http_proxy": proxy_url, "HTTP_PROXY": proxy_url, "no_proxy": ""}),
+                mock.patch.object(mod.urllib.request, "_opener", None),
+            ):
+                span, reason = mod.probe_hub_clock("http://hub.invalid/api", timeout=1.0)
+        finally:
+            proxy.shutdown()
+        _assert(
+            span is not None and reason is None and proxied_paths == ["http://hub.invalid/api/health"],
+            "respects host proxy env rather than bypassing it",
+            f"span={span} reason={reason} paths={proxied_paths}",
+        )
+    finally:
+        server.shutdown()
+
+
 def main() -> None:
     if not SCRIPT.is_file():
         sys.exit(f"❌ {SCRIPT} not found")
@@ -1720,6 +1850,7 @@ def main() -> None:
     test_68b_a_row_that_raises_is_that_rows_error_and_the_rest_still_report()
     test_68_host_os_row_names_the_release_and_warns_on_22_04()
     test_69_a_swarm_listening_beyond_loopback_warns()
+    test_71_clock_matches_hub_shares_verdict_and_probes_via_host()
 
     print("—")
     print(f"PASS={PASS}  FAIL={FAIL}")
