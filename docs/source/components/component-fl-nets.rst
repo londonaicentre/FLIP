@@ -90,7 +90,8 @@ Kit slots and client names
 
 The FL server knows a client by the name in its credentials, not by the Trust's hub-side name. These names are
 the **FL kit slots** (``Trust_1``, ``Trust_2``, …): a fixed pool provisioned once per net, from which each Trust
-claims one when it registers with the hub. The slot name is what appears in FL logs, and what an app's
+claims one when it registers with the hub. Deleting a Trust retires its slot, which is never given to another
+Trust (see :ref:`deploy-central-hub-kit-slots`). The slot name is what appears in FL logs, and what an app's
 ``AGGREGATION_WEIGHTS`` keys must use (see :ref:`fl-training-configuration`).
 
 How a job reaches a net

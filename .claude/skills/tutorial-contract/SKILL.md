@@ -152,7 +152,8 @@ parity test refuses any difference.
 | `app/config.toml` | Run-config overrides fl-api feeds to `flwr run --run-config` on a platform submit: top-level keys the template pyproject already declares (`num-server-rounds`, `best-model-metric`, `dp-*`, `checkpoint`). |
 | `query.sql` | Same rules as NVFLARE; evaluation tutorials reuse the training tutorial's (none of their own). |
 | `.gitignore` | `.flwr/ .venv/ uv.lock .ruff_cache/`. A checkpoint downloaded into `app/` (`model.safetensors`) needs no entry: the root `.gitignore` covers `*.pt`, `*.pth` and `*.safetensors`. |
-| `.env.app` + `Makefile` | Evaluation tutorials only: `MODEL_CHECKPOINT_URL=…` and a `download-checkpoints` target. Not a discovery marker on Flower. |
+| `.env.app` | Evaluation tutorials only: `MODEL_CHECKPOINT_URL=…`. |
+| `Makefile` | Optional: an evaluation tutorial's `download-checkpoints` target, and a README figure's `make <what>-figure` target (see `references/readme-shape.md`). Not a discovery marker on Flower. |
 
 `[tool.flwr.app.config]` must hold: `num-server-rounds`; the five `dp-*` keys with `dp-enabled =
 true` (`flip.flower.privacy.LocalDpConfig`; a statistics app sets `false`, §5); the `flip-model-id` / `flip-project-id` /

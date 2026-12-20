@@ -383,8 +383,8 @@ queries the x-ray and spleen cohorts, so both trusts need `cxr_project`, seeded 
 whose DICOM is regenerated rather than published: `make -C fl-tutorials seed-spleen KIT=<CODE>` per trust; its x-ray
 query needs the OMOP core vocabulary loaded, unlike the smoke's `query_novocab.sql`), `--keep-project <uuid>` (repeatable: reset as usual but spare that project, e.g. the spleen project MONAI Label points at), `--trusts GSTT`, `--fl-backend flower`, `--ui-url`, `--viewport` and `--video-scale 1` (fast drafts;
 the defaults lay FLIP out at 1512x850, a 14-inch MacBook Pro's Chrome window, and record it at 2×: 3024x1700, 16:9). Segment mp4s, `state.json` and the final cut land under
-`flip-api/demo-video/` (gitignored); the final mp4 is named for the recorded app (`flip-demo-xray.mp4` /
-`flip-demo-spleen.mp4`), and a failed segment leaves a `*.failure.png` of the page beside its mp4. Segment 3 signs in to XNAT as the kit's
+`flip-api/demo-video/` (gitignored); the final mp4 is named for the recorded app (`flip-demo-<app>.mp4`: `-xray`, `-ehr`,
+`-spleen`, `-prostate`), and a failed segment leaves a `*.failure.png` of the page beside its mp4. Segment 3 signs in to XNAT as the kit's
 `XNAT_ADMIN_USER`, which holds no data access (FLIP#1569), so the recorder first adds it to the demo project's
 Members through the kit's service account, as imaging-api adds a person. Segment 2 approves at that same trust,
 the one whose kit publishes `--xnat-url`; the other trusts follow by code. The spleen take:

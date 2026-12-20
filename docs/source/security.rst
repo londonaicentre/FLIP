@@ -82,9 +82,10 @@ Within that estate:
   model files, results and app bundles, and the hub's secrets, use a customer-managed KMS
   key. The database, the shared file system (FL kits and server checkpoints) and the
   volumes use AWS-managed keys.
-- **No standing database credential.** The production database is reached through RDS
-  Proxy using a short-lived IAM authentication token minted per connection. There is no
-  long-lived password to leak or rotate.
+- **No standing database credential.** The API connects to the production database
+  directly, as its own database role rather than the master user, with a short-lived IAM
+  authentication token minted per connection. There is no long-lived password to leak or
+  rotate.
 - **Infrastructure as code.** The environment is defined in Terraform/OpenTofu and
   validated automatically in CI, so what is deployed matches what was reviewed.
 - **No static cloud credentials in automation.** CI authenticates to AWS with

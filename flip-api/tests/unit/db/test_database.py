@@ -148,7 +148,7 @@ def test_build_engine_prod_omits_password_and_attaches_hook():
     # pool_pre_ping is the staleness guard that lets a recycled/rotated
     # connection self-heal without a redeploy.
     assert engine.pool._pre_ping is True
-    # pool_recycle must stay below the proxy's idle_client_timeout (1800s).
+    # pool_recycle keeps no pooled connection open indefinitely.
     assert engine.pool._recycle == database._POOL_RECYCLE_SECONDS
 
 

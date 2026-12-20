@@ -87,7 +87,7 @@ Firewall rules
    * - FL client → FL server (via NLB)
      -
      - the kit's ``FL_EDGE_PORT_OVERRIDE``, else ``FL_EDGE_PORT``, else ``FL_SERVER_PORT``: 8002 on production (443
-       for a site admitted on the 443 listener), 8003 on staging
+       for a site that dials the 443 listener), 8003 on staging
    * - Image pulls, OS packages and mock data (hosts in :ref:`deploy-trust-node-network`)
      -
      - 443; 80 for OS packages
