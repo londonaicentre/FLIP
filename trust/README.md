@@ -386,12 +386,11 @@ make -C fl-tutorials seed-spleen KIT=GSTT                                       
 `unseed` asks nothing. `DRY_RUN=1` counts what the PACS half would remove and skips the OMOP half, which has no dry
 run; `make -C trust unseed-omop` without `DRY_RUN` removes the rows.
 
-`seed-omop CLEAN=all` is the blunt alternative (every project's rows go first); `populate` on the
-build stack is the same loader with that mode.
+`seed-omop CLEAN=all` is the blunt alternative (every project's rows go first).
 
 ## OMOP Database
 
-See dedicated README under [omop-db/README.md](omop-db/README.md) for instructions to populate the database.
+See dedicated README under [omop-db/README.md](omop-db/README.md) for instructions to seed the database.
 
 ## XNAT
 

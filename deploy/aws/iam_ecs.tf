@@ -331,9 +331,9 @@ resource "aws_iam_role_policy" "ecs_flip_api_task" {
   role   = aws_iam_role.ecs_flip_api_task.id
   policy = data.aws_iam_policy_document.ecs_flip_api_task.json
 
-  # The running tasks still connect through the proxy as the master user, and this
-  # policy is where that grant goes. Changing it only after the role task has passed
-  # keeps them connected while it runs, and if it fails.
+  # This policy holds flip-api's rds-db:connect grant for its own database role, which
+  # the role task creates. Changing it only after that task has passed means the grant
+  # never names a role the database does not have yet.
   depends_on = [null_resource.db_app_role]
 }
 

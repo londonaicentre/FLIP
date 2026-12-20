@@ -194,8 +194,10 @@ timeout. FLIP cannot create it; the trust owns the account. It is the Snowflake 
 `trust/omop-db/files/create_readonly_users.sql` and is treated the same way.
 
 **Health.** `GET /health/omop` (unauthenticated, like `/health`) opens a session and reports
-`{"status": "ok" | "down", "backend": ...}`. trust-api uses it instead of its TCP port probe whenever
-`OMOP_BACKEND` is not `postgres`, so a Snowflake trust does not report a permanently red OMOP.
+`{"status": "ok" | "down", "backend": ...}`, adding `"reason": "no-omop-schema"` when a PostgreSQL OMOP answers but
+holds no OMOP schema (on Snowflake the probe checks reachability only, not the schema). trust-api uses it instead of its TCP port probe whenever trust-api's own `OMOP_BACKEND` is
+`snowflake` or `postgres-external` (an `OMOP_EXTERNAL_HOST` trust, where this service itself runs the `postgres`
+backend), so a trust without its own omop-db does not report a permanently red OMOP.
 
 **Testing.** No live account exists and CI must not gain one: `tests/db/test_backend.py` covers the URL,
 connect arguments, auth-mode selection, error classification and column folding with mocks, and

@@ -603,8 +603,8 @@ Every trust container is named ``flip-trust-<service>-1``, and XNAT's ``flip-xna
        admitted the node's public address?
    * - Connection reset after the TLS hello (FL)
      - An application-aware firewall rejecting TLS on a non-default port, not a closed port. Confirm with the
-       ``openssl`` check on :ref:`deploy-trust-node-network`. Use production's 443 listener: ask the FLIP team to
-       admit the node's address on it, and set ``FL_EDGE_PORT_OVERRIDE=443`` in the kit file. Otherwise the network
+       ``openssl`` check on :ref:`deploy-trust-node-network`. Dial production's 443 listener: ask the FLIP team to
+       admit the node's address, and set ``FL_EDGE_PORT_OVERRIDE=443`` in the kit file. Otherwise the network
        team must allow the ``ssl`` application on the kit's FL port.
    * - Ansible ``Permission denied``
      - Does the user have ``sudo``? Is ``ANSIBLE_BECOME_PASS`` exported in the same shell (see `Provision the host with

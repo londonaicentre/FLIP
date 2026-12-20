@@ -303,8 +303,8 @@ added yours. These two commands use public test servers instead, and can run fro
    openssl s_client -connect badssl.com:443 </dev/null              # TLS on 443
 
 If the first is reset (``errno=104``, no certificate) and the second returns a certificate, the firewall passes TLS
-only on 443. Tell the FLIP team: they admit the trust's address on production's 443 listener, and the kit file
-sets ``FL_EDGE_PORT_OVERRIDE=443``. Once the address is admitted, the check on
+only on 443. Tell the FLIP team: they admit the trust's address (one entry in the hub's trust list covers both of
+production's FL listeners), and the kit file sets ``FL_EDGE_PORT_OVERRIDE=443``. Once the address is admitted, the check on
 :ref:`deploy-trust-node-network` tests the FL endpoint itself.
 
 On a Compose node, the trust operator can run ``make onboard-onprem-trust KIT=<CODE>`` to probe the hub, the FL

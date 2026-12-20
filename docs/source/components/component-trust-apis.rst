@@ -156,8 +156,8 @@ Every 30 seconds the collector checks the Trust's own services and grades each o
 - ``imaging-api`` and ``data-access-api``, through their health endpoints;
 - XNAT;
 - the PACS, through ``imaging-api``'s DICOM ping;
-- the OMOP database, with a plain network connection check (on Snowflake, through ``data-access-api``'s
-  ``/health/omop``).
+- the OMOP database, with a plain network connection check (on Snowflake or an external PostgreSQL
+  (``OMOP_EXTERNAL_HOST``), through ``data-access-api``'s ``/health/omop``).
 
 The snapshot travels with the next heartbeat and is what the hub's connection-status drawer shows. If a check
 cycle fails or hangs, the snapshot is dropped rather than resent, so the hub shows *no data* instead of a stale

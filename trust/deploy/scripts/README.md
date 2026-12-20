@@ -91,6 +91,9 @@ a re-run.
   tag, runs the guards, and pins the tag in the kit. It is invoked by `make -C trust upgrade-trust` and
   by the EC2 and Helm equivalents (see
   [`trust/deploy/AGENTS.md` "Site release upgrades"](../AGENTS.md#site-release-upgrades-flip1204)).
+  - **`resolve`**: prints the stable release the hub runs and nothing else on stdout; exits 2 when the hub
+    names none (a release candidate, or a build of an untagged commit), so the caller passes a tag. The Azure
+    VM's `flip-node upgrade` uses it (FLIP#2503).
   - **Target tag**: defaults to what the hub reports on `/api/health`; `--tag vX.Y.Z` or
     `--tag sha-<short7>` overrides it. The script says when GitHub lists a newer release, and offers to
     stop and move to it only when the hub already runs it.

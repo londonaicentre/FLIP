@@ -57,7 +57,8 @@ make -C trust/omop-db load-omop-vocab OMOP_DB_PORT=5436  # Trust_2 (KCH)
 ```
 
 Cohort queries that join `omop.concept` return nothing until this step has
-run. On EC2 trusts the equivalent load is part of the EC2 root's `make seed` (Ansible);
+run. An EC2 trust reads the site's own PostgreSQL (`OMOP_EXTERNAL_HOST`), where the operator
+runs `files/load_core_vocab.sh` with the database's admin login;
 on Kubernetes it is the chart's `omop-vocab-load` post-install job, which loads
 the unpacked bundle the operator staged onto the node (`make -C trust/deploy/helm
 download-vocab` or an Athena export, then `stage-vocab`; FLIP#923) — the chart

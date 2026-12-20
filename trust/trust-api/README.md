@@ -35,7 +35,8 @@ The trust-api acts as the local orchestrator at each Trust:
      PACS registered beside it (`PACS_ADDITIONAL`) is pinged by id after it, all of them at once, and reported as
      `dicom-<XNAT id>`: `down` when its echo fails or does not answer within the probe timeout. It never changes
      the `dicom` entry
-   - OMOP database: a raw TCP connect
+   - OMOP database: a raw TCP connect to the node's own omop-db (`OMOP_BACKEND=postgres`); on Snowflake or an
+     external PostgreSQL (`snowflake` / `postgres-external`), data-access-api's `/health/omop`
 
    Each PACS echo opens an association to the hospital PACS, so it runs at most every five minutes. The cycles in between report its last result, so a PACS outage can show up to five minutes late.
 4. **Audit** — logs all operations locally for governance purposes
@@ -83,6 +84,7 @@ trust's kit file (`trust/.env.<CODE>.<env>`); hub-shared values (`AES_KEY_BASE64
 | `HEALTH_PROBE_DEGRADED_MS` | A successful probe slower than this reports `degraded` (default: 1000) |
 | `XNAT_URL` | Internal URL of XNAT for the health probe (default `http://xnat-web:8080`) |
 | `OMOP_DB_HOST` / `OMOP_DB_PORT` | OMOP PostgreSQL address for the TCP health probe (defaults `omop-db` / 5432) |
+| `OMOP_BACKEND` | Where the trust's OMOP lives, read only by the health probe: `postgres` (default; the node's own omop-db, probed over TCP), `snowflake` or `postgres-external` (probed through data-access-api's `/health/omop`). Set by the Compose overlays and the Helm chart |
 | `TRUST_INTERNAL_SERVICE_KEY_HEADER` | Header name for trust-internal service auth (default `X-Trust-Internal-Service-Key`) |
 | `TRUST_INTERNAL_SERVICE_KEY` | Per-trust plaintext key. Forwarded outbound on every call to imaging-api and data-access-api so those services can authenticate the caller. Minted into the kit file by `make register-trust KIT=<CODE>` |
 

@@ -39,8 +39,9 @@ indexes intact, and the table is locked against readers until it commits:
 
 - **Dev**: `make load-omop-vocab [OMOP_DB_PORT=5436]` (after the stack is up and seeded). Cohort
   queries joining `omop.concept` return nothing until this runs.
-- **EC2**: the `flip_omop_vocab` Ansible role (part of the EC2 root's `make seed`; throwaway container on
-  loopback port 15499; kit credentials passed by that root's Makefile).
+- **EC2**: the node reads the site's own PostgreSQL (`OMOP_EXTERNAL_HOST`, FLIP#2604), so no FLIP step loads the
+  vocabulary: the operator runs `files/load_core_vocab.sh` with the database's admin login from a machine that
+  reaches it (`docs/source/components/component-omop-database.rst`).
 - **Kubernetes**: the chart's `omop-vocab-load` post-install/post-upgrade hook Job
   (`omopDb.vocabLoad.hostPath`: the unpacked bundle staged onto the node with the chart's
   `stage-vocab`, loader + constraints from the image; no S3 fetch since FLIP#923). The hook runs on
@@ -146,8 +147,9 @@ indexes intact, and the table is locked against readers until it commits:
   **provenance**: only rows whose `person_source_value` carries this loader's `synthea-` prefix are
   ever removed, never by `person_id` range. The tutorial's `query.sql` scopes to persons that HAVE a
   condition — i.e. exactly these rows. FK-safe: `gender_concept_id` keeps Synthea's standard
-  8507/8532 (`query.sql` reads it), every other `*_concept_id` is zeroed to `0` ("No matching
-  concept"), conditions match on the `condition_source_value` SNOMED string. Idempotent; unit-tested
+  8507/8532 (`query.sql` reads it), `race_concept_id` keeps the five standard OMOP Race concepts (the
+  cohort page's ethnicity chart reads it; any other value becomes `0`), every other `*_concept_id` is
+  zeroed to `0` ("No matching concept"), conditions match on the `condition_source_value` SNOMED string. Idempotent; unit-tested
   in `tests/unit/test_synthea_ehr.py`.
 - **ADNI biomarker cohort** (`src/omop_db_tools/adni_cohort.py`, `make load-adni-cohort`): the populate
   side of the biomarker causal-discovery tutorial on a LOCAL dev stack. Downloads nothing — ADNI is
