@@ -33,7 +33,7 @@ from flip_api.domain.schemas.projects import (
 from flip_api.domain.schemas.status import ImagingConnectionState, TaskStatus, XNATImageStatus
 from flip_api.project_services.services.image_service import (
     _get_imaging_status_snapshot,
-    _get_latest_imaging_status,
+    _parse_import_status,
     base64_url_encode,
     delete_imaging_project,
     get_imaging_project_statuses,
@@ -378,21 +378,21 @@ class TestUpdateXnatUserProfile:
 
 # --- reimport_failed_studies ---
 class TestReimportFailedStudies:
-    @patch(f"{MOCK_SERVICE_PATH}._get_latest_imaging_status")
+    @patch(f"{MOCK_SERVICE_PATH}._get_imaging_status_snapshot")
     @patch(f"{MOCK_SERVICE_PATH}.base64_url_encode")
     @patch(MOCK_LOGGER_PATH)
     def test_reimport_logic(
         self,
         mock_logger: MagicMock,
         mock_b64_encode: MagicMock,
-        mock_get_latest: MagicMock,
+        mock_get_snapshot: MagicMock,
         mock_db_session: MagicMock,
     ):
         project_reimport_rate_minutes = 60  # 1 hour
 
         # A project with failed studies remains eligible for reimport.
-        mock_get_latest.return_value = IImagingImportStatus(
-            successful=0, failed=1, processing=0, queued=0, queueFailed=0
+        mock_get_snapshot.return_value = ImagingStatusSnapshot(
+            import_status=IImagingImportStatus(successful=0, failed=1, processing=0, queued=0, queueFailed=0)
         )
 
         queries = [
@@ -441,14 +441,14 @@ class TestReimportFailedStudies:
         assert mock_db_session.add.call_count == 2
         mock_db_session.commit.assert_called_once()
 
-    @patch(f"{MOCK_SERVICE_PATH}._get_latest_imaging_status")
+    @patch(f"{MOCK_SERVICE_PATH}._get_imaging_status_snapshot")
     @patch(f"{MOCK_SERVICE_PATH}.base64_url_encode")
     @patch(MOCK_LOGGER_PATH)
     def test_reimport_record_not_found(
         self,
         mock_logger: MagicMock,
         mock_b64_encode: MagicMock,
-        mock_get_latest: MagicMock,
+        mock_get_snapshot: MagicMock,
         mock_db_session: MagicMock,
     ):
         """Should log error and continue when XNATProjectStatus record not found."""
@@ -463,8 +463,8 @@ class TestReimportFailedStudies:
             ),
         ]
         mock_b64_encode.side_effect = lambda q: "encoded"
-        mock_get_latest.return_value = IImagingImportStatus(
-            successful=0, failed=1, processing=0, queued=0, queueFailed=0
+        mock_get_snapshot.return_value = ImagingStatusSnapshot(
+            import_status=IImagingImportStatus(successful=0, failed=1, processing=0, queued=0, queueFailed=0)
         )
         mock_db_session.exec.return_value.one_or_none.return_value = None
 
@@ -473,14 +473,14 @@ class TestReimportFailedStudies:
         assert result is False
         mock_logger.error.assert_called()
 
-    @patch(f"{MOCK_SERVICE_PATH}._get_latest_imaging_status")
+    @patch(f"{MOCK_SERVICE_PATH}._get_imaging_status_snapshot")
     @patch(f"{MOCK_SERVICE_PATH}.base64_url_encode")
     @patch(MOCK_LOGGER_PATH)
     def test_reimport_exception_continues(
         self,
         mock_logger: MagicMock,
         mock_b64_encode: MagicMock,
-        mock_get_latest: MagicMock,
+        mock_get_snapshot: MagicMock,
         mock_db_session: MagicMock,
     ):
         """Should log error and continue when exception occurs during reimport."""
@@ -495,8 +495,8 @@ class TestReimportFailedStudies:
             ),
         ]
         mock_b64_encode.side_effect = lambda q: "encoded"
-        mock_get_latest.return_value = IImagingImportStatus(
-            successful=0, failed=1, processing=0, queued=0, queueFailed=0
+        mock_get_snapshot.return_value = ImagingStatusSnapshot(
+            import_status=IImagingImportStatus(successful=0, failed=1, processing=0, queued=0, queueFailed=0)
         )
         mock_db_session.add.side_effect = Exception("DB error")
 
@@ -538,20 +538,20 @@ class TestReimportFailedStudiesCompletenessGate:
         ],
         ids=["all-imported", "in-flight", "failed", "queue-failed", "status-unknown"],
     )
-    @patch(f"{MOCK_SERVICE_PATH}._get_latest_imaging_status")
+    @patch(f"{MOCK_SERVICE_PATH}._get_imaging_status_snapshot")
     @patch(f"{MOCK_SERVICE_PATH}.base64_url_encode")
     @patch(MOCK_LOGGER_PATH)
     def test_reimport_follows_import_status(
         self,
         mock_logger: MagicMock,
         mock_b64_encode: MagicMock,
-        mock_get_latest: MagicMock,
+        mock_get_snapshot: MagicMock,
         status: IImagingImportStatus | None,
         queued: bool,
         mock_db_session: MagicMock,
     ):
         mock_b64_encode.side_effect = lambda q: "encoded"
-        mock_get_latest.return_value = status
+        mock_get_snapshot.return_value = ImagingStatusSnapshot(import_status=status)
         mock_xnat_status = MagicMock(reimport_count=2)
         mock_db_session.exec.return_value.one_or_none.return_value = mock_xnat_status
 
@@ -617,9 +617,9 @@ class TestUpdateXnatUserProfileEdgeCases:
         mock_db_session.commit.assert_not_called()
 
 
-class TestGetLatestImagingStatus:
+class TestParseImportStatus:
     @pytest.mark.parametrize("wrap", [True, False], ids=["wrapped", "flat"])
-    def test_returns_parsed_status(self, wrap: bool, mock_db_session: MagicMock):
+    def test_returns_parsed_status(self, wrap: bool):
         """Should parse import status from a completed task result, under an ``import_status`` wrapper or at
         the top level."""
         counts = {
@@ -629,11 +629,8 @@ class TestGetLatestImagingStatus:
             "queued_count": 5,
             "queue_failed_count": 1,
         }
-        mock_task = MagicMock()
-        mock_task.result = json.dumps({"import_status": counts} if wrap else counts)
-        mock_db_session.exec.return_value.first.return_value = mock_task
 
-        result = _get_latest_imaging_status(uuid4(), uuid4(), mock_db_session)
+        result = _parse_import_status(json.dumps({"import_status": counts} if wrap else counts), uuid4())
 
         assert result is not None
         assert result.successful_count == 10
@@ -642,24 +639,10 @@ class TestGetLatestImagingStatus:
         assert result.queued_count == 5
         assert result.queue_failed_count == 1
 
-    def test_returns_none_when_no_task(self, mock_db_session: MagicMock):
-        """Should return None when no completed task exists."""
-        mock_db_session.exec.return_value.first.return_value = None
-
-        result = _get_latest_imaging_status(uuid4(), uuid4(), mock_db_session)
-
-        assert result is None
-
     @pytest.mark.parametrize("raw", [None, "not valid json"], ids=["no-result", "malformed"])
-    def test_returns_none_for_missing_or_malformed_result(self, raw: str | None, mock_db_session: MagicMock):
+    def test_returns_none_for_missing_or_malformed_result(self, raw: str | None):
         """Should return None, and not raise, when the task has no result or malformed result JSON."""
-        mock_task = MagicMock()
-        mock_task.result = raw
-        mock_db_session.exec.return_value.first.return_value = mock_task
-
-        result = _get_latest_imaging_status(uuid4(), uuid4(), mock_db_session)
-
-        assert result is None
+        assert _parse_import_status(raw, uuid4()) is None
 
 
 class TestHasPendingImagingTasks:
@@ -902,3 +885,52 @@ class TestGetImagingStatusSnapshot:
         assert snapshot.import_status is not None
         assert snapshot.import_status.successful_count == 300
         assert snapshot.last_seen_at == seen
+
+
+class TestReimportFailedStudiesStaleStatus:
+    """Only a live status may stop a reimport: a trust that lost its XNAT data keeps an old COMPLETED
+    status with no failures, which must not block reimports forever (issue #1054)."""
+
+    _SEEN = datetime(2026, 8, 21, 13, 58, tzinfo=timezone.utc)
+    _ALL_IMPORTED = _completed_task(_SAMPLE_COUNTS, _SEEN)
+    _RESTORED = _completed_task({**_SAMPLE_COUNTS, "failed_count": 3}, _SEEN + timedelta(hours=2))
+    _MISSING = _failed_task("404: Project not found.", _SEEN + timedelta(hours=1), status_code=404)
+    _UNREACHABLE = _failed_task("500: XNAT project fetch failed", _SEEN + timedelta(hours=1), status_code=500)
+
+    @pytest.mark.parametrize(
+        ("history", "queued"),
+        [
+            pytest.param([_ALL_IMPORTED], False, id="live-all-imported"),
+            pytest.param([_MISSING, _ALL_IMPORTED], True, id="stale-project-missing"),
+            pytest.param([_UNREACHABLE, _ALL_IMPORTED], True, id="stale-unreachable"),
+            pytest.param([_RESTORED, _MISSING, _ALL_IMPORTED], True, id="restored-with-failures"),
+        ],
+    )
+    @patch(f"{MOCK_SERVICE_PATH}._latest_status_task")
+    def test_only_a_live_status_skips_the_reimport(
+        self,
+        mock_latest_task: MagicMock,
+        history: list[MagicMock],
+        queued: bool,
+        mock_db_session: MagicMock,
+    ):
+        """``history`` is the trust's finished status refreshes, newest first."""
+        mock_latest_task.side_effect = lambda _trust, _project, _db, statuses: next(
+            (task for task in history if task.status in statuses), None
+        )
+        xnat_status = MagicMock(reimport_count=2)
+        mock_db_session.exec.return_value.one_or_none.return_value = xnat_status
+        query = IReimportQuery(
+            query_id=uuid4(),
+            query="SELECT 1",
+            xnat_project_id=uuid4(),
+            last_reimport=datetime.now(timezone.utc) - timedelta(minutes=90),
+            trust_id=uuid4(),
+            trust_name="T1",
+        )
+
+        result = reimport_failed_studies([query], mock_db_session, project_reimport_rate_minutes=60)
+
+        assert result is True
+        assert mock_db_session.add.call_count == int(queued)
+        assert xnat_status.reimport_count == 2 + int(queued)

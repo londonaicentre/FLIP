@@ -392,21 +392,6 @@ def _get_imaging_status_snapshot(trust_id: UUID, xnat_project_id: UUID, db: Sess
     )
 
 
-def _get_latest_imaging_status(trust_id: UUID, xnat_project_id: UUID, db: Session) -> IImagingImportStatus | None:
-    """Look up the most recent completed GET_IMAGING_STATUS task result for a trust and XNAT project.
-
-    Args:
-        trust_id (UUID): The trust to look up.
-        xnat_project_id (UUID): The XNAT project ID to filter by (stored in task payload).
-        db (Session): Database session.
-
-    Returns:
-        IImagingImportStatus | None: Parsed import status counts, or None if no completed result exists.
-    """
-    latest_task = _latest_status_task(trust_id, xnat_project_id, db, (TaskStatus.COMPLETED,))
-    return _parse_import_status(latest_task.result, trust_id) if latest_task else None
-
-
 def get_imaging_project_statuses(
     imaging_projects: list[ImagingProject], encoded_query: str, db: Session
 ) -> list[IImagingStatus]:
@@ -562,9 +547,12 @@ def reimport_failed_studies(
 
         # Reimport only retries failed studies, so a project whose studies have all imported has
         # nothing to do. Skip it (without burning a reimport_count slot) rather than queueing no-op
-        # reimports until MAX_REIMPORT_COUNT. When no status result is known yet we proceed, so
-        # genuinely failed studies still get retried.
-        latest_status = _get_latest_imaging_status(query.trust_id, query.xnat_project_id, db)
+        # reimports until MAX_REIMPORT_COUNT. Only a live snapshot can prove that: once refreshes fail
+        # the counts are merely the last known ones, and the trust may have lost its XNAT data since
+        # (GitHub issue #1054). When no current status is known we proceed, so genuinely failed
+        # studies still get retried.
+        snapshot = _get_imaging_status_snapshot(query.trust_id, query.xnat_project_id, db)
+        latest_status = snapshot.import_status if snapshot.connection_state == ImagingConnectionState.OK else None
         if latest_status is not None and latest_status.failed_count == 0 and latest_status.queue_failed_count == 0:
             logger.info(
                 f"All studies already imported for project {query.xnat_project_id} at trust "
